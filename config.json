@@ -1,0 +1,20 @@
+{
+  "account": "bot",
+  "friendGamertag": "",
+  "commandPrefix": "!",
+  "defaultFollow": "",
+  "followDistance": 3,
+  "reconnectDelaySec": 15,
+  "antiAfk": true,
+  "gotoTimeoutSec": 120,
+  "consoleName": "",
+  "greet": true,
+  "timeAlerts": true,
+  "lookAtPlayers": true,
+  "lookRange": 12,
+  "stayUseTp": true,
+  "stayTpDistance": 32,
+  "terminalInput": true,
+  "webPort": 8080,
+  "webHost": "127.0.0.1"
+}

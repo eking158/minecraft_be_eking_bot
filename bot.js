@@ -1,0 +1,3526 @@
+// Minecraft Bedrock bot that joins a friend's Xbox-invite world (NetherNet).
+// Features: auto reconnect, chat/terminal commands, follow/goto/tp, places, stay, alerts, reminders, web status page.
+const fs = require('fs')
+const http = require('http')
+const readline = require('readline')
+const { randomUUID } = require('crypto')
+const path = require('path')
+const bedrock = require('bedrock-protocol')
+const { Authflow, Titles } = require('prismarine-auth')
+const bedrockAuth = require('bedrock-protocol/src/client/auth')
+const { title: xboxTitle } = require('bedrock-protocol/src/client/xboxSession')
+const { XboxClient } = require('prismarine-xbox-services')
+const { World, isAirLike } = require('./world')
+const { Pathfinder } = require('./pathfinder')
+const { WebGuard, Tunnel, LOGIN_PAGE } = require('./webguard')
+
+// Newer hosts (seen on 1.26.65) advertise a PmsgId next to the NetherNetId and only answer on the
+// JSON-RPC signalling service, addressed by that PmsgId. The legacy path answers "Player not found".
+// Wrap the library's friend-world lookup so it switches to PmsgId + JSON-RPC when one is present.
+const originalWorldAuth = bedrockAuth.worldAuthenticate
+bedrockAuth.worldAuthenticate = async (client, options) => {
+  await originalWorldAuth(client, options)
+  const conns = client.nethernet?.session?.current?.properties?.custom?.SupportedConnections || []
+  const pmsg = conns.find(c => c.PmsgId)?.PmsgId
+  if (pmsg && config.usePmsgId !== false) {
+    options.nethernet.networkId = pmsg
+    options.nethernet._signallingProtocol = 'jsonrpc'
+    log('info', `새 시그널링(JSON-RPC) 방식으로 연결합니다 (PmsgId ${pmsg})`)
+  }
+
+  // After we join the Xbox session, the host writes a per-player nonce to
+  // properties.custom.nonces[<our xuid>]. It must be sent as ClientData.Nonce in the login,
+  // otherwise the host kicks us with "nonce_missing". skinData is merged into ClientData.
+  const sessionName = client.nethernet?.session?.current?.sessionRef?.name || client.nethernet?.session?.name
+  const nonce = await waitForNonce(options.authflow, sessionName, client)
+  if (nonce) {
+    options.skinData = { ...(options.skinData || {}), Nonce: nonce }
+    log('info', '호스트가 발급한 접속 nonce 를 받았어요')
+  } else {
+    log('warn', '호스트 nonce 를 받지 못했어요. 그대로 접속을 시도합니다 (nonce_missing 으로 킥될 수 있어요)')
+  }
+}
+
+async function waitForNonce (authflow, sessionName, client, timeoutMs = 15000) {
+  const xbox = new XboxClient(authflow, xboxTitle)
+  const me = await xbox.getProfile('me')
+  if (!sessionName) {
+    const [h] = (await xbox.getActivityHandles(me.xuid)).filter(h => h.customProperties?.SupportedConnections)
+    sessionName = h?.sessionRef?.name
+  }
+  if (!sessionName) return null
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline && !client._closed) {
+    const s = await xbox.getSession(sessionName).catch(() => null)
+    const nonce = s?.properties?.custom?.nonces?.[me.xuid]
+    if (nonce) return nonce
+    await new Promise(resolve => setTimeout(resolve, 1000))
+  }
+  return null
+}
+
+const ROOT = __dirname
+const config = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'))
+const PREFIX = config.commandPrefix || '!'
+const LOG_DIR = path.join(ROOT, 'logs')
+const PROFILES = path.join(ROOT, 'auth-cache') // Microsoft login tokens are cached here
+fs.mkdirSync(LOG_DIR, { recursive: true })
+
+// ---------- logging ----------
+const recentLog = [] // last lines, shown on the web status page
+function log (kind, msg) {
+  const now = new Date()
+  const line = `[${now.toLocaleString('ko-KR')}] [${kind}] ${msg}`
+  console.log(line)
+  recentLog.push({ at: now.getTime(), kind, msg })
+  if (recentLog.length > 200) recentLog.shift()
+  const file = path.join(LOG_DIR, `${now.toISOString().slice(0, 10)}.log`)
+  try { fs.appendFileSync(file, line + '\n') } catch {}
+}
+
+// ---------- session picking ----------
+function describeSession (s) {
+  const c = s.customProperties || {}
+  return `${c.hostName || '?'} / 월드: ${c.worldName || '?'} / 버전: ${c.version || '?'} / 인원: ${c.MemberCount ?? '?'}/${c.MaxMemberCount ?? '?'}`
+}
+
+function pickSession (sessions) {
+  log('info', `참가 가능한 친구 월드 ${sessions.length}개:`)
+  sessions.forEach((s, i) => log('info', `  [${i}] ${describeSession(s)}`))
+  shared.worlds = { at: Date.now(), list: sessions.map(worldInfo) }
+  const wantName = targetHost()
+  const want = wantName.toLowerCase()
+  let chosen
+  if (want) {
+    chosen = sessions.find(s => (s.customProperties?.hostName || '').toLowerCase() === want)
+    if (!chosen) throw Error(`'${wantName}' 님의 월드가 지금 열려 있지 않아요. 위 목록에서 고르거나 (웹 / ${PREFIX}connect), 친구가 월드를 열 때까지 기다려요.`)
+  } else {
+    chosen = sessions[0]
+    log('warn', '접속할 친구를 정하지 않아서 첫 번째 월드를 선택합니다 (웹이나 터미널 !connect 로 고를 수 있어요).')
+  }
+  log('info', `접속할 월드: ${describeSession(chosen)}`)
+  return chosen
+}
+
+const worldInfo = s => {
+  const c = s.customProperties || {}
+  return { host: c.hostName || '?', world: c.worldName || '?', version: c.version || '?', members: c.MemberCount ?? null, max: c.MaxMemberCount ?? null }
+}
+const targetHost = () => (data.target ?? config.friendGamertag ?? '') || ''
+
+// ---------- math helpers ----------
+const dist2d = (a, b) => Math.hypot(a.x - b.x, a.z - b.z)
+const dist3d = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)
+const yawTo = (from, to) => -Math.atan2(to.x - from.x, to.z - from.z) * 180 / Math.PI
+const pitchTo = (from, to) => -Math.atan2(to.y - from.y, dist2d(from, to)) * 180 / Math.PI
+const fmt = p => `${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}`
+const shortName = s => String(s || '').replace(/^minecraft:/, '')
+// game ticks -> "19:00" (tick 0 = 06:00) and day number
+const timeOfDay = t => ((Number(t) % 24000) + 24000) % 24000
+const gameClock = t => {
+  const d = timeOfDay(t)
+  return `${String(Math.floor((d / 1000 + 6) % 24)).padStart(2, '0')}:${String(Math.floor((d % 1000) * 60 / 1000)).padStart(2, '0')}`
+}
+const gameDay = t => Math.floor(Number(t) / 24000) + 1
+const isNight = t => { const d = timeOfDay(t); return d >= 13000 && d < 23000 }
+
+// ---------- saved data (bookmarks, stay spot, reminders) ----------
+const DATA_FILE = path.join(ROOT, 'data.json')
+let data = { bookmarks: {}, stay: null, reminders: [] }
+try { data = { ...data, ...JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')) } } catch {}
+function saveData () {
+  try { fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2)) } catch (err) { log('error', `data.json 저장 실패: ${err.message}`) }
+}
+
+// ---------- mob alert settings (editable by chat, terminal and web page; stored in data.json) ----------
+// [entity id without "minecraft:", Korean name, hostile by default?]
+const MOB_CATALOG = [
+  ['zombie', '좀비', true], ['zombie_villager_v2', '좀비 주민', true], ['husk', '허스크', true], ['drowned', '드라운드', true],
+  ['skeleton', '스켈레톤', true], ['stray', '스트레이', true], ['bogged', '보그드', true], ['parched', '파치드', true],
+  ['wither_skeleton', '위더 스켈레톤', true], ['creeper', '크리퍼', true], ['spider', '거미', true], ['cave_spider', '동굴 거미', true],
+  ['witch', '마녀', true], ['slime', '슬라임', true], ['magma_cube', '마그마 큐브', true], ['phantom', '팬텀', true],
+  ['blaze', '블레이즈', true], ['ghast', '가스트', true], ['guardian', '가디언', true], ['elder_guardian', '엘더 가디언', true],
+  ['shulker', '셜커', true], ['silverfish', '좀벌레', true], ['endermite', '엔더마이트', true], ['vex', '벡스', true],
+  ['vindicator', '변명자', true], ['evocation_illager', '소환사', true], ['pillager', '약탈자', true], ['ravager', '파괴수', true],
+  ['hoglin', '호글린', true], ['zoglin', '조글린', true], ['piglin_brute', '난폭한 피글린', true], ['breeze', '브리즈', true],
+  ['creaking', '삐걱이', true], ['warden', '워든', true], ['zombie_nautilus', '좀비 앵무조개', true], ['wither', '위더', true],
+  ['ender_dragon', '엔더 드래곤', true],
+  // neutral: only attack when provoked, off by default
+  ['enderman', '엔더맨', false], ['piglin', '피글린', false], ['zombie_pigman', '좀비화 피글린', false],
+  ['wolf', '늑대', false], ['polar_bear', '북극곰', false], ['bee', '벌', false], ['llama', '라마', false],
+  ['iron_golem', '철 골렘', false], ['panda', '판다', false], ['dolphin', '돌고래', false], ['goat', '염소', false]
+]
+const MOB_KO = new Map(MOB_CATALOG.map(([id, ko]) => [id, ko]))
+const HOSTILE_IDS = MOB_CATALOG.filter(m => m[2]).map(m => m[0])
+const mobLabel = id => MOB_KO.get(id) || id
+// accepts "크리퍼", "creeper", "minecraft:creeper", "좀비 주민"
+function resolveMob (text) {
+  const t = String(text || '').trim().toLowerCase().replace(/^minecraft:/, '').replace(/\s+/g, ' ')
+  if (!t) return null
+  const hit = MOB_CATALOG.find(([id, ko]) => id === t || ko === t || ko.replace(/ /g, '') === t.replace(/ /g, ''))
+  if (hit) return hit[0]
+  return /^[a-z0-9_]+$/.test(t) ? t : null // unknown but valid-looking entity id (e.g. a new mob)
+}
+
+const RADIUS_MIN = 1
+const RADIUS_MAX = 64
+if (!data.settings) data.settings = {}
+if (!Array.isArray(data.settings.alertMobs)) data.settings.alertMobs = [...HOSTILE_IDS]
+if (!Number.isFinite(data.settings.alertRadius)) data.settings.alertRadius = config.alertRadius || 8
+if (typeof data.settings.weatherAlerts !== 'object' || !data.settings.weatherAlerts) data.settings.weatherAlerts = { thunder: true, rain: false }
+if (typeof data.settings.autoEat !== 'object' || !data.settings.autoEat) data.settings.autoEat = { enabled: true, below: 14 }
+if (typeof data.settings.biomeAlerts !== 'boolean') data.settings.biomeAlerts = true
+// movement: time limit for !goto/!go (0 = none), sprinting, swimming, keeping away from dangerous mobs
+data.settings.move = { timeoutSec: config.gotoTimeoutSec ?? 120, sprint: true, swim: true, avoidMobs: true, boat: true, ...(data.settings.move || {}) }
+const TIMEOUT_MAX = 3600
+data.settings.version = data.settings.version || 1
+
+// Single place that validates and applies a settings change, whoever makes it.
+function updateSettings ({ alertMobs, alertRadius, weatherAlerts, autoEat, biomeAlerts, move }, by) {
+  const s = data.settings
+  if (alertMobs !== undefined) {
+    if (!Array.isArray(alertMobs)) throw new Error('alertMobs 는 목록이어야 해요')
+    s.alertMobs = [...new Set(alertMobs.map(resolveMob).filter(Boolean))]
+  }
+  if (alertRadius !== undefined) {
+    const r = Number(alertRadius)
+    if (!Number.isFinite(r) || r < RADIUS_MIN || r > RADIUS_MAX) throw new Error(`범위는 ${RADIUS_MIN}~${RADIUS_MAX} 블록이어야 해요`)
+    s.alertRadius = Math.round(r)
+  }
+  if (biomeAlerts !== undefined) s.biomeAlerts = !!biomeAlerts
+  if (autoEat !== undefined) {
+    if (autoEat.enabled !== undefined) s.autoEat.enabled = !!autoEat.enabled
+    if (autoEat.below !== undefined) {
+      const b = Number(autoEat.below)
+      if (!Number.isFinite(b) || b < 1 || b > 19) throw new Error('자동 먹기 기준은 1~19 사이여야 해요')
+      s.autoEat.below = Math.round(b)
+    }
+  }
+  if (weatherAlerts !== undefined) {
+    for (const k of ['thunder', 'rain']) if (weatherAlerts[k] !== undefined) s.weatherAlerts[k] = !!weatherAlerts[k]
+  }
+  if (move !== undefined) {
+    if (move.timeoutSec !== undefined) {
+      const t = Number(move.timeoutSec)
+      if (!Number.isFinite(t) || t < 0 || t > TIMEOUT_MAX || (t > 0 && t < 10)) throw new Error(`이동 제한 시간은 10~${TIMEOUT_MAX}초, 또는 0(제한 없음)이어야 해요`)
+      s.move.timeoutSec = Math.round(t)
+    }
+    for (const k of ['sprint', 'swim', 'avoidMobs', 'boat']) if (move[k] !== undefined) s.move[k] = !!move[k]
+  }
+  s.version++
+  saveData()
+  log('info', `알림 설정 변경 (${by}): 몹 ${s.alertMobs.length}종, 범위 ${s.alertRadius}블록, 뇌우 ${s.weatherAlerts.thunder ? '켬' : '끔'}, 비 ${s.weatherAlerts.rain ? '켬' : '끔'}, 자동 먹기 ${s.autoEat.enabled ? s.autoEat.below + ' 이하' : '끔'}, ${moveSummary()}`)
+}
+
+const fmtTimeout = t => (!t ? '제한 없음' : t % 60 ? `${t}초` : `${t / 60}분`)
+const moveSummary = () => { const m = data.settings.move; return `이동 제한 시간 ${fmtTimeout(m.timeoutSec)}, 달리기 ${m.sprint ? '켬' : '끔'}, 수영 ${m.swim ? '켬' : '끔'}, 몹 피하기 ${m.avoidMobs ? '켬' : '끔'}, 보트 ${m.boat ? '켬' : '끔'}` }
+
+// ---------- death messages ----------
+// The server announces deaths as a translation key + parameters: death.attack.mob [victim, %entity.zombie.name], ...
+const killerName = k => { // "%entity.zombie.name" → 좀비, a player name stays as it is
+  const m = /^%?entity\.([a-z_0-9]+)\.name$/.exec(String(k || ''))
+  return m ? mobLabel(m[1]) : String(k || '')
+}
+function deathCause (key, killer) {
+  // death.attack.<kind>[.player|.item] ; every death.fell.* is a fall
+  const kind = /^death\.fell\./.test(key) ? 'fall' : key.replace(/^death\.attack\./, '').split('.')[0]
+  const k = killerName(killer)
+  const causes = {
+    mob: `${k}에게 당했어요`, player: `${k}님에게 당했어요`, arrow: `${k}의 화살에 맞았어요`, trident: `${k}의 삼지창에 맞았어요`,
+    explosion: k ? `${k} 폭발에 휘말렸어요` : '폭발에 휘말렸어요', fireball: `${k}의 화염구에 맞았어요`, thorns: `${k}을(를) 공격하다 가시에 찔렸어요`,
+    fall: '높은 곳에서 떨어졌어요', accident: '높은 곳에서 떨어졌어요', outOfWorld: '공허로 떨어졌어요', drown: '물에 빠졌어요',
+    lava: '용암에 빠졌어요', inFire: '불길에 휩싸였어요', onFire: '불에 탔어요', starve: '굶주렸어요', cactus: '선인장에 찔렸어요',
+    magic: '마법에 당했어요', indirectMagic: `${k}의 마법에 당했어요`, wither: '위더 효과에 당했어요', lightningBolt: '번개에 맞았어요',
+    freeze: '얼어붙었어요', anvil: '모루에 맞았어요', fallingBlock: '떨어지는 블록에 맞았어요', inWall: '블록에 끼였어요',
+    sweetBerry: '가시덤불에 찔렸어요', flyIntoWall: '벽에 부딪혔어요', fireworks: '폭죽에 맞았어요', sonicBoom: `${k || '워든'}의 음파에 당했어요`,
+    stalactite: '종유석에 찔렸어요', stalagmite: '석순에 찔렸어요', magma: '마그마 블록에 데었어요', bullet: `${k}의 탄환에 맞았어요`
+  }
+  return causes[kind] || '쓰러졌어요'
+}
+const pick = list => list[Math.floor(Math.random() * list.length)]
+const SAD_LINES = [
+  n => `아이고, ${n}… 너무 안타까워요`,
+  n => `헉, ${n}! 괜찮으세요?`,
+  n => `${n}… 정말 아쉽네요`,
+  n => `안돼요! ${n}… 마음이 아파요`
+]
+const CHEER_LINES = [
+  '리스폰하고 다시 가봐요, 응원할게요!',
+  '괜찮아요, 다음엔 꼭 이길 거예요! 화이팅!',
+  '포기하지 마세요! 떨어진 아이템 얼른 챙겨요!',
+  '한 번 쓰러져도 다시 일어나면 돼요. 힘내요!',
+  '이번엔 운이 없었을 뿐이에요. 다시 가요!'
+]
+const SELF_LINES = ['으악, 저 쓰러졌어요… 그래도 금방 다시 일어날게요!', '아야… 저도 당했네요. 다시 힘낼게요!']
+
+// ---------- food (auto-eat) ----------
+// [item id, Korean name, hunger points, eating ticks]. Order = preference (best first).
+const FOODS = [
+  ['cooked_beef', '스테이크', 8, 32], ['cooked_porkchop', '익힌 돼지고기', 8, 32], ['golden_carrot', '황금 당근', 6, 32],
+  ['cooked_mutton', '익힌 양고기', 6, 32], ['cooked_salmon', '익힌 연어', 6, 32], ['rabbit_stew', '토끼 스튜', 10, 32],
+  ['baked_potato', '구운 감자', 5, 32], ['bread', '빵', 5, 32], ['cooked_chicken', '익힌 닭고기', 6, 32],
+  ['cooked_rabbit', '익힌 토끼고기', 5, 32], ['beetroot_soup', '비트 수프', 6, 32], ['mushroom_stew', '버섯 스튜', 6, 32],
+  ['pumpkin_pie', '호박 파이', 8, 32], ['cooked_cod', '익힌 대구', 5, 32], ['apple', '사과', 4, 32], ['carrot', '당근', 3, 32],
+  ['beef', '익히지 않은 소고기', 3, 32], ['porkchop', '익히지 않은 돼지고기', 3, 32], ['mutton', '익히지 않은 양고기', 2, 32],
+  ['rabbit', '익히지 않은 토끼고기', 3, 32], ['salmon', '익히지 않은 연어', 2, 32], ['cod', '익히지 않은 대구', 2, 32],
+  ['melon_slice', '수박 조각', 2, 32], ['sweet_berries', '달콤한 열매', 2, 32], ['glow_berries', '발광 열매', 2, 32],
+  ['cookie', '쿠키', 2, 32], ['potato', '감자', 1, 32], ['beetroot', '비트', 1, 32], ['tropical_fish', '열대어', 1, 32],
+  ['dried_kelp', '말린 켈프', 1, 16], ['honey_bottle', '꿀이 담긴 병', 6, 40],
+  // off by default: valuable, or bad side effects (hunger/poison/nausea/random teleport)
+  ['golden_apple', '황금 사과', 4, 32, true], ['enchanted_golden_apple', '마법이 부여된 황금 사과', 4, 32, true],
+  ['chicken', '익히지 않은 닭고기', 2, 32, true], ['rotten_flesh', '썩은 살점', 4, 32, true], ['spider_eye', '거미 눈', 2, 32, true],
+  ['poisonous_potato', '독이 있는 감자', 2, 32, true], ['pufferfish', '복어', 1, 32, true], ['chorus_fruit', '후렴과', 4, 32, true],
+  ['suspicious_stew', '수상한 스튜', 6, 32, true]
+]
+const FOOD = new Map(FOODS.map(([id, ko, points, ticks, risky]) => [id, { id, ko, points, ticks, risky: !!risky }]))
+const itemLabel = id => FOOD.get(id)?.ko || id
+// Korean words for common blocks → search term for World.matchNames (which matches every id containing it)
+const BLOCK_ALIASES = {
+  다이아: 'diamond', 다이아몬드: 'diamond', 철: 'iron_ore', 철광석: 'iron_ore', 금: 'gold_ore', 금광석: 'gold_ore', 석탄: 'coal_ore',
+  구리: 'copper_ore', 청금석: 'lapis', 레드스톤: 'redstone_ore', 에메랄드: 'emerald', 고대잔해: 'ancient_debris', 네더라이트: 'ancient_debris',
+  상자: 'chest', 침대: 'bed', 화로: 'furnace', 작업대: 'crafting_table', 스포너: 'mob_spawner', 물: 'water', 용암: 'lava',
+  흙: 'dirt', 돌: 'stone', 모래: 'sand', 나무: '_log', 원목: '_log', 잎: 'leaves', 유리: 'glass', 횃불: 'torch', 포탈: 'portal',
+  흑요석: 'obsidian', 수박: 'melon_block', 호박: 'pumpkin', 사탕수수: 'reeds', 밀: 'wheat', 당근: 'carrots', 감자: 'potatoes'
+}
+
+// ---------- saved places (shared by chat/terminal commands and the web page) ----------
+// Player positions in Bedrock packets are at eye height; places are stored at feet height like the in-game coordinates.
+const EYE_HEIGHT = 1.62
+const toFeet = p => ({ x: +p.x.toFixed(1), y: +(p.y - EYE_HEIGHT).toFixed(1), z: +p.z.toFixed(1) })
+data.placesVersion = data.placesVersion || 1
+function cleanPlaceName (name) {
+  const n = String(name || '').replace(/[\u0000-\u001f]/g, '').trim().replace(/\s+/g, ' ')
+  if (!n) throw new Error('장소 이름을 적어주세요')
+  if (n.length > 30) throw new Error('장소 이름은 30자까지 돼요')
+  return n
+}
+function cleanPos (pos) {
+  const out = {}
+  for (const k of ['x', 'y', 'z']) {
+    const v = Number(pos?.[k])
+    if (!Number.isFinite(v) || Math.abs(v) > 30000000) throw new Error('좌표가 올바르지 않아요')
+    out[k] = Math.round(v * 10) / 10
+  }
+  return out
+}
+// Find a saved place by name, ignoring case and extra spaces.
+function findPlaceName (text) {
+  const t = String(text || '').trim().replace(/\s+/g, ' ').toLowerCase()
+  return Object.keys(data.bookmarks).find(n => n.toLowerCase() === t) || null
+}
+const places = {
+  save (name, pos, by) {
+    name = cleanPlaceName(name); pos = cleanPos(pos)
+    const existing = findPlaceName(name)
+    if (existing && existing !== name) delete data.bookmarks[existing]
+    data.bookmarks[name] = pos
+    data.placesVersion++; saveData()
+    log('info', `장소 ${existing ? '덮어씀' : '저장'} (${by}): ${name} = ${fmt(pos)}`)
+    return { name, pos, overwritten: !!existing }
+  },
+  remove (name, by) {
+    const real = findPlaceName(name)
+    if (!real) throw new Error(`'${name}' 장소가 없어요`)
+    delete data.bookmarks[real]
+    data.placesVersion++; saveData()
+    log('info', `장소 삭제 (${by}): ${real}`)
+    return real
+  },
+  rename (oldName, newName, by) {
+    const real = findPlaceName(oldName)
+    if (!real) throw new Error(`'${oldName}' 장소가 없어요`)
+    newName = cleanPlaceName(newName)
+    const clash = findPlaceName(newName)
+    if (clash && clash !== real) throw new Error(`'${clash}' 이름이 이미 있어요`)
+    const pos = data.bookmarks[real]
+    delete data.bookmarks[real]
+    data.bookmarks[newName] = pos
+    data.placesVersion++; saveData()
+    log('info', `장소 이름 변경 (${by}): ${real} → ${newName}`)
+    return { from: real, to: newName }
+  }
+}
+
+// "1h30m", "10m", "45s", "2h" -> milliseconds
+function parseDuration (text) {
+  const m = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/i.exec(text || '')
+  if (!m || !(m[1] || m[2] || m[3])) return null
+  return ((+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0)) * 1000
+}
+function formatDuration (ms) {
+  const s = Math.max(0, Math.round(ms / 1000))
+  const h = Math.floor(s / 3600); const m = Math.floor((s % 3600) / 60); const sec = s % 60
+  return [h && `${h}시간`, m && `${m}분`, (sec || (!h && !m)) && `${sec}초`].filter(Boolean).join(' ')
+}
+
+// ---------- bot ----------
+let reconnectTimer = null
+let followTarget = config.defaultFollow || ''
+let gotoTarget = null // { x, y|null, z, silent? } while walking to coordinates
+let current = null // API of the currently connected bot (null while disconnected)
+const shared = { connected: false, world: null, since: null, status: 'connecting', offline: false, client: null, worlds: null, switchNow: false }
+
+// ---------- joining / leaving on request (web, terminal) ----------
+async function listWorlds (force) {
+  if (!force && shared.worlds && Date.now() - shared.worlds.at < 15000) return shared.worlds.list
+  const authflow = new Authflow(config.account || 'bot', PROFILES, AUTH_OPTIONS, () => { throw new Error('먼저 봇 계정 로그인이 필요해요 (터미널 확인)') })
+  const xbox = new XboxClient(authflow, xboxTitle)
+  const me = await xbox.getProfile('me')
+  const sessions = await xbox.getActivityHandles(me.xuid)
+  shared.worlds = { at: Date.now(), list: sessions.map(worldInfo) }
+  return shared.worlds.list
+}
+function disconnectBot (by) {
+  shared.offline = true
+  if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null }
+  log('info', `접속 끊기 요청 (${by})`)
+  if (current) current.leave('접속 끊기')
+  else if (shared.client) { try { shared.client.close() } catch {} }
+  shared.status = 'offline'
+}
+// host: gamertag of the friend whose world to join ('' = whatever is open first), undefined = keep the choice
+function connectBot (host, by) {
+  if (host !== undefined) {
+    data.target = String(host || '').slice(0, 64)
+    saveData()
+  }
+  const target = targetHost()
+  log('info', `접속 요청 (${by}): ${target || '열려 있는 첫 월드'}`)
+  const wasOffline = shared.offline
+  shared.offline = false
+  const sameWorld = shared.connected && (!target || (shared.host || '').toLowerCase() === target.toLowerCase())
+  if (sameWorld) return `이미 ${shared.host} 님의 월드에 있어요`
+  if (current || shared.client) { // in (or joining) another world: leave it, then join the chosen one
+    shared.switchNow = true
+    if (current) current.leave('다른 월드로 옮겨요'); else { try { shared.client.close() } catch {} }
+    return `${target || '첫 번째'} 월드로 옮겨요`
+  }
+  if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null }
+  start()
+  return wasOffline ? '접속을 시작해요' : '바로 다시 접속해요'
+}
+
+// Same auth settings bedrock-protocol uses by default
+const AUTH_OPTIONS = { authTitle: Titles.MinecraftNintendoSwitch, deviceType: 'Nintendo', flow: 'live' }
+
+async function start () {
+  reconnectTimer = null
+  if (shared.offline || shuttingDown) return
+  shared.status = 'connecting'
+  log('info', '친구 월드에 접속 시도 중...')
+
+  // Log in first (no deadline), so the Xbox lookups' 15s timeout never includes typing the code.
+  // Tokens are cached in auth-cache/, so this only asks once.
+  const authflow = new Authflow(config.account || 'bot', PROFILES, AUTH_OPTIONS, (data) => {
+    log('auth', `브라우저에서 ${data.verification_uri} 에 접속해 코드 ${data.user_code} 를 입력하고, 봇용 Microsoft 계정으로 로그인하세요.`)
+  })
+  try {
+    await authflow.getXboxToken()
+  } catch (err) {
+    log('error', `Microsoft 로그인 실패: ${err.message}`)
+    if (!shared.offline) { shared.status = 'waiting'; reconnectTimer = setTimeout(start, (config.reconnectDelaySec || 15) * 1000) }
+    return
+  }
+  if (shared.offline || shuttingDown) { shared.status = 'offline'; return } // "disconnect" pressed while logging in
+
+  const client = bedrock.createClient({
+    username: config.account || 'bot',
+    profilesFolder: PROFILES,
+    authflow,
+    ...AUTH_OPTIONS,
+    world: {
+      pickSession: (sessions) => {
+        const chosen = pickSession(sessions)
+        shared.world = chosen.customProperties?.worldName || null
+        shared.host = chosen.customProperties?.hostName || null
+        return chosen
+      }
+    },
+    skipPing: true
+  })
+  shared.client = client
+
+  const state = {
+    me: { runtimeId: null, pos: null, yaw: 0, pitch: 0, health: null, maxHealth: 20, hunger: null },
+    entities: new Map(), // player runtime_id -> { name, pos }
+    names: new Map(), // username(lowercase) -> runtime_id
+    mobs: new Map(), // mob runtime_id -> { type, pos }
+    uniqueToRuntime: new Map(), // unique_id -> runtime_id (remove_entity uses unique ids)
+    online: new Map(), // player uuid -> name (everyone in the world, near or far)
+    items: new Map(), // item network id -> name
+    inventory: [],
+    tick: 0n,
+    time: null,
+    daylightCycle: true,
+    phase: null, // 'day' | 'night'
+    weather: { rain: false, thunder: false },
+    mobAlerts: new Map(), // `${mobId}:${player}` -> last alert ms
+    lastProgress: { pos: null, at: 0 },
+    stayCooldownUntil: 0,
+    loop: null,
+    spawned: false,
+    ended: false
+  }
+
+  const myName = () => client.profile?.name || config.account
+
+  function say (message) {
+    if (!state.spawned) return
+    client.queue('text', {
+      needs_translation: false,
+      category: 'authored',
+      type: 'chat',
+      source_name: myName(),
+      message,
+      xuid: '',
+      platform_chat_id: '',
+      has_filtered_message: false
+    })
+  }
+
+  function findPlayer (name) {
+    const id = state.names.get(String(name).toLowerCase())
+    return id ? state.entities.get(id) : null
+  }
+
+  function nearestPlayer (maxDistance) {
+    let best = null
+    for (const e of state.entities.values()) {
+      const d = dist3d(e.pos, state.me.pos)
+      if (d <= maxDistance && (!best || d < best.d)) best = { ...e, d }
+    }
+    return best
+  }
+
+  function setPos (id, x, y, z) {
+    const e = state.entities.get(id) || state.mobs.get(id) || state.droppedItems?.get(id)
+    if (!e) return
+    if (x !== undefined) e.pos.x = x
+    if (y !== undefined) e.pos.y = y
+    if (z !== undefined) e.pos.z = z
+  }
+
+  // ---- packets: world & self ----
+  // ---- loading screen ----
+  // Recent clients tell the server when their loading screen starts and ends. Until the end arrives the server
+  // keeps a 'loading_screen' ability layer on the player, which stops it from moving or using items.
+  function loadingScreen (type, id) { // type 1 = start, 2 = end
+    try {
+      client.queue('serverbound_loading_screen', { type, loading_screen_id: id })
+      log('move', `로딩 화면 ${type === 1 ? '시작' : '끝'} 신호 보냄${id !== undefined ? ` (id ${id})` : ''}`)
+    } catch (err) { log('warn', `로딩 화면 신호 실패: ${err.message}`) }
+  }
+  client.on('change_dimension', p => { // nether/end portals, some teleports: a new loading screen
+    state.world?.changeDimension(DIMENSIONS[p.dimension] || 'overworld')
+    loadingScreen(1, p.loading_screen_id)
+    setTimeout(() => { if (!state.ended) loadingScreen(2, p.loading_screen_id) }, 2000)
+    serverSetPos(p.position, 'move')
+  })
+
+  // ---- what the server says about our ability to move (diagnostics) ----
+  client.on('update_client_input_locks', p => {
+    const locked = Object.entries(p.locks || {}).filter(([, v]) => v).map(([k]) => k)
+    log('move', `서버 입력 잠금: ${locked.length ? locked.join(', ') : '없음'}`)
+    state.inputLocks = locked
+  })
+  client.on('update_abilities', p => {
+    if (String(p.entity_unique_id) !== String(state.me.uniqueId)) return
+    const layers = (p.abilities || []).map(l => {
+      const on = Object.entries(l.enabled || {}).filter(([, v]) => v).map(([k]) => k)
+      return `${l.type}(걷기속도 ${Number(l.walk_speed).toFixed(2)}${on.length ? ', ' + on.join('/') : ''})`
+    })
+    state.abilityLayers = (p.abilities || []).map(l => l.type)
+    log('move', `서버 능력 레이어: ${layers.join(' | ') || '없음'} / 권한 ${p.permission_level}`)
+  })
+  client.on('update_player_game_type', p => log('move', `게임 모드 변경: ${p.gamemode}`))
+  client.on('set_player_game_type', p => log('move', `게임 모드 변경: ${p.gamemode}`))
+  client.on('set_entity_data', p => {
+    if (String(p.runtime_entity_id) !== state.me.runtimeId) return
+    // air supply (in ticks; 300 = 10 bubbles): shown by !health / !air and on the web page
+    for (const m of p.metadata || []) {
+      if (m.key === 'air' && Number.isFinite(Number(m.value))) state.me.air = Number(m.value)
+      if (m.key === 'max_airdata_max_air' && Number(m.value) > 0) state.me.maxAir = Number(m.value)
+    }
+    const ext = (p.metadata || []).find(m => m.key === 'flags_extended')?.value
+    if (ext && typeof ext === 'object' && ext.sleeping !== undefined) onSleepingFlag(!!ext.sleeping)
+    const flags = (p.metadata || []).find(m => m.key === 'flags')?.value
+    if (!flags || typeof flags !== 'object') return
+    // head under water: 'breathing' goes off (fast swimming watches this to come up for air)
+    if (flags.breathing !== undefined) {
+      const b = !!flags.breathing
+      if (!b && state.me.breathing !== false) state.me.airLostAt = Date.now()
+      state.me.breathing = b
+    }
+    // 'moving'/'action'(using an item)/'sprinting'/'breathing'/'swimming' flip all the time; only log the other flags changing
+    const on = Object.entries(flags).filter(([k, v]) => v === true && !['moving', 'action', 'sprinting', 'breathing', 'swimming'].includes(k)).map(([k]) => k)
+    const key = on.sort().join(',')
+    if (key === state.selfFlagsKey) return // only log changes
+    state.selfFlagsKey = key
+    log('move', `봇 상태 플래그: ${on.join(', ') || '없음'}`)
+  })
+
+  client.on('start_game', p => {
+    state.me.runtimeId = String(p.runtime_entity_id)
+    state.me.uniqueId = String(p.entity_id)
+    try { state.world?.handleStartGame(p) } catch (err) { log('warn', `블록 정보 준비 실패: ${err.message}`) }
+    state.me.pos = { ...p.player_position }
+    log('move', `게임 모드: ${p.player_gamemode} (월드 기본 ${p.world_gamemode})`)
+    loadingScreen(1)
+    // number our input packets from the server's own tick, like the real client
+    try { if (p.current_tick !== undefined) state.tick = BigInt(p.current_tick) } catch {}
+    const rule = (p.gamerules || []).find(r => r.name === 'dodaylightcycle')
+    if (rule) state.daylightCycle = !!rule.value
+    state.weather = { rain: p.rain_level > 0, thunder: p.lightning_level > 0 }
+    state.weatherLevels = { rain: p.rain_level, lightning: p.lightning_level }
+    log('weather', `접속 시 날씨 값: 비 ${Number(p.rain_level).toFixed(3)}, 번개 ${Number(p.lightning_level).toFixed(3)} → ${p.lightning_level > 0 ? '뇌우' : p.rain_level > 0 ? '비' : '맑음'}`)
+    log('info', `월드 정보 수신. 시작 위치 ${fmt(toFeet(state.me.pos))}`)
+  })
+
+  client.on('game_rules_changed', p => {
+    const rule = (p.rules || []).find(r => r.name === 'dodaylightcycle')
+    if (rule) state.daylightCycle = !!rule.value
+  })
+
+  client.on('item_registry', p => {
+    for (const it of p.itemstates || []) state.items.set(it.runtime_id, shortName(it.name))
+  })
+
+  client.on('spawn', () => {
+    loadingScreen(2) // the world is loaded: let the server lift the loading-screen restrictions
+    state.spawned = true
+    shared.connected = true
+    shared.status = 'connected'
+    shared.since = Date.now()
+    current = api
+    log('info', `스폰 완료! (${myName()})`)
+    say(`${myName()} 봇이 접속했어요. ${PREFIX}help 로 명령어를 볼 수 있어요.`)
+    state.loop = setInterval(tick, 50) // 20 ticks/s
+  })
+
+  client.on('update_attributes', p => {
+    if (String(p.runtime_entity_id) !== state.me.runtimeId) return
+    for (const a of p.attributes || []) {
+      if (a.name === 'minecraft:health') {
+        state.me.health = a.current; state.me.maxHealth = a.max
+        if (a.current <= 0) onDeath(); else if (state.dead && state.respawnRequestedAt) onAlive()
+      }
+      if (a.name === 'minecraft:player.hunger') { state.me.hunger = a.current; onHungerChanged() }
+    }
+  })
+  client.on('set_health', p => {
+    state.me.health = p.health
+    if (p.health <= 0) onDeath(); else if (state.dead && state.respawnRequestedAt) onAlive()
+  })
+
+  const itemName = it => state.items.get(it.network_id) || `item#${it.network_id}`
+  // keep the raw item too: using an item means sending it back exactly as the server described it
+  const toSlot = it => (it?.network_id ? { name: itemName(it), count: it.count, raw: it } : null)
+  // every window the server describes (inventory = hotbar 0-8 + backpack 9-35, armor, offhand, ...)
+  state.windows = {}
+  state.invEvents = [] // recent inventory-related packets, shown on the web page for troubleshooting
+  function invEvent (text) {
+    state.invEvents.push({ at: Date.now(), text })
+    if (state.invEvents.length > 30) state.invEvents.shift()
+    log('inv', text)
+  }
+  const itemText = it => (it ? `${itemLabel(it.name)} x${it.count}` : '빈칸')
+  client.on('inventory_content', p => {
+    const w = String(p.window_id)
+    const slots = (p.input || []).map(toSlot)
+    state.windows[w] = slots
+    if (w === 'inventory') { state.inventory = slots; onInventoryChanged() }
+    const filled = slots.map((it, i) => it && `${i + 1}:${itemText(it)}`).filter(Boolean)
+    invEvent(`인벤토리 전체 수신 [${w}${p.container ? '/' + p.container.container_id : ''}] ${slots.length}칸, 찬 칸: ${filled.join(', ') || '없음'}`)
+  })
+  client.on('inventory_slot', p => {
+    const w = String(p.window_id)
+    state.windows[w] = state.windows[w] || []
+    state.windows[w][p.slot] = toSlot(p.item)
+    if (w === 'inventory') { state.inventory[p.slot] = state.windows[w][p.slot]; onInventoryChanged(p.slot) }
+    invEvent(`칸 변경 [${w}${p.container ? '/' + p.container.container_id : ''}] ${p.slot + 1}번 칸 → ${itemText(toSlot(p.item))}`)
+  })
+  client.on('player_hotbar', p => {
+    if (p.select_slot) state.selectedSlot = p.selected_slot
+  })
+  // dropped items near the bot, and who picked them up
+  state.droppedItems = new Map() // item entity runtime id -> { name, count, pos }
+  client.on('add_item_entity', p => {
+    const it = toSlot(p.item)
+    if (!it) return
+    const id = String(p.runtime_entity_id)
+    state.droppedItems.set(id, { name: it.name, count: it.count, pos: { ...p.position }, raw: it.raw })
+    if (p.entity_id_self !== undefined) state.uniqueToRuntime.set(String(p.entity_id_self), id) // remove_entity uses this id
+    const d = state.me.pos ? dist3d(p.position, state.me.pos) : Infinity
+    if (d <= 8) invEvent(`봇 근처 ${d.toFixed(1)}블록에 아이템 떨어짐: ${itemText(it)}`)
+  })
+  client.on('take_item_entity', p => {
+    const id = String(p.runtime_entity_id)
+    const it = state.droppedItems.get(id)
+    state.droppedItems.delete(id)
+    const who = String(p.target) === state.me.runtimeId ? '봇' : (state.entities.get(String(p.target))?.name || `엔티티 ${p.target}`)
+    if (it && (who === '봇' || (state.me.pos && dist3d(it.pos, state.me.pos) <= 8))) invEvent(`${who}이(가) ${itemText(it)} 주움`)
+    if (it && who === '봇') addPickedUp(it)
+  })
+  // This server doesn't always send the slot update when we pick something up (seen: none for 2+ minutes), so
+  // put it in ourselves the way the game does: onto a matching stack first, else the first empty slot (hotbar
+  // first). The next full inventory from the server replaces our guess.
+  function addPickedUp (it) {
+    const max = state.world?.registry?.itemsByName?.[it.name]?.stackSize ?? 64
+    let left = it.count
+    const changed = []
+    for (let i = 0; i < 36 && left > 0; i++) {
+      const s = state.inventory[i]
+      if (!s || s.name !== it.name || s.count >= max) continue
+      const add = Math.min(left, max - s.count)
+      state.inventory[i] = { ...s, count: s.count + add, raw: { ...s.raw, count: s.count + add } }
+      left -= add; changed.push(i)
+    }
+    for (let i = 0; i < 36 && left > 0; i++) {
+      if (state.inventory[i]) continue
+      const n = Math.min(left, max)
+      state.inventory[i] = { name: it.name, count: n, raw: { ...it.raw, count: n }, guessed: true }
+      left -= n; changed.push(i)
+    }
+    for (let i = 0; i < 36; i++) if (state.inventory[i] === undefined) state.inventory[i] = null
+    if (changed.length) invEvent(`주운 아이템을 인벤토리에 넣었어요 (서버 확인 전): ${changed.map(i => `${i + 1}번 칸`).join(', ')}`)
+    for (const i of changed) onInventoryChanged(i)
+  }
+
+  client.on('set_time', p => { state.time = p.time })
+  // 1.26 sends the time as "world clocks": a list once (initialize_registry), then periodic sync_state updates.
+  // Use the clock whose name looks like the day/overworld clock, else the first one.
+  state.clocks = new Map() // id -> name
+  client.on('sync_world_clocks', p => {
+    if (p.payload_type === 'initialize_registry') {
+      for (const c of p.clocks || []) state.clocks.set(String(c.id), c.name)
+      const pick = (p.clocks || []).find(c => /overworld|day|time/i.test(c.name)) || p.clocks?.[0]
+      if (pick) {
+        state.clockId = String(pick.id); state.time = pick.time; state.daylightCycle = !pick.paused
+        log('info', `게임 시계: ${[...state.clocks.values()].join(', ')} → '${pick.name}' 사용 (시간 ${pick.time}${pick.paused ? ', 멈춤' : ''})`)
+      }
+    } else if (p.payload_type === 'sync_state') {
+      for (const c of p.sync_states || []) {
+        if (state.clockId === undefined) state.clockId = String(c.clock_id)
+        if (String(c.clock_id) !== state.clockId) continue
+        state.time = c.time; state.daylightCycle = !c.paused
+      }
+    }
+  })
+
+  // ---- weather ----
+  const weatherName = w => w.thunder ? '뇌우' : w.rain ? '비' : '맑음'
+  // diagnostics: log each kind of level_event the first time it shows up (to learn how this server signals weather)
+  state.seenLevelEvents = new Set()
+  client.on('level_event', p => {
+    const kind = String(p.event)
+    if (state.seenLevelEvents.has(kind) || /particle|sound/.test(kind)) return
+    state.seenLevelEvents.add(kind)
+    log('event', `새 종류의 level_event: ${kind} (data ${p.data})`)
+  })
+  client.on('level_event', p => {
+    const change = { start_rain: ['rain', true], stop_rain: ['rain', false], start_thunder: ['thunder', true], stop_thunder: ['thunder', false] }[p.event]
+    if (!change) return
+    const [kind, on] = change
+    // diagnostics: every weather event as the server sent it (data = intensity, 0..65535), without repeats
+    const raw = `${p.event} ${p.data}`
+    if (raw !== state.lastWeatherRaw) { state.lastWeatherRaw = raw; log('weather', `서버 날씨 이벤트: ${p.event} (세기 ${p.data})`) }
+    if (state.weather[kind] === on) return // servers repeat these; only react to real changes
+    state.weather[kind] = on
+    if (kind === 'thunder' && on) state.weather.rain = true
+    const clock = state.time == null ? '' : ` (게임 시간 ${gameClock(state.time)})`
+    log('weather', `날씨: ${weatherName(state.weather)}${clock}`)
+    if (!state.spawned || !data.settings.weatherAlerts[kind]) return // the first events arrive before spawn
+    if (kind === 'thunder') say(on ? `뇌우가 시작됐어요! 번개와 몬스터를 조심하세요${clock}` : `뇌우가 그쳤어요${clock}`)
+    else say(on ? `비가 오기 시작했어요${clock}` : `비가 그쳤어요${clock}`)
+  })
+
+  // ---- death & respawn ----
+  // The server sends respawn state 0 ("searching for a spawn point") and then state 1 ("ready to spawn").
+  // Like pressing the Respawn button, we answer state 1 with player_action 'respawn' + respawn state 2 ("client ready").
+  // We count as alive again once the health goes back above 0; if that doesn't happen we ask again every 5s.
+  state.dead = false
+  function onDeath (cause) {
+    if (state.dead) return
+    state.dead = true
+    state.deadSince = Date.now()
+    state.respawnTries = 0
+    state.eat = null
+    gotoTarget = null // follow and stay continue after respawn
+    if (state.route || state.explore) { say(`${state.explore ? '탐험' : '경로 이동'}을 멈췄어요 (죽었어요)`); cancelTasks() }
+    log('info', `봇이 죽었어요${cause ? ` (${cause})` : ''}. 리스폰을 기다려요`)
+  }
+  function requestRespawn () {
+    if (!state.me.runtimeId) return
+    const rid = BigInt(state.me.runtimeId)
+    const zero = { x: 0, y: 0, z: 0 }
+    client.queue('player_action', { runtime_entity_id: rid, action: 'respawn', position: zero, result_position: zero, face: -1 })
+    client.queue('respawn', { position: zero, state: 2, runtime_entity_id: rid })
+    state.respawnRequestedAt = Date.now()
+    state.respawnTries = (state.respawnTries || 0) + 1
+    log('info', `리스폰 요청 (${state.respawnTries}번째)`)
+  }
+  function onAlive () {
+    if (!state.dead) return
+    state.dead = false
+    const secs = ((Date.now() - state.deadSince) / 1000).toFixed(0)
+    log('info', `리스폰 완료 (${secs}초 만에)`)
+    say('다시 살아났어요!')
+  }
+  client.on('death_info', p => onDeath(p.cause))
+  client.on('respawn', p => {
+    if (p.state === 0) { // searching for a spawn point: we're dead (or logged in while dead)
+      onDeath()
+    } else if (p.state === 1) { // server ready: press "Respawn"
+      state.me.pos = { ...p.position }
+      if (state.dead) requestRespawn()
+    }
+  })
+
+  // ---- terrain (world.js keeps the blocks around the bot) ----
+  if (process.env.BOT_TEST) { global.__botState = state; global.__botData = data } // offline tests (test/mock.js) look inside
+  const world = new World({ version: client.options?.version || '1.26.60', log, sampleDir: config.saveChunkSamples === false ? null : path.join(LOG_DIR, 'chunk-samples') })
+  state.world = world
+  const DIMENSIONS = { 0: 'overworld', 1: 'nether', 2: 'end' }
+  client.on('level_chunk', p => {
+    world.handleLevelChunk(p)
+      .then(req => { if (req && !state.ended) client.queue('subchunk_request', req) })
+      .catch(err => world.fail(`청크 처리 오류: ${err.message}`))
+  })
+  client.on('subchunk', p => { world.handleSubChunk(p).catch(err => world.fail(`섹션 처리 오류: ${err.message}`)) })
+  client.on('update_block', p => world.handleUpdateBlock(p))
+  client.on('update_subchunk_blocks', p => world.handleUpdateSubchunkBlocks(p))
+  client.on('network_chunk_publisher_update', p => world.handlePublisherUpdate(p))
+  client.on('biome_definition_list', p => { try { world.handleBiomeDefinitions(p) } catch (err) { log('warn', `바이옴 목록 해석 실패: ${err.message}`) } })
+
+  // ---- packets: players & mobs ----
+  client.on('add_player', p => {
+    const id = String(p.runtime_id)
+    state.entities.set(id, { name: p.username, pos: { ...p.position } })
+    state.names.set(p.username.toLowerCase(), id)
+    if (p.unique_id !== undefined) state.uniqueToRuntime.set(String(p.unique_id), id)
+  })
+
+  client.on('add_entity', p => {
+    const id = String(p.runtime_id)
+    state.mobs.set(id, { type: p.entity_type, pos: { ...p.position }, uid: String(p.unique_id) })
+    state.uniqueToRuntime.set(String(p.unique_id), id)
+    if (isBoatType(p.entity_type)) onBoatAdded(id, p)
+  })
+  client.on('set_entity_link', p => onEntityLink(p.link))
+  client.on('entity_event', p => { // e.g. hurt_animation when our hit on a boat counted
+    const id = String(p.runtime_entity_id)
+    if (isBoatType(state.mobs.get(id)?.type) && state.me.pos && dist3d(state.mobs.get(id).pos, state.me.pos) < 8) log('boat', `보트 반응: ${p.event_id}`)
+  })
+
+  client.on('move_player', p => {
+    const id = String(p.runtime_id)
+    if (id === state.me.runtimeId) { serverSetPos(p.position, 'move'); return } // server teleported / corrected us
+    setPos(id, p.position.x, p.position.y, p.position.z)
+  })
+  client.on('move_entity', p => {
+    const id = String(p.runtime_entity_id)
+    setPos(id, p.position.x, p.position.y, p.position.z)
+    const mob = state.mobs.get(id)
+    if (mob && p.rotation && Number.isFinite(p.rotation.yaw)) mob.yaw = p.rotation.yaw
+    const b = state.boat
+    if (b?.riding && b.boatId === id && b.pos) {
+      const off = dist3d(b.pos, p.position)
+      if (off > 1.5) { log('boat', `서버가 보트 위치를 고쳤어요 (${off.toFixed(1)}블록): ${fmt(p.position)}`); b.pos = { ...p.position } } else b.pos.y = p.position.y
+    }
+  })
+  client.on('move_entity_delta', p => {
+    setPos(String(p.runtime_entity_id), p.x, p.y, p.z)
+    const mob = state.mobs.get(String(p.runtime_entity_id))
+    if (mob && p.rot_y != null) mob.yaw = p.rot_y * 360 / 256 // sent as a byte
+  })
+
+  // movement diagnostics: how often the server corrects where we think we are
+  state.moveDiag = { corrections: 0, serverMoves: 0, lastLogAt: 0 }
+  function serverSetPos (pos, kind) {
+    const before = state.me.pos
+    const off = before ? dist3d(before, pos) : 0
+    state.me.pos = { ...pos }
+    if (kind === 'correction') state.moveDiag.corrections++; else state.moveDiag.serverMoves++
+    // small corrections are normal while walking (server physics vs our estimate); only log big jumps
+    if (off >= 2 && Date.now() - state.moveDiag.lastLogAt > 3000) {
+      state.moveDiag.lastLogAt = Date.now()
+      log('move', `서버 ${kind === 'correction' ? '위치 보정' : '위치 지정'}: ${fmt(toFeet(pos))} (예측과 ${off.toFixed(1)}블록 차이, 보정 누적 ${state.moveDiag.corrections}회)`)
+    }
+  }
+  client.on('correct_player_move_prediction', p => {
+    if (p.prediction_type === 'player') serverSetPos(p.position, 'correction')
+  })
+
+  client.on('remove_entity', p => {
+    const uid = String(p.entity_id_self)
+    const id = state.uniqueToRuntime.get(uid) || uid
+    state.uniqueToRuntime.delete(uid)
+    const e = state.entities.get(id)
+    if (e) { state.names.delete(e.name.toLowerCase()); state.entities.delete(id) }
+    state.mobs.delete(id)
+    // an item on the ground vanished without being picked up: usually the server merged it into a stack of the
+    // same item next to it, so add its count there (picking that one up then gives the right number)
+    const gone = state.droppedItems.get(id)
+    if (gone) {
+      state.droppedItems.delete(id)
+      let into = null
+      for (const it of state.droppedItems.values()) if (it.name === gone.name && dist3d(it.pos, gone.pos) < 2.5 && (!into || dist3d(it.pos, gone.pos) < dist3d(into.pos, gone.pos))) into = it
+      if (into) into.count += gone.count
+    }
+  })
+
+  client.on('player_list', p => {
+    // The decoder gives `records` as a plain array of { type: 'add' | 'remove', uuid, username, ... }
+    const records = Array.isArray(p.records) ? p.records : (p.records?.records || [])
+    for (const r of records) {
+      if (r.type === 'add' && r.username) {
+        const isNew = !state.online.has(r.uuid)
+        state.online.set(r.uuid, r.username)
+        if (isNew && r.username !== myName()) {
+          log('join', `${r.username} 님이 들어왔어요`)
+          // the first list arrives before spawn with everyone already online: don't greet those
+          if (state.spawned && config.greet !== false) say(`${r.username}님 어서 오세요!`)
+        }
+      } else if (r.type === 'remove') {
+        const name = state.online.get(r.uuid)
+        state.online.delete(r.uuid)
+        if (name && name !== myName()) {
+          log('leave', `${name} 님이 나갔어요`)
+          if (state.spawned && config.greet !== false) say(`${name}님이 나갔어요. 다음에 또 봐요!`)
+        }
+      }
+    }
+  })
+
+  // ---- chat ----
+  client.on('text', p => {
+    const from = (p.source_name || '').replace(/§./g, '') // strip color codes like §r
+    const msg = p.message || ''
+    onDeathMessage(p, msg)
+    if (msg.startsWith('tile.bed.') || msg.startsWith('%tile.bed.')) onBedMessage(msg.replace(/^%/, ''))
+    else if (msg.includes('tile.bed.')) { // JSON text: {"rawtext":[{"text":"§7"},{"translate":"tile.bed.tooFar"}]}
+      const key = msg.match(/tile\.bed\.[A-Za-z]+/)?.[0]
+      if (key) onBedMessage(key)
+    }
+    if (p.type === 'chat' || p.type === 'whisper') log('chat', `<${from}> ${msg}`)
+    else log('server', `${msg}${p.parameters?.length ? ' ' + p.parameters.join(', ') : ''}`)
+    if (p.type !== 'chat' || from === myName() || !msg.startsWith(PREFIX)) return
+    handleCommand(from, msg.slice(PREFIX.length).trim(), say)
+  })
+
+  // ---- someone died: say something sad + something encouraging ----
+  state.deathSaidAt = new Map() // victim -> time (the same death is often announced twice)
+  function onDeathMessage (p, msg) {
+    if (config.deathMessages === false) return
+    let key = null; let params = p.parameters || []
+    const m = /(?:^|%)(death\.[A-Za-z.]+)/.exec(msg)
+    if (m) key = m[1]
+    else if (msg.includes('"translate":"death.')) { // JSON text form
+      try {
+        const j = JSON.parse(msg); const t = (j.rawtext || []).find(x => /^death\./.test(x.translate || ''))
+        if (t) { key = t.translate; params = (t.with?.rawtext || t.with || []).map(x => x.text ?? x.translate ?? x) }
+      } catch {}
+    }
+    if (!key) return
+    const victim = String(params[0] || '').replace(/§./g, '')
+    if (!victim) return
+    const now = Date.now()
+    if (now - (state.deathSaidAt.get(victim) || 0) < 10000) return
+    state.deathSaidAt.set(victim, now)
+    const cause = deathCause(key, params[1])
+    log('death', `${victim} 님이 ${cause} (${key})`)
+    setTimeout(() => { // after the server's own death message
+      if (victim === myName()) say(pick(SELF_LINES))
+      else say(`${pick(SAD_LINES)(`${victim}님이 ${cause}`)} / ${pick(CHEER_LINES)}`)
+    }, 600)
+  }
+
+  // ---- slash commands sent as the bot (e.g. /tp) ----
+  const pendingCommands = new Map() // request_id -> { command, reply }
+  function runCommand (command, reply = say) {
+    const requestId = randomUUID()
+    pendingCommands.set(requestId, { command, reply })
+    client.queue('command_request', {
+      command,
+      origin: { type: 'player', uuid: randomUUID(), request_id: requestId, player_entity_id: 0n },
+      internal: false,
+      version: 'latest'
+    })
+  }
+
+  client.on('command_output', p => {
+    const pending = pendingCommands.get(p.origin?.request_id) || { command: '명령어', reply: say }
+    pendingCommands.delete(p.origin?.request_id)
+    const ok = p.success_count > 0
+    const detail = (p.output || []).map(o => [o.message_id, ...(o.parameters || [])].join(' ')).join(' / ')
+    log(ok ? 'info' : 'warn', `${pending.command} → ${ok ? '성공' : '실패'} ${detail}`)
+    if (!ok) pending.reply(`${pending.command} 실패: 치트가 켜져 있고 봇에게 운영자 권한이 있어야 해요 (${detail})`)
+  })
+
+  // ---- eating ----
+  // Start: hold the food and "use the item in the air" (click_air) with the start_using_item input flag.
+  // Methods, tried in this order until one works (the working one is remembered in data.json):
+  //   'vanilla' – separate inventory_transaction, trigger 'unknown', client prediction 'failure', and nothing sent
+  //               at the end: the server finishes eating on its own tick (how the vanilla client does it)
+  //   'auth'    – same use, but carried inside player_auth_input (item_interact flag)
+  //   'legacy'  – older style: prediction 'success', then an item_release "consume" and a second use at the end
+  // A full inventory resend right after our signal means the server rejected it; it's counted for the logs.
+  const EAT_METHODS = ['vanilla', 'auth', 'legacy']
+  state.eat = null
+  state.eatCooldownUntil = 0
+  state.noFoodToldAt = 0
+  state.eatTry = 0
+
+  function pickFood () {
+    let best = null
+    for (let slot = 0; slot < 9; slot++) { // hotbar only
+      const it = state.inventory[slot]
+      const f = it && FOOD.get(it.name)
+      if (!f || f.risky) continue
+      const rank = FOODS.findIndex(x => x[0] === f.id)
+      if (!best || rank < best.rank) best = { slot, item: it, food: f, rank }
+    }
+    return best
+  }
+  const foodInBackpack = () => state.inventory.slice(9).some(it => it && FOOD.has(it.name) && !FOOD.get(it.name).risky)
+
+  const useItemData = (slot, raw, legacy) => ({
+    action_type: 'click_air',
+    trigger_type: legacy ? 'player_input' : 'unknown',
+    block_position: { x: 0, y: 0, z: 0 },
+    face: 255, // -1: no block face
+    hotbar_slot: slot,
+    hand: 'main_hand',
+    held_item: raw,
+    player_pos: state.me.pos,
+    click_pos: { x: 0, y: 0, z: 0 },
+    block_runtime_id: 0,
+    client_prediction: legacy ? 'success' : 'failure',
+    client_cooldown_state: 'off'
+  })
+
+  // send one "use item" with the attempt's method
+  function sendUse (e) {
+    const legacy = e.method === 'legacy'
+    if (e.method === 'auth') {
+      e.authUse = { legacy: { legacy_request_id: 0 }, actions: [], data: useItemData(e.slot, e.raw) } // picked up by tick()
+    } else {
+      client.queue('inventory_transaction', {
+        transaction: { legacy: { legacy_request_id: 0 }, transaction_type: 'item_use', actions: [], transaction_data: useItemData(e.slot, e.raw, legacy) }
+      })
+    }
+  }
+
+  // reason: 'auto' | 'manual'; reply: where to report (manual only)
+  function startEat (reason, reply) {
+    if (state.eat) { reply?.('지금 먹는 중이에요'); return false }
+    if (state.me.hunger != null && state.me.hunger >= 20) { reply?.('배가 불러서 못 먹어요 (배고픔 20/20)'); return false }
+    const pick = pickFood()
+    state.waitingForFood = !pick
+    if (!pick) {
+      const msg = foodInBackpack()
+        ? '음식이 가방에만 있고 단축바(1~9칸)에 없어서 못 먹어요'
+        : '먹을 음식이 없어요. 음식을 봇 근처에 던져 주세요 (주우면 단축바에 들어가요)'
+      if (reply) { reply(msg); log('warn', `먹기 실패: ${msg}`) } else if (Date.now() - state.noFoodToldAt > 10 * 60 * 1000) {
+        // auto-eat retries every 10s; only speak/log about missing food once every 10 minutes
+        state.noFoodToldAt = Date.now()
+        say(`배고파요! ${msg}`)
+        log('warn', `먹기 실패: ${msg}`)
+      }
+      return false
+    }
+    const { slot, item, food } = pick
+    const method = EAT_METHODS.includes(data.eatMethod) ? data.eatMethod : EAT_METHODS[state.eatTry % EAT_METHODS.length]
+    if (state.selectedSlot !== slot) { // switching slots mid-use could cancel it, so only switch when needed
+      client.queue('mob_equipment', {
+        runtime_entity_id: BigInt(state.me.runtimeId), item: item.raw, slot, selected_slot: slot, window_id: 'inventory'
+      })
+      state.selectedSlot = slot
+    }
+    state.eat = {
+      reason, reply, slot, food, method, raw: item.raw, startTick: state.tick, flagSent: false, step: 'wait',
+      startCount: item.count, startHunger: state.me.hunger, resyncs: 0
+    }
+    sendUse(state.eat)
+    log('info', `${food.ko} 먹기 시작 (${reason === 'auto' ? '자동' : '명령'}, 배고픔 ${state.me.hunger ?? '?'}/20, 단축바 ${slot + 1}칸, 방식 ${method})`)
+    return true
+  }
+
+  function finishEat (ok, why) {
+    const e = state.eat
+    if (!e) return
+    state.eat = null
+    if (ok) {
+      const how = { wait: '서버가 자동 완료', consume: 'consume 신호', click: '두 번째 사용 신호' }[e.step]
+      state.eatCooldownUntil = Date.now() + 1500
+      state.eatFails = 0
+      if (data.eatMethod !== e.method) { data.eatMethod = e.method; saveData() } // remember what works on this server
+      // once we start eating we keep going until hunger is full (or the food runs out): one report at the end
+      const chain = state.eatChain = { reason: state.eatChain?.reason ?? e.reason, reply: state.eatChain ? state.eatChain.reply : e.reply, bites: (state.eatChain?.bites || 0) + 1, foods: [...(state.eatChain?.foods || []), e.food.ko], next: false }
+      // the food count usually changes a moment before the new hunger value arrives; decide after it
+      setTimeout(() => {
+        log('info', `${e.food.ko} 먹기 성공 (방식 ${e.method}, ${how}) → 배고픔 ${state.me.hunger ?? '?'}/20`)
+        if (state.eatChain !== chain) return
+        if (state.me.hunger != null && state.me.hunger < 20 && pickFood() && chain.bites < 20) { chain.next = true; return } // another bite
+        state.eatChain = null
+        const what = chain.bites > 1 ? `${chain.bites}번 먹었어요` : `${e.food.ko} 먹었어요`
+        chain.reply?.(`${what} (배고픔 ${state.me.hunger ?? '?'}/20${state.me.hunger != null && state.me.hunger < 20 ? ', 음식이 떨어졌어요' : ''})`)
+        if (chain.bites > 1) log('info', `배고픔이 찰 때까지 ${chain.bites}번 먹었어요 → ${state.me.hunger ?? '?'}/20`)
+      }, 400)
+      return
+    }
+    state.eatChain = null
+    const detail = `${why}${e.resyncs ? `, 서버가 인벤토리를 ${e.resyncs}번 되돌림` : ''}`
+    log('warn', `${e.food.ko} 먹기 실패 (방식 ${e.method}): ${detail}`)
+    e.reply?.(`${e.food.ko} 먹기에 실패했어요 (${why})`)
+    if (data.eatMethod === e.method) { delete data.eatMethod; saveData() } // stopped working: probe again
+    state.eatTry++ // next attempt tries the other method
+    state.eatFails = (state.eatFails || 0) + 1
+    if (state.eatFails >= 3) {
+      // the server keeps refusing: stop freezing the bot every few seconds, try again in 10 minutes
+      state.eatCooldownUntil = Date.now() + 10 * 60 * 1000
+      if (state.eatFails === 3) say('먹기가 계속 실패해요. 10분 뒤에 다시 시도할게요')
+      log('warn', `먹기 ${state.eatFails}번 연속 실패 → 10분 뒤 재시도`)
+    } else state.eatCooldownUntil = Date.now() + 5000
+  }
+
+  function onInventoryChanged (slot) {
+    // hungry and just got food: try right away instead of waiting out the retry delay
+    if (!state.eat && state.waitingForFood && pickFood()) { state.waitingForFood = false; state.eatCooldownUntil = 0 }
+    const e = state.eat
+    if (!e) return
+    if (slot === undefined) e.resyncs++ // full resend while eating = server put the inventory back
+    if (slot !== undefined && slot !== e.slot) return
+    const now = state.inventory[e.slot]
+    if (!now || now.name !== e.food.id || now.count < e.startCount) finishEat(true)
+  }
+  function onHungerChanged () {
+    const e = state.eat
+    if (e && e.startHunger != null && state.me.hunger > e.startHunger) finishEat(true)
+  }
+
+  // called every tick
+  function checkEat () {
+    const e = state.eat
+    if (!e) {
+      const c = state.eatChain
+      if (c?.next && Date.now() >= state.eatCooldownUntil) { // keep eating until full
+        c.next = false
+        if (!startEat(c.reason, null)) { state.eatChain = null; c.reply?.(`${c.bites}번 먹었어요 (배고픔 ${state.me.hunger ?? '?'}/20)`) }
+        return
+      }
+      const ae = data.settings.autoEat
+      if (ae.enabled && state.me.hunger != null && state.me.hunger <= ae.below && Date.now() >= state.eatCooldownUntil) {
+        if (!startEat('auto')) state.eatCooldownUntil = Date.now() + 10000
+      }
+      return
+    }
+    const t = Number(state.tick - e.startTick)
+    const done = e.food.ticks + 3
+    if (e.method !== 'legacy') {
+      // vanilla/auth: the server finishes eating by itself; just wait a little longer than the eating time
+      if (t >= done + 20) finishEat(false, '서버가 먹기를 끝내주지 않았어요')
+      return
+    }
+    if (t === done && e.step === 'wait') {
+      e.step = 'consume'
+      client.queue('inventory_transaction', {
+        transaction: {
+          legacy: { legacy_request_id: 0 },
+          transaction_type: 'item_release',
+          actions: [],
+          transaction_data: { action_type: 'consume', hotbar_slot: e.slot, held_item: e.raw, head_pos: state.me.pos, hand: 'main_hand' }
+        }
+      })
+    } else if (t === done + 12 && e.step === 'consume') {
+      e.step = 'click'
+      sendUse(e)
+    } else if (t >= done + 30) {
+      finishEat(false, '서버가 받아주지 않았어요')
+    }
+  }
+
+  // ---- dropping items ----
+  // The server owns the inventory, so a drop is an item_stack_request: one 'drop' action naming the slot (container
+  // 'hotbar' for slots 0-8, 'inventory' for 9-35) and the slot's stack id. The server answers with item_stack_response
+  // (ok + the new slot contents, or error). Sent as its own packet first; if a server refuses that, inside
+  // player_auth_input (item_stack_request flag). The method that works is remembered in data.json.
+  state.nextRequestId = -1
+  state.pendingStacks = new Map() // request id -> { batch, slot, count, method, request }
+  state.authStackQueue = []
+
+  function dropRequest (slot, count) {
+    const it = state.inventory[slot]
+    const id = state.nextRequestId; state.nextRequestId -= 2 // vanilla uses negative odd ids
+    return {
+      request_id: id,
+      actions: [{
+        type_id: 'drop',
+        legacy_type_id: 3,
+        count,
+        source: { slot_type: { container_id: slot < 9 ? 'hotbar' : 'inventory', dynamic_container_id: undefined }, slot, stack_id: it.raw.stack_id ?? 0 },
+        randomly: false
+      }],
+      custom_names: [],
+      cause: 'chat_public'
+    }
+  }
+
+  function sendStackRequest (entry) {
+    if (entry.method === 'auth') state.authStackQueue.push(entry.request) // tick() puts it in player_auth_input
+    else client.queue('item_stack_request', { requests: [entry.request] })
+  }
+
+  // drops `count` items from each of the given slots; reply once when the server has answered all of them
+  function dropSlots (plan, label, reply) {
+    const batch = { label, reply, remaining: plan.length, dropped: 0, failed: 0 }
+    for (const { slot, count } of plan) {
+      const method = data.dropMethod === 'auth' ? 'auth' : 'packet'
+      const request = dropRequest(slot, count)
+      const entry = { batch, slot, count, method, request }
+      state.pendingStacks.set(request.request_id, entry)
+      sendStackRequest(entry)
+      setTimeout(() => { // no answer at all: give up on this one
+        if (!state.pendingStacks.has(request.request_id)) return
+        state.pendingStacks.delete(request.request_id)
+        finishDrop(entry, false)
+      }, 4000)
+    }
+  }
+
+  function finishDrop (entry, ok) {
+    const b = entry.batch
+    if (ok) b.dropped += entry.count; else b.failed++
+    if (--b.remaining > 0) return
+    if (b.dropped) {
+      log('info', `아이템 버림: ${b.label} ${b.dropped}개${b.failed ? ` (일부 실패 ${b.failed}칸)` : ''}`)
+      b.reply(`${b.label} ${b.dropped}개 떨어뜨렸어요${b.failed ? ` (일부는 실패)` : ''}`)
+    } else {
+      log('warn', `아이템 버리기 실패: ${b.label}`)
+      b.reply(`${b.label}을(를) 떨어뜨리지 못했어요 (서버가 거절했어요)`)
+    }
+  }
+
+  client.on('item_stack_response', p => {
+    for (const r of p.responses || []) {
+      const entry = state.pendingStacks.get(r.request_id)
+      if (!entry) continue
+      state.pendingStacks.delete(r.request_id)
+      if (r.status === 'ok') {
+        // apply the slot contents the server reports back
+        for (const c of r.containers || []) {
+          for (const sl of c.slots || []) {
+            const idx = sl.slot
+            const cur = state.inventory[idx]
+            if (!cur) continue
+            if (!sl.count) state.inventory[idx] = null
+            else { cur.count = sl.count; if (sl.item_stack_id !== undefined) cur.raw = { ...cur.raw, count: sl.count, stack_id: sl.item_stack_id } }
+          }
+        }
+        if (data.dropMethod !== entry.method) { data.dropMethod = entry.method; saveData() }
+        finishDrop(entry, true)
+      } else if (entry.method === 'packet' && !entry.retried) {
+        // refused as a separate packet: try once more inside player_auth_input
+        entry.retried = true; entry.method = 'auth'
+        entry.request = dropRequest(entry.slot, entry.count)
+        state.pendingStacks.set(entry.request.request_id, entry)
+        sendStackRequest(entry)
+        log('info', `버리기 요청이 거절돼서 다른 방식(auth)으로 다시 보내요`)
+      } else {
+        if (data.dropMethod === entry.method) { delete data.dropMethod; saveData() }
+        finishDrop(entry, false)
+      }
+    }
+  })
+
+  // which slots to drop for "<item> [count|all]"
+  function planDrop (term, countText) {
+    const t = String(term || '').trim().toLowerCase().replace(/^minecraft:/, '').replace(/\s+/g, '_')
+    if (!t) return { error: '버릴 아이템 이름을 적어주세요' }
+    const slots = []
+    state.inventory.forEach((it, i) => {
+      if (!it) return
+      const ko = itemLabel(it.name).replace(/\s+/g, '_')
+      if (it.name === t || ko === t || it.name.includes(t) || ko.includes(t)) slots.push(i)
+    })
+    if (!slots.length) return { error: `인벤토리에 '${term}'이(가) 없어요` }
+    const names = [...new Set(slots.map(i => state.inventory[i].name))]
+    if (names.length > 1 && !names.includes(t)) return { error: `'${term}'에 해당하는 아이템이 여러 개예요: ${names.map(itemLabel).join(', ')}. 더 정확히 적어주세요` }
+    const name = names.includes(t) ? t : names[0]
+    const mine = slots.filter(i => state.inventory[i].name === name)
+    const total = mine.reduce((a, i) => a + state.inventory[i].count, 0)
+    let want = countText === undefined || /^(all|전부|모두)$/i.test(countText) ? total : Number(countText)
+    if (!Number.isInteger(want) || want < 1) return { error: '개수는 1 이상의 숫자나 all 로 적어주세요' }
+    want = Math.min(want, total)
+    const plan = []
+    let left = want
+    for (const i of mine) { if (!left) break; const n = Math.min(left, state.inventory[i].count); plan.push({ slot: i, count: n }); left -= n }
+    return { plan, label: itemLabel(name), count: want }
+  }
+
+  function faceSpeaker (from) {
+    const sp = from && findPlayer(from)
+    if (sp && state.me.pos) { state.me.yaw = yawTo(state.me.pos, sp.pos); state.me.pitch = 10; state.faceUntil = Date.now() + 1500 }
+  }
+
+  // ---- sleeping ----
+  // !sleep: find the nearest bed, walk within reach, then "right-click" it (an item_use click_block transaction on the
+  // bed). The server answers with the 'sleeping' flag (success) or a tile.bed.* message (why not).
+  const BED_MESSAGES = {
+    'tile.bed.noSleep': '밤이나 뇌우가 칠 때만 잘 수 있어요',
+    'tile.bed.notSafe': '근처에 몬스터가 있어서 잘 수 없어요',
+    'tile.bed.tooFar': '침대가 너무 멀어요',
+    'tile.bed.occupied': '이 침대는 다른 사람이 쓰고 있어요',
+    'tile.bed.obstructed': '침대 위가 막혀 있어요',
+    'tile.bed.notValid': '이 침대는 쓸 수 없어요',
+    'tile.bed.respawnSet': '리스폰 위치를 이 침대로 정했어요'
+  }
+  state.sleeping = false
+  state.sleepTask = null
+  const BED_REACH = 1.6 // horizontal distance (feet to bed centre) before we use it; the server says "too far" beyond ~3
+
+  function bedCenter (b) { return { x: b.x + 0.5, y: b.y + 0.5, z: b.z + 0.5 } }
+
+  function clickBlock (b, face = 1, clickPos = { x: 0.5, y: 0.5625, z: 0.5 }) {
+    const slot = state.selectedSlot ?? 0
+    const held = state.inventory[slot]?.raw || { network_id: 0 }
+    client.queue('inventory_transaction', {
+      transaction: {
+        legacy: { legacy_request_id: 0 },
+        transaction_type: 'item_use',
+        actions: [],
+        transaction_data: {
+          action_type: 'click_block',
+          trigger_type: 'player_input',
+          block_position: { x: b.x, y: b.y, z: b.z },
+          face, // 0 down, 1 up, 2 north(-z), 3 south(+z), 4 west(-x), 5 east(+x)
+          hotbar_slot: slot,
+          hand: 'main_hand',
+          held_item: held,
+          player_pos: state.me.pos,
+          click_pos: clickPos, // where on the block, relative to its corner
+          block_runtime_id: state.world.runtimeIdAt(b.x, b.y, b.z) ?? 0,
+          client_prediction: 'success',
+          client_cooldown_state: 'off'
+        }
+      }
+    })
+  }
+
+  function startSleep (radius, reply) {
+    if (state.sleeping) { reply('이미 자고 있어요'); return }
+    if (!state.me.pos) { reply('아직 위치를 몰라요'); return }
+    const beds = state.world.find(state.world.matchNames('bed').filter(n => n === 'bed' || n.endsWith('_bed')), toFeet(state.me.pos), radius)
+    if (!beds.length) { reply(`주변 ${radius}블록 안에 침대가 없어요`); return }
+    const bed = beds[0]
+    followTarget = ''
+    state.sleepTask = { bed, reply, startedAt: Date.now(), clickedAt: 0 }
+    const d = dist2d(bedCenter(bed), state.me.pos)
+    if (d > BED_REACH) {
+      startGoto({ x: bed.x + 0.5, z: bed.z + 0.5 }, { silent: true })
+      reply(`침대(${bed.x}, ${bed.y}, ${bed.z})까지 ${d.toFixed(0)}블록, 가서 잘게요`)
+    }
+    log('info', `잠자기: 침대 (${bed.x}, ${bed.y}, ${bed.z}), ${d.toFixed(1)}블록`)
+  }
+
+  function wake (reply) {
+    state.sleepTask = null
+    if (!state.sleeping) { reply?.('자고 있지 않아요'); return }
+    const zero = { x: 0, y: 0, z: 0 }
+    client.queue('player_action', { runtime_entity_id: BigInt(state.me.runtimeId), action: 'stop_sleeping', position: zero, result_position: zero, face: 0 })
+    reply?.('일어날게요')
+  }
+
+  function onSleepingFlag (on) {
+    if (on === state.sleeping) return
+    state.sleeping = on
+    if (on) {
+      const t = state.sleepTask
+      state.sleepTask = null
+      gotoTarget = null
+      log('info', '침대에서 잠들었어요')
+      ;(t?.reply || say)('잘 자요... (일어나려면 ' + PREFIX + 'wake)')
+    } else {
+      log('info', '잠에서 깼어요')
+    }
+  }
+
+  function onBedMessage (key) {
+    const t = state.sleepTask
+    const msg = BED_MESSAGES[key] || key
+    log('info', `침대: ${msg}`)
+    if (key === 'tile.bed.respawnSet') return // also sent on success; not a failure
+    if (!t) return
+    if (key === 'tile.bed.tooFar' && (t.retries || 0) < 2) { // our position guess was off: walk closer and try again
+      t.retries = (t.retries || 0) + 1
+      t.clickedAt = 0; t.arrivedAt = 0
+      startGoto({ x: t.bed.x + 0.5, z: t.bed.z + 0.5 }, { silent: true })
+      log('info', `침대가 멀다고 해서 더 가까이 가요 (${t.retries}번째)`)
+      return
+    }
+    state.sleepTask = null; gotoTarget = null; t.reply(`못 자요: ${msg}`)
+  }
+
+  // called every tick while a sleep task is pending
+  function checkSleep () {
+    const t = state.sleepTask
+    if (!t) return
+    const now = Date.now()
+    if (now - t.startedAt > 45000) { state.sleepTask = null; gotoTarget = null; t.reply('침대까지 가지 못했어요 (길이 막혔을 수 있어요)'); return }
+    if (t.clickedAt) {
+      if (now - t.clickedAt > 3000) { state.sleepTask = null; t.reply('침대를 눌렀는데 반응이 없어요') }
+      return
+    }
+    if (gotoTarget) return // still walking
+    const c = bedCenter(t.bed)
+    if (dist2d(c, state.me.pos) > BED_REACH) { // not close enough yet (or the walk stopped short): walk again
+      if ((t.walks = (t.walks || 0) + 1) > 4) { state.sleepTask = null; t.reply('침대 가까이 가지 못했어요 (길이 막혔을 수 있어요)'); return }
+      startGoto({ x: c.x, z: c.z }, { silent: true })
+      return
+    }
+    // close: face the bed, give server corrections a moment to settle, then use it
+    state.me.yaw = yawTo(state.me.pos, c); state.me.pitch = pitchTo(state.me.pos, c)
+    if (!t.arrivedAt) { t.arrivedAt = now; return }
+    if (now - t.arrivedAt < 600) return
+    t.clickedAt = now
+    clickBlock(t.bed)
+    log('info', `침대 사용 (${t.bed.x}, ${t.bed.y}, ${t.bed.z}), 거리 ${dist2d(c, state.me.pos).toFixed(1)}블록`)
+  }
+
+  // ---- navigation (pathfinder.js) ----
+  // Plans a path over the known blocks and returns the next point to walk to. Re-plans when the goal moves, when
+  // we're stuck, at the end of a partial path, and every few seconds. Returns null when there's no terrain data
+  // (then the caller walks straight, like before), or { blocked } when no way was found.
+  state.nav = null
+  function navigate (goal, radius, me) {
+    const now = Date.now()
+    const feet = toFeet(me.pos)
+    let nav = state.nav
+    const goalMoved = nav && Math.hypot(nav.goal.x - goal.x, nav.goal.z - goal.z) > 1.5
+    const stuck = nav && nav.stuckSince && now - nav.stuckSince > 1500
+    const ended = nav && nav.path.length && nav.i >= nav.path.length
+    const stale = nav && now - nav.plannedAt > (nearbyDanger(12) ? 1500 : 5000) // mobs move: re-plan more often near them
+    // re-plan at most every 0.3s; when nothing was found, wait 1s between tries (terrain may still be loading)
+    if ((!nav || goalMoved || stuck || ended || stale || !nav.path.length) && (!nav || now - nav.plannedAt > (nav.path.length ? 300 : 1000))) {
+      state.pf = state.pf || new Pathfinder(state.world)
+      state.pf.swim = data.settings.move.swim || (data.settings.move.boat && boatSlot() >= 0) // a boat crosses water too
+      const r = state.pf.find(feet, goal, { radius, danger: dangerZones() })
+      if (!r) { state.nav = null; return null }
+      const failed = r.path.length || r.complete ? 0 : (nav?.failed || 0) + 1 // "already there" isn't a failure
+      nav = state.nav = { goal: { ...goal }, path: r.path, i: 0, plannedAt: now, complete: r.complete, failed, bestDist: Infinity, progressAt: now, stuckSince: 0 }
+      if (r.path.length) log('move', `경로: ${r.path.length}칸${r.complete ? '' : ' (일부만, 가서 다시 찾아요)'} (탐색 ${r.expanded}칸)`)
+    }
+    if (!nav.path.length) return nav.complete ? { pathEnd: true, complete: true } : { blocked: true, failed: nav.failed }
+    // move on to the next waypoint once we're on this one
+    let wp = nav.path[nav.i]
+    while (wp) {
+      const d = Math.hypot(wp.x + 0.5 - feet.x, wp.z + 0.5 - feet.z)
+      const last = nav.i === nav.path.length - 1
+      const dy = Math.abs(wp.F - feet.y)
+      if (d < (last ? 0.3 : 0.5) && dy < (wp.climb ? 0.35 : 0.9)) {
+        nav.i++; me.pos.y = wp.F + EYE_HEIGHT // our height estimate follows the path
+        wp = nav.path[nav.i]; nav.bestDist = Infinity; nav.progressAt = now; nav.stuckSince = 0
+      } else break
+    }
+    if (!wp) return { pathEnd: true, complete: nav.complete }
+    const d = Math.hypot(wp.x + 0.5 - feet.x, wp.z + 0.5 - feet.z, wp.F - feet.y) // 3D: climbing counts as progress
+    if (d < nav.bestDist - 0.05) { nav.bestDist = d; nav.progressAt = now; nav.stuckSince = 0 } else if (now - nav.progressAt > 1000 && !nav.stuckSince) nav.stuckSince = now
+    const door = wp.door || state.pf.doorIn(wp.x, wp.F, wp.z) // a closed door/hatch on the way: open it first
+    // ladder in our column (to know which wall to push against while climbing)
+    const ladder = state.pf.cell(wp.x, Math.floor(feet.y + 0.01), wp.z)?.climb ? state.pf.cell(wp.x, Math.floor(feet.y + 0.01), wp.z) : state.pf.cell(wp.x, wp.y, wp.z)
+    return {
+      point: { x: wp.x + 0.5, y: wp.F + EYE_HEIGHT, z: wp.z + 0.5 },
+      jump: wp.F - feet.y > 0.55 && d < 1.8,
+      stuck: !door && !!nav.stuckSince,
+      door,
+      climb: wp.climb,
+      push: ladder?.push || null,
+      swim: wp.swim,
+      left: nav.path.length - nav.i // waypoints still ahead (to know when to stop sprinting)
+    }
+  }
+
+  // ---- boats ----
+  // !boat ride: board a boat next to us, or put one from the hotbar on nearby water and board it.
+  // !boat go x z: paddle straight there over water (stops at the shore). !boat leave: get out. !boat take: break it
+  // (it drops as an item and we pick it up). Boats are steered by the rider in Bedrock: every tick we send our
+  // inputs and where we think the boat is; everything is logged ('boat') so we can see what the server accepts.
+  state.boat = null // { phase, boatId, reply, ... }
+  const isBoatType = t => /(boat|raft)$/.test(String(t || '')) // minecraft:boat, minecraft:chest_boat (wood type is in its data)
+  const isBoatItem = name => /(_boat|_raft|^boat)$/.test(String(name || ''))
+  const BOAT_SPEED = 0.25 // blocks per tick we predict while paddling (a real boat on water tops out ~0.4)
+  function nearestBoat (r = 5) {
+    let best = null
+    for (const [id, m] of state.mobs) {
+      if (!isBoatType(m.type)) continue
+      const d = dist3d(m.pos, toFeet(state.me.pos))
+      if (d <= r && (!best || d < best.d)) best = { id, m, d }
+    }
+    return best
+  }
+  function waterSpotNear () { return waterSpots()[0] || null }
+  // open water cells (air right above) around us, best first: not right under our feet, close, at about our level
+  function waterSpots (max = 4) {
+    const f = toFeet(state.me.pos); const all = []
+    const w = state.world; const reg = w.registry
+    const isWater = (x, y, z) => /water/.test(reg.blocksByStateId[w.stateIdAt(x, y, z)]?.name || '')
+    for (let dx = -12; dx <= 12; dx++) {
+      for (let dz = -12; dz <= 12; dz++) {
+        for (let dy = -3; dy <= 1; dy++) {
+          const x = Math.floor(f.x) + dx; const y = Math.floor(f.y) + dy; const z = Math.floor(f.z) + dz
+          // open water only: air right above (water under grass / ice / a floor can't be reached)
+          if (!isWater(x, y, z) || !/air/.test(reg.blocksByStateId[w.stateIdAt(x, y + 1, z)]?.name || '')) continue
+          const d = Math.hypot(x + 0.5 - f.x, y + 1 - (f.y + EYE_HEIGHT), z + 0.5 - f.z)
+          const flat = Math.hypot(x + 0.5 - f.x, z + 0.5 - f.z)
+          if (d > 13 || flat < 1.5) continue // not straight down: the boat would land on us
+          all.push({ x, y, z, d: d + Math.max(0, f.y - (y + 1) - 1) * 2 }) // a long way down counts extra
+        }
+      }
+    }
+    return all.sort((a, b) => a.d - b.d).slice(0, max)
+  }
+  const isOpenWater = (x, y, z) => {
+    const reg = state.world.registry
+    return /water/.test(reg.blocksByStateId[state.world.stateIdAt(x, y, z)]?.name || '') && /air/.test(reg.blocksByStateId[state.world.stateIdAt(x, y + 1, z)]?.name || '')
+  }
+  function boatReply (msg) { log('boat', msg); state.boat?.reply?.(msg) }
+  function boatFail (msg) { if (!tripFailed(msg)) { boatReply(msg); state.boat = null } }
+  function startBoatRide (reply) {
+    if (state.boat?.riding) { reply('이미 보트에 타 있어요'); return }
+    gotoTarget = null; followTarget = ''; cancelTasks(); state.nav = null
+    const near = nearestBoat(4)
+    if (near) { state.boat = { phase: 'mount', boatId: near.id, reply, since: Date.now(), tries: 0 }; reply('옆에 있는 보트에 탈게요'); return }
+    const slot = state.inventory.slice(0, 9).findIndex(it => it && isBoatItem(it.name))
+    if (slot < 0) { reply(state.inventory.some(it => it && isBoatItem(it.name)) ? '보트가 가방에만 있어요. 단축바(1~9칸)로 옮겨 주세요' : '근처에 보트가 없고, 가진 보트도 없어요'); return }
+    const spots = waterSpots()
+    const spot = spots[0]
+    if (!spot) { reply('보트를 놓을 물이 가까이(12칸 안) 없어요. 물가로 데려가 주세요'); return }
+    state.boat = { phase: 'place', slot, spot, spots, reply, since: Date.now(), tries: 0, method: null, at: 0 }
+    reply(`단축바 ${slot + 1}칸의 ${state.inventory[slot].name} 을(를) (${spot.x}, ${spot.y}, ${spot.z}) 물에 놓고 탈게요`)
+  }
+  function onBoatAdded (id, p) {
+    const b = state.boat
+    log('boat', `보트 등장: id ${id} (${p.entity_type}) ${fmt(p.position)}`)
+    if (b?.phase === 'place' && state.me.pos && dist3d(p.position, toFeet(state.me.pos)) < 7) {
+      log('boat', `보트 놓기 성공 (방식 ${b.method})`)
+      if (data.boatPlaceMethod !== b.method) { data.boatPlaceMethod = b.method; saveData() }
+      Object.assign(b, { phase: 'mount', boatId: id, since: Date.now(), tries: 0, at: 0 })
+    }
+  }
+  function onEntityLink (link) {
+    const me = String(state.me.uniqueId)
+    log('boat', `탑승 링크: 탈것 ${link.ridden_entity_id} / 탄 것 ${link.rider_entity_id} / 종류 ${link.type}`)
+    if (String(link.rider_entity_id) !== me) return
+    const rid = state.uniqueToRuntime.get(String(link.ridden_entity_id)) || null
+    const b = state.boat
+    if (link.type === 0) { // got off
+      if (b?.riding && !b.trip) boatReply(`보트에서 내렸어요: ${fmt(toFeet(state.me.pos))}`)
+      const t = state.boatTrip
+      if (t && b?.riding && t.step !== 'leaving') { // thrown out mid-crossing: carry on from here
+        log('boat', `건너는 중에 보트에서 내려졌어요: ${fmt(toFeet(state.me.pos))}`)
+        Object.assign(t, { step: 'breaking', boatId: b.boatId, at: Date.now(), hits: 0 })
+      }
+      state.boat = null
+      return
+    }
+    const boat = rid && state.mobs.get(rid)
+    state.boat = { ...(b || {}), phase: 'ride', riding: true, boatId: rid, boatUid: String(link.ridden_entity_id), pos: boat ? { ...boat.pos } : null, target: null, since: Date.now(), diagAt: 0 }
+    gotoTarget = null; state.nav = null // the walk to the boat is over
+    if (state.boat.trip) { tripBoarded(state.boat); log('boat', `보트에 탔어요. 물 건너편까지 ${state.boat.waypoints.length}칸 노를 저어요`); return }
+    boatReply(`보트에 탔어요${boat ? ': ' + fmt(boat.pos) : ''}. ${PREFIX}boat go <x> <z> 로 노를 저어요`)
+  }
+  // called every tick while placing / boarding (from tick() housekeeping)
+  function checkBoat () {
+    const b = state.boat
+    if (!b || b.riding) return
+    const now = Date.now()
+    if (now - b.since > 16000) { boatFail(b.phase === 'place' ? '보트를 놓지 못했어요 (서버가 받아주지 않았어요)' : '보트에 타지 못했어요'); return }
+    if (b.phase === 'place') {
+      const c = { x: b.spot.x + 0.5, y: b.spot.y + 0.9, z: b.spot.z + 0.5 }
+      if (dist3d(c, state.me.pos) > 4) { // walk to the shore first (the clock starts once we're there)
+        b.since = now
+        if (!gotoTarget) {
+          if ((b.walks = (b.walks || 0) + 1) > 3) { boatFail('물가까지 가지 못했어요'); return }
+          startGoto({ x: c.x, z: c.z }, { silent: true, task: true, timeoutSec: 20 })
+        }
+        return
+      }
+      if (gotoTarget) { gotoTarget = null; state.nav = null } // close enough: stop here
+      state.me.yaw = yawTo(state.me.pos, c); state.me.pitch = pitchTo(state.me.pos, c) // look at the water first
+      if (now - b.since < 300 || now - b.at < 1500) return
+      if (b.tries >= 8) return // wait for the timeout message
+      // try each spot with both ways of placing (the one that worked before first)
+      const methods = data.boatPlaceMethod === 'air' ? ['air', 'block'] : ['block', 'air']
+      const spots = b.spots?.length ? b.spots : [b.spot]
+      const spot = spots[Math.floor(b.tries / 2) % spots.length]
+      if (spot !== b.spot) { b.spot = spot; b.at = now; return } // look at the new spot first (walk over if needed)
+      b.method = methods[b.tries % 2]; b.tries++; b.at = now
+      const it = state.inventory[b.slot]
+      if (!it || !isBoatItem(it.name)) { boatFail('단축바에서 보트가 없어졌어요'); return }
+      if (state.selectedSlot !== b.slot) {
+        client.queue('mob_equipment', { runtime_entity_id: BigInt(state.me.runtimeId), item: it.raw, slot: b.slot, selected_slot: b.slot, window_id: 'inventory' })
+        state.selectedSlot = b.slot
+      }
+      const base = useItemData(b.slot, it.raw, true)
+      const tx = b.method === 'air'
+        ? base
+        : { ...base, action_type: 'click_block', block_position: { x: b.spot.x, y: b.spot.y, z: b.spot.z }, face: 1, click_pos: { x: 0.5, y: 0.9, z: 0.5 }, block_runtime_id: state.world.runtimeIdAt(b.spot.x, b.spot.y, b.spot.z) ?? 0 }
+      client.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0 }, transaction_type: 'item_use', actions: [], transaction_data: tx } })
+      log('boat', `보트 놓기 시도 ${b.tries} (방식 ${b.method}, 물 ${b.spot.x} ${b.spot.y} ${b.spot.z})`)
+      return
+    }
+    if (b.phase === 'mount') {
+      const boat = state.mobs.get(b.boatId)
+      if (!boat) { boatFail('보트가 사라졌어요'); return }
+      state.me.yaw = yawTo(state.me.pos, boat.pos); state.me.pitch = pitchTo(state.me.pos, { ...boat.pos, y: boat.pos.y + 0.3 })
+      if (dist2d(boat.pos, state.me.pos) > 3.5) { // a bit far: step closer (straight, it's right there)
+        if (!gotoTarget) startGoto({ x: boat.pos.x, z: boat.pos.z }, { silent: true, task: true, timeoutSec: 10 })
+        return
+      }
+      if (gotoTarget) { gotoTarget = null; state.nav = null }
+      if (now - b.at < 1000 || b.tries >= 5) return
+      b.tries++; b.at = now
+      const slot = state.selectedSlot ?? 0
+      client.queue('inventory_transaction', {
+        transaction: {
+          legacy: { legacy_request_id: 0 },
+          transaction_type: 'item_use_on_entity',
+          actions: [],
+          transaction_data: { entity_runtime_id: BigInt(b.boatId), action_type: 'interact', hotbar_slot: slot, hand: 'main_hand', held_item: state.inventory[slot]?.raw || { network_id: 0 }, player_pos: state.me.pos, click_pos: { x: 0, y: 0.3, z: 0 } }
+        }
+      })
+      log('boat', `보트 타기 시도 ${b.tries} (id ${b.boatId}, 거리 ${dist2d(boat.pos, state.me.pos).toFixed(1)})`)
+    }
+  }
+  function leaveBoat (reply) {
+    const b = state.boat
+    if (!b?.riding) { state.boat = null; reply('보트에 안 타 있어요'); return }
+    b.reply = reply; b.target = null
+    client.queue('interact', { action_id: 'leave_vehicle', target_entity_id: BigInt(b.boatId), has_position: false })
+    log('boat', '보트에서 내리기 요청')
+    setTimeout(() => { // no unlink from the server: assume we're off anyway
+      if (state.boat === b) { state.boat = null; boatReply(`내렸어요 (서버 확인 없음): ${fmt(toFeet(state.me.pos))}`) }
+    }, 3000)
+  }
+  // look at it first (the server checks the hit against where we look); keep looking for a moment so the
+  // idle "look at players" doesn't turn us away
+  function aimAt (pos, ms = 1500) {
+    state.me.yaw = yawTo(state.me.pos, pos); state.me.pitch = pitchTo(state.me.pos, pos)
+    state.faceUntil = Date.now() + ms
+  }
+  function hitEntity (runtimeId, pos) {
+    aimAt(pos)
+    client.queue('animate', { action_id: 'swing_arm', runtime_entity_id: BigInt(state.me.runtimeId), data: 0, has_swing_source: false, hand: 'main_hand' })
+    const slot = state.selectedSlot ?? 0
+    client.queue('inventory_transaction', {
+      transaction: {
+        legacy: { legacy_request_id: 0 },
+        transaction_type: 'item_use_on_entity',
+        actions: [],
+        transaction_data: { entity_runtime_id: BigInt(runtimeId), action_type: 'attack', hotbar_slot: slot, hand: 'main_hand', held_item: state.inventory[slot]?.raw || { network_id: 0 }, player_pos: state.me.pos, click_pos: { x: 0, y: 0, z: 0 } }
+      }
+    })
+  }
+  function takeBoat (reply) {
+    if (state.boat?.riding) { reply(`먼저 내려야 해요 (${PREFIX}boat leave)`); return }
+    const near = nearestBoat(4.5)
+    if (!near) { reply('가까이(4칸 안)에 보트가 없어요'); return }
+    reply('보트를 부숴서 주울게요')
+    let n = 0
+    const hit = () => {
+      if (!state.mobs.has(near.id) || n++ >= 24) { log('boat', `보트 부수기: ${state.mobs.has(near.id) ? '안 부서져요' : '부서졌어요'}`); return }
+      hitEntity(near.id, { ...near.m.pos, y: near.m.pos.y + 0.3 })
+      setTimeout(hit, n === 1 ? 300 : 150) // fast, like clicking (a boat heals between slow hits)
+    }
+    hit()
+  }
+  // ---- steering ----
+  // How this server wants a rider to drive a boat isn't known for sure (live tests: inputs alone didn't move it;
+  // inputs + our own boat positions moved it, but the wrong way). So when we get in, we try a few ways for ~1.5s
+  // each, watch where the server says the boat went, and keep the way that moved it the most (remembered in
+  // data.json). Ways: 'input' = paddle inputs only; 'entity' = + move_entity with where we think the boat is;
+  // 'pos' = inputs with our predicted boat position in player_auth_input; 'both' = pos + entity.
+  // On top of that, heading = s × (yaw we send) + off is learned from where the boat actually goes.
+  const BOAT_MODES = ['both', 'entity', 'pos', 'input'] // live test: inputs alone didn't move it, inputs + positions did
+  const norm180 = a => ((((a + 180) % 360) + 360) % 360) - 180
+  function boatModel () {
+    const m = data.boatSteer
+    return m && m.v === 2 && (m.s === 1 || m.s === -1) && Number.isFinite(m.off) ? m : { v: 2, s: 1, off: 0, mode: null, turn: 1 }
+  }
+  function saveBoatModel (m, why) {
+    data.boatSteer = { v: 2, s: m.s, off: m.off, mode: m.mode || null, turn: m.turn === -1 ? -1 : 1, rotOff: Number.isFinite(m.rotOff) ? m.rotOff : undefined }; saveData()
+    log('boat', `보트 조종 방식: ${data.boatSteer.mode || '?'}, 좌우 입력 ${data.boatSteer.turn === 1 ? '그대로' : '반대로'} (${why})`)
+  }
+  function learnSteering (b, sample) {
+    // a sample right after boarding / a mode switch can be the server settling the boat: ignore those
+    if (Date.now() - (b.steerSince || 0) < 1200) return
+    b.samples = [...(b.samples || []), sample].slice(-8)
+    const cur = { ...boatModel() }
+    const before = { ...cur }
+    const res = norm180(sample.actual - (cur.s * sample.cmd + cur.off))
+    if (Math.abs(res) > 60) return // a big surprise: if it's real we'll stall and re-test properly
+    if (Math.abs(res) > 6) cur.off = Math.round(norm180(cur.off + res * 0.5))
+    const spread = Math.max(...b.samples.map(p => Math.abs(norm180(p.cmd - b.samples[0].cmd))))
+    if (b.samples.length >= 3 && spread > 25) {
+      const fit = sgn => {
+        let sx = 0; let sz = 0
+        for (const p of b.samples) { const r = (p.actual - sgn * p.cmd) * Math.PI / 180; sx += Math.cos(r); sz += Math.sin(r) }
+        const off = Math.atan2(sz, sx) * 180 / Math.PI
+        return { s: sgn, off: Math.round(off), err: b.samples.reduce((t, p) => t + Math.abs(norm180(p.actual - sgn * p.cmd - off)), 0) / b.samples.length }
+      }
+      const a1 = fit(cur.s); const a2 = fit(-cur.s)
+      const best = a2.err < a1.err * 0.5 && a2.err < 20 ? a2 : a1
+      if (best.err < 20) { cur.s = best.s; cur.off = best.off }
+      if (best === a2) b.samples = b.samples.slice(-2)
+    }
+    if (cur.s !== before.s || Math.abs(norm180(cur.off - before.off)) > 4) saveBoatModel(cur, '움직임을 보고 학습')
+  }
+  // the next point to paddle to (manual target, or the planned water crossing)
+  // a boat turns in a wide circle, so aim a few blocks ahead along the route (never at a point right next to us)
+  function boatGoal (b) {
+    if (b.waypoints) {
+      const wp = b.waypoints
+      let near = b.wi || 0 // the route point closest to us (only moving forward along the route)
+      for (let k = near; k < Math.min(wp.length, near + 12); k++) if (dist2d(b.pos, wp[k]) < dist2d(b.pos, wp[near])) near = k
+      b.wi = near
+      let k = near
+      while (k < wp.length - 1 && dist2d(b.pos, wp[k]) < 6) k++
+      b.aimLast = k === wp.length - 1
+      return wp[k]
+    }
+    return b.target
+  }
+  function waterAhead (pos, yaw, dist = 1.2) {
+    const w = state.world; const rad = -yaw * Math.PI / 180
+    const ax = Math.floor(pos.x + Math.sin(rad) * dist); const az = Math.floor(pos.z + Math.cos(rad) * dist)
+    for (let y = Math.floor(pos.y + 0.5); y >= Math.floor(pos.y) - 2; y--) {
+      const name = w.registry.blocksByStateId[w.stateIdAt(ax, y, az)]?.name || ''
+      if (/air/.test(name)) continue
+      return /water/.test(name)
+    }
+    return false
+  }
+  function boatArrived (b, msg, reached = false) {
+    b.target = null
+    const trip = b.trip
+    if (trip && reached && extendCrossing(b)) return // more water ahead: keep paddling
+    b.waypoints = null
+    if (trip) { tripLanded(msg); return }
+    boatReply(msg)
+  }
+  // at the end of the planned water part: plan again from here toward where the walk is going; when the way on
+  // starts with more water, paddle on instead of getting out (the first plan may have stopped short)
+  function extendCrossing (b) {
+    const t = b.trip
+    const goal = t.saved ? { x: t.saved.x, y: t.saved.y ?? undefined, z: t.saved.z } : t.follow ? findPlayer(t.follow)?.pos : null
+    if (!goal || !state.pf || (t.extends || 0) >= 20) return false
+    state.pf.swim = true
+    const r = state.pf.find({ x: b.pos.x, y: b.pos.y - 0.4, z: b.pos.z }, goal, { radius: 1 })
+    if (!r?.path?.length) return false
+    let n = 0
+    while (n < r.path.length && r.path[n].swim) n++
+    if (n < 6) return false
+    t.extends = (t.extends || 0) + 1
+    b.waypoints = r.path.slice(0, n).map(p => ({ x: p.x + 0.5, z: p.z + 0.5 })); b.wi = 0; b.bestLeft = null
+    log('boat', `앞에 물이 더 있어서 계속 노를 저어요 (${n}칸 더)`)
+    return true
+  }
+  // calibration: returns the mode to use this tick (and advances through the trial modes). Each mode gets 1.5s,
+  // split into 3 headings 120° apart (one of them points away from any shore), and we add up how far the server
+  // says the boat went in each.
+  function boatMode (b, now) {
+    const m = boatModel()
+    if (m.mode && !b.calib) return m.mode
+    if (!b.calib) {
+      b.calib = { i: 0, at: now, results: [], parts: [], part: null }
+      log('boat', '보트 조종 방식을 시험해요 (방식마다 1.5초)')
+    }
+    const c = b.calib
+    const k = Math.min(2, Math.floor((now - c.at) / 500))
+    if (!c.part || c.part.k !== k) { c.part = { k, start: { ...b.pos }, last: { ...b.pos }, moved: 0, cmd: null }; c.parts.push(c.part) }
+    c.part.moved += dist2d(c.part.last, b.pos); c.part.last = { ...b.pos }
+    if (now - c.at >= 1500) {
+      const mode = BOAT_MODES[c.i]
+      const moved = c.parts.reduce((t, p) => t + p.moved, 0)
+      const best = c.parts.reduce((a, p) => (p.moved > a.moved ? p : a))
+      const heading = best.moved > 0.3 ? yawTo(best.start, best.last) : null
+      c.results.push({ mode, moved, heading, cmd: best.cmd })
+      log('boat', `시험 ${mode}: ${moved.toFixed(1)}블록 움직임${heading != null ? `, 실제 방향 ${heading.toFixed(0)}° / 보낸 방향 ${(best.cmd ?? 0).toFixed(0)}°` : ''}`)
+      if (moved >= 2) { // this way works: keep it, and work out the heading mapping from the headings we tried
+        const parts = c.parts.filter(p => p.moved > 0.4 && p.cmd != null).map(p => ({ cmd: p.cmd, actual: yawTo(p.start, p.last) }))
+        const fit = sgn => {
+          let sx = 0; let sz = 0
+          for (const p of parts) { const r = (p.actual - sgn * p.cmd) * Math.PI / 180; sx += Math.cos(r); sz += Math.sin(r) }
+          const off = Math.atan2(sz, sx) * 180 / Math.PI
+          return { s: sgn, off: Math.round(off), err: parts.reduce((t, p) => t + Math.abs(norm180(p.actual - sgn * p.cmd - off)), 0) / parts.length }
+        }
+        const next = { ...m, mode }
+        if (parts.length >= 2) { const f1 = fit(1); const f2 = fit(-1); const f = f2.err < f1.err ? f2 : f1; next.s = f.s; next.off = f.off } else if (parts.length === 1) { next.s = m.s; next.off = Math.round(norm180(parts[0].actual - m.s * parts[0].cmd)) }
+        b.calib = null; b.steerSince = now; b.recal = 0; b.progressAt = now; b.sample = null
+        saveBoatModel(next, `시험 결과 ${moved.toFixed(1)}블록`)
+        return mode
+      }
+      if (c.only) { // re-test of the current way didn't move us
+        b.calib = null
+        if ((b.recal = (b.recal || 0) + 1) >= 3) { log('boat', '다시 시험해도 보트가 안 움직여요'); b.dead = true }
+        return mode
+      }
+      c.i++; c.at = now; c.parts = []; c.part = null; b.steerSince = now
+      if (c.i >= BOAT_MODES.length) {
+        const top = c.results.reduce((a, r) => (r.moved > a.moved ? r : a))
+        b.calib = null
+        if (top.moved < 1) {
+          log('boat', '어떤 방식으로도 보트가 움직이지 않았어요')
+          b.dead = true
+          return 'input'
+        }
+        const next = { ...m, mode: top.mode }
+        if (top.heading != null && top.cmd != null) { next.s = 1; next.off = Math.round(norm180(top.heading - top.cmd)) }
+        saveBoatModel(next, `시험 결과 ${top.moved.toFixed(1)}블록`)
+        return top.mode
+      }
+    }
+    return BOAT_MODES[c.i]
+  }
+  // one tick in a boat. Live test: the server moves the boat by its own physics along the way the BOAT faces;
+  // our look direction doesn't turn it. So we steer like a player: forward + left/right to rotate the boat,
+  // judging the boat's heading from how the server says it moves. Which input turns which way is learned
+  // (data.boatSteer.turn). Gives up when the crossing keeps getting longer instead of shorter.
+  function boatTick () {
+    const b = state.boat; const me = state.me
+    const boat = state.mobs.get(b.boatId)
+    const now = Date.now()
+    if (boat) {
+      if (!b.serverPos || dist3d(b.serverPos, boat.pos) > 0.01) { b.serverPos = { ...boat.pos }; b.pred = { ...boat.pos } }
+      b.pos = { ...boat.pos }
+    } else if (!b.pos) b.pos = { ...toFeet(me.pos) }
+    if (!b.pred) b.pred = { ...b.pos }
+    // the boat's heading and speed from the last ~0.5s of server positions
+    b.hist = [...(b.hist || []), { t: now, pos: { ...b.pos } }].filter(h => now - h.t <= 500)
+    const h0 = b.hist[0]
+    const span = dist2d(h0.pos, b.pos)
+    const speed = (now - h0.t) > 150 ? span / ((now - h0.t) / 50) : 0 // blocks per tick
+    const moveHeading = span > 0.3 ? yawTo(h0.pos, b.pos) : null
+    // the boat's own facing from the server (rotation), turned into a travel direction with an offset learned
+    // while moving; works when the boat stands still too (turning on the spot)
+    const rotYaw = Number.isFinite(boat?.yaw) ? boat.yaw : null
+    const sm0 = boatModel()
+    // learn the offset only while going straight (no turning for 0.5s): while turning, the travel direction lags
+    // behind the boat's nose
+    const straight = !b.turnedAt || now - b.turnedAt > 500
+    if (rotYaw != null && moveHeading != null && speed > 0.12 && straight) {
+      const o = norm180(moveHeading - rotYaw)
+      b.rotOff = b.rotOff == null ? (Number.isFinite(sm0.rotOff) ? sm0.rotOff : o) : norm180(b.rotOff + norm180(o - b.rotOff) * 0.15)
+      b.rotOffN = (b.rotOffN || 0) + 1
+      if (b.rotOffN === 30 && (!Number.isFinite(sm0.rotOff) || Math.abs(norm180(b.rotOff - sm0.rotOff)) > 10)) saveBoatModel({ ...sm0, rotOff: Math.round(b.rotOff) }, `보트 방향값과 실제 진행 방향 차이 ${Math.round(b.rotOff)}°`)
+    }
+    const rotOff = b.rotOff ?? (Number.isFinite(sm0.rotOff) ? sm0.rotOff : null)
+    const rotHeading = rotYaw != null && rotOff != null && (b.rotOffN >= 10 || Number.isFinite(sm0.rotOff)) ? norm180(rotYaw + rotOff) : null
+    // steer by the boat's nose (instant) once we know how it relates to travel; the travel direction lags
+    const heading = rotHeading ?? moveHeading
+    const inputs = ['client_predicted_vehicle']
+    let move = { x: 0, z: 0 }
+    const goal = boatGoal(b)
+    let mode = 'input'
+    if (goal) {
+      mode = boatMode(b, now)
+      const d = dist2d(b.pos, goal)
+      const want = yawTo(b.pos, goal)
+      const last = b.waypoints && b.aimLast
+      const calibrating = !!b.calib
+      // how far is the whole crossing still? (the last waypoint, not just the next one)
+      const end = b.waypoints ? b.waypoints.at(-1) : goal
+      const left = dist2d(b.pos, end)
+      if (b.bestLeft == null || left < b.bestLeft) { b.bestLeft = left; b.closerAt = now }
+      if (b.dead) {
+        b.dead = false
+        boatArrived(b, `보트가 앞으로 나가지 않아요 (서버가 조종을 안 받아줘요): ${fmt(b.pos)}`)
+        if (b.trip) b.trip.failed = true
+      } else if (!calibrating && (b.waypoints ? (last && d < 2.5) : d < 1.5)) boatArrived(b, `보트로 도착했어요: ${fmt(b.pos)}`, true)
+      else if (!calibrating && left > b.bestLeft + 12 && now - b.closerAt > 4000) {
+        boatArrived(b, `보트가 엉뚱한 쪽으로 가요 (목표까지 ${left.toFixed(0)}블록, 가장 가까웠을 때 ${b.bestLeft.toFixed(0)}블록). 내려서 다른 방법으로 가요: ${fmt(b.pos)}`)
+        if (b.trip) b.trip.failed = true
+      } else if (!calibrating && !b.waypoints && !waterAhead(b.pos, heading ?? want)) boatArrived(b, `물이 끝나서 멈췄어요 (물가): ${fmt(b.pos)}. ${PREFIX}boat leave 로 내려요`)
+      else {
+        // not moving for 6s even while spinning around: test this way again
+        if (!calibrating && speed < 0.03 && now - (b.progressAt || (b.progressAt = now)) > 6000) {
+          b.progressAt = now
+          b.calib = { i: Math.max(0, BOAT_MODES.indexOf(mode)), only: true, at: now, results: [], parts: [], part: null }
+          log('boat', `안 움직여서 조종 방식을 다시 시험해요 (${mode})`)
+        }
+        if (speed >= 0.03) b.progressAt = now
+        const cal = !!b.calib
+        const sm = boatModel()
+        let turn = 0
+        if (cal) turn = 1 // turn while testing: if it faces the shore it swings round and starts moving
+        else if (heading == null) {
+          // not moving (facing the bank?): paddle on one side to spin round, switching sides every 2s
+          if (!b.spinAt || now - b.spinAt > 5000) { b.spin = -(b.spin || -1); b.spinAt = now }
+          turn = b.spin
+        } else {
+          const err = norm180(want - heading)
+          b.err = err
+          // gentle: no turn within 10°, short taps (1 tick in 3) up to 35°, full turn beyond
+          const ae = Math.abs(err)
+          if (ae > 35 || (ae > 10 && state.tick % 3n === 0n)) turn = Math.sign(err) * (sm.turn || 1)
+          // learn: we've been turning one way for a bit; did the heading turn the way we asked? (twice in a row
+          // before we believe it: circling and waves make single readings noisy)
+          const tr = b.turnRec
+          const facing = rotYaw ?? heading
+          if (turn && tr && tr.turn === turn && now - tr.at > 400) {
+            const dh = norm180(facing - tr.heading)
+            if (Math.abs(dh) > 10) {
+              const wrong = Math.sign(dh) !== tr.wantSign
+              b.turnWrong = wrong ? (b.turnWrong || 0) + 1 : 0
+              if (b.turnWrong >= 2) {
+                saveBoatModel({ ...sm, turn: -(sm.turn || 1) }, `좌우 입력이 반대였어요 (방향 ${tr.heading.toFixed(0)}° → ${heading.toFixed(0)}°)`)
+                turn = -turn; b.turnWrong = 0
+              }
+              b.turnRec = { turn, at: now, heading: facing, wantSign: Math.sign(err) }
+            }
+          } else if (turn && (!tr || tr.turn !== turn)) b.turnRec = { turn, at: now, heading: facing, wantSign: Math.sign(err) }
+          else if (!turn) b.turnRec = null
+        }
+        const cmd = cal ? norm180(want + 120 * (b.calib.part?.k || 0)) : want
+        if (cal && b.calib.part) b.calib.part.cmd = cmd
+        me.yaw = cmd; me.pitch = 0
+        // far off course: stop paddling forward and turn on the spot first (tighter than a moving turn)
+        const forward = cal || heading == null || Math.abs(b.err ?? 0) <= 50
+        move = { x: turn, z: forward ? 1 : 0 }
+        if (forward) inputs.push('up')
+        if (turn > 0) inputs.push('left', 'paddling_right') // x > 0 is "left" on Bedrock
+        else if (turn < 0) inputs.push('right', 'paddling_left')
+        else inputs.push('paddling_left', 'paddling_right')
+        b.cmd = cmd; b.turn = turn
+        if (turn) b.turnedAt = now
+        // our guess of where the boat goes next (for the 'pos' / 'entity' ways): along its real heading
+        const dir = cal ? cmd : (heading ?? want)
+        const step = cal ? 0.25 : Math.max(0.1, Math.min(0.45, speed || 0.25))
+        const rad = -dir * Math.PI / 180
+        b.pred = { x: b.pred.x + Math.sin(rad) * step, y: b.pos.y, z: b.pred.z + Math.cos(rad) * step }
+        if (dist2d(b.pred, b.pos) > 3) b.pred = { ...b.pos }
+      }
+      if (!b.calib && now - (b.diagAt || 0) > 2000) {
+        b.diagAt = now
+        log('boat', `노 젓는 중 (${mode}): 보트 ${fmt(b.pos)}, 1초에 ${(speed * 20).toFixed(1)}블록, 보트 방향 ${heading != null ? heading.toFixed(0) + '°' : '?'} / 가려는 방향 ${want.toFixed(0)}°, 회전 ${b.turn > 0 ? '왼쪽 입력' : b.turn < 0 ? '오른쪽 입력' : '없음'}, 목표까지 ${d.toFixed(1)}블록`)
+      }
+    } else { b.progressAt = 0; b.pred = { ...b.pos }; b.bestLeft = null }
+    const usePred = goal && (mode === 'pos' || mode === 'both')
+    const at = usePred ? b.pred : b.pos
+    me.pos = { x: at.x, y: at.y + 0.4 + EYE_HEIGHT, z: at.z } // sitting in it
+    client.queue('player_auth_input', {
+      pitch: me.pitch,
+      yaw: me.yaw,
+      position: me.pos,
+      move_vector: move,
+      head_yaw: me.yaw,
+      input_data: inputs,
+      input_mode: 'mouse',
+      play_mode: 'normal',
+      interaction_model: 'crosshair',
+      interact_rotation: { x: me.pitch, z: me.yaw },
+      tick: state.tick,
+      delta: { x: 0, y: 0, z: 0 },
+      transaction: undefined,
+      item_stack_request: undefined,
+      block_action: undefined,
+      vehicle_rotation: { x: 0, z: heading ?? me.yaw },
+      predicted_vehicle: BigInt(b.boatUid || 0),
+      analogue_move_vector: move,
+      camera_orientation: { x: 0, y: 0, z: 1 },
+      raw_move_vector: move
+    })
+    if (goal && (mode === 'entity' || mode === 'both') && b.boatId) {
+      const r = heading ?? me.yaw
+      const rot = (Math.round((((r % 360) + 360) % 360) / 1.40625) % 256) * 1.40625
+      client.queue('move_entity', { runtime_entity_id: BigInt(b.boatId), flags: 1, position: b.pred, rotation: { yaw: rot, pitch: 0, head_yaw: rot } })
+    }
+  }
+
+  // ---- automatic boat trips: a walk whose path crosses wide water takes the boat from the inventory ----
+  // walk to the water's edge → put the boat down → paddle along the planned water part → get out at the far
+  // side → break the boat and pick it up → carry on with the walk. Any failure: carry on swimming instead.
+  const BOAT_MIN_WATER = 8 // swim waypoints in a row that make a boat worth it
+  state.boatTripBlockedUntil = 0
+  const boatSlot = () => state.inventory.slice(0, 9).findIndex(it => it && isBoatItem(it.name))
+  const hasBoat = () => state.inventory.some(it => it && isBoatItem(it.name))
+  function maybeBoatTrip () {
+    if (!data.settings.move.boat || state.boat || state.flee || Date.now() < state.boatTripBlockedUntil) return false
+    const nav = state.nav
+    if (!nav?.path?.length) return false
+    // a long run of swim waypoints starting within the next few steps
+    let i = nav.i
+    while (i < nav.path.length && i < nav.i + 4 && !nav.path[i].swim) i++
+    if (i >= nav.path.length || !nav.path[i].swim) return false
+    let j = i
+    while (j < nav.path.length && nav.path[j].swim) j++
+    if (j - i < BOAT_MIN_WATER) return false
+    const slot = boatSlot()
+    if (slot < 0) {
+      if (hasBoat() && !state.boatTripToldAt) { state.boatTripToldAt = Date.now(); log('boat', '보트가 가방에만 있어서 못 써요 (단축바 1~9칸에 있어야 해요)') }
+      return false
+    }
+    const seg = nav.path.slice(i, j)
+    const first = seg[0]
+    // where the walk will pick up again: the first land waypoint after the water (or the last water one)
+    const exit = nav.path[j] || seg.at(-1)
+    const me = toFeet(state.me.pos)
+    const fromPath = seg.slice(0, 6).map(n => ({ x: n.x, y: Math.floor(n.F - 0.5), z: n.z }))
+      .filter(p => isOpenWater(p.x, p.y, p.z) && Math.hypot(p.x + 0.5 - me.x, p.z + 0.5 - me.z) >= 1.5)
+    const spots = [...fromPath.slice(0, 2), ...waterSpots(3)].slice(0, 4)
+    if (!spots.length) { log('boat', '보트를 놓을 만한 물칸이 없어서 헤엄쳐 가요'); state.boatTripBlockedUntil = Date.now() + 60000; return false }
+    state.boatTrip = {
+      saved: gotoTarget, follow: followTarget, startedAt: Date.now(),
+      waypoints: seg.map(n => ({ x: n.x + 0.5, z: n.z + 0.5 })),
+      exit: { x: exit.x + 0.5, z: exit.z + 0.5 }
+    }
+    gotoTarget = null; followTarget = ''; state.nav = null
+    state.boat = { phase: 'place', slot, spot: spots[0], spots, reply: msg => log('boat', msg), since: Date.now(), tries: 0, method: null, at: 0, trip: state.boatTrip }
+    log('boat', `넓은 물(${seg.length}칸)을 건너려고 보트를 꺼내요: (${first.x}, ${first.z}) → (${seg.at(-1).x}, ${seg.at(-1).z})`)
+    return true
+  }
+  // called once we're in the boat for a trip
+  function tripBoarded (b) {
+    b.waypoints = b.trip.waypoints; b.wi = 0
+    // start from the water waypoint nearest to where the boat actually is
+    let best = 0
+    b.waypoints.forEach((p, k) => { if (dist2d(p, b.pos || toFeet(state.me.pos)) < dist2d(b.waypoints[best], b.pos || toFeet(state.me.pos))) best = k })
+    b.wi = best
+  }
+  function tripLanded (msg) {
+    const b = state.boat; const trip = b?.trip
+    log('boat', msg)
+    if (!trip) return
+    client.queue('interact', { action_id: 'leave_vehicle', target_entity_id: BigInt(b.boatId), has_position: false })
+    trip.step = 'leaving'; trip.boatId = b.boatId; trip.at = Date.now()
+  }
+  // after getting out: break the boat, walk over the dropped item, then resume. Called every tick.
+  function checkBoatTrip () {
+    const t = state.boatTrip
+    if (!t) return
+    const now = Date.now()
+    if (now - t.startedAt > 120000) { endBoatTrip(false, '보트로 건너는 데 너무 오래 걸려요'); return }
+    if (t.step === 'leaving') {
+      if (state.boat?.riding && now - t.at < 3000) return
+      if (state.boat?.riding) { client.queue('interact', { action_id: 'leave_vehicle', target_entity_id: BigInt(t.boatId), has_position: false }); t.at = now; return }
+      state.boat = null
+      t.step = 'breaking'; t.at = now; t.hits = 0
+      return
+    }
+    if (t.step === 'breaking') {
+      const boat = state.mobs.get(t.boatId)
+      if (!boat) { log('boat', `보트가 부서졌어요 (${t.hits}번 때림)`); t.step = 'pickup'; t.at = now; return }
+      if (t.hits >= 24) { log('boat', '보트가 잘 안 부서져요. 떨어진 게 있으면 주우러 가요'); t.step = 'pickup'; t.at = now; return }
+      // right after getting out the server is still placing us: give it a second (our position must be right
+      // or the hits don't count), then stand close to the boat
+      if (!t.settledAt) t.settledAt = now
+      if (now - t.settledAt < 1000) return
+      const dist = dist3d({ ...boat.pos, y: boat.pos.y + 0.3 }, state.me.pos)
+      if (dist > 2.8) { if (!gotoTarget) startGoto({ x: boat.pos.x, z: boat.pos.z }, { silent: true, task: true, timeoutSec: 6 }); return }
+      aimAt({ ...boat.pos, y: boat.pos.y + 0.3 }) // face it every tick, hit only after we've sent that look to the server
+      if (!t.aimedAt) { t.aimedAt = now; return }
+      // fast hits like a player clicking: a boat heals 1 damage per tick and needs 40+ (10 per hit) to break,
+      // so hits half a second apart never add up
+      if (now - t.aimedAt < 250 || now - t.at < 150) return
+      if (gotoTarget) { gotoTarget = null; state.nav = null }
+      t.at = now; t.hits++
+      hitEntity(t.boatId, { ...boat.pos, y: boat.pos.y + 0.3 })
+      if (t.hits === 1 || t.hits % 8 === 0) log('boat', `보트 때리기 ${t.hits}번째 (눈에서 거리 ${dist.toFixed(1)}블록, 내 위치 ${fmt(toFeet(state.me.pos))}, 보트 ${fmt(boat.pos)})`)
+      return
+    }
+    if (t.step === 'pickup') {
+      if (hasBoat()) { endBoatTrip(true, '보트를 다시 주웠어요'); return }
+      // the dropped boat floats and drifts: keep walking/swimming to where it is now
+      const item = [...state.droppedItems.values()].filter(it => isBoatItem(it.name) && dist2d(it.pos, state.me.pos) < 16).sort((a, b) => dist2d(a.pos, state.me.pos) - dist2d(b.pos, state.me.pos))[0]
+      if (item && (!gotoTarget || dist2d(gotoTarget, item.pos) > 1)) startGoto({ x: item.pos.x, z: item.pos.z }, { silent: true, task: true, timeoutSec: 15 })
+      if (!item && now - t.at > 4000) { endBoatTrip(true, '떨어진 보트가 안 보여요 (못 주웠어요)'); return }
+      if (now - t.at > 20000) endBoatTrip(true, '떨어진 보트를 못 주웠어요')
+    }
+  }
+  function endBoatTrip (ok, msg) {
+    const t = state.boatTrip
+    state.boatTrip = null
+    gotoTarget = null
+    if (state.boat && !state.boat.riding) state.boat = null
+    log('boat', `보트 이동 ${ok ? '끝' : '실패'}: ${msg}`)
+    if (!ok || t.failed) state.boatTripBlockedUntil = Date.now() + 60000 // swim for a while instead of retrying
+    // carry on with what we were doing (its clock restarts: the crossing shouldn't eat its time limit)
+    if (t.saved) { gotoTarget = t.saved; state.gotoStartedAt = Date.now() }
+    if (t.follow) followTarget = t.follow
+    state.nav = null
+  }
+  // a boat step went wrong (couldn't place / board): give up on the trip, walk/swim instead
+  function tripFailed (msg) {
+    if (!state.boatTrip) return false
+    state.boat = null
+    endBoatTrip(false, msg)
+    return true
+  }
+
+  // ---- dangerous mobs ----
+  // Paths keep a distance from hostile mobs (a creeper much more), and a creeper that comes close makes us run.
+  const dangerMobs = (radius, onlyCreepers) => {
+    if (!data.settings.move.avoidMobs || !state.me.pos) return []
+    const feet = toFeet(state.me.pos)
+    const out = []
+    for (const [id, mob] of state.mobs) {
+      const t = shortName(mob.type)
+      if (onlyCreepers ? t !== 'creeper' : !HOSTILE_IDS.includes(t)) continue
+      if (Math.abs(mob.pos.y - feet.y) > 4 || dist2d(mob.pos, feet) > radius) continue
+      out.push({ id, type: t, pos: mob.pos, d: dist2d(mob.pos, feet) })
+    }
+    return out.sort((a, b) => a.d - b.d)
+  }
+  const nearbyDanger = r => dangerMobs(r).length > 0
+  // for the pathfinder: stay this far away, and how much each block closer costs
+  const dangerZones = () => dangerMobs(32).map(m => m.type === 'creeper' ? { x: m.pos.x, z: m.pos.z, r: 7, w: 6 } : { x: m.pos.x, z: m.pos.z, r: 4, w: 2 })
+  // creeper within 5 blocks → pick a spot ~10 blocks away from it and go there; done once it's 9+ blocks away
+  state.flee = null
+  function checkFlee () {
+    const c = dangerMobs(state.flee ? 9 : 5, true)[0]
+    if (!c) {
+      if (state.flee) { log('move', '크리퍼에게서 멀어졌어요'); state.flee = null; state.nav = null }
+      return null
+    }
+    const me = state.me.pos
+    const f = state.flee
+    // (re)pick the spot when starting, when we got there but it's still close, or when it now stands near the spot
+    if (!f || dist2d(me, f) < 1.5 || dist2d(c.pos, f) < 6) {
+      const dx = me.x - c.pos.x; const dz = me.z - c.pos.z; const len = Math.hypot(dx, dz) || 1
+      // where we were going: flee to the side of the creeper that keeps us closest to it (not straight back)
+      const goal = gotoTarget ? { x: gotoTarget.x, z: gotoTarget.z } : followTarget ? findPlayer(followTarget)?.pos : null
+      let best = null
+      for (const turn of [0, 30, -30, 60, -60, 90, -90, 120, -120]) {
+        if (f && f.tried?.includes(turn)) continue
+        const a = Math.atan2(dz, dx) + turn * Math.PI / 180
+        const p = { x: me.x + Math.cos(a) * 9, z: me.z + Math.sin(a) * 9 }
+        if (dist2d(p, c.pos) < 8) continue // must really get away from it
+        const score = goal ? dist2d(p, goal) : Math.abs(turn) // no goal: straight away is best
+        if (!best || score < best.score) best = { ...p, turn, score }
+      }
+      if (!best) best = { x: me.x + dx / len * 10, z: me.z + dz / len * 10, turn: 0 }
+      state.flee = { x: best.x, z: best.z, tried: [...(f?.tried || []), best.turn].slice(-6) }
+      state.nav = null
+      if (!f) {
+        log('alert', `크리퍼가 ${c.d.toFixed(1)}블록 앞에 있어서 피해요`)
+        if (Date.now() - (state.fleeSaidAt || 0) > 20000) { state.fleeSaidAt = Date.now(); say('크리퍼다! 잠깐 피할게요') }
+      }
+    }
+    return state.flee
+  }
+
+  // ---- stuck in one place for a long time (30s, 10s in water) while walking somewhere: re-route ----
+  // The waypoint we keep failing to reach gets avoided for 2 minutes and a new path is planned; after 4 tries
+  // around the same spot a !goto gives up and says where we are. Logs the blocks there to help find out why.
+  state.stuckWatch = null
+  function checkStuck (moving) {
+    const now = Date.now()
+    const me = state.me.pos
+    if (!moving || !me) { state.stuckWatch = null; return }
+    const w = state.stuckWatch
+    if (!w || dist3d(w.pos, me) > 2) { state.stuckWatch = { pos: { ...me }, at: now, tries: w && dist3d(w.pos, me) < 6 ? w.tries : 0 }; return }
+    const feet = toFeet(me)
+    const wet = !!state.pf?.isWater(Math.floor(me.x), Math.floor(feet.y + 0.05), Math.floor(me.z))
+    if (now - w.at < (wet ? 5000 : 30000)) return
+    w.at = now; w.tries++
+    const wp = state.nav?.path?.[state.nav.i]
+    const around = wp ? [-1, 0, 1, 2].map(dy => `${Math.floor(wp.F) + dy}:${state.world.blockAt(wp.x, Math.floor(wp.F) + dy, wp.z)?.name || '?'}`).join(' ') : ''
+    log('move', `${wet ? '물속에서 5' : '30'}초 동안 거의 못 움직였어요 (${fmt(feet)}, ${w.tries}번째). ${wp ? `막힌 지점 (${wp.x}, ${wp.F}, ${wp.z}) [${around}] 을 피해서 ` : ''}다른 길을 찾아요`)
+    if (wp) state.pf.avoidNode(wp.x, wp.y, wp.z)
+    // stuck in water below a bank: this server doesn't lift us up high banks, so stop planning those for 5 minutes
+    if (wet && wp && wp.F - feet.y > 0.9 && state.pf.highWaterExit) {
+      state.pf.highWaterExit = false
+      log('move', '물에서 높은 둑으로는 못 올라가요. 5분 동안 낮은 물가로만 나가요')
+      setTimeout(() => { if (state.pf) state.pf.highWaterExit = true }, 5 * 60000)
+    }
+    state.nav = null
+    if (w.tries === 1 && gotoTarget && !gotoTarget.silent) say(`여기서 막혔어요 (${fmt(feet)}). 다른 길을 찾아볼게요`)
+    if (w.tries >= 4) {
+      state.stuckWatch = null
+      if (gotoTarget) {
+        if (!gotoTarget.silent) say(`계속 막혀서 포기할게요. 지금 위치: ${fmt(feet)} (${PREFIX}tp 를 써보세요)`)
+        log('warn', `계속 막혀서 이동 포기: ${fmt(feet)}`)
+        endGoto('noway')
+      }
+    }
+  }
+
+  // ---- biomes ----
+  // biome of a player/bot position (eye position → feet), or null when that chunk isn't loaded
+  const biomeOf = pos => (pos ? state.world.biomeAt(pos.x, pos.y - EYE_HEIGHT, pos.z) : null)
+  // announce when the bot or a nearby player walks into another biome: only once the new biome has held for
+  // 2 checks (2s, so walking along a border doesn't spam) and at most every 30s per person
+  state.biomeSeen = new Map() // who -> { biome, pending, pendingCount, saidAt }
+  function checkBiomes () {
+    const now = Date.now()
+    const people = [{ name: myName(), pos: state.me.pos, self: true }, ...[...state.entities.values()].map(e => ({ name: e.name, pos: e.pos }))]
+    for (const p of people) {
+      const b = biomeOf(p.pos)
+      if (!b) continue
+      let seen = state.biomeSeen.get(p.name)
+      if (!seen) { state.biomeSeen.set(p.name, { biome: b.name, ko: b.ko, pending: null, pendingCount: 0, saidAt: 0 }); continue }
+      if (b.name === seen.biome) { seen.pending = null; continue }
+      if (seen.pending !== b.name) { seen.pending = b.name; seen.pendingCount = 1; continue }
+      if (++seen.pendingCount < 2) continue
+      const from = seen.ko
+      seen.biome = b.name; seen.ko = b.ko; seen.pending = null
+      log('biome', `${p.name}: ${from} → ${b.ko}`)
+      if (!data.settings.biomeAlerts || now - seen.saidAt < 30000) continue
+      seen.saidAt = now
+      say(p.self ? `저는 ${b.ko}에 들어왔어요` : `${p.name}님이 ${b.ko}에 들어왔어요`)
+    }
+  }
+
+  // ---- doors ----
+  // When the path goes through a closed door: stop next to it, face it and "right-click" it. Once we're past it
+  // (2.5+ blocks away) we close it again (config closeDoors: false to leave them open).
+  state.doorTry = null
+  state.openedDoors = []
+  function faceToward (b) { // the face of block b that points at us, and where on that face we click
+    const dx = state.me.pos.x - (b.x + 0.5); const dz = state.me.pos.z - (b.z + 0.5)
+    if (Math.abs(dx) < 0.7 && Math.abs(dz) < 0.7) { // a hatch right above or below us
+      const feetY = state.me.pos.y - EYE_HEIGHT
+      return b.y >= feetY + 0.5 ? [0, { x: 0.5, y: 0, z: 0.5 }] : [1, { x: 0.5, y: 0.18, z: 0.5 }]
+    }
+    if (Math.abs(dx) > Math.abs(dz)) return dx > 0 ? [5, { x: 1, y: 0.5, z: 0.5 }] : [4, { x: 0, y: 0.5, z: 0.5 }]
+    return dz > 0 ? [3, { x: 0.5, y: 0.5, z: 1 }] : [2, { x: 0.5, y: 0.5, z: 0 }]
+  }
+  function useDoor (d) {
+    const [face, pos] = faceToward(d)
+    state.me.yaw = yawTo(state.me.pos, { x: d.x + 0.5, z: d.z + 0.5 })
+    clickBlock(d, face, pos)
+  }
+  // called when the next waypoint has a closed door; returns true while we're busy with it (stand still)
+  function handleDoor (d) {
+    const key = `${d.x},${d.y},${d.z}`
+    const cur = state.world.registry.blockStates[state.world.stateIdAt(d.x, d.y, d.z)]?.states
+    if (cur?.open_bit?.value) { // already open: go on (and start counting afresh next time we meet a door)
+      if (state.doorTry?.key === key) state.doorTry = null
+      return false
+    }
+    if (dist2d(state.me.pos, { x: d.x + 0.5, z: d.z + 0.5 }) > 2.2) return false // walk closer first
+    const now = Date.now()
+    let t = state.doorTry
+    if (!t || t.key !== key) t = state.doorTry = { key, door: d, tries: 0, lastAt: 0 }
+    if (now - t.lastAt < 800) return true // wait for the server to open it
+    if (t.tries >= 4) { // won't open (locked / needs redstone): treat it as a wall and find another way
+      state.pf.locked.add(key); state.doorTry = null; state.nav = null
+      log('move', `문이 안 열려요 (${key}) → 다른 길을 찾아요`)
+      return true
+    }
+    t.tries++; t.lastAt = now
+    useDoor(d)
+    if (!state.openedDoors.some(o => o.key === key)) state.openedDoors.push({ key, door: d, at: now })
+    log('move', `문 열기 (${key})${t.tries > 1 ? ` ${t.tries}번째` : ''}`)
+    return true
+  }
+  // close doors we opened once we've walked past them
+  function closeDoorsBehind () {
+    if (config.closeDoors === false || !state.openedDoors.length || !state.me.pos) return
+    const now = Date.now()
+    state.openedDoors = state.openedDoors.filter(o => {
+      const d = o.door
+      const dist = dist2d(state.me.pos, { x: d.x + 0.5, z: d.z + 0.5 })
+      if (now - o.at > 60000 || dist > 6) return false // left it behind long ago / too far to reach
+      if (dist < 2.5) return true // still in or next to it
+      const st = state.world.registry.blockStates[state.world.stateIdAt(d.x, d.y, d.z)]?.states
+      if (st?.open_bit?.value) { useDoor(d); log('move', `문 닫기 (${o.key})`) }
+      return false
+    })
+  }
+
+  // air bubbles: 10 when full; counts down while the head is under water
+  const airBubbles = () => (state.me.air == null ? null : Math.max(0, Math.min(10, Math.ceil(state.me.air / (state.me.maxAir || 300) * 10))))
+  const airText = () => { const n = airBubbles(); return n == null ? '?' : `${n}/10${n < 10 ? ' (물속이에요!)' : ''}` }
+
+  // ---- movement helpers ----
+  // onDone('arrived' | 'timeout' | 'noway') is called when this walk ends by itself (not when it's cancelled);
+  // without `task` a new walk also ends a running route / exploration
+  function startGoto (pos, { silent = false, onDone = null, timeoutSec, task = false } = {}) {
+    if (state.sleeping) wake()
+    if (!task) cancelTasks()
+    log('move', `이동 시작 위치(예측): ${state.me.pos ? fmt(toFeet(state.me.pos)) : '?'}`)
+    gotoTarget = { x: pos.x, y: pos.y ?? null, z: pos.z, silent, onDone, timeoutSec }
+    followTarget = ''
+    state.gotoStartedAt = Date.now()
+  }
+
+  function endGoto (result) {
+    const done = gotoTarget?.onDone
+    gotoTarget = null
+    state.nav = null
+    if (done) done(result)
+  }
+
+  function cancelTasks () {
+    if (state.explore) log('info', '탐험 중지')
+    if (state.route) log('info', '경로 이동 중지')
+    state.route = null; state.explore = null
+  }
+
+  // ---- routes: several places / coordinates one after another ----
+  // stops: [{ name, pos }]
+  state.route = null
+  function startRoute (stops, reply, loop = false) {
+    cancelTasks()
+    state.route = { stops, i: 0, reply, loop, laps: 0 }
+    routeLeg()
+  }
+  function routeLeg () {
+    const r = state.route
+    if (!r) return
+    const s = r.stops[r.i]
+    startGoto(s.pos, {
+      silent: true,
+      task: true,
+      onDone: result => {
+        if (state.route !== r) return
+        const where = `${r.i + 1}/${r.stops.length} ${s.name}`
+        if (result !== 'arrived') {
+          const why = result === 'timeout' ? `${fmtTimeout(data.settings.move.timeoutSec)} 안에 못 갔어요` : '길을 못 찾았어요'
+          r.reply(`경로 중단: ${where} 까지 ${why}. 지금 위치: ${fmt(toFeet(state.me.pos))}`)
+          state.route = null
+          return
+        }
+        if (r.i + 1 < r.stops.length) {
+          r.reply(`경유지 도착 (${where})`)
+          r.i++; routeLeg(); return
+        }
+        if (r.loop && r.stops.length > 1) {
+          r.laps++
+          r.reply(`한 바퀴 돌았어요 (${r.laps}바퀴). 다시 처음으로`)
+          r.i = 0; routeLeg(); return
+        }
+        r.reply(`경로 끝까지 도착했어요 (${where}): ${fmt(toFeet(state.me.pos))}`)
+        state.route = null
+      }
+    })
+  }
+  // "집, 100 64 -20, 광산" → stops, or a string error
+  function parseStops (text) {
+    const parts = text.split(/\s*(?:,|->|→|>)\s*/).map(p => p.trim()).filter(Boolean)
+    if (!parts.length) return '경유지를 적어주세요'
+    const stops = []
+    for (const p of parts) {
+      const nums = p.split(/\s+/)
+      if ((nums.length === 2 || nums.length === 3) && nums.every(a => Number.isFinite(Number(a)))) {
+        const n = nums.map(Number)
+        stops.push({ name: `(${nums.join(', ')})`, pos: n.length === 2 ? { x: n[0], z: n[1] } : { x: n[0], y: n[1], z: n[2] } })
+        continue
+      }
+      const name = findPlaceName(p)
+      if (!name) return `'${p}' 장소가 없어요 (장소 이름이나 x y z 좌표를 쉼표로 나눠 적어주세요)`
+      stops.push({ name, pos: data.bookmarks[name] })
+    }
+    return stops
+  }
+
+  // ---- exploring: wander off toward chunks we haven't been to ----
+  state.explore = null
+  const chunkKey = (x, z) => `${Math.floor(x / 16)},${Math.floor(z / 16)}`
+  function startExplore (radius, reply) {
+    cancelTasks()
+    const c = toFeet(state.me.pos)
+    state.explore = { center: { x: c.x, z: c.z }, radius, visited: new Set([chunkKey(c.x, c.z)]), blocked: new Set(), reply, startedAt: Date.now(), heading: null, legs: 0, fails: 0 }
+    exploreLeg()
+  }
+  function exploreTick () { // every second: note where we've been, stop when it's getting dangerous
+    const e = state.explore
+    if (!e || !state.me.pos) return
+    const k = chunkKey(state.me.pos.x, state.me.pos.z)
+    if (!e.visited.has(k)) {
+      e.visited.add(k)
+      if (e.visited.size % 10 === 0) log('info', `탐험 중: ${e.visited.size}개 청크 둘러봤어요`)
+    }
+    if (state.me.health != null && state.me.health <= 8) {
+      e.reply(`체력이 낮아서(${state.me.health}) 탐험을 멈춰요. 지금 위치: ${fmt(toFeet(state.me.pos))}`)
+      state.explore = null; gotoTarget = null
+    }
+  }
+  function exploreLeg () {
+    const e = state.explore
+    if (!e) return
+    const me = toFeet(state.me.pos)
+    let best = null
+    for (let a = 0; a < 16; a++) {
+      const ang = a * Math.PI / 8
+      for (const d of [24, 40]) {
+        const p = { x: me.x + Math.cos(ang) * d, z: me.z + Math.sin(ang) * d }
+        if (Math.hypot(p.x - e.center.x, p.z - e.center.z) > e.radius) continue
+        const k = chunkKey(p.x, p.z)
+        if (e.visited.has(k) || e.blocked.has(k)) continue
+        let seen = 0 // visited chunks around it: fewer = more unexplored
+        for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) if (e.visited.has(chunkKey(p.x + dx * 16, p.z + dz * 16))) seen++
+        const turn = e.heading == null ? 0 : Math.abs(((ang - e.heading + 3 * Math.PI) % (2 * Math.PI)) - Math.PI)
+        const score = seen * 20 + turn * 8 + d * 0.3 + Math.random() * 4 // keep going roughly the same way
+        if (!best || score < best.score) best = { ...p, ang, score }
+      }
+    }
+    if (!best) {
+      e.reply(`반경 ${e.radius}블록 안은 다 둘러봤어요 (${e.visited.size}개 청크). 탐험 끝!`)
+      state.explore = null
+      return
+    }
+    e.heading = best.ang; e.legs++
+    startGoto({ x: Math.round(best.x) + 0.5, z: Math.round(best.z) + 0.5 }, {
+      silent: true,
+      task: true,
+      timeoutSec: 90,
+      onDone: result => {
+        if (state.explore !== e) return
+        if (result === 'arrived') e.fails = 0
+        else { e.blocked.add(chunkKey(best.x, best.z)); e.heading = null; e.fails++ }
+        if (e.fails >= 8) {
+          e.reply(`갈 수 있는 새 곳을 못 찾겠어요. 탐험을 멈춰요 (${e.visited.size}개 청크, 지금 위치 ${fmt(toFeet(state.me.pos))})`)
+          state.explore = null
+          return
+        }
+        exploreLeg()
+      }
+    })
+  }
+
+  function teleportTo (pos, reply) {
+    gotoTarget = null; followTarget = ''; cancelTasks()
+    runCommand(`/tp @s ${pos.x} ${pos.y} ${pos.z}`, reply)
+  }
+
+  // ---- commands (from game chat or the terminal) ----
+  // `from` is the player who typed it ('' from the terminal), `reply` sends the answer back.
+  function handleCommand (from, line, reply) {
+    const [cmd, ...args] = line.split(/\s+/)
+    const arg = args.join(' ')
+    const who = arg || from
+    const needName = () => { reply('이름을 같이 적어주세요 (터미널에서는 누가 말했는지 몰라요)'); return null }
+
+    switch ((cmd || '').toLowerCase()) {
+      case 'help':
+        reply(`이동: ${PREFIX}follow [이름], ${PREFIX}goto <x> [y] <z>, ${PREFIX}tp [이름|장소|x y z], ${PREFIX}stop, ${PREFIX}stay [장소], ${PREFIX}unstay`)
+        reply(`장소: ${PREFIX}save <이름> [x y z], ${PREFIX}places, ${PREFIX}place <이름>, ${PREFIX}go <이름>, ${PREFIX}tp <이름>, ${PREFIX}rename <옛 이름> <새 이름>, ${PREFIX}delplace <이름>`)
+        reply(`경로/탐험: ${PREFIX}route <장소|x y z>, <...> [loop], ${PREFIX}explore [반경], ${PREFIX}explore status`)
+        reply(`이동 설정: ${PREFIX}move [time <초|off> | sprint/swim/avoid/boat on/off]`)
+        reply(`상태: ${PREFIX}health (체력·배고픔·공기), ${PREFIX}air (공기방울)`)
+        reply(`블록: ${PREFIX}block [x y z], ${PREFIX}find <블록> [반경], ${PREFIX}world, ${PREFIX}biome [이름|all|alert on/off], ${PREFIX}sleep [반경], ${PREFIX}wake`)
+        reply(`정보: ${PREFIX}pos, ${PREFIX}where <이름>, ${PREFIX}players, ${PREFIX}time, ${PREFIX}health, ${PREFIX}inv [all|log], ${PREFIX}remind <10m> <내용>, ${PREFIX}reminders`)
+        reply(`먹기: ${PREFIX}eat (지금 먹기), ${PREFIX}autoeat [on|off|<배고픔 기준>] / 버리기: ${PREFIX}drop <아이템> [개수|all], ${PREFIX}drop slot <칸> [개수]`)
+        reply(`알림 설정: ${PREFIX}mobs [add|remove <몹>|all|none], ${PREFIX}range [블록], ${PREFIX}weather [thunder|rain on|off]`)
+        break
+
+      // ----- info -----
+      case 'pos':
+        reply(state.me.pos ? `봇 위치: ${fmt(toFeet(state.me.pos))}` : '아직 위치를 몰라요')
+        break
+      case 'where': {
+        if (!who) return needName()
+        const target = findPlayer(who)
+        reply(target ? `${target.name}: ${fmt(toFeet(target.pos))} (봇과 ${dist3d(target.pos, state.me.pos).toFixed(0)}블록)` : `${who} 님이 근처에 안 보여요 (너무 멀면 위치를 못 받아요)`)
+        break
+      }
+      case 'players': {
+        const near = [...state.entities.values()].map(e => `${e.name}(${dist3d(e.pos, state.me.pos).toFixed(0)}m)`)
+        const all = [...state.online.values()].filter(n => n !== myName())
+        reply(`접속 중: ${all.join(', ') || '없음'} / 근처: ${near.join(', ') || '없음'}`)
+        break
+      }
+      case 'time': {
+        if (state.time == null) { reply('아직 시간 정보를 못 받았어요'); break }
+        reply(`${gameDay(state.time)}일째 ${gameClock(state.time)} (${isNight(state.time) ? '밤' : '낮'}, ${weatherName(state.weather)}) / 현실 ${new Date().toLocaleTimeString('ko-KR')}`)
+        break
+      }
+      case 'health': {
+        const hp = state.me.health == null ? '?' : `${Math.round(state.me.health)}/${Math.round(state.me.maxHealth)}`
+        const food = state.me.hunger == null ? '?' : `${Math.round(state.me.hunger)}/20`
+        reply(`봇 체력 ${hp}, 배고픔 ${food}, 공기 ${airText()}`)
+        break
+      }
+      case 'air': case '공기':
+        reply(`봇 공기방울 ${airText()}`)
+        break
+      // !drop <아이템> [개수|all]   /   !drop slot <칸 번호 1-36> [개수|all]
+      case 'drop': {
+        if (state.dead) { reply('죽어 있어서 못 버려요'); break }
+        if (!state.inventory.length) { reply('인벤토리 정보를 아직 못 받았어요'); break }
+        let r
+        if ((args[0] || '').toLowerCase() === 'slot' || args[0] === '칸') {
+          const n = Number(args[1])
+          const it = state.inventory[n - 1]
+          if (!Number.isInteger(n) || n < 1 || n > 36 || !it) { reply(`${args[1] ?? '?'}번 칸이 비어 있거나 없는 칸이에요`); break }
+          const c = args[2] === undefined || /^(all|전부|모두)$/i.test(args[2]) ? it.count : Math.min(it.count, Number(args[2]))
+          if (!Number.isInteger(c) || c < 1) { reply('개수는 1 이상의 숫자나 all 로 적어주세요'); break }
+          r = { plan: [{ slot: n - 1, count: c }], label: itemLabel(it.name), count: c }
+        } else {
+          const last = args.at(-1)
+          const hasCount = args.length > 1 && (/^\d+$/.test(last) || /^(all|전부|모두)$/i.test(last))
+          r = planDrop((hasCount ? args.slice(0, -1) : args).join(' '), hasCount ? last : undefined)
+        }
+        if (r.error) { reply(r.error); break }
+        faceSpeaker(from)
+        dropSlots(r.plan, r.label, reply)
+        break
+      }
+      case 'eat':
+        startEat('manual', reply)
+        break
+      case 'autoeat': {
+        const ae = data.settings.autoEat
+        const a = (args[0] || '').toLowerCase()
+        try {
+          if (!a) {
+            const pick = pickFood()
+            reply(`자동 먹기: ${ae.enabled ? `켜짐 (배고픔 ${ae.below} 이하일 때)` : '꺼짐'} / 지금 배고픔 ${state.me.hunger ?? '?'}/20 / 먹을 음식: ${pick ? `${pick.food.ko} x${pick.item.count}` : '없음'}`)
+          } else if (['on', '켬', '켜기'].includes(a)) {
+            updateSettings({ autoEat: { enabled: true } }, from || '터미널'); reply(`자동 먹기를 켰어요 (배고픔 ${ae.below} 이하일 때)`)
+          } else if (['off', '끔', '끄기'].includes(a)) {
+            updateSettings({ autoEat: { enabled: false } }, from || '터미널'); reply('자동 먹기를 껐어요')
+          } else if (Number.isFinite(Number(a))) {
+            updateSettings({ autoEat: { below: a, enabled: true } }, from || '터미널'); reply(`배고픔이 ${ae.below} 이하가 되면 먹을게요`)
+          } else reply(`사용법: ${PREFIX}autoeat, ${PREFIX}autoeat on|off, ${PREFIX}autoeat <1~19>`)
+        } catch (err) { reply(err.message) }
+        break
+      }
+      // !inv: hotbar slot by slot + backpack totals; !inv all: every filled slot; !inv log: recent inventory packets
+      case 'inv': {
+        const mode = (args[0] || '').toLowerCase()
+        const inv = state.inventory
+        if (mode === 'log' || mode === '기록') {
+          const ev = state.invEvents.slice(-5).map(e => e.text)
+          reply(ev.length ? `최근 인벤토리 기록: ${ev.join(' / ')}`.slice(0, 480) : '서버에서 받은 인벤토리 정보가 아직 없어요')
+          break
+        }
+        if (!inv.length) { reply('서버에서 받은 인벤토리 정보가 아직 없어요'); break }
+        if (mode === 'all' || mode === '전체') {
+          const filled = inv.map((it, i) => it && `${i < 9 ? '단축바' : '가방'}${i < 9 ? i + 1 : i - 8}:${itemLabel(it.name)} x${it.count}`).filter(Boolean)
+          reply(filled.length ? filled.join(', ').slice(0, 480) : '인벤토리가 비어 있어요')
+          break
+        }
+        const hotbar = inv.slice(0, 9).map((it, i) => `${i + 1}:${it ? `${itemLabel(it.name)} x${it.count}` : '-'}`).join(' ')
+        const totals = new Map()
+        for (const it of inv.slice(9)) if (it) totals.set(it.name, (totals.get(it.name) || 0) + it.count)
+        const bag = [...totals].map(([n, c]) => `${itemLabel(n)} x${c}`).join(', ')
+        const extra = []
+        const armor = (state.windows.armor || []).filter(Boolean).map(it => itemLabel(it.name))
+        const off = (state.windows.offhand || []).filter(Boolean).map(it => itemLabel(it.name))
+        if (armor.length) extra.push(`갑옷: ${armor.join(', ')}`)
+        if (off.length) extra.push(`왼손: ${off.join(', ')}`)
+        reply(`단축바 ${hotbar} / 가방: ${bag || '비어 있음'}${extra.length ? ' / ' + extra.join(' / ') : ''}`.slice(0, 480))
+        break
+      }
+
+      // ----- movement -----
+      case 'goto': {
+        if (args.length && !args.every(a => a !== '' && Number.isFinite(Number(a))) && findPlaceName(arg)) {
+          return handleCommand(from, `go ${arg}`, reply) // "!goto <saved place>" works like !go
+        }
+        const n = args.map(Number)
+        if (!(n.length === 2 || n.length === 3) || n.some(v => !Number.isFinite(v))) {
+          reply(`사용법: ${PREFIX}goto <x> <z> 또는 ${PREFIX}goto <x> <y> <z>`); break
+        }
+        startGoto(n.length === 2 ? { x: n[0], z: n[1] } : { x: n[0], y: n[1], z: n[2] })
+        reply(`(${args.join(', ')}) 로 걸어갈게요`)
+        log('info', `좌표 이동 시작: ${args.join(', ')}`)
+        break
+      }
+      case 'go': {
+        const name = findPlaceName(arg)
+        if (!name) { reply(`'${arg}' 장소가 없어요. ${PREFIX}places 로 목록을 확인하세요`); break }
+        const place = data.bookmarks[name]
+        startGoto(place)
+        reply(`${name}(${fmt(place)}) 로 걸어갈게요`)
+        log('info', `장소로 이동 시작: ${name}`)
+        break
+      }
+      case 'tp': {
+        // Needs cheats on + operator permission for the bot account
+        if (args.length === 3 && args.every(a => /^~?-?\d*\.?\d*$/.test(a) && a !== '')) {
+          gotoTarget = null; followTarget = ''; cancelTasks()
+          runCommand(`/tp @s ${args.join(' ')}`, reply)
+        } else if (findPlaceName(arg)) {
+          teleportTo(data.bookmarks[findPlaceName(arg)], reply)
+        } else {
+          if (!who) return needName()
+          gotoTarget = null; followTarget = ''; cancelTasks()
+          runCommand(`/tp @s "${who.replace(/"/g, '')}"`, reply) // player name, may contain spaces
+        }
+        log('info', `텔레포트 요청: ${arg || from}`)
+        break
+      }
+      case 'follow': {
+        if (!who) return needName()
+        if (state.sleeping) wake()
+        gotoTarget = null; cancelTasks()
+        followTarget = who
+        const seen = findPlayer(who)
+        reply(seen
+          ? `${seen.name} 님을 따라갈게요 (${dist3d(seen.pos, state.me.pos).toFixed(0)}블록 떨어져 있어요)`
+          : `${who} 님이 봇 근처에 안 보여요. 보이는 거리에 오면 따라갈게요`)
+        log('info', `따라가기 시작: ${followTarget}${seen ? '' : ' (지금은 안 보임)'}`)
+        state.moveDiag.startedAt = Date.now(); state.moveDiag.startPos = state.me.pos && { ...state.me.pos }; state.moveDiag.startCorr = state.moveDiag.corrections
+        break
+      }
+      // !route 집, 100 64 -20, 광산 [loop]   → walk to each in turn
+      case 'route': case '경로': {
+        let text = arg; let loop = false
+        if (/\s+(loop|반복)$/i.test(text)) { loop = true; text = text.replace(/\s+(loop|반복)$/i, '') }
+        if (!text) {
+          const r = state.route
+          reply(r ? `경로 이동 중: ${r.stops.map((s, i) => (i === r.i ? `[${s.name}]` : s.name)).join(' → ')}${r.loop ? ' (반복)' : ''}` : `사용법: ${PREFIX}route <장소|x y z>, <장소|x y z>, ... [loop]`)
+          break
+        }
+        const stops = parseStops(text)
+        if (typeof stops === 'string') { reply(stops); break }
+        reply(`경로 이동 시작: ${stops.map(s => s.name).join(' → ')}${loop ? ' (반복, 멈추려면 ' + PREFIX + 'stop)' : ''}`)
+        log('info', `경로 이동: ${stops.map(s => s.name).join(' → ')}`)
+        startRoute(stops, reply, loop)
+        break
+      }
+      // !explore [반경]   → wander toward places the bot hasn't been (default 200 blocks around here), !stop ends it
+      case 'explore': case '탐험': {
+        if (!state.me.pos) { reply('아직 봇 위치를 몰라요'); break }
+        if (/^(status|상태)$/.test(arg)) {
+          const e = state.explore
+          reply(e ? `탐험 중: ${e.visited.size}개 청크, ${formatDuration(Date.now() - e.startedAt)} 지났어요, 시작점에서 ${dist2d(toFeet(state.me.pos), e.center).toFixed(0)}블록` : '탐험 중이 아니에요')
+          break
+        }
+        const r = arg ? Number(arg) : 200
+        if (!Number.isFinite(r) || r < 32 || r > 2000) { reply(`사용법: ${PREFIX}explore [반경 32~2000] (기본 200), ${PREFIX}explore status, 멈추기 ${PREFIX}stop`); break }
+        reply(`탐험 시작! 여기서 ${r}블록 안의 안 가본 곳을 돌아다닐게요 (멈추기: ${PREFIX}stop, 체력이 8 이하가 되면 멈춰요)`)
+        log('info', `탐험 시작: 반경 ${r}`)
+        startExplore(r, reply)
+        break
+      }
+      // !boat [ride|go x z|leave|take]
+      case 'boat': case '보트': {
+        const [sub = '', ...rest] = args
+        switch (sub.toLowerCase()) {
+          case 'ride': case '타기': case '탑승': startBoatRide(reply); break
+          case 'go': case '이동': {
+            const n = rest.map(Number)
+            if (n.length !== 2 || n.some(v => !Number.isFinite(v))) { reply(`사용법: ${PREFIX}boat go <x> <z>`); break }
+            if (!state.boat?.riding) { reply(`먼저 ${PREFIX}boat ride 로 타야 해요`); break }
+            state.boat.target = { x: n[0], z: n[1] }; state.boat.reply = reply; state.boat.bestLeft = null
+            reply(`(${n[0]}, ${n[1]}) 쪽으로 노를 저을게요 (멈추기: ${PREFIX}boat stop)`)
+            break
+          }
+          case 'stop': case '멈춤': if (state.boat?.riding) { state.boat.target = null; reply('노 젓기를 멈췄어요') } else reply('보트에 안 타 있어요'); break
+          case 'leave': case '내리기': leaveBoat(reply); break
+          case 'take': case '회수': takeBoat(reply); break
+          default: {
+            const b = state.boat
+            reply(b?.riding ? `보트에 타 있어요: ${fmt(b.pos)}${b.target ? `, (${b.target.x}, ${b.target.z}) 로 가는 중` : ''}` : b ? `보트 ${b.phase === 'place' ? '놓는' : '타는'} 중` : '보트에 안 타 있어요')
+            reply(`${PREFIX}boat ride (타기), ${PREFIX}boat go <x> <z>, ${PREFIX}boat stop, ${PREFIX}boat leave (내리기), ${PREFIX}boat take (부숴서 줍기)`)
+          }
+        }
+        break
+      }
+      // !move                      → movement settings
+      // !move time <초|분m|off>    → time limit for !goto / !go
+      // !move sprint|swim|avoid on|off
+      case 'timeout': return handleCommand(from, `move time ${arg}`, reply)
+      case 'move': {
+        const [what = '', val = ''] = args.map(a => a.toLowerCase())
+        const onoff = v => (/^(on|켬|켜|true|1)$/.test(v) ? true : /^(off|끔|꺼|false|0)$/.test(v) ? false : null)
+        try {
+          if (!what) { reply(`${moveSummary()} (바꾸기: ${PREFIX}move time <초|off>, ${PREFIX}move sprint|swim|avoid|boat on/off)`); break }
+          if (what === 'time') {
+            if (!val) { reply(`이동 제한 시간: ${fmtTimeout(data.settings.move.timeoutSec)}`); break }
+            const mm = /^(\d+(?:\.\d+)?)(m|분|s|초)?$/.exec(val)
+            const sec = /^(off|끔|없음|0)$/.test(val) ? 0 : mm ? Number(mm[1]) * (/m|분/.test(mm[2] || '') ? 60 : 1) : NaN
+            updateSettings({ move: { timeoutSec: sec } }, from || '터미널')
+            reply(`이동 제한 시간을 ${fmtTimeout(data.settings.move.timeoutSec)}(으)로 바꿨어요`)
+            break
+          }
+          const key = { sprint: 'sprint', run: 'sprint', 달리기: 'sprint', swim: 'swim', 수영: 'swim', avoid: 'avoidMobs', 회피: 'avoidMobs', boat: 'boat', 보트: 'boat' }[what]
+          const v = onoff(val)
+          if (!key || v === null) { reply(`사용법: ${PREFIX}move time <초|off>, ${PREFIX}move sprint|swim|avoid|boat on/off`); break }
+          updateSettings({ move: { [key]: v } }, from || '터미널')
+          reply(moveSummary())
+        } catch (err) { reply(err.message) }
+        break
+      }
+      case 'stop':
+        followTarget = ''
+        gotoTarget = null
+        cancelTasks()
+        if (state.boatTrip) { // stop a boat crossing: get out where we are
+          state.boatTrip = null
+          if (state.boat?.riding) client.queue('interact', { action_id: 'leave_vehicle', target_entity_id: BigInt(state.boat.boatId), has_position: false })
+          state.boat = null
+        } else if (state.boat) { if (state.boat.riding) { state.boat.target = null; state.boat.waypoints = null } else state.boat = null }
+        state.sleepTask = null // also cancels walking to a bed
+        state.nav = null
+        reply(data.stay ? `이동을 멈췄어요 (자리 지키기는 계속돼요. 끄려면 ${PREFIX}unstay)` : '이동을 멈췄어요')
+        log('info', '이동 중지')
+        break
+
+      // ----- blocks (world.js) -----
+      // !block            → the block under whoever typed it (and under the bot)
+      // !block x y z      → the block at those coordinates
+      case 'block': {
+        const w = state.world
+        const show = (b, where) => (b ? `${where}: ${b.name}${Object.keys(b.properties || {}).length ? ` (${Object.entries(b.properties).slice(0, 3).map(([k, v]) => `${k}=${v}`).join(', ')})` : ''}` : `${where}: 그 위치의 땅 정보가 아직 없어요 (봇에게서 너무 멀어요)`)
+        if (args.length === 3 && args.every(a => Number.isFinite(Number(a)))) {
+          const [x, y, z] = args.map(Number)
+          reply(show(w.blockAt(x, y, z), `(${x}, ${y}, ${z})`))
+          break
+        }
+        const parts = []
+        const speaker = from && findPlayer(arg || from)
+        if (speaker) {
+          const f = toFeet(speaker.pos); const g = w.groundBelow(f.x, f.y - 0.01, f.z)
+          parts.push(show(g, `${speaker.name}님 발밑 y=${g?.y ?? '?'}`))
+        } else if (arg) parts.push(`${arg}님이 봇 근처에 안 보여요`)
+        if (state.me.pos) {
+          const f = toFeet(state.me.pos); const g = w.groundBelow(f.x, f.y - 0.01, f.z)
+          parts.push(show(g, `봇 발밑 y=${g?.y ?? '?'}`))
+        }
+        reply(parts.join(' / ') || '아직 위치를 몰라요')
+        break
+      }
+      // !find <블록> [반경]  → nearest matching blocks around whoever typed it (or the bot)
+      case 'find': {
+        const w = state.world
+        const r = Number(args.at(-1))
+        const radius = Number.isFinite(r) && args.length > 1 ? Math.max(4, Math.min(96, r)) : 32
+        const term = (Number.isFinite(r) && args.length > 1 ? args.slice(0, -1) : args).join(' ')
+        if (!term) { reply(`사용법: ${PREFIX}find <블록> [반경] (예: ${PREFIX}find diamond 48, ${PREFIX}find 상자)`); break }
+        const names = w.matchNames(BLOCK_ALIASES[term] || term)
+        if (!names.length) { reply(`'${term}' 이름의 블록을 모르겠어요 (영어 ID로 써보세요, 예: iron_ore)`); break }
+        const speaker = from && findPlayer(from)
+        const origin = speaker ? toFeet(speaker.pos) : state.me.pos && toFeet(state.me.pos)
+        if (!origin) { reply('아직 위치를 몰라요'); break }
+        const found = w.find(names, origin, radius)
+        if (!found.length) { reply(`${speaker ? speaker.name + '님' : '봇'} 주변 ${radius}블록 안에 ${term} 없어요 (불러온 땅 안에서만 찾아요)`); break }
+        const kinds = [...new Set(found.map(f => f.name))]
+        const near = found.slice(0, 3).map(f => `${f.name} (${f.x}, ${f.y}, ${f.z}) ${f.distance.toFixed(0)}m`)
+        reply(`${speaker ? speaker.name + '님' : '봇'} 주변 ${radius}블록: ${term} ${found.length}개${kinds.length > 1 ? ` (${kinds.join(', ')})` : ''} / 가까운 곳: ${near.join(', ')}`.slice(0, 480))
+        log('info', `블록 찾기 '${term}': ${found.length}개`)
+        break
+      }
+      case 'sleep': {
+        const r = Number(arg)
+        startSleep(Number.isFinite(r) && arg ? Math.max(4, Math.min(64, r)) : 24, reply)
+        break
+      }
+      case 'wake':
+        wake(reply)
+        break
+      // !biome            → the speaker's and the bot's biome
+      // !biome <이름>      → that player's biome;  !biome all → everyone in view
+      // !biome alert on|off → biome-change announcements
+      case 'biome': {
+        const a0 = (args[0] || '').toLowerCase()
+        if (a0 === 'alert' || a0 === '알림') {
+          const v = (args[1] || '').toLowerCase()
+          if (!['on', 'off', '켬', '끔'].includes(v)) { reply(`바이옴 알림: ${data.settings.biomeAlerts ? '켜짐' : '꺼짐'} (바꾸려면 ${PREFIX}biome alert on|off)`); break }
+          updateSettings({ biomeAlerts: v === 'on' || v === '켬' }, from || '터미널')
+          reply(`바이옴 알림을 ${data.settings.biomeAlerts ? '켰어요' : '껐어요'}`)
+          break
+        }
+        const line = (name, pos) => { const b = biomeOf(pos); return `${name}: ${b ? b.ko : '알 수 없음 (땅 정보 없음)'}` }
+        if (a0 === 'all' || a0 === '전체') {
+          const list = [line('봇', state.me.pos), ...[...state.entities.values()].map(e => line(e.name, e.pos))]
+          reply(list.join(' / ').slice(0, 480))
+          break
+        }
+        const parts = []
+        const who = arg ? findPlayer(arg) : from && findPlayer(from)
+        if (who) parts.push(line(`${who.name}님`, who.pos))
+        else if (arg) parts.push(`${arg}님이 봇 근처에 안 보여요`)
+        parts.push(line('봇', state.me.pos))
+        reply(parts.join(' / '))
+        break
+      }
+      case 'world': {
+        const s = state.world.summary()
+        reply(`불러온 땅: 청크 ${s.columns}개, 섹션 ${s.sections}개 (${s.dimension}${s.radiusChunks ? `, 반경 약 ${s.radiusChunks}청크` : ''})${s.errors ? `, 해석 오류 ${s.errors}건` : ''}`)
+        break
+      }
+
+      // ----- places -----
+      // !save <이름>          → the position of whoever typed it (bot's position if they're out of sight / terminal)
+      // !save <이름> <x> <y> <z> → those coordinates
+      case 'save': {
+        if (!arg) { reply(`사용법: ${PREFIX}save <장소 이름> (지금 내 위치) 또는 ${PREFIX}save <장소 이름> <x> <y> <z>`); break }
+        let name = arg; let pos; let source
+        const tail = args.slice(-3)
+        if (args.length >= 4 && tail.every(a => a !== '' && Number.isFinite(Number(a)))) {
+          name = args.slice(0, -3).join(' ')
+          pos = { x: +tail[0], y: +tail[1], z: +tail[2] }; source = '입력한 좌표'
+        } else {
+          const speaker = from && findPlayer(from)
+          if (speaker) { pos = toFeet(speaker.pos); source = `${speaker.name}님 위치` } else if (state.me.pos) {
+            pos = toFeet(state.me.pos); source = from ? `봇 위치 (${from}님이 봇 근처에 안 보여서)` : '봇 위치'
+          } else { reply('아직 위치를 몰라요'); break }
+        }
+        try {
+          const r = places.save(name, pos, from || '터미널')
+          reply(`'${r.name}' ${r.overwritten ? '장소를 새 위치로 바꿨어요' : '장소를 저장했어요'}: ${fmt(r.pos)} (${source})`)
+        } catch (err) { reply(err.message) }
+        break
+      }
+      case 'places': {
+        const list = Object.entries(data.bookmarks).map(([n, p]) => `${n}(${Math.round(p.x)}, ${Math.round(p.y)}, ${Math.round(p.z)})`)
+        reply(list.length ? `저장된 장소 ${list.length}곳: ${list.join(', ')}`.slice(0, 480) : `저장된 장소가 없어요. ${PREFIX}save <장소 이름> 으로 저장하세요`)
+        break
+      }
+      case 'place': {
+        const name = findPlaceName(arg)
+        if (!name) { reply(arg ? `'${arg}' 장소가 없어요` : `사용법: ${PREFIX}place <장소 이름>`); break }
+        const p = data.bookmarks[name]
+        const d = state.me.pos ? ` · 봇에서 ${dist2d(toFeet(state.me.pos), p).toFixed(0)}블록` : ''
+        reply(`${name}: ${fmt(p)}${d}`)
+        break
+      }
+      case 'delplace':
+        try { reply(`'${places.remove(arg, from || '터미널')}' 장소를 지웠어요`) } catch (err) { reply(err.message) }
+        break
+      // !rename <옛 이름> <새 이름> — the old name may contain spaces; the longest matching saved name wins
+      case 'rename': {
+        const lower = arg.toLowerCase()
+        const old = Object.keys(data.bookmarks).filter(n => lower.startsWith(n.toLowerCase() + ' ')).sort((a, b) => b.length - a.length)[0]
+        if (!old) { reply(`사용법: ${PREFIX}rename <옛 이름> <새 이름>`); break }
+        try {
+          const r = places.rename(old, arg.slice(old.length + 1), from || '터미널')
+          reply(`'${r.from}' 이름을 '${r.to}' (으)로 바꿨어요`)
+        } catch (err) { reply(err.message) }
+        break
+      }
+
+      // ----- stay (keep a spot occupied, e.g. to keep a farm's chunks running) -----
+      case 'stay': {
+        let pos
+        if (arg) {
+          pos = data.bookmarks[findPlaceName(arg)]
+          if (!pos) { reply(`'${arg}' 장소가 없어요`); break }
+        } else if (state.me.pos) {
+          pos = toFeet(state.me.pos)
+        } else { reply('아직 봇 위치를 몰라요'); break }
+        data.stay = pos; saveData()
+        followTarget = ''; gotoTarget = null; cancelTasks()
+        reply(`이 자리(${fmt(pos)})를 지킬게요. 죽거나 재접속해도 돌아와요. 끄려면 ${PREFIX}unstay`)
+        log('info', `자리 지키기: ${fmt(pos)}`)
+        break
+      }
+      case 'unstay':
+        data.stay = null; saveData()
+        reply('자리 지키기를 껐어요')
+        log('info', '자리 지키기 해제')
+        break
+
+      // ----- alert settings -----
+      case 'mobs': {
+        const [sub, ...rest] = args
+        const list = rest.join(' ').split(/[,，]/).map(x => x.trim()).filter(Boolean)
+        const cur = data.settings.alertMobs
+        try {
+          switch ((sub || '').toLowerCase()) {
+            case '':
+            case 'list': {
+              const names = cur.map(mobLabel)
+              reply(`경고 몹 ${names.length}종 (범위 ${data.settings.alertRadius}블록): ${names.join(', ') || '없음'}`.slice(0, 480))
+              return
+            }
+            case 'add': {
+              const ids = list.map(resolveMob)
+              const bad = list.filter((x, i) => !ids[i])
+              if (!list.length || bad.length) { reply(`사용법: ${PREFIX}mobs add 엔더맨, 피글린 ${bad.length ? `(모르는 이름: ${bad.join(', ')})` : ''}`); return }
+              updateSettings({ alertMobs: [...cur, ...ids] }, from || '터미널')
+              reply(`추가했어요: ${ids.map(mobLabel).join(', ')} (지금 ${data.settings.alertMobs.length}종)`)
+              return
+            }
+            case 'remove': case 'del': {
+              const ids = list.map(resolveMob).filter(Boolean)
+              if (!ids.length) { reply(`사용법: ${PREFIX}mobs remove 거미, 슬라임`); return }
+              updateSettings({ alertMobs: cur.filter(m => !ids.includes(m)) }, from || '터미널')
+              reply(`뺐어요: ${ids.map(mobLabel).join(', ')} (지금 ${data.settings.alertMobs.length}종)`)
+              return
+            }
+            case 'all':
+              updateSettings({ alertMobs: HOSTILE_IDS }, from || '터미널')
+              reply(`적대적인 몹 ${HOSTILE_IDS.length}종 모두 경고할게요`)
+              return
+            case 'none': case 'off':
+              updateSettings({ alertMobs: [] }, from || '터미널')
+              reply(`몹 경고를 껐어요. 다시 켜려면 ${PREFIX}mobs all`)
+              return
+            default:
+              reply(`사용법: ${PREFIX}mobs, ${PREFIX}mobs add <몹>, ${PREFIX}mobs remove <몹>, ${PREFIX}mobs all, ${PREFIX}mobs none`)
+          }
+        } catch (err) { reply(err.message) }
+        break
+      }
+      case 'range': {
+        if (!arg) { reply(`몹 인식 범위: ${data.settings.alertRadius}블록 (바꾸려면 ${PREFIX}range <${RADIUS_MIN}~${RADIUS_MAX}>)`); break }
+        try {
+          updateSettings({ alertRadius: arg }, from || '터미널')
+          reply(`몹 인식 범위를 ${data.settings.alertRadius}블록으로 바꿨어요`)
+        } catch (err) { reply(err.message) }
+        break
+      }
+      case 'weather': {
+        const [kindText, onText] = args.map(a => a.toLowerCase())
+        const wa = data.settings.weatherAlerts
+        if (!kindText) {
+          reply(`지금 날씨: ${weatherName(state.weather)} / 알림: 뇌우 ${wa.thunder ? '켬' : '끔'}, 비 ${wa.rain ? '켬' : '끔'}`)
+          break
+        }
+        const kind = { thunder: 'thunder', 뇌우: 'thunder', rain: 'rain', 비: 'rain' }[kindText]
+        const on = { on: true, 켬: true, 켜기: true, off: false, 끔: false, 끄기: false }[onText]
+        if (!kind || on === undefined) { reply(`사용법: ${PREFIX}weather thunder on|off, ${PREFIX}weather rain on|off`); break }
+        updateSettings({ weatherAlerts: { [kind]: on } }, from || '터미널')
+        reply(`${kind === 'thunder' ? '뇌우' : '비'} 알림을 ${on ? '켰어요' : '껐어요'}`)
+        break
+      }
+
+      // ----- reminders -----
+      case 'remind': {
+        const [when, ...rest] = args
+        const ms = parseDuration(when)
+        const text = rest.join(' ')
+        if (!ms || !text) { reply(`사용법: ${PREFIX}remind <10m|1h30m|45s> <내용>`); break }
+        data.reminders.push({ id: randomUUID().slice(0, 8), due: Date.now() + ms, who: from, text }); saveData()
+        reply(`${formatDuration(ms)} 뒤에 알려드릴게요: ${text}`)
+        log('info', `알림 예약 (${formatDuration(ms)} 뒤): ${text}`)
+        break
+      }
+      case 'reminders': {
+        const list = data.reminders.map(r => `${r.text}(${formatDuration(r.due - Date.now())} 뒤)`)
+        reply(list.length ? `예약된 알림: ${list.join(', ')}` : '예약된 알림이 없어요')
+        break
+      }
+      default:
+        reply(`모르는 명령어예요. ${PREFIX}help 를 입력해보세요`)
+    }
+  }
+
+  // ---- periodic checks: day/night, mobs near players, stay spot ----
+  function checkTime () {
+    if (state.time == null) return
+    if (state.daylightCycle) state.time += 1 // set_time only arrives now and then; advance locally
+    const phase = isNight(state.time) ? 'night' : 'day'
+    if (state.phase && phase !== state.phase && config.timeAlerts !== false) {
+      const when = `(${gameDay(state.time)}일째 ${gameClock(state.time)})`
+      say(phase === 'night' ? `밤이 됐어요! 몬스터 조심하세요 ${when}` : `아침이 됐어요 ${when}`)
+      log('info', `${phase === 'night' ? '밤이 됨' : '아침이 됨'} ${when}`)
+    }
+    state.phase = phase
+  }
+
+  function checkMobs () {
+    const types = new Set(data.settings.alertMobs)
+    const radius = data.settings.alertRadius
+    const people = [...state.entities.values()]
+    const now = Date.now()
+    for (const [id, mob] of state.mobs) {
+      if (!types.has(shortName(mob.type))) continue
+      for (const person of people) {
+        const d = dist3d(mob.pos, person.pos)
+        if (d > radius) continue
+        const key = `${id}:${person.name}`
+        if (now - (state.mobAlerts.get(key) || 0) < 30000) continue
+        state.mobAlerts.set(key, now)
+        say(`[주의] ${person.name}님 근처 ${d.toFixed(0)}블록에 ${mobLabel(shortName(mob.type))}!`)
+        log('alert', `${person.name} 근처 ${d.toFixed(0)}블록에 ${mobLabel(shortName(mob.type))}`)
+      }
+    }
+  }
+
+  function checkStay () {
+    if (!data.stay || followTarget || gotoTarget || Date.now() < state.stayCooldownUntil) return
+    const d = dist2d(state.me.pos, data.stay)
+    if (d <= 2) return
+    state.stayCooldownUntil = Date.now() + 30000
+    if (d > (config.stayTpDistance || 32) && config.stayUseTp !== false) {
+      log('info', `지킬 자리에서 ${d.toFixed(0)}블록 떨어져서 텔레포트로 돌아갑니다`)
+      teleportTo(data.stay, msg => log('warn', msg))
+    } else {
+      log('info', `지킬 자리로 걸어서 돌아갑니다 (${d.toFixed(0)}블록)`)
+      startGoto(data.stay, { silent: true })
+    }
+  }
+
+  // ---- movement (sent every tick, server simulates physics from our inputs) ----
+  function tick () {
+    if (!state.spawned || !state.me.pos) return
+    state.tick++
+    checkTime()
+    if (state.dead) {
+      // still dead: ask again if the server hasn't respawned us after 5s (also covers a missed "ready" packet)
+      if (Date.now() - (state.respawnRequestedAt || state.deadSince) > 5000 && Date.now() - state.deadSince > 1500) requestRespawn()
+    } else {
+      if (state.tick % 20n === 0n) { checkMobs(); if (!state.sleeping && !state.sleepTask) checkStay() }
+      if (state.tick % 10n === 0n) closeDoorsBehind()
+      if (state.tick % 20n === 10n) { checkBiomes(); exploreTick() }
+      if (!state.sleeping) checkEat()
+      checkSleep()
+      checkBoat()
+      checkBoatTrip()
+    }
+
+    if (state.boat?.riding) {
+      // asked to walk somewhere (goto / follow / route ...) while sitting in a boat: get out first
+      if ((gotoTarget || followTarget) && !state.boat.target && !state.boat.waypoints && !state.boat.trip && !state.boat.leaving) {
+        state.boat.leaving = true
+        log('boat', '걸어서 이동하라고 해서 보트에서 내려요')
+        leaveBoat(msg => log('boat', msg))
+      }
+      boatTick(); return // in a boat: steering replaces walking
+    }
+    const me = state.me
+    const inputs = []
+    let move = { x: 0, z: 0 }
+    let target = followTarget ? findPlayer(followTarget) : null
+    let stopDistance = config.followDistance || 3
+    if (gotoTarget) {
+      target = { pos: { x: gotoTarget.x, y: gotoTarget.y != null ? gotoTarget.y + EYE_HEIGHT : me.pos.y, z: gotoTarget.z } }
+      stopDistance = 1
+      // arrived: horizontally close and, when the target has a height, at about that height (not on a roof above it)
+      const levelOk = gotoTarget.y == null || Math.abs(toFeet(me.pos).y - gotoTarget.y) <= 0.5
+      if (!levelOk && dist2d(me.pos, target.pos) <= stopDistance) stopDistance = 0.2 // keep navigating to the right level
+      if (levelOk && dist2d(me.pos, target.pos) <= 1) {
+        if (!gotoTarget.silent) say(`도착했어요: ${fmt(toFeet(me.pos))}`)
+        log('info', `좌표 도착: ${fmt(toFeet(me.pos))}`)
+        endGoto('arrived')
+        target = null
+      } else if ((gotoTarget.timeoutSec ?? data.settings.move.timeoutSec) && Date.now() - state.gotoStartedAt > (gotoTarget.timeoutSec ?? data.settings.move.timeoutSec) * 1000) {
+        if (!gotoTarget.silent) say(`${fmtTimeout(data.settings.move.timeoutSec)} 안에 도착하지 못했어요. 지금 위치: ${fmt(toFeet(me.pos))}, 목표까지 ${dist2d(me.pos, target.pos).toFixed(0)}블록 (${PREFIX}move time <초> 로 늘리거나 ${PREFIX}tp 를 써보세요)`)
+        log('warn', `좌표 이동 시간 초과, 현재 ${fmt(toFeet(me.pos))}`)
+        endGoto('timeout')
+        target = null
+      }
+    }
+
+    let useTx // item use carried inside this player_auth_input ('auth' eating method)
+    const stackReq = state.authStackQueue.shift() // queued inventory request ('auth' drop method)
+    if (stackReq) inputs.push('item_stack_request')
+    if (state.dead) target = null
+    if (state.eat) {
+      target = null // stand still while eating
+      if (!state.eat.flagSent) { inputs.push('start_using_item'); state.eat.flagSent = true }
+      if (state.eat.authUse) { useTx = state.eat.authUse; state.eat.authUse = null; inputs.push('item_interact') }
+    }
+    // a creeper close by: run away from it first (whatever we were doing carries on afterwards)
+    const flee = !state.dead && !state.sleeping ? checkFlee() : null
+    if (flee) { target = { pos: { x: flee.x, y: me.pos.y, z: flee.z } }; stopDistance = 1 }
+
+    if (target && dist2d(me.pos, target.pos) > stopDistance && state.tick % 200n === 0n) {
+      const d = state.moveDiag
+      log('move', `이동 중: 예측 위치 ${fmt(toFeet(me.pos))}, 목표까지 ${dist2d(me.pos, target.pos).toFixed(1)}블록, 서버 보정 ${d.corrections}회 / 서버 위치 지정 ${d.serverMoves}회`)
+    }
+    // pick where to walk this tick: along a planned path when we know the terrain, else straight at the target
+    let aim = null; let jump = false; let climb = null; let navInfo = null
+    if (target && (dist2d(me.pos, target.pos) > stopDistance || (!flee && gotoTarget && gotoTarget.y != null && Math.abs(toFeet(me.pos).y - gotoTarget.y) > 0.5))) {
+      const exact = gotoTarget && !flee
+      const goalY = flee ? undefined : gotoTarget ? gotoTarget.y : target.pos.y - EYE_HEIGHT // feet height of the goal (players: eye - 1.62)
+      // following a player: any spot near them is fine, height can differ more (they may be on a slab, jumping...)
+      const nav = navInfo = navigate({ x: target.pos.x, y: goalY ?? undefined, z: target.pos.z, yTolerance: exact ? 0.5 : 1.6 }, exact ? 0.8 : flee ? 2 : Math.max(1, stopDistance - 1), me)
+      if (!nav) { // no terrain data here: old behaviour (straight line, jump when not making progress)
+        aim = target.pos
+        const now = Date.now(); const lp = state.lastProgress
+        if (!lp.pos || dist2d(lp.pos, me.pos) > 0.5) { state.lastProgress = { pos: { ...me.pos }, at: now } }
+        jump = now - lp.at > 600 || target.pos.y - me.pos.y > 0.8
+        if (target.pos.y > me.pos.y + 0.5) me.pos.y = Math.min(target.pos.y, me.pos.y + 0.4)
+      } else if (nav.point && !flee && maybeBoatTrip()) {
+        // wide water ahead: taking the boat out (the boat steps take over from the next tick)
+      } else if (nav.point) {
+        if (nav.door && handleDoor(nav.door)) aim = null // stopped at a closed door/hatch, opening it
+        else if (nav.climb) climb = nav // on a ladder: climb up or let ourselves slide down
+        else { aim = nav.point; jump = nav.jump || nav.stuck }
+      } else if (nav.blocked && (flee || nav.failed >= 3)) {
+        if (flee) { // no way to that spot: pick another direction (the next tick re-picks since we're "there")
+          state.flee.x = me.pos.x; state.flee.z = me.pos.z
+        } else if (gotoTarget) { // give up on unreachable coordinates
+          if (!gotoTarget.silent) say(`그쪽으로 가는 길을 못 찾았어요 (벽이나 물, 울타리로 막혀 있어요). 지금 위치: ${fmt(toFeet(me.pos))}, 목표까지 ${dist2d(me.pos, target.pos).toFixed(0)}블록. ${PREFIX}tp 를 써보세요`)
+          log('warn', `길 찾기 실패: (${Math.round(target.pos.x)}, ${Math.round(target.pos.z)}), 현재 ${fmt(toFeet(me.pos))}`)
+          endGoto('noway')
+        } else if (nav.failed === 3) log('move', `${followTarget} 님에게 가는 길이 없어서 기다려요`)
+        state.nav = null
+      }
+      // (pathEnd of a partial path / blocked: stand still this tick; the next tick plans again)
+    } else state.nav = null
+
+    if (climb) {
+      // stay centred on the ladder column; up: push toward the ladder's wall + jump; down: no input, slide down
+      const c = climb.point
+      me.pos.x += (c.x - me.pos.x) * 0.3; me.pos.z += (c.z - me.pos.z) * 0.3
+      if (climb.climb === 'up') {
+        me.yaw = climb.push ? -Math.atan2(climb.push[0], climb.push[1]) * 180 / Math.PI : yawTo(me.pos, c)
+        me.pitch = -30
+        move = { x: 0, z: 1 }
+        inputs.push('up', 'jump_down', 'jumping', 'want_up')
+        me.pos.y = Math.min(me.pos.y + 0.2, c.y + 0.3)
+      } else {
+        me.pitch = 30
+        me.pos.y = Math.max(me.pos.y - 0.15, c.y - 0.3)
+      }
+    } else if (aim) {
+      me.yaw = yawTo(me.pos, aim)
+      me.pitch = 0
+      move = { x: 0, z: 1 }
+      inputs.push('up')
+      // in water: keep jump held to stay at the surface; on long straight-ish stretches: sprint
+      const feetY = toFeet(me.pos).y
+      const inWater = !!navInfo?.swim || !!state.pf?.isWater(Math.floor(me.pos.x), Math.floor(feetY + 0.05), Math.floor(me.pos.z))
+      const far = navInfo ? navInfo.left >= 2 : dist2d(me.pos, target.pos) > stopDistance + 2 // sprint until the last steps
+      const canSprint = data.settings.move.sprint && far && !navInfo?.door && (state.me.hunger == null || state.me.hunger > 3)
+      // fast swimming (sprint in water) on long stretches of water; come up when we've been under for 5s
+      const wpUp = inWater && navInfo?.point && navInfo.point.y - EYE_HEIGHT > feetY + 0.3
+      const outOfAir = state.me.breathing === false && Date.now() - (state.me.airLostAt || 0) > 5000
+      const swimFast = inWater && canSprint && !wpUp && !outOfAir
+      const sprint = (!inWater && canSprint) || swimFast
+      if (sprint) {
+        if (!state.sprinting) inputs.push('start_sprinting')
+        inputs.push('sprint_down', 'sprinting')
+      } else if (state.sprinting) inputs.push('stop_sprinting')
+      state.sprinting = sprint
+      if (swimFast !== !!state.swimming) inputs.push(swimFast ? 'start_swimming' : 'stop_swimming')
+      state.swimming = swimFast
+      if (swimFast) {
+        me.pitch = -8 // a little upward: stay near the surface instead of diving
+      } else if (inWater) {
+        jump = true
+        // swimming against the bank: say we bumped into it, like a real client does; the server then lifts us out
+        if (wpUp || navInfo?.stuck) inputs.push('horizontal_collision', 'auto_jumping_in_water')
+      }
+      // estimate our own position (server will correct us if wrong); don't overshoot the waypoint
+      const rad = -me.yaw * Math.PI / 180
+      const stepLen = Math.min(swimFast ? 0.2 : inWater ? 0.1 : sprint ? 0.28 : 0.215, dist2d(me.pos, aim))
+      me.pos = { x: me.pos.x + Math.sin(rad) * stepLen, y: me.pos.y, z: me.pos.z + Math.cos(rad) * stepLen }
+      // our height estimate follows the path: fall toward a lower cell / rise onto a higher one when close
+      if (aim.y !== undefined && dist2d(me.pos, aim) < 0.8) {
+        if (aim.y < me.pos.y - 0.05) me.pos.y = Math.max(aim.y, me.pos.y - 0.5)
+        else if (aim.y > me.pos.y + 0.05) me.pos.y = Math.min(aim.y, me.pos.y + 0.42)
+      }
+      if (jump) inputs.push('jump_down', 'jumping', 'want_up')
+    } else if (target && dist2d(me.pos, target.pos) > stopDistance) {
+      // waiting for a path: stand still
+    } else {
+      // idle: look at the nearest player, otherwise glance around every 30s
+      const near = config.lookAtPlayers !== false && !state.sleepTask && !(state.faceUntil > Date.now()) && nearestPlayer(config.lookRange || 12)
+      if (near) {
+        me.yaw = yawTo(me.pos, near.pos)
+        me.pitch = pitchTo(me.pos, near.pos)
+      } else if (config.antiAfk && state.tick % 600n === 0n) {
+        me.yaw = (me.yaw + 90) % 360
+        me.pitch = 0
+      }
+    }
+
+    if (state.tick % 20n === 5n) checkStuck(!!(target && (aim || climb || navInfo)) && !state.eat)
+    if (!aim) {
+      if (state.sprinting) { inputs.push('stop_sprinting'); state.sprinting = false }
+      if (state.swimming) { inputs.push('stop_swimming'); state.swimming = false }
+      // standing still in deep water: keep paddling up so we don't sink and drown
+      const fy = Math.floor(toFeet(me.pos).y + 0.05)
+      if (!climb && state.pf?.isWater(Math.floor(me.pos.x), fy, Math.floor(me.pos.z)) && state.pf.isWater(Math.floor(me.pos.x), fy - 1, Math.floor(me.pos.z))) inputs.push('jump_down', 'jumping', 'want_up')
+    }
+    client.queue('player_auth_input', {
+      pitch: me.pitch,
+      yaw: me.yaw,
+      position: me.pos,
+      move_vector: move,
+      head_yaw: me.yaw,
+      input_data: inputs,
+      input_mode: 'mouse',
+      play_mode: 'normal',
+      interaction_model: 'crosshair',
+      interact_rotation: { x: me.pitch, z: me.yaw },
+      tick: state.tick,
+      delta: { x: 0, y: 0, z: 0 },
+      transaction: useTx,
+      item_stack_request: stackReq,
+      block_action: undefined,
+      vehicle_rotation: undefined,
+      predicted_vehicle: undefined,
+      analogue_move_vector: move,
+      camera_orientation: { x: 0, y: 0, z: 1 },
+      raw_move_vector: move
+    })
+  }
+
+  const slotView = it => (it ? { id: it.name, name: itemLabel(it.name), count: it.count, food: FOOD.has(it.name) && !FOOD.get(it.name).risky } : null)
+
+  // ---- what the terminal, reminders and web page use ----
+  const api = {
+    // leave properly so the server drops our session right away (otherwise the next start gets "server_id_conflict")
+    leave: (why = '봇 종료') => { try { client.disconnect(why) } catch {} ; scheduleReconnect(why) },
+    say,
+    runCommand,
+    handleCommand,
+    blockAt: (x, y, z) => state.world.blockAt(x, y, z),
+    dropSlot: (slot, count) => new Promise(resolve => {
+      const it = state.inventory[slot]
+      if (state.dead) return resolve({ ok: false, message: '죽어 있어서 못 버려요' })
+      if (!it) return resolve({ ok: false, message: '빈 칸이에요' })
+      const c = count === 'all' ? it.count : Math.min(it.count, Number(count))
+      if (!Number.isInteger(c) || c < 1) return resolve({ ok: false, message: '개수가 올바르지 않아요' })
+      dropSlots([{ slot, count: c }], itemLabel(it.name), msg => resolve({ ok: /떨어뜨렸어요/.test(msg), message: msg }))
+    }),
+    findBlocks: (term, radius, around) => {
+      const names = state.world.matchNames(BLOCK_ALIASES[term] || term)
+      const origin = around || (state.me.pos && toFeet(state.me.pos))
+      return { names, origin, results: names.length && origin ? state.world.find(names, origin, radius).slice(0, 50) : [] }
+    },
+    status: () => ({
+      name: myName(),
+      pos: state.me.pos && toFeet(state.me.pos),
+      health: state.me.health,
+      maxHealth: state.me.maxHealth,
+      hunger: state.me.hunger,
+      air: airBubbles(),
+      phase: state.time == null ? null : isNight(state.time) ? 'night' : 'day',
+      weather: weatherName(state.weather),
+      gameDay: state.time == null ? null : gameDay(state.time),
+      gameTime: state.time == null ? null : ((state.time % 24000) + 24000) % 24000,
+      online: [...state.online.values()].filter(n => n !== myName()),
+      nearby: [...state.entities.values()].map(e => ({ name: e.name, pos: toFeet(e.pos), biome: biomeOf(e.pos)?.ko || null, distance: +dist3d(e.pos, state.me.pos).toFixed(1) })),
+      alertMobs: [...state.mobs.values()]
+        .filter(m => data.settings.alertMobs.includes(shortName(m.type)))
+        .map(m => ({ type: mobLabel(shortName(m.type)), distance: +dist3d(m.pos, state.me.pos).toFixed(1) })),
+      mobCount: state.mobs.size,
+      route: state.route ? { stops: state.route.stops.map(s => s.name), i: state.route.i, loop: state.route.loop } : null,
+      explore: state.explore ? { chunks: state.explore.visited.size, radius: state.explore.radius } : null,
+      fleeing: !!state.flee,
+      boat: state.boat || state.boatTrip ? { riding: !!state.boat?.riding, phase: state.boat?.phase || state.boatTrip?.step, target: state.boat?.target || null, trip: !!state.boatTrip } : null,
+      inventory: state.inventory.filter(Boolean).map(({ name, count }) => ({ name, count })),
+      // slot-by-slot view for the web page (null = empty)
+      slots: {
+        received: state.inventory.length > 0,
+        hotbar: Array.from({ length: 9 }, (_, i) => slotView(state.inventory[i])),
+        backpack: Array.from({ length: 27 }, (_, i) => slotView(state.inventory[i + 9])),
+        armor: (state.windows.armor || []).map(slotView),
+        offhand: (state.windows.offhand || []).map(slotView),
+        selected: state.selectedSlot ?? null
+      },
+      invEvents: state.invEvents.slice(-15),
+      eating: state.eat ? state.eat.food.ko : null,
+      dead: !!state.dead,
+      biome: biomeOf(state.me.pos),
+      sleeping: !!state.sleeping,
+      world: state.world.summary(),
+      ground: state.me.pos ? (() => { const f = toFeet(state.me.pos); return state.world.groundBelow(f.x, f.y - 0.01, f.z) })() : null,
+      food: state.inventory.slice(0, 9).filter(it => it && FOOD.has(it.name) && !FOOD.get(it.name).risky).map(it => `${FOOD.get(it.name).ko} x${it.count}`),
+      follow: followTarget || null,
+      goto: gotoTarget
+    })
+  }
+
+  // ---- disconnect / reconnect ----
+  function scheduleReconnect (reason) {
+    if (state.ended) return // close() below re-emits 'close'; handle each client once
+    state.ended = true
+    if (state.loop) { clearInterval(state.loop); state.loop = null }
+    state.spawned = false
+    if (current === api) current = null
+    if (shared.client === client) shared.client = null
+    shared.connected = false
+    if (reconnectTimer) return
+    if (shared.offline || shuttingDown) { // disconnected on purpose: stay out
+      try { client.close() } catch {}
+      shared.status = 'offline'
+      log('info', `월드에서 나왔어요 (${reason}). 다시 들어가려면 웹의 접속 버튼이나 터미널 ${PREFIX}connect`)
+      return
+    }
+    if (shared.switchNow) { // switching worlds: go straight to the new one
+      shared.switchNow = false
+      try { client.close() } catch {}
+      reconnectTimer = setTimeout(start, 1000)
+      return
+    }
+    shared.status = 'waiting'
+    const sec = config.reconnectDelaySec || 15
+    log('warn', `연결 끊김: ${reason}. ${sec}초 후 재접속합니다.`)
+    try { client.close() } catch {}
+    reconnectTimer = setTimeout(start, sec * 1000)
+  }
+
+  client.on('kick', p => scheduleReconnect(`킥 (${p.message || p.reason || '이유 없음'})`))
+  client.on('close', () => scheduleReconnect('연결 종료'))
+  client.on('error', err => scheduleReconnect(`오류 - ${err.message}`))
+}
+
+// ---------- reminders (survive reconnects and restarts via data.json) ----------
+setInterval(() => {
+  if (!current) return // fire once the bot is back in the world
+  const now = Date.now()
+  const due = data.reminders.filter(r => r.due <= now)
+  if (!due.length) return
+  for (const r of due) {
+    current.say(`[알림] ${r.who ? r.who + '님, ' : ''}${r.text}`)
+    log('info', `알림: ${r.text}`)
+  }
+  data.reminders = data.reminders.filter(r => r.due > now)
+  saveData()
+}, 250)
+
+// ---------- terminal input ----------
+// "!명령어" runs a bot command, "/명령어" runs a slash command as the bot, anything else is said in chat.
+if (process.stdin.isTTY && config.terminalInput !== false) {
+  const rl = readline.createInterface({ input: process.stdin })
+  const consoleReply = msg => log('console', msg)
+  rl.on('line', line => {
+    line = line.trim()
+    if (!line) return
+    if (line.startsWith(PREFIX) && globalCommand(line.slice(PREFIX.length).trim(), consoleReply)) return
+    if (!current) { consoleReply(`아직 월드에 접속하지 않았어요 (${PREFIX}connect 로 접속)`); return }
+    if (line.startsWith(PREFIX)) current.handleCommand(config.consoleName || '', line.slice(PREFIX.length).trim(), consoleReply)
+    else if (line.startsWith('/')) current.runCommand(line, consoleReply)
+    else current.say(line)
+  })
+  log('info', `터미널 입력 사용 가능: ${PREFIX}명령어 / /슬래시명령어 / 그 외는 채팅으로 보내요`)
+}
+
+// ---------- terminal-only commands (also while not in a world) ----------
+// !worlds, !connect [번호|친구 이름|auto], !disconnect, !webpass <비밀번호>|off, !tunnel on|off
+function globalCommand (line, reply) {
+  const [cmd, ...args] = line.split(/\s+/)
+  const arg = args.join(' ')
+  switch ((cmd || '').toLowerCase()) {
+    case 'worlds':
+      listWorlds(true).then(list => {
+        if (!list.length) return reply('지금 열려 있는 친구 월드가 없어요')
+        list.forEach((w, i) => reply(`[${i + 1}] ${w.host} / ${w.world} / ${w.version} / ${w.members ?? '?'}/${w.max ?? '?'}명`))
+        reply(`접속: ${PREFIX}connect <번호|친구 이름>, 지금 고른 친구: ${targetHost() || '(자동: 첫 번째)'}`)
+      }).catch(err => reply(`월드 목록을 못 가져왔어요: ${err.message}`))
+      return true
+    case 'connect': {
+      let host
+      if (/^(auto|자동)$/i.test(arg)) host = ''
+      else if (/^\d+$/.test(arg)) {
+        const w = shared.worlds?.list[Number(arg) - 1]
+        if (!w) { reply(`먼저 ${PREFIX}worlds 로 목록을 보고 번호를 골라주세요`); return true }
+        host = w.host
+      } else if (arg) host = arg
+      reply(connectBot(host, '터미널'))
+      return true
+    }
+    case 'disconnect':
+      disconnectBot('터미널'); reply(`접속을 끊었어요. 다시 들어가려면 ${PREFIX}connect`)
+      return true
+    case 'webpass':
+      if (!guard) { reply('웹 페이지가 꺼져 있어요 (config webPort)'); return true }
+      try {
+        if (/^(off|끔)$/i.test(arg)) {
+          if (tunnel?.want) tunnel.stop()
+          guard.setPassword(null); reply('웹 비밀번호를 지웠어요 (이 PC에서만 열려요, 터널도 껐어요)')
+        } else if (!arg) reply(`웹 비밀번호: ${guard.hasPassword() ? '설정됨' : '없음'} (${PREFIX}webpass <8글자 이상> / ${PREFIX}webpass off)`)
+        else { guard.setPassword(arg); reply('웹 비밀번호를 바꿨어요. 로그인한 사람은 모두 다시 로그인해야 해요') }
+      } catch (err) { reply(err.message) }
+      return true
+    case 'tunnel':
+      if (!tunnel) { reply('웹 페이지가 꺼져 있어요 (config webPort)'); return true }
+      try {
+        const [sub, ...rest] = args
+        if (/^token$/i.test(sub || '')) { // !tunnel token <cloudflare tunnel token> [https://고정 주소] | !tunnel token off
+          if (/^(off|끔)$/i.test(rest[0] || '')) { data.web = { ...(data.web || {}), tunnelToken: undefined, tunnelUrl: undefined }; saveData(); reply('고정 터널 설정을 지웠어요 (다음부터 임시 주소)') } else if (!rest[0] || rest[0].length < 50) reply(`사용법: ${PREFIX}tunnel token <Cloudflare 터널 토큰> [https://내주소]`)
+          else { data.web = { ...(data.web || {}), tunnelToken: rest[0], tunnelUrl: rest[1] || undefined }; saveData(); reply(`고정 터널 토큰을 저장했어요${rest[1] ? ` (주소 ${rest[1]})` : ''}. ${PREFIX}tunnel off 후 on 하면 적용돼요`) }
+          return true
+        }
+        if (/^(on|켬|켜)$/i.test(arg)) { reply(startTunnel('터미널')) } else if (/^(off|끔|꺼)$/i.test(arg)) { tunnel.stop(); setTunnelWanted(false); reply('터널을 껐어요') } else {
+          const t = tunnel.info()
+          reply(`터널: ${t.state === 'on' ? '켜짐 ' + t.url : t.state === 'starting' ? '켜는 중' : '꺼짐'}${t.error ? ' (' + t.error + ')' : ''} (${PREFIX}tunnel on/off)`)
+        }
+      } catch (err) { reply(err.message) }
+      return true
+  }
+  return false
+}
+
+if (process.env.BOT_TEST) global.__botGlobal = { globalCommand, connectBot, disconnectBot, shared }
+
+// ---------- web status page ----------
+let guard = null; let tunnel = null
+function setTunnelWanted (on) { data.web = { ...(data.web || {}), tunnel: on }; saveData() }
+function startTunnel (by) {
+  if (!guard.hasPassword()) throw new Error(`먼저 웹 비밀번호를 정해주세요: 터미널에서 ${PREFIX}webpass <8글자 이상>`)
+  tunnel.bin = tunnel.bin || Tunnel.findBin(ROOT, config.cloudflaredPath)
+  tunnel.start()
+  setTunnelWanted(true)
+  log('info', `터널 켜기 (${by})`)
+  return '터널을 켜는 중이에요. 몇 초 뒤 주소가 나와요 (웹 페이지 / 로그)'
+}
+if (config.webPort !== 0) {
+  const port = config.webPort || 8080
+  const host = config.webHost || '127.0.0.1'
+  guard = new WebGuard({ get: () => data.web?.password || null, set: v => { data.web = { ...(data.web || {}), password: v }; saveData() } }, log)
+  tunnel = new Tunnel({ port, bin: Tunnel.findBin(ROOT, config.cloudflaredPath), log, named: () => (data.web?.tunnelToken ? { token: data.web.tunnelToken, url: data.web.tunnelUrl } : null) })
+  if (data.web?.tunnel && guard.hasPassword()) { try { tunnel.start() } catch (err) { log('warn', `터널을 못 켰어요: ${err.message}`) } }
+  const page = fs.readFileSync(path.join(ROOT, 'status.html'))
+  // JSON only: browsers must preflight a cross-site JSON POST, which this server never approves,
+  // so other websites can't change anything through your browser.
+  function readJson (req, res, handle) {
+    const json = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(obj)) }
+    if (!String(req.headers['content-type'] || '').startsWith('application/json')) return json(415, { error: 'JSON 으로 보내주세요' })
+    let body = ''
+    req.on('data', c => { body += c; if (body.length > 20000) req.destroy() })
+    req.on('end', () => {
+      try { json(200, handle(JSON.parse(body || '{}'))) } catch (err) { json(400, { error: err.message }) }
+    })
+  }
+  const handler = (req, res) => {
+    res.setHeader('x-frame-options', 'DENY')
+    res.setHeader('referrer-policy', 'no-referrer')
+    const sendJson = (code, obj, headers = {}) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers }); res.end(JSON.stringify(obj)) }
+    if (req.url === '/api/login' && req.method === 'POST') {
+      if (!String(req.headers['content-type'] || '').startsWith('application/json')) return sendJson(415, { error: 'JSON 으로 보내주세요' })
+      if (!guard.hasPassword()) return sendJson(400, { error: '비밀번호가 정해지지 않았어요' })
+      let body = ''
+      req.on('data', c => { body += c; if (body.length > 2000) req.destroy() })
+      req.on('end', () => {
+        let pw = ''
+        try { pw = JSON.parse(body).password } catch {}
+        const r = guard.login(req, pw)
+        if (r.ok) sendJson(200, { ok: true }, { 'set-cookie': r.cookie }); else sendJson(r.retryAfterSec ? 429 : 401, { error: r.error })
+      })
+      return
+    }
+    if (!guard.allowed(req)) {
+      if (!guard.hasPassword()) { res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' }); return res.end('비밀번호가 정해지지 않아서 외부에서는 열 수 없어요') }
+      if (req.url.startsWith('/api/')) return sendJson(401, { error: '로그인이 필요해요', login: true })
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
+      return res.end(LOGIN_PAGE)
+    }
+    if (req.url === '/api/logout' && req.method === 'POST') { guard.logout(req); return sendJson(200, { ok: true }, { 'set-cookie': 'botsid=; Path=/; Max-Age=0' }) }
+    if (req.url === '/api/worlds') {
+      return listWorlds(false).then(list => sendJson(200, { worlds: list, target: targetHost() })).catch(err => sendJson(502, { error: `월드 목록을 못 가져왔어요: ${err.message}` }))
+    }
+    if (req.url === '/api/connect' && req.method === 'POST') return readJson(req, res, b => ({ ok: true, message: connectBot(b.host === undefined ? undefined : String(b.host ?? ''), '웹') }))
+    if (req.url === '/api/disconnect' && req.method === 'POST') return readJson(req, res, () => { disconnectBot('웹'); return { ok: true, message: '접속을 끊었어요' } })
+    if (req.url === '/api/tunnel' && req.method === 'POST') {
+      return readJson(req, res, b => {
+        if (b.on) return { ok: true, message: startTunnel('웹') }
+        tunnel.stop(); setTunnelWanted(false)
+        return { ok: true, message: '터널을 껐어요' + (WebGuard.viaTunnel(req) ? ' (이 페이지도 곧 끊겨요)' : '') }
+      })
+    }
+    if (req.url === '/api/status') {
+      const body = {
+        connected: shared.connected,
+        conn: { status: shared.status, offline: shared.offline, target: targetHost() },
+        web: { password: guard.hasPassword(), tunnel: tunnel.info(), tunnelAvailable: !!(tunnel.bin || Tunnel.findBin(ROOT, config.cloudflaredPath)), viaTunnel: WebGuard.viaTunnel(req) },
+        world: shared.world,
+        host: shared.host,
+        since: shared.since,
+        bot: current ? current.status() : null,
+        places: data.bookmarks,
+        placesVersion: data.placesVersion,
+        stay: data.stay,
+        reminders: data.reminders.map(r => ({ text: r.text, who: r.who, inMs: r.due - Date.now() })),
+        settings: data.settings,
+        mobCatalog: MOB_CATALOG.map(([id, ko, hostile]) => ({ id, ko, hostile })),
+        radiusRange: [RADIUS_MIN, RADIUS_MAX],
+        log: recentLog
+      }
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+      res.end(JSON.stringify(body))
+    } else if (req.url.startsWith('/api/block?') || req.url.startsWith('/api/find?')) {
+      const q = new URL(req.url, 'http://x').searchParams
+      const json = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(obj)) }
+      if (!current) return json(503, { error: '봇이 월드에 없어요' })
+      if (req.url.startsWith('/api/block?')) {
+        const [x, y, z] = ['x', 'y', 'z'].map(k => Number(q.get(k)))
+        if (![x, y, z].every(Number.isFinite)) return json(400, { error: '좌표 x, y, z 를 숫자로 적어주세요' })
+        const b = current.blockAt(x, y, z)
+        return json(200, b ? { x: Math.floor(x), y: Math.floor(y), z: Math.floor(z), ...b } : { error: '그 위치의 땅 정보가 아직 없어요 (봇에게서 너무 멀어요)' })
+      }
+      const term = (q.get('q') || '').trim()
+      if (!term) return json(400, { error: '찾을 블록 이름을 적어주세요' })
+      const radius = Math.max(4, Math.min(96, Number(q.get('r')) || 32))
+      const r = current.findBlocks(term, radius)
+      if (!r.names.length) return json(400, { error: `'${term}' 이름의 블록을 모르겠어요 (영어 ID로 써보세요, 예: iron_ore)` })
+      return json(200, { term, radius, names: r.names.slice(0, 20), results: r.results.map(f => ({ ...f, distance: +f.distance.toFixed(1) })) })
+    } else if (req.url === '/api/drop' && req.method === 'POST') {
+      const json = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(obj)) }
+      if (!String(req.headers['content-type'] || '').startsWith('application/json')) return json(415, { error: 'JSON 으로 보내주세요' })
+      let body = ''
+      req.on('data', c => { body += c; if (body.length > 2000) req.destroy() })
+      req.on('end', async () => {
+        try {
+          const { slot, count } = JSON.parse(body || '{}')
+          if (!current) return json(503, { error: '봇이 월드에 없어요' })
+          if (!Number.isInteger(slot) || slot < 0 || slot > 35) return json(400, { error: '칸 번호가 올바르지 않아요' })
+          const r = await current.dropSlot(slot, count)
+          json(r.ok ? 200 : 400, r.ok ? { ok: true, message: r.message } : { error: r.message })
+        } catch (err) { json(400, { error: err.message }) }
+      })
+    } else if (req.url === '/api/places' && req.method === 'POST') {
+      readJson(req, res, body => {
+        const { action, name, newName, pos } = body
+        switch (action) {
+          case 'save': {
+            const r = places.save(name, pos, '웹')
+            return { ok: true, message: `'${r.name}' ${r.overwritten ? '위치를 바꿨어요' : '저장했어요'}` }
+          }
+          case 'savebot': { // "봇 위치로 저장"
+            const p = current?.status().pos
+            if (!p) throw new Error('봇이 월드에 없어서 위치를 몰라요')
+            const r = places.save(name, p, '웹')
+            return { ok: true, message: `'${r.name}' 을(를) 봇 위치로 저장했어요` }
+          }
+          case 'remove':
+            return { ok: true, message: `'${places.remove(name, '웹')}' 지웠어요` }
+          case 'rename': {
+            const r = places.rename(name, newName, '웹')
+            return { ok: true, message: `'${r.from}' → '${r.to}'` }
+          }
+          case 'go': case 'tp': {
+            if (!current) throw new Error('봇이 월드에 없어요')
+            if (!findPlaceName(name)) throw new Error(`'${name}' 장소가 없어요`)
+            const replies = []
+            current.handleCommand('', `${action} ${findPlaceName(name)}`, msg => { replies.push(msg); log('web', msg) })
+            return { ok: true, message: replies.join(' ') || (action === 'tp' ? '순간이동을 요청했어요' : '출발했어요') }
+          }
+          default: throw new Error('알 수 없는 작업이에요')
+        }
+      })
+    } else if (req.url === '/api/settings' && req.method === 'POST') {
+      // JSON only: browsers must preflight a cross-site JSON POST, which this server never approves,
+      // so other websites can't change the settings through your browser.
+      const json = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(obj)) }
+      if (!String(req.headers['content-type'] || '').startsWith('application/json')) return json(415, { error: 'JSON 으로 보내주세요' })
+      let body = ''
+      req.on('data', c => { body += c; if (body.length > 20000) req.destroy() })
+      req.on('end', () => {
+        try {
+          const { alertMobs, alertRadius, weatherAlerts, autoEat, biomeAlerts, move } = JSON.parse(body)
+          updateSettings({ alertMobs, alertRadius, weatherAlerts, autoEat, biomeAlerts, move }, '웹')
+          json(200, { ok: true, settings: data.settings })
+        } catch (err) { json(400, { error: err.message }) }
+      })
+    } else if (req.url === '/' || req.url === '/index.html') {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+      res.end(page)
+    } else {
+      res.writeHead(404); res.end('not found')
+    }
+  }
+  http.createServer(handler)
+    .on('error', err => log('error', `웹 상태 페이지를 열지 못했어요 (${port}번 포트): ${err.message}`))
+    .listen(port, host, () => {
+      if (host === '0.0.0.0') {
+        const ips = Object.entries(require('os').networkInterfaces())
+          .filter(([name]) => !/^(docker|br-|veth|virbr|lo)/.test(name)) // skip docker/VM bridges
+          .flatMap(([, list]) => list)
+          .filter(i => i.family === 'IPv4' && !i.internal)
+          .map(i => `http://${i.address}:${port}`)
+        log('info', `웹 상태 페이지: http://localhost:${port} (다른 기기: ${ips.join(', ') || 'IP 확인 필요'})`)
+      } else log('info', `웹 상태 페이지: http://localhost:${port}`)
+    })
+  // Some browsers try IPv6 (::1) first for "localhost"; answer there too when only this PC is allowed.
+  if (host === '127.0.0.1') http.createServer(handler).on('error', () => {}).listen(port, '::1')
+}
+
+let shuttingDown = false
+function shutdown () {
+  if (shuttingDown) return // Ctrl+C reaches both npm and node, so this can run twice
+  shuttingDown = true
+  log('info', '봇 종료')
+  if (current) current.leave()
+  if (tunnel) tunnel.stop()
+  setTimeout(() => process.exit(0), 500).unref() // give the goodbye packet a moment to go out
+}
+process.on('SIGINT', shutdown)
+process.on('SIGTERM', shutdown)
+process.on('uncaughtException', err => log('error', err.stack || err.message))
+process.on('unhandledRejection', err => log('error', `처리되지 않은 오류: ${err?.stack || err}`))
+start()

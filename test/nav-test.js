@@ -1,0 +1,176 @@
+// Whole-bot navigation test: the real bot.js walks over terrain sent in the real chunk format.
+// There is no server physics: the bot's own position prediction is what moves it.  Run: node test/nav-test.js
+const { loadBot, tester } = require('./mock')
+const m = loadBot({ port: 18091 })
+const { check, done } = tester(m.print)
+
+// a door the bot clicks opens (or closes) like on a real server
+m.hooks.push((name, p) => {
+  if (name !== 'inventory_transaction' || p.transaction?.transaction_type !== 'item_use' || p.transaction.transaction_data.action_type !== 'click_block') return
+  const b = p.transaction.transaction_data.block_position
+  const st = m.world().blockAt(b.x, b.y, b.z)
+  if (!st || !/door|gate/.test(st.name)) return
+  const open = st.properties.open_bit ? 0 : 1
+  m.put(b.x, b.y, b.z, st.name, { ...st.properties, open_bit: open })
+  m.opened = (m.opened || 0) + (open ? 1 : 0); m.closed = (m.closed || 0) + (open ? 0 : 1)
+})
+let track = []
+m.hooks.push((name, p) => { if (name === 'player_auth_input') track.push({ ...p.position, in: p.input_data }) })
+const has = (p, f) => p.in && (Array.isArray(p.in) ? p.in.includes(f) : p.in[f])
+
+const ground = (x, z, extra = []) => [{ y: 63, name: 'grass_block' }, ...extra.filter(b => b.x === x && b.z === z)]
+async function scene (blocks, start = [0.5, 0.5]) {
+  await m.sendTerrain(-1, -1, 1, 1, (x, z) => ground(x, z, blocks))
+  m.client.emit('move_player', { runtime_id: 1n, position: { x: start[0], y: 65.62, z: start[1] }, mode: 'teleport' })
+  await m.wait(100)
+  track = []
+}
+async function go (cmd, ms = 15000) {
+  const n = m.chats().length
+  m.say('Eking The God', cmd)
+  const r = await m.waitFor(() => m.replyAfter(n + 1, '도착', '그쪽으로', '시간 안에'), ms)
+  return r || '(답 없음)'
+}
+const inSolid = blocks => track.some(p => blocks.some(b => b.solid !== false && b.x === Math.floor(p.x) && b.z === Math.floor(p.z) && b.y === Math.floor(p.y - 1.62)))
+const B = (x, y, z, name, states, solid) => ({ x, y, z, name, states, solid })
+
+;(async () => {
+  await m.spawn()
+  m.world = () => m.botState().world
+
+  { // wall with one gap
+    const wall = []; for (let z = -10; z <= 10; z++) if (z !== 6) for (let y = 64; y <= 66; y++) wall.push(B(5, y, z, 'stone'))
+    await scene(wall)
+    const r = await go('!goto 10 64 0')
+    check('wall with a gap: arrives', r.startsWith('도착'), r)
+    check('wall with a gap: never walked into the wall', !inSolid(wall) && track.some(p => Math.floor(p.x) === 5 && Math.floor(p.z) === 6))
+  }
+  { // closed door in a wall: opens it, walks through, closes it behind
+    const w = []; for (let z = -10; z <= 10; z++) if (z !== 0) for (let y = 64; y <= 66; y++) w.push(B(5, y, z, 'stone'))
+    w.push(B(5, 64, 0, 'wooden_door', { open_bit: 0, upper_block_bit: 0 }, false), B(5, 65, 0, 'wooden_door', { open_bit: 0, upper_block_bit: 1 }, false), B(5, 66, 0, 'stone'))
+    m.opened = m.closed = 0
+    await scene(w)
+    const r = await go('!goto 10 64 0')
+    await m.wait(1000)
+    check('door: arrives through it', r.startsWith('도착') && !inSolid(w), r)
+    check('door: opened it and closed it behind', m.opened >= 1 && m.closed >= 1, `opened ${m.opened}, closed ${m.closed}`)
+  }
+  { // long walk: sprints, then stops sprinting near the end
+    await scene([])
+    const r = await go('!goto 14 64 0')
+    const firstSprint = track.findIndex(p => has(p, 'start_sprinting'))
+    const stop = track.findIndex(p => has(p, 'stop_sprinting'))
+    check('open field: arrives', r.startsWith('도착'), r)
+    check('sprints on a long stretch and stops before arriving', firstSprint >= 0 && stop > firstSprint && track.slice(stop + 1).every(p => !has(p, 'sprinting')), `start ${firstSprint}, stop ${stop}`)
+    const n = track.length
+    await m.say('Eking The God', '!move sprint off'); await m.wait(200); track = []
+    await go('!goto 0 64 0')
+    check('!move sprint off: walks', !track.some(p => has(p, 'sprinting')) && n > 0)
+    await m.say('Eking The God', '!move sprint on'); await m.wait(200)
+  }
+  { // river across the map: swims over and climbs out
+    const river = []; for (let x = 4; x <= 9; x++) for (let z = -16; z <= 31; z++) { for (let y = 60; y <= 62; y++) river.push(B(x, y, z, 'water', undefined, false)); river.push(B(x, 63, z, 'air', undefined, false)) }
+    await scene(river)
+    const r = await go('!goto 12 64 0', 25000)
+    check('river: swims across and arrives', r.startsWith('도착'), r)
+    const wet = track.filter(p => p.x >= 4 && p.x < 10)
+    check('river: swims fast (sprint-swim) across the middle', track.some(p => has(p, 'start_swimming')) && wet.some(p => has(p, 'sprinting')), `${wet.length} ticks in water: ${[...new Set(wet.map(p => [Math.floor(p.x), p.y.toFixed(1), p.in.join('+')].join(' ')))].slice(0, 8).join(' / ')}`)
+    check('river: slows to normal swimming (jump held) to climb out', wet.some(p => has(p, 'jumping') && !has(p, 'sprinting')) && track.some(p => has(p, 'stop_swimming')))
+    await m.say('Eking The God', '!move swim off'); await m.wait(200)
+    const r2 = await go('!goto 0 64 0')
+    check('river, swimming off: no way back', r2.startsWith('그쪽으로'), r2)
+    await m.say('Eking The God', '!move swim on'); await m.wait(200)
+  }
+  { // a creeper walks up: runs away, says so, then goes back to the goto
+    await scene([])
+    const n = m.chats().length
+    m.say('Eking The God', '!goto 12 64 0')
+    await m.wait(300)
+    const p0 = m.botState().me.pos
+    m.client.emit('add_entity', { runtime_id: 77n, unique_id: -77n, entity_type: 'minecraft:creeper', position: { x: p0.x + 3, y: 64, z: p0.z } })
+    await m.wait(1500)
+    const p1 = m.botState().me.pos
+    const cp = { x: p0.x + 3, z: p0.z }
+    const d0 = Math.hypot(p0.x - cp.x, p0.z - cp.z); const d1 = Math.hypot(p1.x - cp.x, p1.z - cp.z)
+    check('creeper ahead: gets away from it, without falling far back from the goal', d1 > d0 + 1 && p1.x > p0.x - 4, `creeper dist ${d0.toFixed(1)} → ${d1.toFixed(1)}, x ${p0.x.toFixed(1)} → ${p1.x.toFixed(1)}`)
+    check('creeper ahead: tells the players', m.chats().slice(n).some(c => c.includes('크리퍼')))
+    m.client.emit('remove_entity', { entity_id_self: -77n })
+    m.state = m.botState(); m.state.mobs.delete('77')
+    const r = await m.waitFor(() => m.replyAfter(n, '도착', '그쪽으로', '시간 안에'), 15000)
+    check('creeper gone: carries on to the goal', (r || '').startsWith('도착'), r || '(답 없음)')
+  }
+  { // route: coordinates and a saved place, one after another
+    await scene([])
+    m.say('Eking The God', '!save 우물 3 64 9'); await m.wait(200)
+    const n = m.chats().length
+    m.say('Eking The God', '!route 8 64 0, 우물, 0 0')
+    const end = await m.waitFor(() => m.replyAfter(n, '경로 끝', '경로 중단'), 30000)
+    const said = m.chats().slice(n)
+    check('route: announces each stop', said.some(c => c.startsWith('경유지 도착 (1/3')) && said.some(c => c.startsWith('경유지 도착 (2/3 우물')), said.join(' | '))
+    check('route: reaches the end', (end || '').startsWith('경로 끝까지 도착했어요 (3/3'), end || '(답 없음)')
+    const n2 = m.chats().length
+    m.say('Eking The God', '!route 8 0, 없는곳')
+    check('route: unknown place is refused', (await m.waitFor(() => m.chats()[n2], 2000) || '').includes("'없는곳' 장소가 없어요"))
+  }
+  { // explore: wanders into new chunks until stopped
+    await scene([])
+    const n = m.chats().length
+    m.say('Eking The God', '!explore 40')
+    await m.wait(12000)
+    const e = m.botState().explore
+    check('explore: started and visiting new chunks', m.chats().slice(n).some(c => c.startsWith('탐험 시작')) && e && e.visited.size >= 2, `${e?.visited.size} chunks, ${e?.legs} legs`)
+    m.say('Eking The God', '!stop'); await m.wait(300)
+    check('explore: !stop ends it', !m.botState().explore)
+  }
+  { // pond in the way (no swimming yet): walks around
+    const pond = []; for (let x = 3; x <= 7; x++) for (let z = -4; z <= 4; z++) pond.push(B(x, 63, z, 'water', undefined, false))
+    await scene(pond)
+    const r = await go('!goto 10 64 0')
+    check('pond: arrives', r.startsWith('도착'), r)
+    check('pond: kept its feet dry', !track.some(p => p.x >= 3 && p.x < 8 && Math.abs(p.z - 0.5) < 4.5 && p.y < 65.6), '')
+  }
+  { // ladder up a 4-high block, goal on top
+    const w = []; for (let x = 5; x <= 10; x++) for (let z = -3; z <= 3; z++) for (let y = 64; y <= 67; y++) w.push(B(x, y, z, 'stone'))
+    for (let y = 64; y <= 67; y++) w.push(B(4, y, 0, 'ladder', { facing_direction: 4 }, false))
+    await scene(w)
+    const r = await go('!goto 7 68 0')
+    check('ladder: climbs to the top', r.startsWith('도착') && r.includes('68'), r)
+  }
+  { // a "ghost" obstacle only the server knows about (here: column 5,0): stuck 30s → avoids it and goes around
+    await scene([])
+    let pushed = 0
+    const ghost = (name, p) => {
+      if (name !== 'player_auth_input') return
+      if (Math.floor(p.position.x) === 5 && Math.floor(p.position.z) === 0) { pushed++; m.client.emit('move_player', { runtime_id: 1n, position: { x: 4.5, y: 65.62, z: 0.5 }, mode: 'normal' }) }
+    }
+    m.hooks.push(ghost)
+    const n = m.chats().length
+    m.say('Eking The God', '!goto 10 64 0')
+    const r = await m.waitFor(() => m.replyAfter(n, '도착', '그쪽으로', '시간 안에', '계속 막혀서'), 45000)
+    m.hooks.splice(m.hooks.indexOf(ghost), 1)
+    check('stuck 30s at a hidden obstacle: re-routes around it and arrives', (r || '').startsWith('도착') && pushed > 0 && m.logs.some(l => /30초 동안 거의 못 움직였어요/.test(l)), `${r}, pushed back ${pushed}x`)
+    check('stuck: tells the players once', m.chats().slice(n).some(c => c.startsWith('여기서 막혔어요')))
+  }
+  { // walled-in goal: gives up and says so
+    const w = []; for (let x = 6; x <= 10; x++) for (let z = -2; z <= 2; z++) if (x === 6 || x === 10 || Math.abs(z) === 2) for (let y = 64; y <= 66; y++) w.push(B(x, y, z, 'stone'))
+    await scene(w)
+    const r = await go('!goto 8 64 0')
+    check('enclosed goal: reports no way, with the current position', r.startsWith('그쪽으로') && /지금 위치: [\d.-]+, 64\.0, [\d.-]+, 목표까지 \d+블록/.test(r), r)
+  }
+  { // movement settings
+    const ask = async cmd => { const n = m.chats().length; m.say('Eking The God', cmd); return (await m.waitFor(() => m.chats()[n], 2000)) || '' }
+    check('!move time 5m', (await ask('!move time 5m')).includes('5분') && m.botState() && true)
+    check('!timeout off', (await ask('!timeout off')).includes('제한 없음'))
+    check('!move time 3: refused', (await ask('!move time 3')).includes('10~3600'))
+    check('!move sprint off', (await ask('!move sprint off')).includes('달리기 끔'))
+    await ask('!move sprint on'); await ask('!move time 120')
+    // air bubbles: server sends air ticks (300 = 10 bubbles)
+    m.client.emit('set_entity_data', { runtime_entity_id: 1n, metadata: [{ key: 'air', type: 'short', value: 150 }, { key: 'max_airdata_max_air', type: 'short', value: 300 }], tick: 0n })
+    const air = await ask('!air'); const hp = await ask('!health')
+    const st = await (await fetch(`http://127.0.0.1:${m.port}/api/status`)).json()
+    check('air: !air / !health / web show 5 of 10 bubbles', air.includes('5/10') && hp.includes('공기 5/10') && st.bot.air === 5, `${air} | ${hp} | web ${st.bot.air}`)
+  }
+
+  m.cleanup()
+  process.exit(done() ? 1 : 0)
+})().catch(e => { m.print(e); process.exit(1) })

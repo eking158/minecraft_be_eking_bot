@@ -1,0 +1,145 @@
+// Offline tests for pathfinder.js on hand-built terrain.  Run: node test/path-test.js
+const BOT = require('path').join(__dirname, '..')
+const { World } = require(BOT + '/world.js')
+const { Pathfinder } = require(BOT + '/pathfinder.js')
+let fails = 0
+const check = (l, ok, x = '') => { if (!ok) fails++; console.log(`${ok ? 'PASS' : 'FAIL'} ${l}${x ? '  → ' + x : ''}`) }
+
+function makeWorld (build) {
+  const w = new World({ version: '1.26.60', log: () => {} })
+  w.handleStartGame({ dimension: 'overworld', block_network_ids_are_hashes: false })
+  for (let cx = -2; cx <= 2; cx++) for (let cz = -2; cz <= 2; cz++) w.columns.set(`${cx},${cz}`, w.newColumn(cx, cz))
+  const reg = w.registry
+  const set = (x, y, z, name, states) => {
+    let sid = reg.blocksByName[name].defaultState
+    if (states) {
+      for (let s = reg.blocksByName[name].minStateId; s <= reg.blocksByName[name].maxStateId; s++) {
+        const st = reg.blockStates[s].states
+        if (Object.entries(states).every(([k, v]) => st[k]?.value === v)) { sid = s; break }
+      }
+    }
+    w.columns.get(`${x >> 4},${z >> 4}`).setBlockStateId({ x: x & 15, y, z: z & 15, l: 0 }, sid)
+  }
+  for (let x = -30; x <= 30; x++) for (let z = -30; z <= 30; z++) set(x, 63, z, 'grass_block') // ground: floor F=64
+  build(set)
+  return w
+}
+const feet = (x, z) => ({ x: x + 0.5, y: 64, z: z + 0.5 })
+const onPath = (r, pred) => r.path.some(pred)
+
+{ // open field
+  const r = new Pathfinder(makeWorld(() => {})).find(feet(0, 0), { x: 10.5, y: 64, z: 0.5 })
+  check('open field: complete, ~10 steps', r.complete && r.path.length >= 9 && r.path.length <= 11, `${r.path.length} steps`)
+}
+{ // wall with one gap
+  const w = makeWorld(set => { for (let z = -10; z <= 10; z++) if (z !== 6) for (let y = 64; y <= 66; y++) set(5, y, z, 'stone') })
+  const r = new Pathfinder(w).find(feet(0, 0), { x: 10.5, y: 64, z: 0.5 })
+  check('wall with gap: goes through the gap', r.complete && onPath(r, n => n.x === 5 && n.z === 6) && !onPath(r, n => n.x === 5 && n.z !== 6))
+}
+{ // fence line
+  const w = makeWorld(set => { for (let z = -10; z <= 10; z++) set(5, 64, z, 'oak_fence') })
+  const r = new Pathfinder(w).find(feet(0, 0), { x: 10.5, y: 64, z: 0.5 })
+  check('fence: goes around, never through', r.complete && !onPath(r, n => n.x === 5 && Math.abs(n.z) <= 10))
+}
+{ // steps
+  const w = makeWorld(set => { for (let z = -30; z <= 30; z++) set(5, 64, z, 'stone') })
+  const r = new Pathfinder(w).find(feet(0, 0), { x: 5.5, y: 65, z: 0.5 }, { radius: 0.3 })
+  check('1-block step: jumps up onto it', r.complete && r.path.at(-1).F === 65)
+  const w2 = makeWorld(set => { for (let z = -30; z <= 30; z++) { set(5, 64, z, 'stone'); set(5, 65, z, 'stone') } })
+  check('2-block wall: no way', !new Pathfinder(w2).find(feet(0, 0), { x: 10.5, y: 64, z: 0.5 }, { maxNodes: 4000 }).complete)
+}
+{ // staircases
+  const w = makeWorld(set => { for (let i = 1; i <= 5; i++) { for (let y = 64; y < 64 + i; y++) for (let z = -1; z <= 1; z++) set(i, y, z, 'cobblestone'); for (let z = -1; z <= 1; z++) set(i, 64 + i + 3, z, 'stone') } for (let z = -1; z <= 1; z++) set(0, 67, z, 'stone') })
+  const r = new Pathfinder(w).find(feet(0, 0), { x: 5.5, y: 69, z: 0.5 }, { radius: 0.4 })
+  check('block staircase under a low ceiling: climbable', r.complete && r.path.at(-1).F === 69, JSON.stringify(r.path.map(n => [n.x, n.F])))
+  const w2 = makeWorld(set => { for (let i = 1; i <= 5; i++) { for (let y = 64; y < 64 + i; y++) for (let z = -1; z <= 1; z++) set(i, y, z, 'cobblestone'); for (let z = -1; z <= 1; z++) set(i, 64 + i + 2, z, 'stone') } for (let z = -1; z <= 1; z++) set(0, 66, z, 'stone') })
+  check('staircase with only 2 blocks of room: not climbable', !new Pathfinder(w2).find(feet(0, 0), { x: 5.5, y: 69, z: 0.5 }, { radius: 0.4, maxNodes: 3000 }).complete)
+  const w3 = makeWorld(set => { for (let i = 1; i <= 4; i++) { for (let y = 64; y < 63 + i; y++) set(i, y, 0, 'cobblestone'); set(i, 63 + i, 0, 'stone_stairs', { weirdo_direction: 1 }) } })
+  check('stair blocks: climbable', new Pathfinder(w3).find(feet(0, 0), { x: 4.5, y: 68, z: 0.5 }, { radius: 0.4 }).complete)
+}
+{ // water and lava
+  const w = makeWorld(set => { for (let x = 3; x <= 7; x++) for (let z = -4; z <= 4; z++) set(x, 63, z, 'water') })
+  const r = new Pathfinder(w, { swim: false }).find(feet(0, 0), { x: 10.5, y: 64, z: 0.5 })
+  check('water pool (swimming off): walks around it', r.complete && !onPath(r, n => n.x >= 3 && n.x <= 7 && Math.abs(n.z) <= 4))
+  const wl = makeWorld(set => { for (let z = -1; z <= 1; z++) set(2, 63, z, 'lava'); set(2, 63, 0, 'grass_block') })
+  check('lava beside the path never entered', !onPath(new Pathfinder(wl).find(feet(0, 0), { x: 4.5, y: 64, z: 0.5 }), n => n.x === 2 && n.z !== 0))
+}
+{ // swimming
+  // a river across the whole map: 3 deep, banks 1 block above the water surface
+  const river = makeWorld(set => { for (let x = 4; x <= 9; x++) for (let z = -30; z <= 30; z++) { for (let y = 60; y <= 62; y++) set(x, y, z, 'water'); set(x, 63, z, 'air'); set(x, 59, z, 'stone') } })
+  const r = new Pathfinder(river).find(feet(0, 0), { x: 12.5, y: 64, z: 0.5 })
+  check('river: swims across', r.complete && r.path.some(n => n.swim && Math.abs(n.F - 62.6) < 0.01), JSON.stringify(r.path.map(n => [n.x, n.F, n.swim ? 's' : ''])))
+  check('river: climbs out onto the bank', r.complete && r.path.at(-1).F === 64 && !r.path.at(-1).swim)
+  check('river, swimming off: no way', !new Pathfinder(river, { swim: false }).find(feet(0, 0), { x: 12.5, y: 64, z: 0.5 }, { maxNodes: 4000 }).complete)
+  // the far bank is high (1 block above the water) except a low beach 6 blocks to the side: swims to the beach
+  const beach = makeWorld(set => { for (let x = 4; x <= 9; x++) for (let z = -30; z <= 30; z++) { for (let y = 60; y <= 62; y++) set(x, y, z, 'water'); set(x, 63, z, 'air'); set(x, 59, z, 'stone') } for (let z = 5; z <= 8; z++) { set(10, 63, z, 'air'); set(10, 62, z, 'sand') } })
+  const rb = new Pathfinder(beach).find(feet(0, 0), { x: 14.5, y: 64, z: 0.5 })
+  const out = rb.path.findIndex(n => !n.swim && n.x >= 10)
+  check('high bank vs low beach: climbs out at the beach', rb.complete && out >= 0 && rb.path[out].z >= 5 && rb.path[out].F === 63, JSON.stringify(rb.path.slice(out - 1, out + 1)))
+  const strict = new Pathfinder(river); strict.highWaterExit = false
+  check('high banks switched off (after getting stuck): no way out of the river', !strict.find(feet(0, 0), { x: 12.5, y: 64, z: 0.5 }, { maxNodes: 4000 }).complete)
+  const pond = makeWorld(set => { for (let x = 3; x <= 5; x++) for (let z = -1; z <= 1; z++) set(x, 63, z, 'water') })
+  const rp = new Pathfinder(pond).find(feet(0, 0), { x: 10.5, y: 64, z: 0.5 })
+  check('small pond: walks around instead of wading', rp.complete && !rp.path.some(n => n.swim))
+  const deep = makeWorld(set => { for (let x = 4; x <= 9; x++) for (let z = -30; z <= 30; z++) { for (let y = 58; y <= 63; y++) set(x, y, z, 'water'); set(x, 64, z, 'water') } })
+  check('water up to the brim (no air above until y=65): surface is at 64', new Pathfinder(deep).find(feet(0, 0), { x: 12.5, y: 64, z: 0.5 }).path.some(n => n.swim && Math.abs(n.F - 64.6) < 0.01))
+  const lavaLake = makeWorld(set => { for (let x = 4; x <= 9; x++) for (let z = -30; z <= 30; z++) set(x, 63, z, 'lava') })
+  check('lava lake: never "swum"', !new Pathfinder(lavaLake).find(feet(0, 0), { x: 12.5, y: 64, z: 0.5 }, { maxNodes: 4000 }).complete)
+}
+{ // keeping away from mobs
+  const w = makeWorld(() => {})
+  const plain = new Pathfinder(w).find(feet(0, 0), { x: 16.5, y: 64, z: 0.5 })
+  const r = new Pathfinder(w).find(feet(0, 0), { x: 16.5, y: 64, z: 0.5 }, { danger: [{ x: 8.5, z: 0.5, r: 7, w: 6 }] })
+  const closest = Math.min(...r.path.map(n => Math.hypot(n.x + 0.5 - 8.5, n.z + 0.5 - 0.5)))
+  check('creeper on the straight line: path swings around it', r.complete && closest >= 5, `closest ${closest.toFixed(1)}, ${r.path.length} vs ${plain.path.length} steps`)
+}
+{ // drops
+  const mk = depth => { const w = makeWorld(set => { for (let x = 5; x <= 30; x++) for (let z = -30; z <= 30; z++) { for (let y = 63 - depth + 1; y <= 63; y++) set(x, y, z, 'air'); set(x, 63 - depth, z, 'stone') } }); return w }
+  check('3-block drop: allowed', new Pathfinder(mk(3)).find(feet(0, 0), { x: 8.5, z: 0.5 }).complete)
+  check('5-block drop: refused', !new Pathfinder(mk(5)).find(feet(0, 0), { x: 8.5, z: 0.5 }, { maxNodes: 4000 }).complete)
+}
+{ // doors
+  const door = (name, open) => makeWorld(set => { for (let z = -30; z <= 30; z++) if (z !== 0) for (let y = 64; y <= 66; y++) set(5, y, z, 'stone'); set(5, 64, 0, name, { open_bit: open, upper_block_bit: 0 }); set(5, 65, 0, name, { open_bit: 0, upper_block_bit: 1 }); set(5, 66, 0, 'stone') })
+  const pc = new Pathfinder(door('wooden_door', 0))
+  const rc = pc.find(feet(0, 0), { x: 10.5, y: 64, z: 0.5 })
+  check('closed wooden door: passable (opened on the way)', rc.complete && onPath(rc, n => n.x === 5 && n.z === 0) && pc.doorIn(5, 64, 0)?.y === 64)
+  check('open door: upper half judged by the lower half', new Pathfinder(door('wooden_door', 1)).doorIn(5, 64, 0) === null)
+  const pl = new Pathfinder(door('wooden_door', 0)); pl.locked.add('5,64,0')
+  check('locked door: no way through', !pl.find(feet(0, 0), { x: 10.5, y: 64, z: 0.5 }, { maxNodes: 4000 }).complete)
+  check('iron door: wall', !new Pathfinder(door('iron_door', 0)).find(feet(0, 0), { x: 10.5, y: 64, z: 0.5 }, { maxNodes: 4000 }).complete)
+}
+{ // low floors and slabs
+  const w = makeWorld(set => { for (let x = -30; x <= 30; x++) for (let z = -30; z <= 30; z++) set(x, 63, z, 'water'); for (let x = -1; x <= 12; x++) { set(x, 63, 0, x % 3 === 0 ? 'grass_path' : x % 3 === 1 ? 'soul_sand' : 'farmland'); set(x, 64, -1, 'birch_fence'); set(x, 64, 1, 'birch_fence') } })
+  const r = new Pathfinder(w, { swim: false }).find({ x: 0.5, y: 63.94, z: 0.5 }, { x: 11.5, y: 63.9, z: 0.5 }, { radius: 0.5 })
+  check('dirt path / soul sand / farmland bridge over water', r && r.complete && r.path.length === 11, `${r?.path.length} steps`)
+  const ws = makeWorld(set => { set(3, 64, 0, 'oak_slab'); set(4, 64, 0, 'bed') })
+  const rs = new Pathfinder(ws).find(feet(0, 0), { x: 4.5, y: 64.56, z: 0.5 }, { radius: 0.3 })
+  check('slab then bed: walkable steps', rs.complete && Math.abs(rs.path.at(-1).F - 64.5625) < 0.01)
+}
+{ // ladders and hatches
+  const w = makeWorld(set => { for (let x = 5; x <= 10; x++) for (let z = -3; z <= 3; z++) for (let y = 64; y <= 67; y++) set(x, y, z, 'stone'); for (let y = 64; y <= 67; y++) set(4, y, 0, 'ladder', { facing_direction: 4 }) })
+  const pf = new Pathfinder(w)
+  const r = pf.find(feet(0, 0), { x: 7.5, y: 68, z: 0.5 }, { radius: 0.5 })
+  check('ladder: climbs onto a 4-high block', r.complete && r.path.some(n => n.climb === 'up' && n.x === 4) && r.path.at(-1).F === 68)
+  check('ladder: push toward its wall', JSON.stringify(pf.cell(4, 65, 0).push) === '[1,0]')
+  check('ladder: climbs back down', pf.find({ x: 7.5, y: 68, z: 0.5 }, { x: 0.5, y: 64, z: 0.5 }, { radius: 0.5 }).complete)
+  const hw = makeWorld(set => { for (let x = -4; x <= 4; x++) for (let z = -4; z <= 4; z++) set(x, 67, z, 'stone'); set(0, 67, 0, 'trapdoor', { open_bit: 0, upside_down_bit: 0 }); for (let y = 64; y <= 66; y++) { set(-1, y, 0, 'stone'); set(0, y, 0, 'ladder', { facing_direction: 5 }) } })
+  const ph = new Pathfinder(hw)
+  const up = ph.find(feet(3, 3), { x: 2.5, y: 68, z: 0.5 }, { radius: 0.5 })
+  check('hatch: climbs up through a closed trapdoor', up.complete && up.path.some(n => n.door && n.door.y === 67 && n.climb === 'up'))
+  const down = ph.find({ x: 2.5, y: 68, z: 0.5 }, { x: 3.5, y: 64, z: 3.5 }, { radius: 0.5 })
+  check('hatch: goes down through it too', down.complete && down.path.some(n => n.door && n.door.y === 67 && n.climb === 'down'))
+}
+{ // unloaded land and speed
+  const r = new Pathfinder(makeWorld(() => {})).find(feet(0, 0), { x: 200.5, y: 64, z: 0.5 })
+  check('goal beyond loaded chunks: partial path toward it', !r.complete && r.path.at(-1).x >= 29)
+  const w = makeWorld(set => { for (let z = -29; z <= 29; z++) { set(0, 64, z, 'stone'); set(0, 65, z, 'stone') } })
+  const t = Date.now(); new Pathfinder(w).find(feet(-5, 0), { x: 5.5, y: 64, z: 0.5 })
+  check('big search finishes quickly', Date.now() - t < 1500, `${Date.now() - t}ms`)
+}
+
+module.exports = { makeWorld, feet } // reused by other tests
+if (require.main === module) {
+  console.log(`\n${fails ? fails + ' FAILED' : 'ALL PASSED'}`)
+  process.exit(fails ? 1 : 0)
+}

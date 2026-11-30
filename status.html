@@ -1,0 +1,592 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>봇 상태</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --text: #1d2330; --muted: #6b7280; --line: #e5e7eb;
+    --ok: #15803d; --bad: #b91c1c; --warn: #b45309; --accent: #2563eb; --chip: #eef2ff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12151b; --card: #1b1f27; --text: #e5e7eb; --muted: #9ca3af; --line: #2b313c;
+      --ok: #4ade80; --bad: #f87171; --warn: #fbbf24; --accent: #60a5fa; --chip: #1e293b;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Noto Sans KR", sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; padding: 20px 16px 40px; }
+  header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; margin-bottom: 16px; }
+  h1 { font-size: 20px; margin: 0; }
+  .status { font-weight: 600; }
+  .status.on { color: var(--ok); } .status.off { color: var(--bad); }
+  .sub { color: var(--muted); font-size: 13px; }
+  .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; min-width: 0; }
+  .card h2 { font-size: 13px; font-weight: 600; color: var(--muted); margin: 0 0 8px; text-transform: none; }
+  .big { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .bar { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin: 4px 0 10px; }
+  .bar > span { display: block; height: 100%; background: var(--ok); }
+  .bar.food > span { background: var(--warn); }
+  .bar.air > span { background: #4a9fe0; }
+  .bar.air.low > span { background: var(--bad); }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { padding: 4px 0; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; gap: 8px; }
+  li:last-child { border-bottom: 0; }
+  .num { font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; }
+  .empty { color: var(--muted); }
+  .alert { color: var(--bad); font-weight: 600; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { background: var(--chip); border-radius: 999px; padding: 2px 10px; font-size: 13px; }
+  .log { grid-column: 1 / -1; }
+  .log ol { list-style: none; margin: 0; padding: 0; max-height: 420px; overflow-y: auto; font-size: 13px; }
+  .log li { display: block; }
+  .log .t { color: var(--muted); font-variant-numeric: tabular-nums; margin-right: 6px; }
+  .log .k { font-weight: 600; margin-right: 6px; }
+  .k-chat { color: var(--accent); } .k-join { color: var(--ok); } .k-leave, .k-warn, .k-error, .k-alert { color: var(--bad); }
+  .filters { display: flex; gap: 12px; font-size: 13px; margin-bottom: 6px; color: var(--muted); }
+  .settings, .wide { grid-column: 1 / -1; }
+  .ptable { display: grid; grid-template-columns: minmax(90px, 1.2fr) minmax(150px, 1.4fr) auto; gap: 0 12px; align-items: center; }
+  .ptable > div { padding: 6px 0; border-bottom: 1px solid var(--line); min-width: 0; }
+  .ptable .pname { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ptable .pcoord { font-variant-numeric: tabular-nums; color: var(--muted); }
+  .ptable .pact { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
+  .ptable input { width: 100%; min-width: 0; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; }
+  .ptable .coords { display: flex; gap: 4px; }
+  .ptable .coords input { width: 33%; }
+  .ptable button, .addplace button { font-size: 12px; padding: 3px 8px; }
+  button.danger { color: var(--bad); }
+  .addplace { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 12px; }
+  .addplace input { padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; width: 80px; }
+  .addplace #addName { width: 150px; }
+  #placeMsg { font-size: 13px; }
+  .slots { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 4px; margin: 4px 0 10px; }
+  .slot { border: 1px solid var(--line); border-radius: 6px; min-height: 48px; padding: 3px 4px; font-size: 11px; line-height: 1.25;
+          display: flex; flex-direction: column; justify-content: space-between; background: var(--bg); min-width: 0; }
+  .slot .n { color: var(--muted); font-size: 10px; }
+  .slot .i { overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; word-break: keep-all; }
+  .slot .c { font-variant-numeric: tabular-nums; text-align: right; font-weight: 600; }
+  .slot.empty { opacity: .45; }
+  .slot.filled { cursor: pointer; }
+  .slot.filled:hover { border-color: var(--accent); }
+  #dropMsg { font-size: 13px; }
+  .slot.food { border-color: var(--ok); }
+  .slot.sel { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .invlog { list-style: none; margin: 6px 0 0; padding: 0; font-size: 12px; max-height: 220px; overflow-y: auto; }
+  .invlog li { display: block; padding: 3px 0; }
+  @media (max-width: 560px) { .slot { min-height: 40px; font-size: 10px; } }
+  #placeMsg.ok { color: var(--ok); } #placeMsg.err { color: var(--bad); }
+  #blockMsg { font-size: 13px; }
+  .ok { color: var(--ok); } .err { color: var(--bad); }
+  @media (max-width: 560px) { .ptable { grid-template-columns: 1fr auto; } .ptable .pact { grid-column: 1 / -1; justify-content: flex-start; } }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 12px; }
+  .row label { display: inline-flex; align-items: center; gap: 6px; }
+  input[type=number] { width: 72px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; }
+  .mobgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 2px 12px; margin: 4px 0 12px; }
+  .mobgrid label { display: flex; align-items: center; gap: 6px; padding: 3px 0; font-size: 14px; min-width: 0; }
+  .mobgrid label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .group { font-size: 13px; color: var(--muted); margin: 8px 0 2px; }
+  button { font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--text); cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button:disabled { opacity: .5; cursor: default; }
+  .savebar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  #saveMsg { font-size: 13px; }
+  #saveMsg.ok { color: var(--ok); } #saveMsg.err { color: var(--bad); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1 id="title">봇 상태</h1>
+    <span id="conn" class="status off">연결 확인 중…</span>
+    <span id="since" class="sub"></span>
+    <button type="button" id="logout" hidden style="margin-left:auto">로그아웃</button>
+  </header>
+
+  <div class="grid">
+    <section class="card">
+      <h2>봇</h2>
+      <div class="big" id="pos">–</div>
+      <div class="sub" id="moving"></div>
+      <div style="margin-top:10px">체력 <span id="hpText" class="num"></span></div>
+      <div class="bar"><span id="hp" style="width:0"></span></div>
+      <div>배고픔 <span id="foodText" class="num"></span></div>
+      <div class="bar food"><span id="food" style="width:0"></span></div>
+      <div>공기 <span id="airText" class="num"></span></div>
+      <div class="bar air"><span id="air" style="width:0"></span></div>
+      <div class="sub" id="time"></div>
+      <div class="sub" id="biome"></div>
+    </section>
+
+    <section class="card">
+      <h2>연결</h2>
+      <div id="connState" class="sub"></div>
+      <div class="addplace" style="margin-top:8px">
+        <select id="worldSel" style="flex:1;min-width:0;padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--text);font:inherit"><option value="">(자동: 열려 있는 첫 월드)</option></select>
+        <button type="button" id="worldsRefresh" title="열려 있는 친구 월드 목록 새로고침">목록</button>
+      </div>
+      <div class="addplace">
+        <button type="button" id="connectBtn" class="primary">이 월드로 접속</button>
+        <button type="button" id="disconnectBtn" class="danger">접속 끊기</button>
+      </div>
+      <div class="sub" id="connMsg" style="margin-top:6px"></div>
+      <h2 style="margin-top:14px">외부 접속 (터널)</h2>
+      <div id="tunnelState" class="sub"></div>
+      <div class="addplace">
+        <button type="button" id="tunnelOn">터널 켜기</button>
+        <button type="button" id="tunnelOff" class="danger">터널 끄기</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>접속 중인 플레이어</h2>
+      <div class="chips" id="online"></div>
+      <h2 style="margin-top:14px">봇 근처</h2>
+      <ul id="nearby"></ul>
+    </section>
+
+    <section class="card">
+      <h2>주의할 몹</h2>
+      <ul id="mobs"></ul>
+      <div class="sub" id="mobCount" style="margin-top:6px"></div>
+    </section>
+
+    <section class="card wide">
+      <h2>저장된 장소 <span class="sub">(게임에서 !save 이름 → 말한 사람 위치 저장)</span></h2>
+      <div class="ptable" id="places"></div>
+      <div class="sub" id="stay" style="margin-top:6px"></div>
+      <form class="addplace" id="addForm" autocomplete="off">
+        <input id="addName" placeholder="장소 이름" maxlength="30" required>
+        <input id="addX" type="number" step="0.1" placeholder="x">
+        <input id="addY" type="number" step="0.1" placeholder="y">
+        <input id="addZ" type="number" step="0.1" placeholder="z">
+        <button type="submit" class="primary">좌표로 추가</button>
+        <button type="button" id="addBot">봇 위치로 추가</button>
+        <span id="placeMsg"></span>
+      </form>
+    </section>
+
+    <section class="card">
+      <h2>예약된 알림</h2>
+      <ul id="reminders"></ul>
+    </section>
+
+    <section class="card wide">
+      <h2>블록 <span class="sub" id="worldNote"></span></h2>
+      <div class="row">
+        <span>봇 발밑: <b id="ground">–</b></span>
+      </div>
+      <form class="addplace" id="blockForm" autocomplete="off">
+        <input id="bx" type="number" step="1" placeholder="x" required>
+        <input id="by" type="number" step="1" placeholder="y" required>
+        <input id="bz" type="number" step="1" placeholder="z" required>
+        <button type="submit">이 좌표 블록 보기</button>
+        <span id="blockMsg"></span>
+      </form>
+      <form class="addplace" id="findForm" autocomplete="off">
+        <input id="fq" placeholder="블록 (예: diamond, 상자)" required style="width:180px">
+        <input id="fr" type="number" min="4" max="96" step="1" value="32" title="반경(블록)">
+        <button type="submit" class="primary">찾기</button>
+        <span class="sub">봇 주변 반경(블록), 불러온 땅 안에서만 찾아요</span>
+      </form>
+      <div class="ptable" id="findResults" style="margin-top:8px"></div>
+    </section>
+
+    <section class="card wide">
+      <h2>봇 인벤토리 <span class="sub" id="invNote"></span></h2>
+      <div class="group">단축바 (1~9) <span class="sub">· 음식은 여기 있어야 먹을 수 있어요 · 칸을 누르면 그 아이템을 떨어뜨려요</span> <span id="dropMsg"></span></div>
+      <div class="slots" id="hotbar"></div>
+      <div class="group">가방</div>
+      <div class="slots" id="backpack"></div>
+      <div class="sub" id="gear" style="margin-top:6px"></div>
+      <details style="margin-top:10px">
+        <summary class="sub">최근 인벤토리 기록 (서버가 보낸 인벤토리 정보 · 근처에 떨어진 아이템 · 주운 아이템)</summary>
+        <ol class="invlog" id="invLog"></ol>
+      </details>
+    </section>
+
+    <section class="card settings">
+      <h2>설정 <span class="sub">(게임 채팅 !mobs · !range · !weather · !move 로도 바꿀 수 있어요)</span></h2>
+      <div class="row">
+        <label>몹 인식 범위 <input type="number" id="radius" min="1" max="64" step="1"> 블록</label>
+        <label><input type="checkbox" id="wThunder"> 뇌우 알림</label>
+        <label><input type="checkbox" id="wRain"> 비 알림</label>
+        <label><input type="checkbox" id="bAlert"> 바이옴 알림</label>
+      </div>
+      <div class="row">
+        <label><input type="checkbox" id="eatOn"> 자동 먹기</label>
+        <label>배고픔 <input type="number" id="eatBelow" min="1" max="19" step="1"> 이하일 때</label>
+        <span class="sub">(음식은 봇 단축바 1~9칸에 있어야 해요)</span>
+      </div>
+      <div class="row">
+        <label>이동 제한 시간 <input type="number" id="mvTime" min="0" max="3600" step="10"> 초</label>
+        <span class="sub">(0 = 제한 없음)</span>
+        <label><input type="checkbox" id="mvSprint"> 달리기</label>
+        <label><input type="checkbox" id="mvSwim"> 수영</label>
+        <label><input type="checkbox" id="mvAvoid"> 위험한 몹 피하기</label>
+        <label title="넓은 물을 건널 때 단축바의 보트를 꺼내 타고, 건넌 뒤 다시 주워요"><input type="checkbox" id="mvBoat"> 넓은 물은 보트로</label>
+      </div>
+      <div class="row">
+        <span class="sub" id="mobSummary"></span>
+        <button type="button" id="selHostile">적대적인 몹 모두</button>
+        <button type="button" id="selAll">전체 선택</button>
+        <button type="button" id="selNone">모두 해제</button>
+      </div>
+      <div class="group">적대적인 몹</div>
+      <div class="mobgrid" id="mobsHostile"></div>
+      <div class="group">중립 몹 (공격받으면 반격)</div>
+      <div class="mobgrid" id="mobsNeutral"></div>
+      <div class="savebar">
+        <button type="button" class="primary" id="save" disabled>저장</button>
+        <button type="button" id="revert" disabled>되돌리기</button>
+        <span id="saveMsg"></span>
+      </div>
+    </section>
+
+    <section class="card log">
+      <h2>최근 기록</h2>
+      <div class="filters">
+        <label><input type="checkbox" id="onlyChat"> 채팅·입장만 보기</label>
+      </div>
+      <ol id="log"></ol>
+    </section>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id)
+const fmt = p => p ? `${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}` : '–'
+const dur = ms => { const s = Math.max(0, Math.round(ms / 1000)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return h ? `${h}시간 ${m}분` : m ? `${m}분 ${s % 60}초` : `${s}초` }
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e }
+function list (target, rows, emptyText) {
+  target.replaceChildren()
+  if (!rows.length) { target.append(el('li', 'empty', emptyText)); return }
+  for (const [left, right, cls] of rows) {
+    const li = el('li', cls)
+    li.append(el('span', null, left), el('span', 'num', right))
+    target.append(li)
+  }
+}
+
+try { $('onlyChat').checked = localStorage.getItem('onlyChat') === '1' } catch {}
+$('onlyChat').addEventListener('change', () => { try { localStorage.setItem('onlyChat', $('onlyChat').checked ? '1' : '0') } catch {}; refresh() })
+
+let last = null
+async function refresh () {
+  try {
+    const r = await fetch('/api/status', { cache: 'no-store' })
+    if (r.status === 401) { location.reload(); return } // logged out / session expired: the login page
+    last = await r.json()
+  } catch {
+    $('conn').textContent = '봇 프로그램에 연결할 수 없어요'; $('conn').className = 'status off'
+    return
+  }
+  const d = last, b = d.bot
+  $('title').textContent = d.world ? `${d.world}${d.host ? ' · ' + d.host : ''}` : '봇 상태'
+  const cs = d.conn?.status
+  $('conn').textContent = d.connected ? `접속 중${b ? ' · ' + b.name : ''}` : cs === 'offline' ? '접속 끊음 (직접 끊었어요)' : cs === 'connecting' ? '접속하는 중…' : '접속 끊김 (재접속 시도 중)'
+  renderConn(d)
+  $('conn').className = 'status ' + (d.connected ? 'on' : 'off')
+  $('since').textContent = d.connected && d.since ? `${dur(Date.now() - d.since)} 동안 접속` : ''
+
+  $('pos').textContent = fmt(b?.pos)
+  $('moving').textContent = b?.dead ? '죽음 · 리스폰 기다리는 중' : b?.sleeping ? '침대에서 자는 중' : b?.eating ? `${b.eating} 먹는 중` : b?.fleeing ? '크리퍼를 피하는 중!' : b?.boat?.trip ? (b.boat.riding ? '보트로 물을 건너는 중' : '보트 꺼내는/줍는 중') : b?.boat?.riding ? (b.boat.target ? `보트로 (${b.boat.target.x}, ${b.boat.target.z}) 가는 중` : '보트에 타 있어요') : b?.boat ? '보트 타는 중…' : b?.explore ? `탐험 중 (${b.explore.chunks}개 청크, 반경 ${b.explore.radius})` : b?.route ? `경로 이동 중 ${b.route.i + 1}/${b.route.stops.length}: ${b.route.stops[b.route.i]}${b.route.loop ? ' (반복)' : ''}` : b?.follow ? `${b.follow} 님 따라가는 중` : b?.goto ? `(${Math.round(b.goto.x)}, ${Math.round(b.goto.z)}) 로 이동 중` : '대기 중'
+  const hp = b?.health, max = b?.maxHealth || 20, food = b?.hunger
+  $('hpText').textContent = hp == null ? '?' : `${Math.round(hp)} / ${Math.round(max)}`
+  $('hp').style.width = hp == null ? '0' : `${Math.max(0, Math.min(100, hp / max * 100))}%`
+  $('foodText').textContent = (food == null ? '?' : `${Math.round(food)} / 20`) + (b ? ` · 음식: ${b.food?.length ? b.food.join(', ') : '없음'}` : '')
+  $('food').style.width = food == null ? '0' : `${Math.max(0, Math.min(100, food / 20 * 100))}%`
+  const air = b?.air
+  $('airText').textContent = air == null ? '?' : `${'●'.repeat(air)}${'○'.repeat(10 - air)} ${air} / 10${air < 10 ? ' · 물속' : ''}`
+  $('air').style.width = air == null ? '0' : `${air * 10}%`
+  $('air').parentElement.classList.toggle('low', air != null && air <= 3)
+  if (b?.gameTime != null) {
+    const t = b.gameTime, h = Math.floor((t / 1000 + 6) % 24), m = Math.floor(t % 1000 * 60 / 1000)
+    $('time').textContent = `${b.gameDay}일째 ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')} · ${b.phase === 'night' ? '밤' : '낮'} · ${b.weather}`
+  } else $('time').textContent = ''
+
+  $('online').replaceChildren(...(b?.online?.length ? b.online.map(n => el('span', 'chip', n)) : [el('span', 'empty', '없음')]))
+  list($('nearby'), (b?.nearby || []).sort((x, y) => x.distance - y.distance).map(p => [p.name, `${p.biome ? p.biome + ' · ' : ''}${p.distance}m`]), '근처에 아무도 없어요')
+  $('biome').textContent = b?.biome ? `바이옴: ${b.biome.ko}` : ''
+  list($('mobs'), (b?.alertMobs || []).sort((x, y) => x.distance - y.distance).map(m => [m.type, `${m.distance}m`, m.distance < 12 ? 'alert' : '']), '없어요')
+  $('mobCount').textContent = b ? `보이는 엔티티 ${b.mobCount}개` : ''
+  renderPlaces(d)
+  $('stay').textContent = d.stay ? `자리 지키는 중: ${fmt(d.stay)}` : ''
+  list($('reminders'), (d.reminders || []).sort((x, y) => x.inMs - y.inMs).map(r => [r.text, `${dur(r.inMs)} 뒤`]), '예약된 알림이 없어요')
+  renderInventory(b)
+  const w = b?.world
+  $('worldNote').textContent = w ? `(불러온 땅: 청크 ${w.columns}개 · 섹션 ${w.sections}개 · ${w.dimension}${w.errors ? ` · 해석 오류 ${w.errors}건` : ''})` : ''
+  $('ground').textContent = b?.ground ? `${b.ground.name} (y=${b.ground.y})` : (b ? '아직 땅 정보 없음' : '–')
+
+  const only = $('onlyChat').checked
+  const box = $('log'); const atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 20
+  box.replaceChildren(...(d.log || []).filter(x => !only || ['chat', 'join', 'leave'].includes(x.kind)).map(x => {
+    const li = el('li')
+    li.append(el('span', 't', new Date(x.at).toLocaleTimeString('ko-KR')), el('span', 'k k-' + x.kind, x.kind), el('span', null, x.msg))
+    return li
+  }))
+  if (atBottom) box.scrollTop = box.scrollHeight
+  renderSettings(d)
+}
+
+// ---- inventory ----
+async function dropFromSlot (slot, it) {
+  const answer = prompt(`${slot + 1}번 칸 ${it.name} (${it.count}개)\n몇 개 떨어뜨릴까요? (숫자, 또는 비워두면 전부)`, String(it.count))
+  if (answer === null) return
+  const count = answer.trim() === '' || /^(all|전부|모두)$/i.test(answer.trim()) ? 'all' : Number(answer)
+  if (count !== 'all' && (!Number.isInteger(count) || count < 1)) { alert('1 이상의 숫자를 적어주세요'); return }
+  const m = $('dropMsg'); m.className = ''; m.textContent = '떨어뜨리는 중…'
+  try {
+    const r = await fetch('/api/drop', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ slot, count }) })
+    const d = await r.json()
+    if (!r.ok) throw new Error(d.error || '실패')
+    m.className = 'ok'; m.textContent = d.message
+    refresh()
+  } catch (err) { m.className = 'err'; m.textContent = err.message }
+}
+function slotCell (it, num, selected) {
+  const c = el('div', 'slot' + (it ? ' filled' : ' empty') + (it?.food ? ' food' : '') + (selected ? ' sel' : ''))
+  c.title = it ? `${num}번 칸: ${it.name} (minecraft:${it.id}) x${it.count}${it.food ? ' · 먹을 수 있음' : ''} · 누르면 떨어뜨리기` : `${num}번 칸: 비어 있음`
+  if (it) c.addEventListener('click', () => dropFromSlot(num - 1, it))
+  c.append(el('span', 'n', String(num)), el('span', 'i', it ? it.name : ''), el('span', 'c', it ? `x${it.count}` : ''))
+  return c
+}
+function renderInventory (b) {
+  const s = b?.slots
+  $('invNote').textContent = !b ? '' : !s?.received ? '(서버에서 인벤토리 정보를 아직 못 받았어요)' : `(먹을 음식: ${b.food?.length ? b.food.join(', ') : '단축바에 없음'})`
+  $('hotbar').replaceChildren(...(s?.hotbar || Array(9).fill(null)).map((it, i) => slotCell(it, i + 1, s?.selected === i)))
+  $('backpack').replaceChildren(...(s?.backpack || Array(27).fill(null)).map((it, i) => slotCell(it, i + 10)))
+  const gear = []
+  if (s?.armor?.some(Boolean)) gear.push('갑옷: ' + s.armor.filter(Boolean).map(x => x.name).join(', '))
+  if (s?.offhand?.some(Boolean)) gear.push('왼손: ' + s.offhand.filter(Boolean).map(x => x.name).join(', '))
+  $('gear').textContent = gear.join(' · ')
+  const ev = b?.invEvents || []
+  $('invLog').replaceChildren(...(ev.length ? ev.slice().reverse().map(e => {
+    const li = el('li'); li.append(el('span', 't', new Date(e.at).toLocaleTimeString('ko-KR') + ' '), el('span', null, e.text)); return li
+  }) : [el('li', 'empty', '아직 기록이 없어요')]))
+}
+
+// ---- blocks ----
+$('blockForm').addEventListener('submit', async e => {
+  e.preventDefault()
+  const m = $('blockMsg'); m.className = ''; m.textContent = '…'
+  try {
+    const r = await fetch(`/api/block?x=${encodeURIComponent($('bx').value)}&y=${encodeURIComponent($('by').value)}&z=${encodeURIComponent($('bz').value)}`)
+    const d = await r.json()
+    if (!r.ok || d.error) throw new Error(d.error || '실패')
+    const props = Object.entries(d.properties || {}).slice(0, 4).map(([k, v]) => `${k}=${v}`).join(', ')
+    m.className = 'ok'; m.textContent = `(${d.x}, ${d.y}, ${d.z}) → ${d.name}${props ? ` (${props})` : ''}`
+  } catch (err) { m.className = 'err'; m.textContent = err.message }
+})
+$('findForm').addEventListener('submit', async e => {
+  e.preventDefault()
+  const box = $('findResults'); box.replaceChildren(el('div', 'sub', '찾는 중…'))
+  try {
+    const r = await fetch(`/api/find?q=${encodeURIComponent($('fq').value)}&r=${encodeURIComponent($('fr').value)}`)
+    const d = await r.json()
+    if (!r.ok || d.error) throw new Error(d.error || '실패')
+    box.replaceChildren()
+    if (!d.results.length) { box.append(el('div', 'empty', `반경 ${d.radius}블록 안에 없어요`)); return }
+    for (const f of d.results.slice(0, 20)) {
+      const act = el('div', 'pact')
+      const save = el('button', null, '장소로 저장'); save.type = 'button'
+      save.onclick = () => placeApi({ action: 'save', name: `${f.name} ${f.x},${f.z}`.slice(0, 30), pos: { x: f.x + 0.5, y: f.y + 1, z: f.z + 0.5 } })
+      act.append(save)
+      box.append(el('div', 'pname', f.name), el('div', 'pcoord', `${f.x}, ${f.y}, ${f.z} · ${f.distance}m`), act)
+    }
+    if (d.results.length > 20) box.append(el('div', 'sub', `외 ${d.results.length - 20}개`), el('div'), el('div'))
+  } catch (err) { box.replaceChildren(el('div', 'err', err.message)) }
+})
+
+// ---- places ----
+let placesShown = null, editing = null
+const c1 = v => (Math.round(v * 10) / 10).toString()
+async function placeApi (body) {
+  const msg = $('placeMsg'); msg.className = ''; msg.textContent = '…'
+  try {
+    const r = await fetch('/api/places', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    const res = await r.json()
+    if (!r.ok) throw new Error(res.error || '실패')
+    msg.className = 'ok'; msg.textContent = res.message || '완료'
+    editing = null; placesShown = null
+    await refresh()
+    return true
+  } catch (err) { msg.className = 'err'; msg.textContent = err.message; return false }
+}
+function renderPlaces (d, force) {
+  const key = d.placesVersion + ':' + (editing || '')
+  if (!force && (placesShown === key || (editing && placesShown !== null))) return
+  placesShown = key
+  const box = $('places'); box.replaceChildren()
+  const entries = Object.entries(d.places || {}).sort((a, b) => a[0].localeCompare(b[0], 'ko'))
+  if (!entries.length) { box.append(el('div', 'empty', '저장된 장소가 없어요')); return }
+  for (const [name, p] of entries) {
+    if (editing === name) {
+      const n = el('input'); n.value = name; n.maxLength = 30
+      const xs = ['x', 'y', 'z'].map(k => { const i = el('input'); i.type = 'number'; i.step = '0.1'; i.value = p[k]; return i })
+      const coords = el('div', 'coords'); coords.append(...xs)
+      const save = el('button', 'primary', '저장'); const cancel = el('button', null, '취소')
+      save.type = cancel.type = 'button'
+      save.onclick = async () => {
+        const newName = n.value.trim()
+        const pos = { x: xs[0].value, y: xs[1].value, z: xs[2].value }
+        if (newName !== name && !(await placeApi({ action: 'rename', name, newName }))) return
+        await placeApi({ action: 'save', name: newName, pos })
+      }
+      cancel.onclick = () => { editing = null; renderPlaces(last, true) }
+      const act = el('div', 'pact'); act.append(save, cancel)
+      const nameCell = el('div'); nameCell.append(n)
+      box.append(nameCell, coords, act)
+      continue
+    }
+    const act = el('div', 'pact')
+    const b = (label, fn, cls) => { const x = el('button', cls, label); x.type = 'button'; x.onclick = fn; act.append(x) }
+    b('걸어가기', () => placeApi({ action: 'go', name }))
+    b('순간이동', () => placeApi({ action: 'tp', name }))
+    b('수정', () => { editing = name; renderPlaces(last, true) })
+    b('삭제', () => { if (confirm(`'${name}' 장소를 지울까요?`)) placeApi({ action: 'remove', name }) }, 'danger')
+    const nm = el('div', 'pname', name); nm.title = name
+    box.append(nm, el('div', 'pcoord', `${c1(p.x)}, ${c1(p.y)}, ${c1(p.z)}`), act)
+  }
+}
+$('addForm').addEventListener('submit', async e => {
+  e.preventDefault()
+  const pos = { x: $('addX').value, y: $('addY').value, z: $('addZ').value }
+  if ([pos.x, pos.y, pos.z].some(v => v === '')) { $('placeMsg').className = 'err'; $('placeMsg').textContent = '좌표 x, y, z 를 모두 적어주세요'; return }
+  if (await placeApi({ action: 'save', name: $('addName').value, pos })) $('addForm').reset()
+})
+$('addBot').addEventListener('click', async () => {
+  if (!$('addName').value.trim()) { $('placeMsg').className = 'err'; $('placeMsg').textContent = '장소 이름을 적어주세요'; return }
+  if (await placeApi({ action: 'savebot', name: $('addName').value })) $('addForm').reset()
+})
+
+// ---- settings form ----
+let shownVersion = null, dirty = false
+const allMobBoxes = () => [...document.querySelectorAll('.mobgrid input')]
+function setDirty (v) { dirty = v; $('save').disabled = !v; $('revert').disabled = !v; updateSummary() }
+function updateSummary () { $('mobSummary').textContent = `${allMobBoxes().filter(x => x.checked).length}종 선택됨` }
+function renderSettings (d, force) {
+  if (!d.settings || (!force && (dirty || shownVersion === d.settings.version))) return
+  shownVersion = d.settings.version
+  const on = new Set(d.settings.alertMobs)
+  const catalog = [...d.mobCatalog]
+  for (const id of on) if (!catalog.some(m => m.id === id)) catalog.push({ id, ko: id, hostile: true }) // custom ids
+  for (const [box, hostile] of [[$('mobsHostile'), true], [$('mobsNeutral'), false]]) {
+    box.replaceChildren(...catalog.filter(m => m.hostile === hostile).map(m => {
+      const label = el('label'); label.title = 'minecraft:' + m.id
+      const cb = el('input'); cb.type = 'checkbox'; cb.value = m.id; cb.dataset.hostile = m.hostile ? '1' : ''; cb.checked = on.has(m.id)
+      cb.addEventListener('change', () => setDirty(true))
+      label.append(cb, el('span', null, m.ko))
+      return label
+    }))
+  }
+  $('radius').min = d.radiusRange[0]; $('radius').max = d.radiusRange[1]
+  $('radius').value = d.settings.alertRadius
+  $('wThunder').checked = !!d.settings.weatherAlerts?.thunder
+  $('wRain').checked = !!d.settings.weatherAlerts?.rain
+  $('bAlert').checked = d.settings.biomeAlerts !== false
+  $('eatOn').checked = !!d.settings.autoEat?.enabled
+  $('eatBelow').value = d.settings.autoEat?.below ?? 14
+  const mv = d.settings.move || {}
+  $('mvTime').value = mv.timeoutSec ?? 120
+  $('mvSprint').checked = mv.sprint !== false
+  $('mvSwim').checked = mv.swim !== false
+  $('mvAvoid').checked = mv.avoidMobs !== false
+  $('mvBoat').checked = mv.boat !== false
+  setDirty(false)
+}
+for (const id of ['radius', 'wThunder', 'wRain', 'bAlert', 'eatOn', 'eatBelow', 'mvTime', 'mvSprint', 'mvSwim', 'mvAvoid', 'mvBoat']) $(id).addEventListener('input', () => setDirty(true))
+$('selHostile').addEventListener('click', () => { allMobBoxes().forEach(x => { x.checked = !!x.dataset.hostile }); setDirty(true) })
+$('selAll').addEventListener('click', () => { allMobBoxes().forEach(x => { x.checked = true }); setDirty(true) })
+$('selNone').addEventListener('click', () => { allMobBoxes().forEach(x => { x.checked = false }); setDirty(true) })
+$('revert').addEventListener('click', () => { if (last) renderSettings(last, true); $('saveMsg').textContent = '' })
+$('save').addEventListener('click', async () => {
+  const msg = $('saveMsg'); msg.className = ''; msg.textContent = '저장 중…'
+  try {
+    const r = await fetch('/api/settings', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        alertRadius: Number($('radius').value),
+        alertMobs: allMobBoxes().filter(x => x.checked).map(x => x.value),
+        weatherAlerts: { thunder: $('wThunder').checked, rain: $('wRain').checked },
+        biomeAlerts: $('bAlert').checked,
+        autoEat: { enabled: $('eatOn').checked, below: Number($('eatBelow').value) },
+        move: { timeoutSec: Number($('mvTime').value), sprint: $('mvSprint').checked, swim: $('mvSwim').checked, avoidMobs: $('mvAvoid').checked, boat: $('mvBoat').checked }
+      })
+    })
+    const res = await r.json()
+    if (!r.ok) throw new Error(res.error || '저장 실패')
+    dirty = false
+    await refresh()
+    renderSettings(last, true)
+    msg.className = 'ok'; msg.textContent = '저장했어요. 바로 적용돼요.'
+  } catch (err) { msg.className = 'err'; msg.textContent = err.message }
+})
+// ---- connection / world / tunnel ----
+async function post (url, body) {
+  const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) })
+  const res = await r.json().catch(() => ({}))
+  if (!r.ok) throw new Error(res.error || '실패')
+  return res
+}
+let worldsLoaded = false
+function renderConn (d) {
+  const c = d.conn || {}
+  $('connState').textContent = `고른 친구: ${c.target || '(자동)'} · 상태: ${{ connected: '접속 중', connecting: '접속하는 중', waiting: '재접속 대기', offline: '끊음' }[c.status] || c.status || '?'}`
+  $('disconnectBtn').disabled = c.status === 'offline'
+  if (!worldsLoaded) { worldsLoaded = true; loadWorlds(false) }
+  const w = d.web || {}
+  $('logout').hidden = !w.password
+  const t = w.tunnel || {}
+  $('tunnelState').replaceChildren()
+  if (t.state === 'on' && t.url) {
+    const a = el('a', null, t.url); a.href = t.url; a.target = '_blank'; a.rel = 'noopener'
+    $('tunnelState').append('켜짐: ', a, ' (다른 곳에서 이 주소로 접속하고 비밀번호로 로그인)')
+  } else {
+    $('tunnelState').textContent = t.state === 'starting' ? '켜는 중…' : !w.password ? '꺼짐 · 먼저 터미널에서 !webpass <비밀번호> 로 비밀번호를 정해야 켤 수 있어요' : !w.tunnelAvailable ? '꺼짐 · cloudflared 프로그램이 없어요 (README 참고)' : `꺼짐${t.error ? ' · ' + t.error : ''}`
+  }
+  $('tunnelOn').disabled = !w.password || !w.tunnelAvailable || t.state !== 'off'
+  $('tunnelOff').disabled = t.state === 'off'
+}
+async function loadWorlds (force) {
+  const sel = $('worldSel'); const msg = $('connMsg')
+  if (force) msg.textContent = '목록 가져오는 중…'
+  try {
+    const r = await fetch('/api/worlds', { cache: 'no-store' })
+    const d = await r.json()
+    if (!r.ok) throw new Error(d.error)
+    const opts = [el('option', null, '(자동: 열려 있는 첫 월드)')]; opts[0].value = ''
+    const hosts = new Set()
+    for (const w of d.worlds) {
+      if (hosts.has(w.host)) continue
+      hosts.add(w.host)
+      const o = el('option', null, `${w.host} · ${w.world} (${w.members ?? '?'}/${w.max ?? '?'}명, ${w.version})`); o.value = w.host
+      opts.push(o)
+    }
+    if (d.target && !hosts.has(d.target)) { const o = el('option', null, `${d.target} (지금 안 열려 있음)`); o.value = d.target; opts.push(o) }
+    sel.replaceChildren(...opts)
+    sel.value = d.target || ''
+    if (force) msg.textContent = d.worlds.length ? `열려 있는 월드 ${hosts.size}개` : '지금 열려 있는 친구 월드가 없어요'
+  } catch (err) { msg.textContent = err.message }
+}
+$('worldsRefresh').addEventListener('click', () => loadWorlds(true))
+$('connectBtn').addEventListener('click', async () => {
+  try { $('connMsg').textContent = (await post('/api/connect', { host: $('worldSel').value })).message; refresh() } catch (err) { $('connMsg').textContent = err.message }
+})
+$('disconnectBtn').addEventListener('click', async () => {
+  if (!confirm('봇을 월드에서 내보낼까요? (다시 접속 버튼을 누를 때까지 안 들어가요)')) return
+  try { $('connMsg').textContent = (await post('/api/disconnect')).message; refresh() } catch (err) { $('connMsg').textContent = err.message }
+})
+$('tunnelOn').addEventListener('click', async () => { try { $('connMsg').textContent = (await post('/api/tunnel', { on: true })).message; refresh() } catch (err) { $('connMsg').textContent = err.message } })
+$('tunnelOff').addEventListener('click', async () => {
+  if (last?.web?.viaTunnel && !confirm('지금 터널로 보고 있어요. 끄면 이 페이지도 끊겨요. 끌까요?')) return
+  try { $('connMsg').textContent = (await post('/api/tunnel', { on: false })).message; refresh() } catch (err) { $('connMsg').textContent = err.message }
+})
+$('logout').addEventListener('click', async () => { await post('/api/logout').catch(() => {}); location.reload() })
+refresh()
+setInterval(refresh, 2000)
+</script>
+</body>
+</html>

@@ -1,0 +1,319 @@
+// A* pathfinding over the blocks world.js knows about.
+//
+// A "node" is a spot the bot can stand: a column (x, z) and the height of the floor under its feet (F).
+// Standing needs something solid underneath (or a low block like a slab/bed in the feet cell) and 1.8 blocks of
+// free space above F. Moves go to the 8 neighbouring columns: walking up small steps (<= 0.6, Bedrock auto-steps),
+// jumping up to 1.25 (needs headroom), dropping up to 3. Diagonals only when both sides are clear (no corner cutting).
+// Lava, fire, cactus, berry bushes, powder snow, cobwebs etc. are never entered; fences/walls (1.5 tall) are
+// never climbed. Water is swum through at the surface when `swim` is on (slower, so it costs more), else avoided. Chunks we don't have count as blocked; if the goal can't be reached we return the path to the
+// closest spot found ("partial"), and the caller plans again from there.
+
+const AVOID = new Set([
+  'water', 'flowing_water', 'lava', 'flowing_lava', 'fire', 'soul_fire', 'magma', 'cactus', 'sweet_berry_bush',
+  'powder_snow', 'campfire', 'soul_campfire', 'wither_rose', 'web', 'cobweb', 'pointed_dripstone', 'bubble_column',
+  'end_portal', 'portal', 'end_gateway'
+])
+
+const WATER = new Set(['water', 'flowing_water'])
+const SWIM_COST = 2.5 // swimming is about half walking speed, and we'd rather keep dry
+const HIGH_EXIT_COST = 25 // swim up to 10 more blocks to find a low bank rather than try a high one
+const SWIM_LIFT = 0.6 // floating at the surface: feet this far above the bottom of the top water cell
+
+const WALL = { collide: true, top: 1, tall: false, bad: false }
+const OPEN = { collide: false, top: 0, tall: false, bad: false }
+
+class MinHeap {
+  constructor () { this.a = [] }
+  get size () { return this.a.length }
+  push (n) {
+    const a = this.a; a.push(n)
+    let i = a.length - 1
+    while (i > 0) { const p = (i - 1) >> 1; if (a[p].f <= a[i].f) break; [a[p], a[i]] = [a[i], a[p]]; i = p }
+  }
+  pop () {
+    const a = this.a; const top = a[0]; const last = a.pop()
+    if (a.length) {
+      a[0] = last
+      let i = 0
+      for (;;) {
+        const l = 2 * i + 1; const r = l + 1; let m = i
+        if (l < a.length && a[l].f < a[m].f) m = l
+        if (r < a.length && a[r].f < a[m].f) m = r
+        if (m === i) break
+        ;[a[m], a[i]] = [a[i], a[m]]; i = m
+      }
+    }
+    return top
+  }
+}
+
+// climbable blocks: you can go up and down inside them
+const CLIMB = new Set(['ladder', 'vine', 'weeping_vines', 'twisting_vines', 'cave_vines', 'cave_vines_body_with_berries', 'cave_vines_head_with_berries'])
+// which way to push to climb a ladder (toward the wall it hangs on), by facing_direction
+const LADDER_PUSH = { 2: [0, 1], 3: [0, -1], 4: [1, 0], 5: [-1, 0] }
+// trapdoors the bot can open by hand (used as hatches over/under ladders)
+const isHatch = name => /trapdoor$/.test(name) && !/iron/.test(name)
+// doors the bot can open by hand (not iron doors; trapdoors are handled as hatches)
+const isOpenable = name => (/_door$/.test(name) && name !== 'iron_door' && !/trapdoor$/.test(name)) || /fence_gate$/.test(name)
+
+class Pathfinder {
+  constructor (world, { openDoors = true, swim = true } = {}) {
+    this.world = world
+    this.openDoors = openDoors
+    this.swim = swim // can be switched at any time
+    // climbing out of water onto a bank higher than ~1 block above the water: allowed (at a high cost) until the
+    // bot has failed at it once; then the bot switches this off for a while
+    this.highWaterExit = true
+    this.locked = new Set() // "x,y,z" of doors that wouldn't open: treated as walls
+    this.avoid = new Map() // "x,y,z" node -> until (ms): spots the bot got stuck trying to reach; not used until then
+    this.infoCache = new Map() // stateId -> { collide, top, tall, bad, door }
+  }
+
+  // what a block state means for walking
+  stateInfo (sid) {
+    let info = this.infoCache.get(sid)
+    if (info) return info
+    const reg = this.world.registry
+    const block = reg.blocksByStateId[sid]
+    const name = block?.name || 'air'
+    const shapes = reg.blockCollisionShapes
+    let ids = shapes.blocks[name]
+    let boxes = []
+    if (ids !== undefined && block) {
+      const id = Array.isArray(ids) ? ids[sid - block.minStateId] ?? ids[0] : ids
+      boxes = shapes.shapes[id] || []
+    } else if (block && !/air/.test(name)) {
+      boxes = [[0, 0, 0, 1, 1, 1]] // unknown shape: assume a full block
+    }
+    // doors and trapdoors are thin panels at the edge of their cell: open → you can walk through
+    if (/(_door$|^wooden_door$|trapdoor$)/.test(name)) {
+      const open = reg.blockStates[sid]?.states?.open_bit?.value
+      if (open === 1 || open === true) boxes = []
+    }
+    // ladders/vines: the body can be inside them; climbing is handled by the vertical moves in find()
+    if (CLIMB.has(name)) {
+      const facing = reg.blockStates[sid]?.states?.facing_direction?.value
+      info = { collide: false, top: 0, tall: false, bad: false, climb: true, push: LADDER_PUSH[facing] || null }
+      this.infoCache.set(sid, info)
+      return info
+    }
+    // a closed trapdoor stays solid (you can stand on it), but marked as a hatch we can open to climb through
+    if (isHatch(name) && boxes.length) {
+      const top = boxes.reduce((m, b) => Math.max(m, b[4]), 0)
+      info = { collide: true, top, tall: false, bad: false, hatch: true }
+      this.infoCache.set(sid, info)
+      return info
+    }
+    // a closed door/gate we can open: walkable (the bot opens it on the way), marked so it costs a bit more
+    if (this.openDoors && isOpenable(name) && boxes.length) {
+      info = { collide: false, top: 0, tall: false, bad: false, door: true }
+      this.infoCache.set(sid, info)
+      return info
+    }
+    const top = boxes.reduce((m, b) => Math.max(m, b[4]), 0)
+    info = { collide: boxes.length > 0, top, tall: top > 1.05, bad: AVOID.has(name) || /_campfire$/.test(name), water: WATER.has(name) }
+    this.infoCache.set(sid, info)
+    return info
+  }
+
+  cell (x, y, z) {
+    const sid = this.world.stateIdAt(x, y, z)
+    if (sid === null) return null // chunk not loaded
+    const info = this.stateInfo(sid)
+    if (info.door) {
+      // a door is 2 blocks, and Bedrock keeps open_bit on the LOWER half only: judge the upper half by the lower one
+      const st = this.world.registry.blockStates[sid]?.states
+      const upper = !!st?.upper_block_bit?.value
+      if (this.locked.has(`${x},${upper ? y - 1 : y},${z}`)) return WALL
+      if (upper) {
+        const lsid = this.world.stateIdAt(x, y - 1, z)
+        if (lsid !== null && this.world.registry.blockStates[lsid]?.states?.open_bit?.value) return OPEN
+      }
+    }
+    if (!info.bad && !info.collide) { // waterlogged (water in layer 1) counts as water
+      const s1 = this.world.stateIdAt(x, y, z, 1)
+      if (s1 !== null && s1 !== this.world.airState && this.stateInfo(s1).bad) return this.stateInfo(s1)
+    }
+    return info
+  }
+
+  // floor height if a bot can stand with its feet in cell (x, y, z), else null
+  floorAt (x, y, z) {
+    const c = this.cell(x, y, z)
+    if (c?.water && this.swim) return this.waterFloor(x, y, z)
+    if (!c || c.bad) return null
+    let F
+    if (c.collide) {
+      if (c.tall || c.top > 0.6) return null
+      F = y + c.top // low block in the feet cell (slab, bed, carpet ...)
+    } else {
+      const b = this.cell(x, y - 1, z)
+      if (b && b.collide && !b.bad && !b.tall && b.top >= 0.6) F = y - 1 + b.top
+      else if (c.climb || (b && b.climb)) F = y // holding on to a ladder (or standing in the hole at its top)
+      else return null
+    }
+    // 1.8 blocks of room above the floor, starting at the feet cell (a floor like dirt path / farmland / soul sand
+    // is a bit lower than a full block, so F sits inside the block below; that block is the floor, not an obstacle)
+    for (let cy = y; cy <= Math.floor(F + 1.79); cy++) {
+      if (cy === y && c.collide) continue
+      const h = this.cell(x, cy, z)
+      if (!h || h.collide || h.bad) return null
+    }
+    return F
+  }
+
+  // standing in water: on the bottom when it's shallow, else floating at the surface (top water cell, air above)
+  waterFloor (x, y, z) {
+    const b = this.cell(x, y - 1, z)
+    let F
+    if (b && b.collide && !b.water && b.top >= 0.6 && !b.tall) F = y - 1 + b.top // wading
+    else F = y + SWIM_LIFT
+    for (let cy = y + 1; cy <= Math.floor(F + 1.79); cy++) { // head above water, nothing solid
+      const h = this.cell(x, cy, z)
+      if (!h || h.collide || h.bad) return null
+    }
+    if (F === y + SWIM_LIFT) { const h = this.cell(x, y + 1, z); if (!h || h.water) return null }
+    return F
+  }
+
+  isWater (x, y, z) { return !!this.cell(x, y, z)?.water }
+
+  clear (x, y0, y1, z) { // every cell in [y0, y1] free of collision and hazards
+    for (let y = y0; y <= y1; y++) { const h = this.cell(x, y, z); if (!h || h.collide || h.bad) return false }
+    return true
+  }
+
+  // best floor in a neighbouring column reachable from floor F1, or null
+  stepTo (x, z, y1, F1, nx, nz) {
+    const fromWater = this.swim && this.isWater(x, y1, z)
+    for (const dy of fromWater ? [0, 1, 2, -1, -2, -3] : [0, 1, -1, -2, -3]) {
+      const ny = y1 + dy
+      const F2 = this.floorAt(nx, ny, nz)
+      if (F2 === null) continue
+      const dh = F2 - F1
+      // out of water: an easy step (bank at about water level) is fine; a higher bank only if allowed
+      if (dh > (fromWater ? (this.highWaterExit ? 1.5 : 0.9) : 1.25) || dh < -3.2) continue
+      // headroom to jump up: above our head, room up to where our head will be on the higher step (not a full
+      // 1.25 jump on top of that — a staircase under a low ceiling is still climbable)
+      if (dh > 0.6 && !this.clear(x, Math.floor(F1 + 1.8), Math.floor(F2 + 1.79), z)) continue
+      if (dh < -0.6 && !this.clear(nx, Math.floor(F2 + 1.8), Math.floor(F1 + 1.79), nz)) continue // room to fall into
+      return { y: ny, F: F2, dh }
+    }
+    return null
+  }
+
+  /**
+   * from: {x, y, z} feet position; goal: {x, y?, z} (y optional); radius: how close counts as arrived (horizontal)
+   * returns { path: [{x, y, z, F}], complete, expanded } or null when even the start isn't standable/known
+   */
+  // don't plan through this spot for a while (the bot couldn't get onto it in the real world)
+  avoidNode (x, y, z, ms = 120000) { this.avoid.set(`${x},${y},${z}`, Date.now() + ms) }
+
+  find (from, goal, { radius = 1, maxNodes = 12000, danger = [] } = {}) {
+    const now = Date.now()
+    for (const [k, t] of this.avoid) if (t < now) this.avoid.delete(k)
+    const avoided = n => this.avoid.size > 0 && this.avoid.has(`${n.x},${n.y},${n.z}`)
+    // danger: [{x, z, r, w}] spots to keep away from: each node within r costs w per block closer
+    const dangerCost = (x, z) => {
+      let c = 0
+      for (const d of danger) { const dist = Math.hypot(x + 0.5 - d.x, z + 0.5 - d.z); if (dist < d.r) c += (d.r - dist) * d.w }
+      return c
+    }
+    const sx = Math.floor(from.x); const sz = Math.floor(from.z)
+    const fy = Math.floor(from.y + 0.01)
+    let start = null
+    for (const y of [fy, fy + 1, fy - 1]) { const F = this.floorAt(sx, y, sz); if (F !== null) { start = { x: sx, y, z: sz, F }; break } }
+    if (!start) { if (this.world.stateIdAt(sx, fy, sz) === null) return null; start = { x: sx, y: fy, z: sz, F: from.y } }
+
+    const gx = goal.x; const gz = goal.z; const gy = goal.y
+    const h = n => {
+      const dx = n.x + 0.5 - gx; const dz = n.z + 0.5 - gz
+      return Math.sqrt(dx * dx + dz * dz) + (gy != null ? Math.abs(n.F - gy) * 0.5 : 0)
+    }
+    // same height tolerance as the bot's own "arrived" check (0.5), so the two never disagree
+    const done = n => Math.hypot(n.x + 0.5 - gx, n.z + 0.5 - gz) <= radius && (gy == null || Math.abs(n.F - gy) <= (goal.yTolerance ?? 0.5))
+
+    const key = n => `${n.x},${n.y},${n.z}`
+    const open = new MinHeap()
+    const best = new Map()
+    start.g = 0; start.f = h(start); start.parent = null
+    open.push(start); best.set(key(start), 0)
+    let closest = start; let closestH = h(start)
+    let expanded = 0
+    const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]
+
+    while (open.size && expanded < maxNodes) {
+      const cur = open.pop()
+      if (cur.g > (best.get(key(cur)) ?? Infinity)) continue
+      expanded++
+      if (done(cur)) return { path: this.unwind(cur), complete: true, expanded }
+      const hc = h(cur); if (hc < closestH) { closest = cur; closestH = hc }
+      // climbing: up/down one cell along ladders/vines, opening trapdoor hatches on the way
+      const here = this.cell(cur.x, cur.y, cur.z)
+      const vertical = []
+      if (here?.climb) {
+        const up = this.cell(cur.x, cur.y + 1, cur.z); const head = this.cell(cur.x, cur.y + 2, cur.z)
+        const okUp = up && !up.bad && (up.climb || !up.collide || up.hatch)
+        const okHead = head && !head.bad && (!head.collide || head.hatch)
+        if (okUp && okHead) vertical.push({ dy: 1, climb: 'up', door: up.hatch ? cur.y + 1 : head.hatch ? cur.y + 2 : null })
+      }
+      const below = this.cell(cur.x, cur.y - 1, cur.z)
+      const below2 = this.cell(cur.x, cur.y - 2, cur.z)
+      // (a floor trapdoor sits in the cell we stand in: going down means opening the one under our own feet)
+      if (below?.climb || (below?.hatch && below2?.climb)) vertical.push({ dy: -1, climb: 'down', door: here?.hatch ? cur.y : below.hatch ? cur.y - 1 : null })
+      for (const v of vertical) {
+        const n = { x: cur.x, y: cur.y + v.dy, z: cur.z, F: cur.y + v.dy, climb: v.climb, door: v.door != null ? { x: cur.x, y: v.door, z: cur.z } : null }
+        n.g = cur.g + 1.3 + (n.door ? 2 : 0); n.parent = cur
+        const k = key(n)
+        if (avoided(n) || n.g >= (best.get(k) ?? Infinity)) continue
+        best.set(k, n.g); n.f = n.g + h(n); open.push(n)
+      }
+
+      for (const [dx, dz] of DIRS) {
+        const nx = cur.x + dx; const nz = cur.z + dz
+        const step = this.stepTo(cur.x, cur.z, cur.y, cur.F, nx, nz)
+        if (!step) continue
+        if (dx && dz) { // diagonal: both sides must be passable at about the same height
+          const a = this.stepTo(cur.x, cur.z, cur.y, cur.F, nx, cur.z)
+          const b = this.stepTo(cur.x, cur.z, cur.y, cur.F, cur.x, nz)
+          if (!a || !b || Math.abs(a.F - cur.F) > 0.6 || Math.abs(b.F - cur.F) > 0.6 || Math.abs(step.dh) > 0.6) continue
+        }
+        const door = this.doorIn(nx, step.F, nz)
+        if (door && dx && dz) continue // go through doors straight, not diagonally
+        const swim = this.swim && this.isWater(nx, step.y, nz)
+        const highExit = step.dh > 0.9 && !swim && this.swim && this.isWater(cur.x, cur.y, cur.z)
+        const cost = (dx && dz ? 1.414 : 1) * (swim ? SWIM_COST : 1) + (step.dh > 0.6 ? 0.8 : 0) + (highExit ? HIGH_EXIT_COST : 0) + (step.dh < -0.6 ? -step.dh * 0.2 : 0) + (door ? 2 : 0) + (danger.length ? dangerCost(nx, nz) : 0)
+        const n = { x: nx, y: step.y, z: nz, F: step.F, g: cur.g + cost, parent: cur, swim }
+        const k = key(n)
+        if (avoided(n) || n.g >= (best.get(k) ?? Infinity)) continue
+        best.set(k, n.g)
+        n.f = n.g + h(n)
+        open.push(n)
+      }
+    }
+    if (closest === start) return { path: [], complete: false, expanded }
+    return { path: this.unwind(closest), complete: false, expanded }
+  }
+
+  // the closed door (lower block position) standing in the space of a node at floor F, or null
+  doorIn (x, F, z) {
+    for (let cy = Math.floor(F + 0.01); cy <= Math.floor(F + 1.79); cy++) {
+      const sid = this.world.stateIdAt(x, cy, z)
+      if (sid === null || !this.cell(x, cy, z)?.door) continue
+      const st = this.world.registry.blockStates[sid]?.states
+      const lower = st?.upper_block_bit?.value ? cy - 1 : cy // doors are 2 blocks; click the lower half
+      return { x, y: lower, z }
+    }
+    return null
+  }
+
+  unwind (n) {
+    const out = []
+    for (let c = n; c; c = c.parent) out.push({ x: c.x, y: c.y, z: c.z, F: c.F, climb: c.climb || null, door: c.door || null, swim: !!c.swim })
+    out.reverse()
+    out.shift() // drop the start node: we're already there
+    return out
+  }
+}
+
+module.exports = { Pathfinder, isOpenable, CLIMB }

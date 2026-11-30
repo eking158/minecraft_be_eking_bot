@@ -1,0 +1,20 @@
+{
+  "name": "be-friend-bot",
+  "version": "1.0.0",
+  "description": "",
+  "main": "bot.js",
+  "scripts": {
+    "test": "node test/path-test.js && node test/nav-test.js && node test/web-test.js && node test/boat-test.js && node test/eat-test.js",
+    "start": "node bot.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "bedrock-protocol": "^3.61.0",
+    "prismarine-auth": "^3.1.1",
+    "prismarine-block": "^1.23.0",
+    "prismarine-chunk": "^1.41.0",
+    "prismarine-registry": "^1.12.0"
+  }
+}

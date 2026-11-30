@@ -1,0 +1,8 @@
+# Microsoft/Xbox login tokens — never commit
+auth-cache/
+node_modules/
+logs/
+# per-world saved places, settings, reminders
+data.json
+# downloaded tools (cloudflared)
+bin/
