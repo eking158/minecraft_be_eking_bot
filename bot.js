@@ -13,6 +13,7 @@ const { XboxClient } = require('prismarine-xbox-services')
 const { World, isAirLike } = require('./world')
 const { Pathfinder } = require('./pathfinder')
 const { WebGuard, Tunnel, LOGIN_PAGE } = require('./webguard')
+const { DiscordLink, escapeMd } = require('./discordlink')
 
 // Newer hosts (seen on 1.26.65) advertise a PmsgId next to the NetherNetId and only answer on the
 // JSON-RPC signalling service, addressed by that PmsgId. The legacy path answers "Player not found".
@@ -466,6 +467,7 @@ async function start () {
 
   function say (message) {
     if (!state.spawned) return
+    if (!String(message).startsWith('[디스코드]')) discordOut('alert', `🤖 ${escapeMd(message)}`)
     client.queue('text', {
       needs_translation: false,
       category: 'authored',
@@ -593,6 +595,7 @@ async function start () {
     shared.since = Date.now()
     current = api
     log('info', `스폰 완료! (${myName()})`)
+    discordOut('alert', `🟢 ${escapeMd(shared.host || '')} 님의 월드${shared.world ? ` (${escapeMd(shared.world)})` : ''}에 접속했어요`)
     say(`${myName()} 봇이 접속했어요. ${PREFIX}help 로 명령어를 볼 수 있어요.`)
     state.loop = setInterval(tick, 50) // 20 ticks/s
   })
@@ -903,6 +906,7 @@ async function start () {
       if (key) onBedMessage(key)
     }
     if (p.type === 'chat' || p.type === 'whisper') log('chat', `<${from}> ${msg}`)
+    if (p.type === 'chat' && from && from !== myName()) discordOut('chat', `**${escapeMd(from)}**: ${escapeMd(msg)}`)
     else log('server', `${msg}${p.parameters?.length ? ' ' + p.parameters.join(', ') : ''}`)
     if (p.type !== 'chat' || from === myName() || !msg.startsWith(PREFIX)) return
     handleCommand(from, msg.slice(PREFIX.length).trim(), say)
@@ -2399,7 +2403,7 @@ async function start () {
         reply(`장소: ${PREFIX}save <이름> [x y z], ${PREFIX}places, ${PREFIX}place <이름>, ${PREFIX}go <이름>, ${PREFIX}tp <이름>, ${PREFIX}rename <옛 이름> <새 이름>, ${PREFIX}delplace <이름>`)
         reply(`경로/탐험: ${PREFIX}route <장소|x y z>, <...> [loop], ${PREFIX}explore [반경], ${PREFIX}explore status`)
         reply(`이동 설정: ${PREFIX}move [time <초|off> | sprint/swim/avoid/boat on/off]`)
-        reply(`상태: ${PREFIX}health (체력·배고픔·공기), ${PREFIX}air (공기방울)`)
+        reply(`상태: ${PREFIX}status (한눈에 보기), ${PREFIX}health (체력·배고픔·공기), ${PREFIX}air (공기방울)`)
         reply(`블록: ${PREFIX}block [x y z], ${PREFIX}find <블록> [반경], ${PREFIX}world, ${PREFIX}biome [이름|all|alert on/off], ${PREFIX}sleep [반경], ${PREFIX}wake`)
         reply(`정보: ${PREFIX}pos, ${PREFIX}where <이름>, ${PREFIX}players, ${PREFIX}time, ${PREFIX}health, ${PREFIX}inv [all|log], ${PREFIX}remind <10m> <내용>, ${PREFIX}reminders`)
         reply(`먹기: ${PREFIX}eat (지금 먹기), ${PREFIX}autoeat [on|off|<배고픔 기준>] / 버리기: ${PREFIX}drop <아이템> [개수|all], ${PREFIX}drop slot <칸> [개수]`)
@@ -2407,6 +2411,13 @@ async function start () {
         break
 
       // ----- info -----
+      case 'status': case '상태': {
+        const me = state.me
+        const doing = state.dead ? '죽음 (리스폰 기다리는 중)' : state.sleeping ? '자는 중' : state.eat ? '먹는 중' : state.flee ? '크리퍼 피하는 중' : state.boatTrip ? '보트로 물 건너는 중' : state.explore ? `탐험 중 (${state.explore.visited.size}개 청크)` : state.route ? `경로 이동 중 (${state.route.i + 1}/${state.route.stops.length})` : followTarget ? `${followTarget} 님 따라가는 중` : gotoTarget ? `(${Math.round(gotoTarget.x)}, ${Math.round(gotoTarget.z)}) 로 이동 중` : '대기 중'
+        const others = [...state.online.values()].filter(n => n !== myName())
+        reply(`${shared.host ? shared.host + ' 님 월드' : '월드'} / 위치 ${me.pos ? fmt(toFeet(me.pos)) : '?'}${biomeOf(me.pos) ? ` (${biomeOf(me.pos).ko})` : ''} / 체력 ${me.health == null ? '?' : Math.round(me.health)}/${Math.round(me.maxHealth)}, 배고픔 ${me.hunger == null ? '?' : Math.round(me.hunger)}/20, 공기 ${airText()} / ${doing} / 접속자: ${others.join(', ') || '없음'}`)
+        break
+      }
       case 'pos':
         reply(state.me.pos ? `봇 위치: ${fmt(toFeet(state.me.pos))}` : '아직 위치를 몰라요')
         break
@@ -3213,6 +3224,7 @@ async function start () {
     state.spawned = false
     if (current === api) current = null
     if (shared.client === client) shared.client = null
+    if (shared.connected) discordOut('alert', `🔴 월드에서 나왔어요: ${escapeMd(reason)}`)
     shared.connected = false
     if (reconnectTimer) return
     if (shared.offline || shuttingDown) { // disconnected on purpose: stay out
@@ -3297,6 +3309,9 @@ function globalCommand (line, reply) {
     case 'disconnect':
       disconnectBot('터미널'); reply(`접속을 끊었어요. 다시 들어가려면 ${PREFIX}connect`)
       return true
+    case 'discord':
+      discordCommand(args, reply)
+      return true
     case 'webpass':
       if (!guard) { reply('웹 페이지가 꺼져 있어요 (config webPort)'); return true }
       try {
@@ -3326,7 +3341,73 @@ function globalCommand (line, reply) {
   return false
 }
 
-if (process.env.BOT_TEST) global.__botGlobal = { globalCommand, connectBot, disconnectBot, shared }
+// ---------- Discord ----------
+// One channel: the bot's own lines (alerts, answers) and the game chat go there; from there, "!명령어" runs a bot
+// command (plus !worlds / !connect / !disconnect / !status even when the bot isn't in a world) and anything
+// else is said in the game as "[디스코드] 이름: ...". Set up from the terminal: !discord token / channel / on.
+data.discord = { enabled: false, token: null, channelId: null, alerts: true, chat: true, commands: true, ...(data.discord || {}) }
+const discord = new DiscordLink({ getConfig: () => data.discord, log, onMessage: onDiscordMessage })
+function discordOut (kind, text) { // kind: 'alert' (bot's own lines / connection), 'chat' (players), 'reply'
+  if (kind === 'alert' && !data.discord.alerts) return
+  if (kind === 'chat' && !data.discord.chat) return
+  discord.send(text)
+}
+function onDiscordMessage ({ author, content }) {
+  const reply = msg => discordOut('reply', escapeMd(msg))
+  const text = content.trim()
+  log('discord', `<${author}> ${text}`)
+  if (text.startsWith(PREFIX)) {
+    if (!data.discord.commands) return reply('디스코드 명령어가 꺼져 있어요')
+    const line = text.slice(PREFIX.length).trim()
+    const cmd = line.split(/\s+/)[0].toLowerCase()
+    if (['worlds', 'connect', 'disconnect'].includes(cmd)) { globalCommand(line, reply); return } // joining / leaving works from Discord too
+    if (['web', '웹'].includes(cmd)) { // the web page address, here only (not in the game chat)
+      const t = tunnel?.info()
+      if (t?.state === 'on' && t.url) return discordOut('reply', `🌐 웹 페이지 주소: ${t.url} (비밀번호로 로그인)`) // unescaped: keep the link clickable
+      return reply(`지금은 외부 접속 주소가 없어요 (터널 ${t?.state === 'starting' ? '켜는 중' : '꺼짐'})`)
+    }
+    if (['webpass', 'tunnel', 'discord'].includes(cmd)) return reply('이 명령어는 봇을 켠 PC 의 터미널에서만 돼요')
+    if (!current) {
+      const st = { connecting: '접속하는 중', waiting: '재접속 기다리는 중', offline: '접속 끊음' }[shared.status] || shared.status
+      return reply(`봇이 지금 월드에 없어요 (${st}). ${PREFIX}worlds 로 목록을 보고 ${PREFIX}connect 로 접속할 수 있어요`)
+    }
+    current.handleCommand(author, line, reply)
+    return
+  }
+  if (!data.discord.chat || !current) return
+  current.say(`[디스코드] ${author}: ${text.replace(/\s+/g, ' ')}`.slice(0, 250))
+}
+function discordCommand (args, reply) { // terminal: !discord ...
+  const [sub = '', val = ''] = args
+  const d = data.discord
+  const onoff = v => (/^(on|켬|켜)$/i.test(v) ? true : /^(off|끔|꺼)$/i.test(v) ? false : null)
+  switch (sub.toLowerCase()) {
+    case 'token':
+      if (!val || val.length < 50) return reply(`사용법: ${PREFIX}discord token <봇 토큰> (Developer Portal → Bot → Reset Token)`)
+      if (/^[0-9a-f]{64}$/i.test(val)) return reply('이건 "공개 키(Public Key)" 예요. 봇 토큰은 왼쪽 "봇(Bot)" 메뉴의 "토큰 재설정(Reset Token)" 으로 받아요')
+      if (val.split('.').length !== 3) return reply('봇 토큰 모양이 아니에요 (점 두 개로 나뉜 긴 문자열이에요). "봇(Bot)" 메뉴 → "토큰 재설정(Reset Token)" 으로 받아주세요')
+      d.token = val; saveData(); reply('디스코드 봇 토큰을 저장했어요 (data.json 에만 저장돼요)'); break
+    case 'channel':
+      if (!/^\d{15,25}$/.test(val)) return reply(`사용법: ${PREFIX}discord channel <채널 ID> (디스코드 설정 → 고급 → 개발자 모드 켜고, 채널 우클릭 → ID 복사)`)
+      d.channelId = val; saveData(); reply('디스코드 채널을 정했어요'); break
+    case 'on': d.enabled = true; saveData(); discord.start(); reply('디스코드 연결을 켰어요'); break
+    case 'off': d.enabled = false; saveData(); discord.stop(); reply('디스코드 연결을 껐어요'); break
+    case 'alerts': case 'chat': case 'commands': {
+      const v = onoff(val)
+      if (v === null) return reply(`사용법: ${PREFIX}discord ${sub} on|off`)
+      d[sub.toLowerCase()] = v; saveData(); reply(`디스코드 ${{ alerts: '알림', chat: '채팅 중계', commands: '명령어' }[sub.toLowerCase()]}: ${v ? '켬' : '끔'}`); break
+    }
+    case 'test': discordOut('reply', '테스트 메시지예요 👋'); reply('테스트 메시지를 보냈어요'); break
+    default: {
+      const i = discord.info()
+      reply(`디스코드: ${i.state === 'on' ? `연결됨 (${i.user})` : i.state === 'connecting' ? '연결하는 중' : i.state === 'error' ? '오류' : '꺼짐'}${i.error ? ` - ${i.error}` : ''} / 토큰 ${d.token ? '있음' : '없음'}, 채널 ${d.channelId || '없음'} / 알림 ${d.alerts ? '켬' : '끔'}, 채팅 ${d.chat ? '켬' : '끔'}, 명령어 ${d.commands ? '켬' : '끔'}`)
+      reply(`설정: ${PREFIX}discord token <토큰>, ${PREFIX}discord channel <채널ID>, ${PREFIX}discord on|off, ${PREFIX}discord alerts|chat|commands on|off, ${PREFIX}discord test`)
+    }
+  }
+}
+if (data.discord.enabled) discord.start()
+
+if (process.env.BOT_TEST) global.__botGlobal = { globalCommand, connectBot, disconnectBot, shared, discord }
 
 // ---------- web status page ----------
 let guard = null; let tunnel = null
@@ -3343,7 +3424,14 @@ if (config.webPort !== 0) {
   const port = config.webPort || 8080
   const host = config.webHost || '127.0.0.1'
   guard = new WebGuard({ get: () => data.web?.password || null, set: v => { data.web = { ...(data.web || {}), password: v }; saveData() } }, log)
-  tunnel = new Tunnel({ port, bin: Tunnel.findBin(ROOT, config.cloudflaredPath), log, named: () => (data.web?.tunnelToken ? { token: data.web.tunnelToken, url: data.web.tunnelUrl } : null) })
+  // a new tunnel address (it changes every time the free tunnel starts): tell the Discord channel
+  let toldUrl = null
+  const onTunnelChange = info => {
+    if (info.state !== 'on' || !info.url || info.url === toldUrl) return
+    toldUrl = info.url
+    discordOut('web', `🌐 웹 페이지 주소${data.web?.tunnelToken ? '' : '가 바뀌었어요'}: ${info.url} (비밀번호로 로그인)`)
+  }
+  tunnel = new Tunnel({ port, bin: Tunnel.findBin(ROOT, config.cloudflaredPath), log, onChange: onTunnelChange, named: () => (data.web?.tunnelToken ? { token: data.web.tunnelToken, url: data.web.tunnelUrl } : null) })
   if (data.web?.tunnel && guard.hasPassword()) { try { tunnel.start() } catch (err) { log('warn', `터널을 못 켰어요: ${err.message}`) } }
   const page = fs.readFileSync(path.join(ROOT, 'status.html'))
   // JSON only: browsers must preflight a cross-site JSON POST, which this server never approves,
@@ -3397,6 +3485,7 @@ if (config.webPort !== 0) {
       const body = {
         connected: shared.connected,
         conn: { status: shared.status, offline: shared.offline, target: targetHost() },
+        discord: discord.info(),
         web: { password: guard.hasPassword(), tunnel: tunnel.info(), tunnelAvailable: !!(tunnel.bin || Tunnel.findBin(ROOT, config.cloudflaredPath)), viaTunnel: WebGuard.viaTunnel(req) },
         world: shared.world,
         host: shared.host,
@@ -3517,6 +3606,7 @@ function shutdown () {
   log('info', '봇 종료')
   if (current) current.leave()
   if (tunnel) tunnel.stop()
+  discord.stop()
   setTimeout(() => process.exit(0), 500).unref() // give the goodbye packet a moment to go out
 }
 process.on('SIGINT', shutdown)

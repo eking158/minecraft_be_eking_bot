@@ -209,6 +209,27 @@ npm start
 - 이 명령어들은 **터미널에서만** 돼요 (게임 채팅엔 비밀번호가 보이니까): `!worlds`, `!connect [번호|친구 이름|auto]`,
   `!disconnect`, `!webpass`, `!tunnel on/off`.
 
+## 디스코드 연동
+디스코드 채널 하나와 연결해서
+- 봇이 게임에서 하는 말(접속/퇴장 인사, 몹 경고, 밤/아침, 죽음, 명령 답) + 월드 접속/끊김 → 디스코드로
+- 게임 채팅 → 디스코드로 (`**이름**: 내용`)
+- 디스코드에서 `!명령어` → 봇 명령 실행, 답은 디스코드로. `!status` 로 한눈에 상태 보기.
+  `!worlds`, `!connect [번호|친구 이름]`, `!disconnect` 로 월드 접속·끊기도 돼요 (봇이 월드 밖이어도)
+- 디스코드의 그 밖의 말 → 게임 채팅에 `[디스코드] 이름: 내용`
+- 터널이 켜지거나 주소가 바뀌면 웹 페이지 주소를 채널에 올려요. 디스코드에서 `!web` 으로 지금 주소를 다시 볼 수 있어요
+  (게임 채팅에는 주소를 올리지 않아요)
+- 웹 비밀번호·터널·디스코드 설정 명령은 디스코드에서 안 돼요 (터미널 전용)
+
+설정 (처음 한 번):
+1. https://discord.com/developers/applications → New Application → Bot → **Reset Token** 으로 토큰 복사,
+   같은 화면에서 **Message Content Intent** 켜기
+2. OAuth2 → URL Generator: scopes `bot`, 권한 `View Channels`, `Send Messages`, `Read Message History` → 나온 주소로 서버에 초대
+3. 디스코드 설정 → 고급 → 개발자 모드 켜기 → 쓸 채널 우클릭 → **채널 ID 복사**
+4. 봇 터미널에서: `!discord token <토큰>`, `!discord channel <채널ID>`, `!discord on` (토큰은 `data.json` 에만 저장돼요)
+
+그 밖에: `!discord` (상태), `!discord alerts|chat|commands on/off` (알림·채팅 중계·명령어 따로 끄기), `!discord test`, `!discord off`.
+그 채널에 있는 사람은 누구나 봇 명령을 쓸 수 있으니, 친구들만 있는 채널을 쓰세요.
+
 ## 테스트
 게임 없이 돌아가는 테스트예요 (가짜 서버에 진짜 봇 코드를 붙여 확인).
 ```bash
@@ -216,6 +237,8 @@ node test/path-test.js   # 길찾기
 node test/nav-test.js    # 봇 전체 이동: 벽, 문, 달리기, 수영, 크리퍼, 경로, 탐험, 사다리
 node test/web-test.js    # 웹 비밀번호, 터널, 접속/끊기
 node test/boat-test.js   # 보트: 수동 명령, 자동으로 물 건너기, 조종 방식 학습
+node test/eat-test.js    # 배고픔 찰 때까지 먹기
+node test/discord-test.js # 가짜 디스코드로 알림·채팅·명령어·접속
 ```
 
 ## 로그

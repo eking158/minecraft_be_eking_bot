@@ -132,6 +132,7 @@
         <button type="button" id="disconnectBtn" class="danger">접속 끊기</button>
       </div>
       <div class="sub" id="connMsg" style="margin-top:6px"></div>
+      <div class="sub" id="discordState" style="margin-top:6px"></div>
       <h2 style="margin-top:14px">외부 접속 (터널)</h2>
       <div id="tunnelState" class="sub"></div>
       <div class="addplace">
@@ -536,6 +537,8 @@ function renderConn (d) {
   const c = d.conn || {}
   $('connState').textContent = `고른 친구: ${c.target || '(자동)'} · 상태: ${{ connected: '접속 중', connecting: '접속하는 중', waiting: '재접속 대기', offline: '끊음' }[c.status] || c.status || '?'}`
   $('disconnectBtn').disabled = c.status === 'offline'
+  const dc = d.discord || {}
+  $('discordState').textContent = `디스코드: ${dc.state === 'on' ? `연결됨 (${dc.user})` : dc.state === 'connecting' ? '연결하는 중' : dc.state === 'error' ? '오류' : '꺼짐'}${dc.error ? ' · ' + dc.error : ''}`
   if (!worldsLoaded) { worldsLoaded = true; loadWorlds(false) }
   const w = d.web || {}
   $('logout').hidden = !w.password
