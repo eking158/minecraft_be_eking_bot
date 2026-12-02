@@ -123,6 +123,7 @@
   <div id="botTools" class="addplace" hidden style="margin:-6px 0 14px">
     <span class="sub" id="botToolsMsg"></span>
     <button type="button" id="botRestart">이 봇 다시 켜기</button>
+    <button type="button" id="botRename">이 봇 이름 바꾸기</button>
     <button type="button" id="botRemove" class="danger">이 봇 삭제</button>
   </div>
 
@@ -693,7 +694,7 @@ $('acctCopy').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(code); $('acctMsg').textContent = '코드를 복사했어요' } catch { $('acctMsg').textContent = `코드: ${code} (직접 복사하세요)` }
 })
 $('logout').addEventListener('click', async () => { await post('/api/logout').catch(() => {}); location.reload() })
-// ---- several bots (manager.js): tabs to switch, add / restart / remove ----
+// ---- several bots (manager.js): tabs to switch, add / restart / rename / remove ----
 const botMatch = /^\/b\/([^/]+)\//.exec(location.pathname)
 const currentBot = botMatch ? decodeURIComponent(botMatch[1]) : null
 const BOT_STATUS = { connected: ['ok', '접속 중'], connecting: ['mid', '접속하는 중'], waiting: ['mid', '재접속 대기'], offline: ['bad', '끊음'], stopped: ['bad', '꺼짐'], starting: ['mid', '켜는 중'] }
@@ -723,6 +724,11 @@ async function loadBots () {
 }
 $('botRestart').addEventListener('click', async () => {
   try { $('botToolsMsg').textContent = (await post('/api/bots', { action: 'restart', alias: currentBot })).message; loadBots() } catch (err) { $('botToolsMsg').textContent = err.message }
+})
+$('botRename').addEventListener('click', async () => {
+  const to = (prompt(`'${currentBot}' 봇의 새 이름 (1~16글자: 한글·영문·숫자·_·-)\n봇을 잠깐 껐다가 다시 켜요. Xbox 로그인과 데이터는 그대로예요`, currentBot) || '').trim()
+  if (!to || to === currentBot) return
+  try { await post('/api/bots', { action: 'rename', alias: currentBot, to }); location.href = `/b/${encodeURIComponent(to)}/` } catch (err) { $('botToolsMsg').textContent = err.message }
 })
 $('botRemove').addEventListener('click', async () => {
   if (!confirm(`'${currentBot}' 봇을 끄고 목록에서 뺄까요?\n(로그인 정보와 데이터 폴더는 bots/${currentBot}/ 에 남아요)`)) return

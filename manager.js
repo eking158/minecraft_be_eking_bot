@@ -236,11 +236,15 @@ function onDiscordMessage ({ author, content }) {
 }
 
 // ---------- bot list changes ----------
-function addBot (alias, by) {
+function checkAlias (alias, except = null) {
   alias = String(alias || '').trim()
   if (!ALIAS_RE.test(alias)) throw new Error('봇 이름은 1~16글자 (한글·영문·숫자·_·-) 로 정해주세요')
   if (RESERVED.has(alias.toLowerCase())) throw new Error(`'${alias}' 는 명령어와 겹쳐서 이름으로 못 써요`)
-  if (botList().some(b => b.alias.toLowerCase() === alias.toLowerCase())) throw new Error(`'${alias}' 봇이 이미 있어요`)
+  if (botList().some(b => b !== except && b.alias.toLowerCase() === alias.toLowerCase())) throw new Error(`'${alias}' 봇이 이미 있어요`)
+  return alias
+}
+function addBot (alias, by) {
+  alias = checkAlias(alias)
   mgr.bots.push({ alias }); save()
   const b = new Bot(alias); bots.set(alias, b); b.start()
   log('info', `봇 추가 (${by}): ${alias}`)
@@ -254,6 +258,34 @@ function removeBot (alias, by) {
   sendSiblings()
   log('info', `봇 삭제 (${by}): ${b.alias} (폴더 bots/${b.alias}/ 는 남겨둬요)`)
   return `'${b.alias}' 봇을 껐고 목록에서 뺐어요. 로그인 정보와 데이터는 bots/${b.alias}/ 에 남아 있어요 (필요 없으면 직접 지우세요)`
+}
+// the bot is stopped, its folder bots/<old>/ renamed (data, logs, Xbox login go along), then started again
+function renameBot (alias, to, by) {
+  const b = findBot(alias)
+  if (!b) throw new Error(`'${alias}' 봇이 없어요`)
+  to = checkAlias(to, b)
+  if (to === b.alias) throw new Error(`이미 '${to}' 이에요`)
+  const oldAlias = b.alias; const oldDir = b.dir; const newDir = path.join(BOTS_DIR, to)
+  const caseOnly = to.toLowerCase() === oldAlias.toLowerCase()
+  if (!caseOnly && fs.existsSync(newDir)) throw new Error(`bots/${to}/ 폴더가 이미 있어요 (예전에 삭제한 봇?). 그 폴더를 지우거나 옮긴 뒤 다시 해주세요`)
+  // the list changes right away; the folder moves once the bot program is off
+  b.alias = to; bots.delete(oldAlias); bots.set(to, b)
+  mgr.bots = mgr.bots.map(x => x.alias === oldAlias ? { ...x, alias: to } : x); save()
+  sendSiblings()
+  log('info', `봇 이름 바꾸기 (${by}): ${oldAlias} → ${to}`)
+  const move = () => {
+    try {
+      if (fs.existsSync(oldDir)) fs.renameSync(oldDir, newDir)
+      b.dir = newDir
+    } catch (err) {
+      log('error', `bots/${oldAlias}/ 폴더를 bots/${to}/ 로 못 옮겼어요: ${err.message}. 이름을 되돌려요`)
+      b.alias = oldAlias; bots.delete(to); bots.set(oldAlias, b)
+      mgr.bots = mgr.bots.map(x => x.alias === to ? { ...x, alias: oldAlias } : x); save()
+    }
+    b.restarts = 0; b.start()
+  }
+  if (b.proc) { b.proc.once('exit', move); b.stop() } else { b.stop(); move() }
+  return `'${oldAlias}' 봇 이름을 '${to}' 로 바꿨어요. 봇을 잠깐 껐다가 다시 켜요 (Xbox 로그인은 그대로예요)`
 }
 function restartBot (alias, by) {
   const b = findBot(alias)
@@ -336,7 +368,7 @@ function startWeb () {
     if (url.pathname === '/api/bots') {
       if (req.method === 'POST') {
         return readJson(b => {
-          const message = b.action === 'add' ? addBot(b.alias, '웹') : b.action === 'remove' ? removeBot(b.alias, '웹') : b.action === 'restart' ? restartBot(b.alias, '웹') : null
+          const message = b.action === 'add' ? addBot(b.alias, '웹') : b.action === 'remove' ? removeBot(b.alias, '웹') : b.action === 'restart' ? restartBot(b.alias, '웹') : b.action === 'rename' ? renameBot(b.alias, b.to, '웹') : null
           if (!message) throw new Error('알 수 없는 작업이에요')
           return { ok: true, message, bots: botList().map(x => x.info()) }
         })
@@ -398,7 +430,7 @@ function startWeb () {
 }
 
 // ---------- terminal ----------
-// !bots [add|remove|restart <이름>], !webpass, !tunnel, !discord: the manager's own
+// !bots [add|remove|restart <이름> | rename <이름> <새 이름>], !webpass, !tunnel, !discord: the manager's own
 // !<이름> 명령 → that bot, !all 명령 / !명령 → every bot, @<이름> <줄> → that bot's terminal as is (/명령, chat)
 // /명령 and plain chat → one bot per world
 function terminalLine (line, reply) {
@@ -422,8 +454,12 @@ function terminalLine (line, reply) {
           if (/^add$/i.test(sub || '')) return reply(addBot(name, '터미널'))
           if (/^(remove|del)$/i.test(sub || '')) return reply(removeBot(name, '터미널'))
           if (/^restart$/i.test(sub || '')) return reply(restartBot(name, '터미널'))
+          if (/^rename$/i.test(sub || '')) {
+            if (!name || !args[2]) return reply(`사용법: ${PREFIX}bots rename <지금 이름> <새 이름>`)
+            return reply(renameBot(name, args[2], '터미널'))
+          }
           botsSummary().forEach(l => reply(l))
-          return reply(`${PREFIX}bots add|remove|restart <이름> · ${PREFIX}<이름> <명령> · ${PREFIX}all <명령> · @<이름> <터미널 입력>`)
+          return reply(`${PREFIX}bots add|remove|restart <이름> · ${PREFIX}bots rename <이름> <새 이름> · ${PREFIX}<이름> <명령> · ${PREFIX}all <명령> · @<이름> <터미널 입력>`)
         }
         case 'discord': return discordSettingsCommand({ args, reply, d: mgr.discord, save, link: discord, send: t => discord.send(t), prefix: PREFIX })
         case 'webpass':
@@ -482,4 +518,4 @@ if (process.stdin.isTTY && config.terminalInput !== false) {
   readline.createInterface({ input: process.stdin }).on('line', line => terminalLine(line, msg => log('console', msg)))
   log('info', `터미널: ${PREFIX}bots · ${PREFIX}<봇 이름> <명령> · ${PREFIX}all <명령> · @<봇 이름> <터미널 입력>`)
 }
-if (process.env.MANAGER_TEST) global.__manager = { mgr, bots, botList, terminalLine, onDiscordMessage, discord, addBot, removeBot, webPort: () => webPort, guard }
+if (process.env.MANAGER_TEST) global.__manager = { mgr, bots, botList, terminalLine, onDiscordMessage, discord, addBot, removeBot, renameBot, webPort: () => webPort, guard }

@@ -149,6 +149,25 @@ const term = line => { const out = []; M.terminalLine(line, x => out.push(x)); r
   check('crash: 봇2 down, bot1 still up', M.bots.get('bot1').ready())
   check('crash: 봇2 comes back', await waitFor(() => M.bots.get('봇2').ready(), 8000))
 
+  // rename
+  fs.mkdirSync(path.join(BOTS, 'old'), { recursive: true })
+  for (const [to, err] of [['follow', '명령어와 겹쳐서'], ['BOT1', '이미 있어요'], ['old', '폴더가 이미 있어요'], ['봇2', '이미']]) {
+    r = await req('/api/bots', { body: { action: 'rename', alias: '봇2', to } })
+    check(`rename: to '${to}' refused`, r.status === 400 && (await r.json()).error.includes(err))
+  }
+  check('rename: unknown bot refused', (await req('/api/bots', { body: { action: 'rename', alias: 'nobody', to: 'x1' } })).status === 400)
+  r = await req('/api/bots', { body: { action: 'rename', alias: '봇2', to: '봇3' } })
+  check('rename (web): 봇2 → 봇3 accepted', r.status === 200 && (await r.json()).bots.some(b => b.alias === '봇3'))
+  const upAs = async (alias, url) => waitFor(async () => { const x = await req(url); return x.ok && (await x.json()).alias === alias })
+  check('rename: folder moved with its files, bot back up under the new name', await upAs('봇3', '/b/%EB%B4%873/api/status') &&
+    fs.existsSync(path.join(BOTS, '봇3', 'fake.json')) && !fs.existsSync(path.join(BOTS, '봇2')))
+  d = await (await req('/b/%EB%B4%873/api/status')).json()
+  check('rename: the new address works, the bot knows its new name', d.alias === '봇3')
+  check('rename: the old address is gone', (await req('/b/%EB%B4%872/api/status')).status === 404)
+  check('rename: saved in manager.json, bot1 untouched', JSON.parse(fs.readFileSync(path.join(tmp, 'manager.json'), 'utf8')).bots.map(b => b.alias).join() === 'bot1,봇3' && M.bots.get('bot1').ready())
+  check('rename (terminal): usage', /사용법/.test(term('!bots rename 봇3')))
+  check('rename (terminal): 봇3 → 봇2', /바꿨어요/.test(term('!bots rename 봇3 봇2')) && await upAs('봇2', '/b/%EB%B4%872/api/status') && fs.existsSync(path.join(BOTS, '봇2', 'fake.json')))
+
   // remove
   r = await req('/api/bots', { body: { action: 'remove', alias: '봇2' } })
   d = await (await req('/api/bots')).json()
