@@ -15,7 +15,7 @@ function loadBot ({ port = 18090, config = {} } = {}) {
   fs.readFileSync = (f, ...a) => {
     if (f === DATA) f = path.join(tmp, 'data.json')
     const out = oR(f, ...a)
-    if (f === CONF) return JSON.stringify({ ...JSON.parse(out), webPort: port, saveChunkSamples: false, timeAlerts: false, terminalInput: false, ...config })
+    if (f === CONF) return JSON.stringify({ ...JSON.parse(out), webPort: port, saveChunkSamples: false, timeAlerts: false, terminalInput: false, authCacheDir: path.join(tmp, 'auth-cache'), ...config })
     return out
   }
   fs.writeFileSync = (f, ...a) => oW(f === DATA ? path.join(tmp, 'data.json') : f, ...a)
@@ -34,7 +34,43 @@ function loadBot ({ port = 18090, config = {} } = {}) {
       }
     }
   }
-  require.cache[r('prismarine-auth')] = { loaded: true, exports: { Authflow: class { async getXboxToken () {} }, Titles: {} } }
+  // Microsoft login: an account counts as logged in when its cache file exists in the temp auth-cache/ (the configured
+  // account starts logged in). Otherwise getXboxToken() shows a device code and waits for m.approveLogin(gamertag).
+  const AUTH = path.join(tmp, 'auth-cache'); fs.mkdirSync(AUTH, { recursive: true })
+  const { cacheHash } = require(path.join(BOT, 'xboxaccount.js'))
+  const cacheFile = name => path.join(AUTH, `${cacheHash(name)}_live-cache.json`)
+  m.gamertags = {} // cache name -> gamertag
+  m.pendingAuth = [] // authflows waiting for a device-code login
+  m.approveLogin = gamertag => { const a = m.pendingAuth.shift(); if (a) { m.gamertags[a.username] = gamertag; a.approve() } return !!a }
+  class Authflow {
+    constructor (username, dir, opts, onCode) { this.username = username; this.onCode = onCode; this.msa = { polling: false } }
+    async getXboxToken () {
+      if (fs.existsSync(cacheFile(this.username))) return { userXUID: '1', XSTSToken: 'SECRET-XSTS-TOKEN' }
+      this.onCode?.({ user_code: 'TEST-CODE', verification_uri: 'https://www.microsoft.com/link', expires_in: 900, interval: 5 })
+      this.msa.polling = true
+      let ok = false
+      this.approve = () => { ok = true }
+      m.pendingAuth.push(this)
+      while (this.msa.polling && !ok) await new Promise(resolve => setTimeout(resolve, 20))
+      m.pendingAuth = m.pendingAuth.filter(a => a !== this)
+      if (!ok) throw new Error('Authentication failed, timed out')
+      this.msa.polling = false
+      oW(cacheFile(this.username), JSON.stringify({ token: 'SECRET-LIVE-TOKEN' }))
+      return { userXUID: '1', XSTSToken: 'SECRET-XSTS-TOKEN' }
+    }
+  }
+  oW(cacheFile(JSON.parse(fs.readFileSync(CONF, 'utf8')).account || 'bot'), JSON.stringify({ token: 'SECRET-LIVE-TOKEN' }))
+  require.cache[r('prismarine-auth')] = { loaded: true, exports: { Authflow, Titles: {} } }
+  require.cache[r('prismarine-xbox-services')] = {
+    loaded: true,
+    exports: {
+      XboxClient: class {
+        constructor (authflow) { this.authflow = authflow }
+        async getProfile () { return { xuid: '2535400000000001', gamertag: m.gamertags[this.authflow.username] || 'Yee 158' } }
+        async getActivityHandles () { return [] }
+      }
+    }
+  }
   const origLog = console.log
   console.log = (...a) => m.logs.push(a.join(' '))
   m.print = (...a) => origLog(...a)

@@ -37,6 +37,7 @@ npm start
 ```
 처음 실행 시 콘솔에 나오는 주소(microsoft.com/link)에서 코드를 입력하고 봇 계정으로 로그인하세요.
 로그인 정보는 `auth-cache/` 에 저장돼 다음부터는 묻지 않아요. (이 폴더는 공유하지 마세요)
+웹 상태 페이지의 **Xbox 계정** 칸에서도 같은 코드가 보여서, 휴대폰으로 로그인해도 돼요.
 
 ## 명령어
 게임 채팅(봇이 아닌 다른 계정으로)이나 봇을 실행한 터미널에 입력해요. `!help` 로 목록을 볼 수 있어요.
@@ -206,6 +207,13 @@ npm start
   터미널에서 `!tunnel token <토큰> https://내주소` → `!tunnel off` → `!tunnel on`. 토큰은 `data.json` 에만 저장돼요
   (`!tunnel token off` 로 지우면 다시 임시 주소).
 - 비밀번호를 정하면 이 PC 에서도 로그인해야 해요. 5번 틀리면 5분간 막혀요. `!webpass off` 로 지우면 터널도 꺼져요.
+- **Xbox 계정** 칸: 봇이 쓰는 Microsoft(Xbox) 계정의 게이머태그를 보여줘요.
+  - **로그인 / 다른 계정으로 바꾸기** → 코드가 나오면 **microsoft.com/link 열기**(코드가 미리 채워져요)에서 봇에 쓸 계정으로 로그인.
+    끝나면 봇이 새 계정으로 다시 접속하고, 예전 계정의 로그인 정보는 `auth-cache/` 에서 지워져요 (계정은 하나만 저장).
+  - **로그아웃** → 봇이 월드에서 나가고 로그인 정보가 지워져요. 다시 로그인할 때까지 접속하지 않아요.
+  - 봇이 스스로 로그인이 필요해지면(처음 실행, 로그인 만료) 그 코드도 여기 나와요.
+  - 토큰은 웹으로 절대 보내지 않아요 (코드와 게이머태그만). 웹 비밀번호 보호 뒤에 있어요.
+  - 웹에서 바꾼 계정은 `data.json` 의 `xbox` 에 기억돼서 `config.json` 의 `account` 보다 먼저 써요.
 - 이 명령어들은 **터미널에서만** 돼요 (게임 채팅엔 비밀번호가 보이니까): `!worlds`, `!connect [번호|친구 이름|auto]`,
   `!disconnect`, `!webpass`, `!tunnel on/off`.
 
@@ -235,7 +243,7 @@ npm start
 ```bash
 node test/path-test.js   # 길찾기
 node test/nav-test.js    # 봇 전체 이동: 벽, 문, 달리기, 수영, 크리퍼, 경로, 탐험, 사다리
-node test/web-test.js    # 웹 비밀번호, 터널, 접속/끊기
+node test/web-test.js    # 웹 비밀번호, 터널, 접속/끊기, Xbox 계정 로그인·전환·로그아웃
 node test/boat-test.js   # 보트: 수동 명령, 자동으로 물 건너기, 조종 방식 학습
 node test/eat-test.js    # 배고픔 찰 때까지 먹기
 node test/discord-test.js # 가짜 디스코드로 알림·채팅·명령어·접속

@@ -94,6 +94,12 @@
   .savebar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   #saveMsg { font-size: 13px; }
   #saveMsg.ok { color: var(--ok); } #saveMsg.err { color: var(--bad); }
+  .acct-name { font-size: 18px; font-weight: 600; overflow-wrap: anywhere; }
+  .codebox { margin-top: 10px; padding: 10px 12px; border: 1px dashed var(--accent); border-radius: 8px; background: var(--bg); }
+  .codebox ol { list-style: decimal; padding-left: 20px; margin: 0 0 8px; font-size: 13px; word-break: keep-all; overflow-wrap: anywhere; }
+  .codebox ol li { display: list-item; border: 0; padding: 1px 0; }
+  .code { font: 600 clamp(20px, 7vw, 28px)/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .08em; overflow-wrap: anywhere; user-select: all; }
+  .linkbtn { display: inline-block; font-size: 13px; padding: 5px 12px; border-radius: 6px; background: var(--accent); color: #fff; text-decoration: none; font-weight: 600; }
 </style>
 </head>
 <body>
@@ -139,6 +145,31 @@
         <button type="button" id="tunnelOn">터널 켜기</button>
         <button type="button" id="tunnelOff" class="danger">터널 끄기</button>
       </div>
+    </section>
+
+    <section class="card" id="acctCard">
+      <h2>Xbox 계정 <span class="sub">(봇이 이 계정으로 접속해요)</span></h2>
+      <div id="acctState" class="acct-name">–</div>
+      <div id="acctSub" class="sub"></div>
+      <div id="acctCode" class="codebox" hidden>
+        <ol>
+          <li>아래 버튼으로 Microsoft 페이지를 열어요 (다른 기기에서 <b>microsoft.com/link</b> 를 직접 열어도 돼요)</li>
+          <li>코드를 입력하고 봇에 쓸 Microsoft 계정으로 로그인해요</li>
+          <li>끝나면 여기 화면이 저절로 바뀌고, 봇이 그 계정으로 다시 접속해요</li>
+        </ol>
+        <div class="code" id="acctCodeText"></div>
+        <div class="addplace" style="margin-top:8px">
+          <a id="acctLink" class="linkbtn" target="_blank" rel="noopener noreferrer" href="https://www.microsoft.com/link">microsoft.com/link 열기</a>
+          <button type="button" id="acctCopy">코드 복사</button>
+        </div>
+        <div class="sub" id="acctExpire" style="margin-top:6px"></div>
+      </div>
+      <div class="addplace">
+        <button type="button" id="acctLogin" class="primary">로그인</button>
+        <button type="button" id="acctCancel" hidden>로그인 취소</button>
+        <button type="button" id="acctLogout" class="danger">로그아웃</button>
+      </div>
+      <div class="sub" id="acctMsg" style="margin-top:6px"></div>
     </section>
 
     <section class="card">
@@ -288,6 +319,7 @@ async function refresh () {
   const cs = d.conn?.status
   $('conn').textContent = d.connected ? `접속 중${b ? ' · ' + b.name : ''}` : cs === 'offline' ? '접속 끊음 (직접 끊었어요)' : cs === 'connecting' ? '접속하는 중…' : '접속 끊김 (재접속 시도 중)'
   renderConn(d)
+  renderAccount(d.account)
   $('conn').className = 'status ' + (d.connected ? 'on' : 'off')
   $('since').textContent = d.connected && d.since ? `${dur(Date.now() - d.since)} 동안 접속` : ''
 
@@ -586,6 +618,59 @@ $('tunnelOn').addEventListener('click', async () => { try { $('connMsg').textCon
 $('tunnelOff').addEventListener('click', async () => {
   if (last?.web?.viaTunnel && !confirm('지금 터널로 보고 있어요. 끄면 이 페이지도 끊겨요. 끌까요?')) return
   try { $('connMsg').textContent = (await post('/api/tunnel', { on: false })).message; refresh() } catch (err) { $('connMsg').textContent = err.message }
+})
+// ---- Xbox account (device-code login: code + microsoft.com/link) ----
+function renderAccount (a) {
+  if (!a) return
+  const l = a.login || {}
+  const pending = l.state === 'waiting' || l.state === 'code'
+  $('acctState').textContent = a.loggedIn ? (a.gamertag || '로그인됨 (게이머태그 확인 중…)') : '로그인 안 됨'
+  $('acctSub').textContent = a.loggedIn ? '' : '봇이 접속하려면 Microsoft(Xbox) 계정 로그인이 필요해요'
+  $('acctCode').hidden = l.state !== 'code'
+  if (l.state === 'code') {
+    $('acctCodeText').textContent = l.code
+    const u = new URL(/^https:\/\/([a-z0-9-]+\.)*microsoft\.com\//i.test(l.url || '') ? l.url : 'https://www.microsoft.com/link')
+    u.searchParams.set('otc', l.code) // fills the code in on the Microsoft page
+    $('acctLink').href = u.href
+    $('acctExpire').textContent = l.expiresInSec != null ? `코드 유효 시간: ${dur(l.expiresInSec * 1000)} 남음${l.source === 'bot' ? ' · 봇이 접속하려고 요청한 로그인이에요' : ''}` : ''
+  }
+  $('acctLogin').textContent = a.loggedIn ? '다른 계정으로 바꾸기' : '로그인'
+  $('acctLogin').hidden = pending
+  $('acctCancel').hidden = !pending
+  $('acctLogout').disabled = !a.loggedIn && !pending
+  const msg = $('acctMsg')
+  if (l.state === 'waiting') msg.textContent = 'Microsoft 에서 코드를 받는 중…'
+  else if (l.state === 'code') msg.textContent = '코드 입력을 기다리는 중…'
+  else if (l.state === 'done' && acctShown !== 'done') msg.textContent = `로그인했어요${l.gamertag ? ': ' + l.gamertag : ''}. 이 계정으로 접속해요`
+  else if (l.state === 'error' && acctShown !== 'error') msg.textContent = `로그인 실패: ${l.error || '알 수 없는 오류'}`
+  acctShown = l.state
+}
+let acctShown = null
+async function accountAction (action, busyText) {
+  const msg = $('acctMsg')
+  msg.textContent = busyText
+  for (const id of ['acctLogin', 'acctCancel', 'acctLogout']) $(id).disabled = true
+  try {
+    const res = await post('/api/account', { action })
+    acctShown = null
+    renderAccount(res.account)
+    msg.textContent = res.message
+  } catch (err) { msg.textContent = err.message }
+  for (const id of ['acctLogin', 'acctCancel']) $(id).disabled = false
+  refresh()
+}
+$('acctLogin').addEventListener('click', () => {
+  if (last?.account?.loggedIn && !confirm(`지금 계정(${last.account.gamertag || '?'})을 다른 Microsoft 계정으로 바꿀까요?\n새 계정 로그인이 끝나면 예전 계정 로그인 정보는 지워지고, 봇이 새 계정으로 다시 접속해요.`)) return
+  accountAction('login', 'Microsoft 에서 코드를 받는 중…')
+})
+$('acctCancel').addEventListener('click', () => accountAction('cancel', '취소하는 중…'))
+$('acctLogout').addEventListener('click', () => {
+  if (!confirm('Xbox 계정에서 로그아웃할까요?\n봇이 월드에서 나가고, 저장된 로그인 정보가 지워져요. 다시 로그인할 때까지 접속하지 않아요.')) return
+  accountAction('logout', '로그아웃하는 중…')
+})
+$('acctCopy').addEventListener('click', async () => {
+  const code = $('acctCodeText').textContent
+  try { await navigator.clipboard.writeText(code); $('acctMsg').textContent = '코드를 복사했어요' } catch { $('acctMsg').textContent = `코드: ${code} (직접 복사하세요)` }
 })
 $('logout').addEventListener('click', async () => { await post('/api/logout').catch(() => {}); location.reload() })
 refresh()

@@ -13,6 +13,7 @@ const { XboxClient } = require('prismarine-xbox-services')
 const { World, isAirLike } = require('./world')
 const { Pathfinder } = require('./pathfinder')
 const { WebGuard, Tunnel, LOGIN_PAGE } = require('./webguard')
+const { XboxAccount } = require('./xboxaccount')
 const { DiscordLink, escapeMd } = require('./discordlink')
 
 // Newer hosts (seen on 1.26.65) advertise a PmsgId next to the NetherNetId and only answer on the
@@ -64,7 +65,7 @@ const ROOT = __dirname
 const config = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'))
 const PREFIX = config.commandPrefix || '!'
 const LOG_DIR = path.join(ROOT, 'logs')
-const PROFILES = path.join(ROOT, 'auth-cache') // Microsoft login tokens are cached here
+const PROFILES = path.resolve(ROOT, config.authCacheDir || 'auth-cache') // Microsoft login tokens are cached here
 fs.mkdirSync(LOG_DIR, { recursive: true })
 
 // ---------- logging ----------
@@ -364,7 +365,7 @@ const shared = { connected: false, world: null, since: null, status: 'connecting
 // ---------- joining / leaving on request (web, terminal) ----------
 async function listWorlds (force) {
   if (!force && shared.worlds && Date.now() - shared.worlds.at < 15000) return shared.worlds.list
-  const authflow = new Authflow(config.account || 'bot', PROFILES, AUTH_OPTIONS, () => { throw new Error('먼저 봇 계정 로그인이 필요해요 (터미널 확인)') })
+  const authflow = new Authflow(account.key(), PROFILES, AUTH_OPTIONS, () => { throw new Error('먼저 봇 계정 로그인이 필요해요 (웹 페이지의 Xbox 계정 / 터미널 확인)') })
   const xbox = new XboxClient(authflow, xboxTitle)
   const me = await xbox.getProfile('me')
   const sessions = await xbox.getActivityHandles(me.xuid)
@@ -404,6 +405,33 @@ function connectBot (host, by) {
 // Same auth settings bedrock-protocol uses by default
 const AUTH_OPTIONS = { authTitle: Titles.MinecraftNintendoSwitch, deviceType: 'Nintendo', flow: 'live' }
 
+// ---------- Xbox account (log in / switch / log out from the web page) ----------
+// The active account's cache name is data.xbox.key (set by a web login), else config.account.
+// A new web login: when it works, the bot leaves and joins again as the new account.
+function rejoinAsNewAccount (by) {
+  shared.worlds = null // the friend list belongs to the old account
+  shared.offline = false
+  log('info', `계정이 바뀌어서 다시 접속해요 (${by})`)
+  if (current || shared.client) {
+    shared.switchNow = true
+    if (current) current.leave('계정을 바꿔요'); else { try { shared.client.close() } catch {} }
+    return
+  }
+  if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null }
+  start()
+}
+const account = new XboxAccount({
+  dir: PROFILES,
+  store: { get: () => data.xbox || null, set: v => { data.xbox = v; saveData() } },
+  defaultKey: config.account || 'bot',
+  makeAuthflow: (key, onCode) => new Authflow(key, PROFILES, AUTH_OPTIONS, onCode),
+  fetchProfile: authflow => new XboxClient(authflow, xboxTitle).getProfile('me'),
+  log,
+  onLogin: () => rejoinAsNewAccount('Xbox 로그인'),
+  onLogout: () => { shared.worlds = null; disconnectBot('Xbox 로그아웃') },
+  onCancelBot: () => disconnectBot('Xbox 로그인 취소')
+})
+
 async function start () {
   reconnectTimer = null
   if (shared.offline || shuttingDown) return
@@ -412,20 +440,28 @@ async function start () {
 
   // Log in first (no deadline), so the Xbox lookups' 15s timeout never includes typing the code.
   // Tokens are cached in auth-cache/, so this only asks once.
-  const authflow = new Authflow(config.account || 'bot', PROFILES, AUTH_OPTIONS, (data) => {
-    log('auth', `브라우저에서 ${data.verification_uri} 에 접속해 코드 ${data.user_code} 를 입력하고, 봇용 Microsoft 계정으로 로그인하세요.`)
+  // The code also shows up on the web page (Xbox 계정), so it can be done from there.
+  const accountKey = account.key()
+  const authflow = new Authflow(accountKey, PROFILES, AUTH_OPTIONS, (data) => {
+    account.noteBotCode(data, authflow)
+    log('auth', `브라우저에서 ${data.verification_uri} 에 접속해 코드 ${data.user_code} 를 입력하고, 봇용 Microsoft 계정으로 로그인하세요. (웹 페이지의 'Xbox 계정' 칸에도 나와요)`)
   })
   try {
     await authflow.getXboxToken()
   } catch (err) {
+    account.botLoginDone(err)
+    if (account.key() !== accountKey) return // switched accounts meanwhile: that start() takes over
     log('error', `Microsoft 로그인 실패: ${err.message}`)
     if (!shared.offline) { shared.status = 'waiting'; reconnectTimer = setTimeout(start, (config.reconnectDelaySec || 15) * 1000) }
     return
   }
+  account.botLoginDone(null)
+  if (account.key() !== accountKey) return // a web login switched accounts meanwhile: that start() takes over
+  account.learnProfile(authflow, accountKey)
   if (shared.offline || shuttingDown) { shared.status = 'offline'; return } // "disconnect" pressed while logging in
 
   const client = bedrock.createClient({
-    username: config.account || 'bot',
+    username: accountKey,
     profilesFolder: PROFILES,
     authflow,
     ...AUTH_OPTIONS,
@@ -463,7 +499,7 @@ async function start () {
     ended: false
   }
 
-  const myName = () => client.profile?.name || config.account
+  const myName = () => client.profile?.name || account.info().gamertag || accountKey
 
   function say (message) {
     if (!state.spawned) return
@@ -3407,7 +3443,7 @@ function discordCommand (args, reply) { // terminal: !discord ...
 }
 if (data.discord.enabled) discord.start()
 
-if (process.env.BOT_TEST) global.__botGlobal = { globalCommand, connectBot, disconnectBot, shared, discord }
+if (process.env.BOT_TEST) global.__botGlobal = { globalCommand, connectBot, disconnectBot, shared, discord, account }
 
 // ---------- web status page ----------
 let guard = null; let tunnel = null
@@ -3445,6 +3481,15 @@ if (config.webPort !== 0) {
       try { json(200, handle(JSON.parse(body || '{}'))) } catch (err) { json(400, { error: err.message }) }
     })
   }
+  function readJsonAsync (req, res, handle) {
+    const json = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(obj)) }
+    if (!String(req.headers['content-type'] || '').startsWith('application/json')) return json(415, { error: 'JSON 으로 보내주세요' })
+    let body = ''
+    req.on('data', c => { body += c; if (body.length > 20000) req.destroy() })
+    req.on('end', async () => {
+      try { json(200, await handle(JSON.parse(body || '{}'))) } catch (err) { json(400, { error: err.message }) }
+    })
+  }
   const handler = (req, res) => {
     res.setHeader('x-frame-options', 'DENY')
     res.setHeader('referrer-policy', 'no-referrer')
@@ -3474,6 +3519,20 @@ if (config.webPort !== 0) {
     }
     if (req.url === '/api/connect' && req.method === 'POST') return readJson(req, res, b => ({ ok: true, message: connectBot(b.host === undefined ? undefined : String(b.host ?? ''), '웹') }))
     if (req.url === '/api/disconnect' && req.method === 'POST') return readJson(req, res, () => { disconnectBot('웹'); return { ok: true, message: '접속을 끊었어요' } })
+    if (req.url === '/api/account' && req.method === 'POST') {
+      // Xbox account: { action: 'login' | 'cancel' | 'logout' }. Answers never contain tokens (see xboxaccount.js).
+      return readJsonAsync(req, res, async b => {
+        switch (b.action) {
+          case 'login': {
+            const info = await account.startLogin('웹')
+            return { ok: true, account: info, message: info.login?.state === 'code' ? '아래 코드를 Microsoft 페이지에 입력하세요' : info.login?.error || '로그인을 시작했어요' }
+          }
+          case 'cancel': return { ok: true, account: account.info(), message: account.cancel('웹') ? '로그인을 취소했어요' : '진행 중인 로그인이 없어요' }
+          case 'logout': account.logout('웹'); return { ok: true, account: account.info(), message: 'Xbox 계정에서 로그아웃했어요. 봇은 새 계정으로 로그인할 때까지 접속하지 않아요' }
+          default: throw new Error('알 수 없는 작업이에요')
+        }
+      })
+    }
     if (req.url === '/api/tunnel' && req.method === 'POST') {
       return readJson(req, res, b => {
         if (b.on) return { ok: true, message: startTunnel('웹') }
@@ -3486,6 +3545,7 @@ if (config.webPort !== 0) {
         connected: shared.connected,
         conn: { status: shared.status, offline: shared.offline, target: targetHost() },
         discord: discord.info(),
+        account: account.info(),
         web: { password: guard.hasPassword(), tunnel: tunnel.info(), tunnelAvailable: !!(tunnel.bin || Tunnel.findBin(ROOT, config.cloudflaredPath)), viaTunnel: WebGuard.viaTunnel(req) },
         world: shared.world,
         host: shared.host,
