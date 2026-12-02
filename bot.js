@@ -964,8 +964,11 @@ async function start () {
     if (p.type === 'chat' && from && from !== myName() && !sibling) discordOut('chat', `**${escapeMd(from)}**: ${escapeMd(msg)}`)
     else if (!sibling) log('server', `${msg}${p.parameters?.length ? ' ' + p.parameters.join(', ') : ''}`)
     if (p.type !== 'chat' || from === myName() || sibling || !msg.startsWith(PREFIX)) return
-    const line = commandForMe(msg.slice(PREFIX.length).trim(), myName())
-    if (line != null) handleCommand(from, line, say)
+    const whole = msg.slice(PREFIX.length).trim()
+    const line = commandForMe(whole, myName())
+    if (line == null) return
+    if (line === whole && /^help$/i.test(line.split(/\s+/)[0]) && !helpIsMine(myName(), [...state.online.values()])) return // "!help" with no name: one bot answers
+    handleCommand(from, line, say)
   })
 
   // ---- someone died: say something sad + something encouraging ----
@@ -2464,6 +2467,7 @@ async function start () {
         reply(`정보: ${PREFIX}pos, ${PREFIX}where <이름>, ${PREFIX}players, ${PREFIX}time, ${PREFIX}health, ${PREFIX}inv [all|log], ${PREFIX}remind <10m> <내용>, ${PREFIX}reminders`)
         reply(`먹기: ${PREFIX}eat (지금 먹기), ${PREFIX}autoeat [on|off|<배고픔 기준>] / 버리기: ${PREFIX}drop <아이템> [개수|all], ${PREFIX}drop slot <칸> [개수]`)
         reply(`알림 설정: ${PREFIX}mobs [add|remove <몹>|all|none], ${PREFIX}range [블록], ${PREFIX}weather [thunder|rain on|off]`)
+        if (multiBotHelp()) reply(multiBotHelp())
         break
 
       // ----- info -----
@@ -3483,6 +3487,18 @@ function commandForMe (line, myGamertag) {
     if (low === k || low.startsWith(k + ' ')) return me ? line.slice(n.length).trim() : null
   }
   return line
+}
+// several of our bots in this world: the one whose gamertag sorts first answers a "!help" with no name
+function helpIsMine (myGamertag, online) {
+  const here = siblings.map(s => s.gamertag).filter(g => g && online.some(n => sameName(n, g)))
+  const me = String(myGamertag || '').toLowerCase()
+  return here.every(g => me <= g.toLowerCase())
+}
+// under the manager with other bots: how to talk to just one of them
+function multiBotHelp () {
+  if (!MANAGED || !siblings.length) return null
+  const names = [ALIAS, ...siblings.map(s => s.alias)].filter(Boolean)
+  return `봇 ${names.length}개 (${names.join(', ')}): ${PREFIX}<봇 이름> <명령> → 그 봇만, ${PREFIX}all <명령> 또는 이름 없이 ${PREFIX}<명령> → 모든 봇`
 }
 function joinedWorld () {
   shared.worldKey = worldKeyOf(shared.host, shared.world)

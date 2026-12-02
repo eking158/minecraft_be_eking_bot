@@ -47,6 +47,17 @@ const api = (port, p, { body, key = process.env.BOT_WEB_KEY } = {}) => fetch(`ht
   check('!봇2 health: not for this bot', !(await answers('!봇2 health')))
   check('!Other Bot health (sibling gamertag): not for this bot', !(await answers('!Other Bot health')))
 
+  // !help with no name: one bot answers (gamertag sorting first among our bots in the world)
+  check('!help, sibling not in the world: this bot answers', await answers('!help'))
+  const helpText = m.chats().slice(-12).join('\n')
+  check('!help: tells how to talk to one bot', /봇 2개 \(봇1, 봇2\)/.test(helpText) && /!<봇 이름> <명령>/.test(helpText), helpText.slice(-200))
+  m.client.emit('player_list', { records: [{ type: 'add', uuid: 'u-other', username: 'Other Bot' }] }); await m.wait(100)
+  check('!help, "Other Bot" (sorts first) in the world: this bot stays quiet', !(await answers('!help')))
+  check('!all help: answers anyway', await answers('!all help'))
+  check('!봇1 help: answers', await answers('!봇1 help'))
+  m.client.emit('player_list', { records: [{ type: 'remove', uuid: 'u-other' }] }); await m.wait(100)
+  check('!help, sibling left: this bot answers again', await answers('!help'))
+
   // places belong to the world
   let r = await api(web.port, '/api/places', { body: { action: 'save', name: '집', pos: { x: 1, y: 64, z: 2 } } })
   check('places: refused before joining a world', r.status === 400 && /월드에 들어간 뒤/.test((await r.json()).error))

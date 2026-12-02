@@ -135,9 +135,15 @@ function parseTarget (line) {
   const low = line.toLowerCase()
   for (const [n, b] of names) {
     const k = n.toLowerCase()
-    if (low === k || low.startsWith(k + ' ')) return { targets: b ? [b] : botList(), line: line.slice(n.length).trim(), named: !!b }
+    if (low === k || low.startsWith(k + ' ')) return oneForHelp({ targets: b ? [b] : botList(), line: line.slice(n.length).trim(), named: !!b, all: !b })
   }
-  return { targets: botList(), line, named: false }
+  return oneForHelp({ targets: botList(), line, named: false, all: false })
+}
+// "!help" with no name: one bot answers (every bot's help is the same); "!all help" still asks every bot
+function oneForHelp (t) {
+  if (t.named || t.all || !/^help$/i.test(t.line.split(/\s+/)[0] || '')) return t
+  const one = botList().find(b => b.ready()) || botList()[0]
+  return { ...t, targets: one ? [one] : [] }
 }
 // one bot per world: the first one (in list order) that is in it
 function leaderOf (worldKey) { return botList().find(b => b.ready() && b.state.connected && b.state.worldKey === worldKey) || null }

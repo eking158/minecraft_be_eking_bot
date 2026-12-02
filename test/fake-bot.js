@@ -31,6 +31,7 @@ process.on('message', msg => {
   if (msg.t === 'places' && msg.worldKey === worldKey) places = msg.places
   const line = msg.t === 'discordIn' ? msg.content : msg.t === 'console' ? msg.line : ''
   const [cmd, ...rest] = String(line).split(' ')
+  if (cmd === '!help') send(msg.t === 'console' ? { t: 'console', text: `help from ${ALIAS}` } : { t: 'discord', kind: 'reply', text: `help from ${ALIAS}` })
   if (cmd === '!ping') send(msg.t === 'console' ? { t: 'console', text: `pong from ${ALIAS}` } : { t: 'discord', kind: 'reply', text: `pong from ${ALIAS}` })
   if (cmd === '!emitchat') send({ t: 'discord', kind: 'chat', text: rest.join(' '), worldKey })
   if (cmd === '!setplace') { places = { ...places, [rest[0]]: { x: 1, y: 2, z: 3 } }; send({ t: 'placesSet', worldKey, places }) }

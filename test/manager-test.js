@@ -114,6 +114,15 @@ const term = line => { const out = []; M.terminalLine(line, x => out.push(x)); r
   n = sent.length
   fromDiscord('!all ping'); await waitFor(() => posted(n).includes('from 봇2') && posted(n).includes('from bot1'))
   check('discord: !all ping → every bot', posted(n).includes('from bot1') && posted(n).includes('from 봇2'))
+  n = sent.length
+  fromDiscord('!help'); await waitFor(() => posted(n).includes('help from')); await wait(1500)
+  check('discord: !help (no name) → one bot only', posted(n).includes('help from bot1') && !posted(n).includes('help from 봇2'), posted(n))
+  n = sent.length
+  fromDiscord('!all help'); await waitFor(() => posted(n).includes('help from bot1') && posted(n).includes('help from 봇2'))
+  check('discord: !all help → every bot', posted(n).includes('help from bot1') && posted(n).includes('help from 봇2'), posted(n))
+  n = sent.length
+  fromDiscord('!봇2 help'); await waitFor(() => posted(n).includes('help from 봇2')); await wait(300)
+  check('discord: !봇2 help → 봇2', posted(n).includes('help from 봇2') && !posted(n).includes('help from bot1'), posted(n))
   const before = (await received('bot1', 'discordIn')).length
   n = sent.length
   fromDiscord('!GT-봇2 ping'); await waitFor(() => posted(n).includes('from 봇2')); await wait(200)
@@ -142,6 +151,9 @@ const term = line => { const out = []; M.terminalLine(line, x => out.push(x)); r
   term('@bot1 /time set day')
   check('terminal: @bot1 line → that bot\'s terminal as is', await waitFor(async () => (await received('bot1', 'console')).some(x => x.line === '/time set day')))
   check('terminal: !bots lists', /봇2/.test(term('!bots')))
+  const c1 = (await received('bot1', 'console')).length; const c2 = (await received('봇2', 'console')).length
+  term('!help')
+  check('terminal: !help (no name) → one bot only', await waitFor(async () => (await received('bot1', 'console')).length === c1 + 1) && (await received('봇2', 'console')).length === c2)
 
   // a bot crashes: started again, the other keeps running
   fromDiscord('!봇2 crash')
