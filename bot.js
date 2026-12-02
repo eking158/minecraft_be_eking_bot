@@ -2381,10 +2381,13 @@ async function start () {
   // ---- exploring: wander off toward chunks we haven't been to ----
   state.explore = null
   const chunkKey = (x, z) => `${Math.floor(x / 16)},${Math.floor(z / 16)}`
+  // radius: null = no limit. trail: the spots we got to, so a dead end (3 tries that go nowhere) walks back along it
+  // until somewhere new can be reached from there.
+  const EXPLORE_TRIES = 3; const TRAIL_MAX = 1000
   function startExplore (radius, reply) {
     cancelTasks()
     const c = toFeet(state.me.pos)
-    state.explore = { center: { x: c.x, z: c.z }, radius, visited: new Set([chunkKey(c.x, c.z)]), blocked: new Set(), reply, startedAt: Date.now(), heading: null, legs: 0, fails: 0 }
+    state.explore = { center: { x: c.x, z: c.z }, radius, visited: new Set([chunkKey(c.x, c.z)]), blocked: new Set(), reply, startedAt: Date.now(), heading: null, legs: 0, fails: 0, trail: [{ x: c.x, z: c.z }], backtracking: false, backtracks: 0 }
     exploreLeg()
   }
   function exploreTick () { // every second: note where we've been, stop when it's getting dangerous
@@ -2400,16 +2403,14 @@ async function start () {
       state.explore = null; gotoTarget = null
     }
   }
-  function exploreLeg () {
-    const e = state.explore
-    if (!e) return
+  function exploreTarget (e) { // the best unvisited spot around here, or null
     const me = toFeet(state.me.pos)
     let best = null
     for (let a = 0; a < 16; a++) {
       const ang = a * Math.PI / 8
       for (const d of [24, 40]) {
         const p = { x: me.x + Math.cos(ang) * d, z: me.z + Math.sin(ang) * d }
-        if (Math.hypot(p.x - e.center.x, p.z - e.center.z) > e.radius) continue
+        if (e.radius && Math.hypot(p.x - e.center.x, p.z - e.center.z) > e.radius) continue
         const k = chunkKey(p.x, p.z)
         if (e.visited.has(k) || e.blocked.has(k)) continue
         let seen = 0 // visited chunks around it: fewer = more unexplored
@@ -2419,11 +2420,13 @@ async function start () {
         if (!best || score < best.score) best = { ...p, ang, score }
       }
     }
-    if (!best) {
-      e.reply(`반경 ${e.radius}블록 안은 다 둘러봤어요 (${e.visited.size}개 청크). 탐험 끝!`)
-      state.explore = null
-      return
-    }
+    return best
+  }
+  function exploreLeg () {
+    const e = state.explore
+    if (!e) return
+    const best = exploreTarget(e)
+    if (!best) return exploreBacktrack(e, '근처에 안 가본 곳이 없어요')
     e.heading = best.ang; e.legs++
     startGoto({ x: Math.round(best.x) + 0.5, z: Math.round(best.z) + 0.5 }, {
       silent: true,
@@ -2431,13 +2434,43 @@ async function start () {
       timeoutSec: 90,
       onDone: result => {
         if (state.explore !== e) return
-        if (result === 'arrived') e.fails = 0
-        else { e.blocked.add(chunkKey(best.x, best.z)); e.heading = null; e.fails++ }
-        if (e.fails >= 8) {
-          e.reply(`갈 수 있는 새 곳을 못 찾겠어요. 탐험을 멈춰요 (${e.visited.size}개 청크, 지금 위치 ${fmt(toFeet(state.me.pos))})`)
-          state.explore = null
-          return
+        if (result === 'arrived') {
+          e.fails = 0
+          const me = toFeet(state.me.pos)
+          e.trail.push({ x: me.x, z: me.z })
+          if (e.trail.length > TRAIL_MAX) e.trail.shift()
+        } else {
+          e.blocked.add(chunkKey(best.x, best.z)); e.heading = null; e.fails++
+          if (e.fails >= EXPLORE_TRIES) return exploreBacktrack(e, `${EXPLORE_TRIES}번 시도했는데 길이 없어요`)
         }
+        exploreLeg()
+      }
+    })
+  }
+  // walk back to the previous spot on the trail, then look for a new way from there
+  function exploreBacktrack (e, why) {
+    const me = toFeet(state.me.pos)
+    while (e.trail.length && dist2d(e.trail.at(-1), me) < 8) e.trail.pop() // where we are now
+    const back = e.trail.pop()
+    if (!back) {
+      e.reply(`${why}. 되돌아갈 길도 없어서 탐험을 멈춰요 (${e.visited.size}개 청크, 지금 위치 ${fmt(me)})`)
+      state.explore = null
+      return
+    }
+    if (!e.backtracking) log('info', `탐험: ${why}. 왔던 길로 되돌아가요`)
+    e.backtracking = true; e.backtracks++; e.heading = null; e.fails = 0
+    startGoto({ x: Math.round(back.x) + 0.5, z: Math.round(back.z) + 0.5 }, {
+      silent: true,
+      task: true,
+      timeoutSec: 90,
+      onDone: result => {
+        if (state.explore !== e) return
+        if (result !== 'arrived') return exploreBacktrack(e, why) // can't get there either: one more step back
+        e.trail.push({ x: back.x, z: back.z })
+        const next = exploreTarget(e)
+        if (!next) return exploreBacktrack(e, why)
+        e.backtracking = false
+        log('info', `탐험: 되돌아가다가 새 길을 찾았어요 (${fmt(toFeet(state.me.pos))})`)
         exploreLeg()
       }
     })
@@ -2460,7 +2493,7 @@ async function start () {
       case 'help':
         reply(`이동: ${PREFIX}follow [이름], ${PREFIX}goto <x> [y] <z>, ${PREFIX}tp [이름|장소|x y z], ${PREFIX}stop, ${PREFIX}stay [장소], ${PREFIX}unstay`)
         reply(`장소: ${PREFIX}save <이름> [x y z], ${PREFIX}places, ${PREFIX}place <이름>, ${PREFIX}go <이름>, ${PREFIX}tp <이름>, ${PREFIX}rename <옛 이름> <새 이름>, ${PREFIX}delplace <이름>`)
-        reply(`경로/탐험: ${PREFIX}route <장소|x y z>, <...> [loop], ${PREFIX}explore [반경], ${PREFIX}explore status`)
+        reply(`경로/탐험: ${PREFIX}route <장소|x y z>, <...> [loop], ${PREFIX}explore [반경] (기본: 거리 제한 없음), ${PREFIX}explore status`)
         reply(`이동 설정: ${PREFIX}move [time <초|off> | sprint/swim/avoid/boat on/off]`)
         reply(`상태: ${PREFIX}status (한눈에 보기), ${PREFIX}health (체력·배고픔·공기), ${PREFIX}air (공기방울)`)
         reply(`블록: ${PREFIX}block [x y z], ${PREFIX}find <블록> [반경], ${PREFIX}world, ${PREFIX}biome [이름|all|alert on/off], ${PREFIX}sleep [반경], ${PREFIX}wake`)
@@ -2644,18 +2677,18 @@ async function start () {
         startRoute(stops, reply, loop)
         break
       }
-      // !explore [반경]   → wander toward places the bot hasn't been (default 200 blocks around here), !stop ends it
+      // !explore [반경]   → wander toward places the bot hasn't been (no limit unless a radius is given), !stop ends it
       case 'explore': case '탐험': {
         if (!state.me.pos) { reply('아직 봇 위치를 몰라요'); break }
         if (/^(status|상태)$/.test(arg)) {
           const e = state.explore
-          reply(e ? `탐험 중: ${e.visited.size}개 청크, ${formatDuration(Date.now() - e.startedAt)} 지났어요, 시작점에서 ${dist2d(toFeet(state.me.pos), e.center).toFixed(0)}블록` : '탐험 중이 아니에요')
+          reply(e ? `탐험 중: ${e.visited.size}개 청크, ${formatDuration(Date.now() - e.startedAt)} 지났어요, 시작점에서 ${dist2d(toFeet(state.me.pos), e.center).toFixed(0)}블록${e.backtracking ? ', 길이 막혀서 왔던 길로 되돌아가는 중' : ''}${e.backtracks ? ` (되돌아간 횟수 ${e.backtracks})` : ''}` : '탐험 중이 아니에요')
           break
         }
-        const r = arg ? Number(arg) : 200
-        if (!Number.isFinite(r) || r < 32 || r > 2000) { reply(`사용법: ${PREFIX}explore [반경 32~2000] (기본 200), ${PREFIX}explore status, 멈추기 ${PREFIX}stop`); break }
-        reply(`탐험 시작! 여기서 ${r}블록 안의 안 가본 곳을 돌아다닐게요 (멈추기: ${PREFIX}stop, 체력이 8 이하가 되면 멈춰요)`)
-        log('info', `탐험 시작: 반경 ${r}`)
+        const r = arg ? Number(arg) : null
+        if (arg && (!Number.isFinite(r) || r < 32)) { reply(`사용법: ${PREFIX}explore (거리 제한 없음) 또는 ${PREFIX}explore <반경 32 이상>, ${PREFIX}explore status, 멈추기 ${PREFIX}stop`); break }
+        reply(`탐험 시작! ${r ? `여기서 ${r}블록 안의` : '거리 제한 없이'} 안 가본 곳을 돌아다닐게요. 길이 막히면 왔던 길로 되돌아가서 다른 길을 찾아요 (멈추기: ${PREFIX}stop, 체력이 8 이하가 되면 멈춰요)`)
+        log('info', `탐험 시작: ${r ? '반경 ' + r : '거리 제한 없음'}`)
         startExplore(r, reply)
         break
       }
@@ -3251,7 +3284,7 @@ async function start () {
         .map(m => ({ type: mobLabel(shortName(m.type)), distance: +dist3d(m.pos, state.me.pos).toFixed(1) })),
       mobCount: state.mobs.size,
       route: state.route ? { stops: state.route.stops.map(s => s.name), i: state.route.i, loop: state.route.loop } : null,
-      explore: state.explore ? { chunks: state.explore.visited.size, radius: state.explore.radius } : null,
+      explore: state.explore ? { chunks: state.explore.visited.size, radius: state.explore.radius, backtracking: state.explore.backtracking } : null,
       fleeing: !!state.flee,
       boat: state.boat || state.boatTrip ? { riding: !!state.boat?.riding, phase: state.boat?.phase || state.boatTrip?.step, target: state.boat?.target || null, trip: !!state.boatTrip } : null,
       inventory: state.inventory.filter(Boolean).map(({ name, count }) => ({ name, count })),

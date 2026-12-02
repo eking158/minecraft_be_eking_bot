@@ -122,6 +122,27 @@ const B = (x, y, z, name, states, solid) => ({ x, y, z, name, states, solid })
     m.say('Eking The God', '!stop'); await m.wait(300)
     check('explore: !stop ends it', !m.botState().explore)
   }
+  { // explore with no limit, walled in: 3 tries go nowhere → back along the trail → nowhere left → stops
+    const walls = []
+    for (let i = -12; i <= 12; i++) for (const [x, z] of [[i, -12], [i, 12], [-12, i], [12, i]]) for (let y = 64; y <= 66; y++) walls.push(B(x, y, z, 'stone'))
+    await scene(walls)
+    const n = m.chats().length; const l0 = m.logs.length
+    m.say('Eking The God', '!explore')
+    await m.waitFor(() => m.botState().explore, 2000)
+    check('explore: no radius → no limit', m.chats().slice(n).some(c => c.includes('거리 제한 없이')) && m.botState().explore?.radius === null)
+    const e = m.botState().explore
+    e.trail.unshift({ x: 8.5, z: 8.5 }) // an earlier spot on the way here
+    const backLog = () => m.logs.slice(l0).find(x => /3번 시도했는데 길이 없어요\. 왔던 길로 되돌아가요/.test(x))
+    await m.waitFor(backLog, 60000)
+    check('explore: 3 failed tries → walks back the way it came', backLog() && e.backtracks >= 1 && e.blocked.size === 3, `blocked ${e.blocked.size}, backtracks ${e.backtracks}`)
+    // everything around is a dead end now: it keeps going back along the trail, then gives up
+    track = []
+    for (let cx = -5; cx <= 5; cx++) for (let cz = -5; cz <= 5; cz++) e.blocked.add(`${cx},${cz}`)
+    const end = await m.waitFor(() => m.chats().slice(n).find(c => c.includes('되돌아갈 길도 없어서')), 60000)
+    check('explore: went back to the earlier spot on the trail', track.some(p => Math.hypot(p.x - 8.5, p.z - 8.5) < 1.5))
+    check('explore: nowhere left to go back to → stops', !!end && !m.botState().explore, end || '(답 없음)')
+    check('explore: stayed inside the walls', !inSolid(walls))
+  }
   { // pond in the way (no swimming yet): walks around
     const pond = []; for (let x = 3; x <= 7; x++) for (let z = -4; z <= 4; z++) pond.push(B(x, 63, z, 'water', undefined, false))
     await scene(pond)
