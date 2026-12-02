@@ -518,6 +518,19 @@ async function start () {
   }
 
   const myName = () => client.profile?.name || account.info().gamertag || accountKey
+  // several of our bots in one world (manager.js): world-wide alerts come from one of them
+  const worldVoice = () => speaksForWorld(myName(), [...state.online.values()])
+  // alerts about one player (biome, mobs near them): from the bot of ours closest to them; one we can't see is far away
+  function closestBotTo (pos) {
+    if (!pos || !state.me.pos || !siblings.length) return true
+    const mine = dist3d(state.me.pos, pos); const me = String(myName() || '').toLowerCase()
+    for (const e of state.entities.values()) {
+      if (!isSibling(e.name) || !e.pos) continue
+      const d = dist3d(e.pos, pos)
+      if (d < mine - 0.5 || (Math.abs(d - mine) <= 0.5 && e.name.toLowerCase() < me)) return false
+    }
+    return true
+  }
 
   function say (message) {
     if (!state.spawned) return
@@ -786,7 +799,7 @@ async function start () {
     if (kind === 'thunder' && on) state.weather.rain = true
     const clock = state.time == null ? '' : ` (게임 시간 ${gameClock(state.time)})`
     log('weather', `날씨: ${weatherName(state.weather)}${clock}`)
-    if (!state.spawned || !data.settings.weatherAlerts[kind]) return // the first events arrive before spawn
+    if (!state.spawned || !data.settings.weatherAlerts[kind] || !worldVoice()) return // the first events arrive before spawn
     if (kind === 'thunder') say(on ? `뇌우가 시작됐어요! 번개와 몬스터를 조심하세요${clock}` : `뇌우가 그쳤어요${clock}`)
     else say(on ? `비가 오기 시작했어요${clock}` : `비가 그쳤어요${clock}`)
   })
@@ -936,14 +949,14 @@ async function start () {
         if (isNew && r.username !== myName()) {
           log('join', `${r.username} 님이 들어왔어요`)
           // the first list arrives before spawn with everyone already online: don't greet those
-          if (state.spawned && config.greet !== false) say(`${r.username}님 어서 오세요!`)
+          if (state.spawned && config.greet !== false && !isSibling(r.username) && worldVoice()) say(`${r.username}님 어서 오세요!`)
         }
       } else if (r.type === 'remove') {
         const name = state.online.get(r.uuid)
         state.online.delete(r.uuid)
         if (name && name !== myName()) {
           log('leave', `${name} 님이 나갔어요`)
-          if (state.spawned && config.greet !== false) say(`${name}님이 나갔어요. 다음에 또 봐요!`)
+          if (state.spawned && config.greet !== false && !isSibling(name) && worldVoice()) say(`${name}님이 나갔어요. 다음에 또 봐요!`)
         }
       }
     }
@@ -967,7 +980,7 @@ async function start () {
     const whole = msg.slice(PREFIX.length).trim()
     const line = commandForMe(whole, myName())
     if (line == null) return
-    if (line === whole && /^help$/i.test(line.split(/\s+/)[0]) && !helpIsMine(myName(), [...state.online.values()])) return // "!help" with no name: one bot answers
+    if (line === whole && ONE_BOT_COMMANDS.test(line.split(/\s+/)[0]) && !worldVoice()) return // "!help" / "!remind" with no name: one bot answers
     handleCommand(from, line, say)
   })
 
@@ -994,7 +1007,7 @@ async function start () {
     log('death', `${victim} 님이 ${cause} (${key})`)
     setTimeout(() => { // after the server's own death message
       if (victim === myName()) say(pick(SELF_LINES))
-      else say(`${pick(SAD_LINES)(`${victim}님이 ${cause}`)} / ${pick(CHEER_LINES)}`)
+      else if (!isSibling(victim) && worldVoice()) say(`${pick(SAD_LINES)(`${victim}님이 ${cause}`)} / ${pick(CHEER_LINES)}`)
     }, 600)
   }
 
@@ -2229,6 +2242,7 @@ async function start () {
       seen.biome = b.name; seen.ko = b.ko; seen.pending = null
       log('biome', `${p.name}: ${from} → ${b.ko}`)
       if (!data.settings.biomeAlerts || now - seen.saidAt < 30000) continue
+      if (!p.self && (isSibling(p.name) || !closestBotTo(p.pos))) continue // that bot says it / a closer bot of ours does
       seen.saidAt = now
       say(p.self ? `저는 ${b.ko}에 들어왔어요` : `${p.name}님이 ${b.ko}에 들어왔어요`)
     }
@@ -3002,7 +3016,7 @@ async function start () {
     if (state.time == null) return
     if (state.daylightCycle) state.time += 1 // set_time only arrives now and then; advance locally
     const phase = isNight(state.time) ? 'night' : 'day'
-    if (state.phase && phase !== state.phase && config.timeAlerts !== false) {
+    if (state.phase && phase !== state.phase && config.timeAlerts !== false && worldVoice()) {
       const when = `(${gameDay(state.time)}일째 ${gameClock(state.time)})`
       say(phase === 'night' ? `밤이 됐어요! 몬스터 조심하세요 ${when}` : `아침이 됐어요 ${when}`)
       log('info', `${phase === 'night' ? '밤이 됨' : '아침이 됨'} ${when}`)
@@ -3018,6 +3032,7 @@ async function start () {
     for (const [id, mob] of state.mobs) {
       if (!types.has(shortName(mob.type))) continue
       for (const person of people) {
+        if (isSibling(person.name) || !closestBotTo(person.pos)) continue // our other bots aren't warned; the closest bot of ours warns
         const d = dist3d(mob.pos, person.pos)
         if (d > radius) continue
         const key = `${id}:${person.name}`
@@ -3505,6 +3520,7 @@ if (data.discord.enabled && !MANAGED) discord.start()
 let siblings = [] // [{ alias, gamertag }]
 if (MANAGED && data.placesSeeded) data.bookmarks = {} // the world's places arrive once we're in it
 function ipcSend (msg) { if (MANAGED && process.connected !== false) { try { process.send(msg, () => {}) } catch {} } } // errors (manager gone) are ignored
+const ONE_BOT_COMMANDS = /^(help|remind|reminders)$/i // with no bot name, only one of our bots in the world takes these
 const sameName = (a, b) => !!a && !!b && String(a).toLowerCase() === String(b).toLowerCase()
 function isSibling (name) { return !!name && siblings.some(s => sameName(s.gamertag, name)) }
 // "!봇1 follow" / "!Yee 158 follow" / "!all follow" / "!follow": the command for this bot, or null when it is
@@ -3521,8 +3537,9 @@ function commandForMe (line, myGamertag) {
   }
   return line
 }
-// several of our bots in this world: the one whose gamertag sorts first answers a "!help" with no name
-function helpIsMine (myGamertag, online) {
+// several of our bots in this world: the one whose gamertag sorts first speaks for all of them (a "!help" with no
+// name, weather, day/night, greetings, deaths)
+function speaksForWorld (myGamertag, online) {
   const here = siblings.map(s => s.gamertag).filter(g => g && online.some(n => sameName(n, g)))
   const me = String(myGamertag || '').toLowerCase()
   return here.every(g => me <= g.toLowerCase())

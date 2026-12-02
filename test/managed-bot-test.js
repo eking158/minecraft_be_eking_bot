@@ -58,6 +58,32 @@ const api = (port, p, { body, key = process.env.BOT_WEB_KEY } = {}) => fetch(`ht
   m.client.emit('player_list', { records: [{ type: 'remove', uuid: 'u-other' }] }); await m.wait(100)
   check('!help, sibling left: this bot answers again', await answers('!help'))
 
+  // world-wide alerts: one of our bots says them; our other bots aren't greeted / warned about
+  const saidWhile = async fn => { const k = m.chats().length; fn(); await m.wait(1300); return m.chats().slice(k) }
+  let said = await saidWhile(() => m.client.emit('player_list', { records: [{ type: 'add', uuid: 'u-other', username: 'Other Bot' }] }))
+  check('alerts: our other bot joining is not greeted', !said.some(x => x.includes('Other Bot')), said.join(' | '))
+  said = await saidWhile(() => m.client.emit('player_list', { records: [{ type: 'add', uuid: 'u-s2', username: 'Steve2' }] }))
+  check('alerts: "Other Bot" speaks for the world → this bot doesn\'t greet', !said.some(x => x.includes('Steve2')), said.join(' | '))
+  said = await saidWhile(() => m.client.emit('level_event', { event: 'start_thunder', data: 30000 }))
+  check('alerts: … nor announce thunder', !said.some(x => x.includes('뇌우')), said.join(' | '))
+  m.client.emit('add_player', { runtime_id: 501n, username: 'Steve2', position: { x: 20, y: 65.62, z: 0.5 } })
+  m.client.emit('add_player', { runtime_id: 502n, username: 'Other Bot', position: { x: 22, y: 65.62, z: 0.5 } })
+  m.client.emit('add_entity', { runtime_id: 503n, unique_id: -503n, entity_type: 'minecraft:creeper', position: { x: 21, y: 64, z: 3 } })
+  said = await saidWhile(() => {})
+  check('alerts: mob near a player, our other bot is closer → it warns, not this one', !said.some(x => x.includes('[주의]')), said.join(' | '))
+  m.client.emit('move_entity_delta', { runtime_entity_id: 502n, x: 300, y: 65.62, z: 0.5 })
+  said = await saidWhile(() => {})
+  check('alerts: … this bot closer → it warns', said.some(x => x.includes('[주의] Steve2')), said.join(' | '))
+  check('alerts: our other bot is never warned about', !said.some(x => x.includes('[주의] Other Bot')))
+  said = await saidWhile(() => m.client.emit('player_list', { records: [{ type: 'remove', uuid: 'u-other' }] }))
+  check('alerts: our other bot leaving gets no goodbye', !said.some(x => x.includes('Other Bot')), said.join(' | '))
+  said = await saidWhile(() => m.client.emit('level_event', { event: 'stop_thunder', data: 0 }))
+  check('alerts: other bot gone → this bot speaks for the world again', said.some(x => x.includes('뇌우가 그쳤어요')), said.join(' | '))
+  said = await saidWhile(() => m.client.emit('player_list', { records: [{ type: 'add', uuid: 'u-s3', username: 'Steve3' }] }))
+  check('alerts: … and greets', said.some(x => x.includes('Steve3님 어서 오세요')), said.join(' | '))
+  check('!remind with no name: only one bot takes it', await answers('!reminders') && (m.client.emit('player_list', { records: [{ type: 'add', uuid: 'u-other', username: 'Other Bot' }] }), !(await answers('!reminders'))))
+  m.client.emit('player_list', { records: [{ type: 'remove', uuid: 'u-other' }] })
+
   // places belong to the world
   let r = await api(web.port, '/api/places', { body: { action: 'save', name: '집', pos: { x: 1, y: 64, z: 2 } } })
   check('places: refused before joining a world', r.status === 400 && /월드에 들어간 뒤/.test((await r.json()).error))

@@ -139,9 +139,10 @@ function parseTarget (line) {
   }
   return oneForHelp({ targets: botList(), line, named: false, all: false })
 }
-// "!help" with no name: one bot answers (every bot's help is the same); "!all help" still asks every bot
+// "!help" / "!remind" / "!reminders" with no name: one bot takes it (the same help everywhere, one reminder not one per
+// bot); "!all help" still asks every bot
 function oneForHelp (t) {
-  if (t.named || t.all || !/^help$/i.test(t.line.split(/\s+/)[0] || '')) return t
+  if (t.named || t.all || !/^(help|remind|reminders)$/i.test(t.line.split(/\s+/)[0] || '')) return t
   const one = botList().find(b => b.ready()) || botList()[0]
   return { ...t, targets: one ? [one] : [] }
 }
