@@ -1,0 +1,174 @@
+// manager.js: several bots behind one web page and one Discord channel (fake bots: test/fake-bot.js,
+// fake Discord like discord-test.js).  Run: node test/manager-test.js
+const http = require('http'); const fs = require('fs'); const os = require('os'); const path = require('path')
+const { WebSocketServer } = require('ws')
+const { tester } = require('./mock')
+
+// ---- fake Discord ----
+const sent = []
+http.createServer((req, res) => {
+  let body = ''; req.on('data', c => { body += c })
+  req.on('end', () => {
+    if (req.method === 'POST' && /\/channels\/123456789012345678\/messages$/.test(req.url)) sent.push(JSON.parse(body).content)
+    res.writeHead(200, { 'content-type': 'application/json' }); res.end('{}')
+  })
+}).listen(18297)
+const wss = new WebSocketServer({ port: 18298 })
+let sock = null; let seq = 2
+wss.on('connection', ws => {
+  sock = ws
+  ws.send(JSON.stringify({ op: 10, d: { heartbeat_interval: 30000 } }))
+  ws.on('message', raw => { if (JSON.parse(raw).op === 2) ws.send(JSON.stringify({ op: 0, s: 1, t: 'READY', d: { user: { id: '999', username: 'YeeBot' }, session_id: 'x' } })) })
+})
+const fromDiscord = content => sock.send(JSON.stringify({ op: 0, s: seq++, t: 'MESSAGE_CREATE', d: { channel_id: '123456789012345678', content, author: { id: '42', username: 'Friend', global_name: 'Friend' } } }))
+const posted = since => sent.slice(since).join('\n')
+
+// ---- a previous single-bot install to migrate from ----
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mgr-'))
+const legacy = path.join(tmp, 'legacy'); fs.mkdirSync(path.join(legacy, 'auth-cache'), { recursive: true })
+fs.writeFileSync(path.join(legacy, 'auth-cache', 'abc123_live-cache.json'), '{"token":"x"}')
+fs.writeFileSync(path.join(legacy, 'data.json'), JSON.stringify({ bookmarks: { 옛집: { x: 9, y: 9, z: 9 } }, discord: { enabled: true, token: 'a.b.c', channelId: '123456789012345678', alerts: true, chat: true, commands: true } }))
+const BOTS = path.join(tmp, 'bots')
+fs.mkdirSync(path.join(BOTS, 'bot1'), { recursive: true })
+fs.writeFileSync(path.join(BOTS, 'bot1', 'fake.json'), JSON.stringify({ world: 'W1', seed: { 옛집: { x: 9, y: 9, z: 9 } } }))
+Object.assign(process.env, {
+  DISCORD_GATEWAY: 'ws://127.0.0.1:18298', DISCORD_API: 'http://127.0.0.1:18297', MANAGER_TEST: '1',
+  MANAGER_FILE: path.join(tmp, 'manager.json'), MANAGER_BOTS_DIR: BOTS, MANAGER_LEGACY_DIR: legacy,
+  MANAGER_BOT_SCRIPT: path.join(__dirname, 'fake-bot.js'), MANAGER_WEB_PORT: '18093'
+})
+const origLog = console.log
+const { check: check0, done } = tester(origLog)
+console.log = (...a) => { if (process.env.VERBOSE) origLog(...a) } // the manager's log lines
+require('../manager.js')
+const check = check0
+const M = global.__manager
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+const waitFor = async (pred, ms = 4000) => { for (let i = 0; i < ms / 50; i++) { const v = await pred(); if (v) return v; await wait(50) } return null }
+const URL0 = 'http://127.0.0.1:18093'
+const req = (p, { body, cookie, headers = {}, redirect = 'manual' } = {}) => fetch(URL0 + p, {
+  method: body ? 'POST' : 'GET', redirect,
+  headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...(cookie ? { cookie } : {}), ...headers },
+  body: body ? JSON.stringify(body) : undefined
+})
+const received = async (alias, t) => { const r = await req(`/b/${encodeURIComponent(alias)}/api/received`); return r.ok ? (await r.json()).filter(x => !t || x.t === t) : [] }
+const term = line => { const out = []; M.terminalLine(line, x => out.push(x)); return out.join(' | ') }
+
+;(async () => {
+  // migration
+  const saved = JSON.parse(fs.readFileSync(path.join(tmp, 'manager.json'), 'utf8'))
+  check('migrate: one bot "bot1" made from the old install', saved.bots.length === 1 && saved.bots[0].alias === 'bot1')
+  check('migrate: data.json copied, login moved', fs.existsSync(path.join(BOTS, 'bot1', 'data.json')) && fs.existsSync(path.join(legacy, 'data.json')) &&
+    fs.existsSync(path.join(BOTS, 'bot1', 'auth-cache', 'abc123_live-cache.json')) && !fs.existsSync(path.join(legacy, 'auth-cache')))
+  check('migrate: Discord settings go to the manager', saved.discord.channelId === '123456789012345678')
+  await waitFor(() => M.bots.get('bot1').ready() && sock)
+  await wait(300)
+
+  // web: one address
+  let r = await req('/')
+  check('web: / goes to the first bot', r.status === 302 && r.headers.get('location') === '/b/bot1/')
+  r = await req('/b/bot1')
+  check('web: /b/bot1 → /b/bot1/', r.status === 301 && r.headers.get('location') === '/b/bot1/')
+  r = await req('/b/bot1/')
+  check('web: the bot\'s page', r.status === 200 && (await r.text()).includes('id="botbar"'))
+  let d = await (await req('/b/bot1/api/status')).json()
+  check('web: status forwarded, web + Discord state from the manager', d.alias === 'bot1' && d.web.managed === true && d.web.fromBot === undefined && d.discord.state, JSON.stringify(d.web))
+  const port1 = M.bots.get('bot1').port
+  r = await fetch(`http://127.0.0.1:${port1}/api/status`)
+  check('web: the bot\'s own port refuses anyone but the manager', r.status === 403)
+  d = await (await req('/b/bot1/api/echo', { body: { hello: 1 } })).json()
+  check('web: POST bodies are forwarded', d.method === 'POST' && JSON.parse(d.body).hello === 1)
+  check('web: unknown bot', (await req('/b/nobody/api/status')).status === 404)
+
+  // places: bot1 seeded the world with its old places
+  check('places: the old single-bot places became the world\'s', M.mgr.places['host|w1']?.옛집?.x === 9, JSON.stringify(M.mgr.places))
+
+  // add bots
+  for (const [name, err] of [['follow', '명령어와 겹쳐서'], ['a b', '1~16글자'], ['bot1', '이미 있어요']]) {
+    r = await req('/api/bots', { body: { action: 'add', alias: name } })
+    check(`add: '${name}' refused`, r.status === 400 && (await r.json()).error.includes(err))
+  }
+  fs.mkdirSync(path.join(BOTS, '봇2'), { recursive: true })
+  fs.writeFileSync(path.join(BOTS, '봇2', 'fake.json'), JSON.stringify({ world: 'W1' }))
+  r = await req('/api/bots', { body: { action: 'add', alias: '봇2' } })
+  check('add: 봇2 made and started', r.status === 200 && await waitFor(() => M.bots.get('봇2')?.ready()))
+  await wait(300)
+  d = await (await req('/b/%EB%B4%872/api/status')).json()
+  check('web: Korean bot names in the address', d.alias === '봇2')
+  d = await (await req('/api/bots')).json()
+  check('bots list: both, with gamertags and state', d.bots.length === 2 && d.bots[1].gamertag === 'GT-봇2' && d.bots[1].connected === true, JSON.stringify(d.bots))
+  const sib = (await received('bot1', 'siblings')).at(-1)
+  check('siblings: bot1 knows 봇2 and its gamertag', sib?.list.some(s => s.alias === '봇2' && s.gamertag === 'GT-봇2'), JSON.stringify(sib))
+  const pl = (await received('봇2', 'places')).at(-1)
+  check('places: 봇2 joining the same world gets its places', pl?.places?.옛집?.x === 9, JSON.stringify(pl))
+
+  // Discord commands: who gets them
+  let n = sent.length
+  fromDiscord('!봇2 ping')
+  await waitFor(() => posted(n).includes('pong'))
+  await wait(1500) // the link batches lines
+  check('discord: !봇2 ping → only 봇2, answer tagged', posted(n).includes('[봇2] pong from 봇2') && !posted(n).includes('from bot1'), posted(n))
+  n = sent.length
+  fromDiscord('!ping')
+  await waitFor(() => posted(n).includes('from bot1') && posted(n).includes('from 봇2')); await wait(300)
+  check('discord: !ping (no name) → every bot', posted(n).includes('[bot1] pong from bot1') && posted(n).includes('[봇2] pong from 봇2'), posted(n))
+  n = sent.length
+  fromDiscord('!all ping'); await waitFor(() => posted(n).includes('from 봇2') && posted(n).includes('from bot1'))
+  check('discord: !all ping → every bot', posted(n).includes('from bot1') && posted(n).includes('from 봇2'))
+  const before = (await received('bot1', 'discordIn')).length
+  n = sent.length
+  fromDiscord('!GT-봇2 ping'); await waitFor(() => posted(n).includes('from 봇2')); await wait(200)
+  check('discord: by gamertag → that bot only', (await received('bot1', 'discordIn')).length === before)
+  n = sent.length
+  fromDiscord('!bots'); await waitFor(() => posted(n).includes('GT-봇2'))
+  check('discord: !bots lists the bots', /bot1/.test(posted(n)) && /봇2 \(GT-봇2\)/.test(posted(n).replace(/\\/g, '')), posted(n))
+
+  // same world: chat relayed once, Discord chat said once
+  n = sent.length
+  fromDiscord('!all emitchat **Steve**: hi'); await wait(1500)
+  const relayed = posted(n).split('\n').filter(l => l.includes('**Steve**: hi'))
+  check('chat: two bots in one world → relayed once, no bot tag', relayed.length === 1 && !/\[봇2\]|\[bot1\]/.test(relayed[0]), posted(n))
+  const in1 = (await received('bot1', 'discordIn')).length; const in2 = (await received('봇2', 'discordIn')).length
+  fromDiscord('다들 안녕'); await wait(400)
+  check('chat: Discord → game through one bot per world', (await received('bot1', 'discordIn')).length === in1 + 1 && (await received('봇2', 'discordIn')).length === in2)
+
+  // places shared in the world
+  fromDiscord('!봇2 setplace 창고')
+  check('places: saved by 봇2 → bot1 gets it', await waitFor(async () => (await received('bot1', 'places')).at(-1)?.places?.창고))
+  check('places: kept per world by the manager', M.mgr.places['host|w1'].창고 && JSON.parse(fs.readFileSync(path.join(tmp, 'manager.json'), 'utf8')).places['host|w1'].창고)
+
+  // terminal
+  term('!봇2 ping')
+  check('terminal: !봇2 ping → 봇2 only', await waitFor(async () => (await received('봇2', 'console')).some(x => x.line === '!ping')) && !(await received('bot1', 'console')).length)
+  term('@bot1 /time set day')
+  check('terminal: @bot1 line → that bot\'s terminal as is', await waitFor(async () => (await received('bot1', 'console')).some(x => x.line === '/time set day')))
+  check('terminal: !bots lists', /봇2/.test(term('!bots')))
+
+  // a bot crashes: started again, the other keeps running
+  fromDiscord('!봇2 crash')
+  await waitFor(() => !M.bots.get('봇2').ready(), 2000)
+  check('crash: 봇2 down, bot1 still up', M.bots.get('bot1').ready())
+  check('crash: 봇2 comes back', await waitFor(() => M.bots.get('봇2').ready(), 8000))
+
+  // remove
+  r = await req('/api/bots', { body: { action: 'remove', alias: '봇2' } })
+  d = await (await req('/api/bots')).json()
+  check('remove: 봇2 gone from the list, its folder kept', r.status === 200 && d.bots.length === 1 && fs.existsSync(path.join(BOTS, '봇2')))
+  check('remove: its process stops', await waitFor(() => !M.bots.has('봇2') && (async () => (await req('/b/%EB%B4%872/api/status')).status === 404)()))
+
+  // password: everything behind it
+  check('webpass: set', /바꿨어요/.test(term('!webpass correct-horse')))
+  check('locked: bot list', (await req('/api/bots')).status === 401)
+  check('locked: bot API', (await req('/b/bot1/api/status')).status === 401)
+  r = await req('/b/bot1/')
+  check('locked: page shows the login form', (await r.text()).includes('비밀번호를 입력'))
+  r = await req('/api/login', { body: { password: 'correct-horse' } })
+  const cookie = (r.headers.get('set-cookie') || '').split(';')[0]
+  d = await (await req('/b/bot1/api/status', { cookie })).json()
+  check('logged in: works, the cookie is not passed to the bot', d.alias === 'bot1' && d.cookie === null)
+  check('add needs JSON', (await req('/api/bots', { body: { action: 'add', alias: 'x' }, cookie, headers: { 'content-type': 'text/plain' } })).status === 415)
+
+  for (const b of M.botList()) b.stop()
+  await wait(300)
+  fs.rmSync(tmp, { recursive: true, force: true })
+  process.exit(done() ? 1 : 0)
+})().catch(e => { console.error(e); process.exit(1) })

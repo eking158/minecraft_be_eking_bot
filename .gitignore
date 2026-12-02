@@ -6,3 +6,6 @@ logs/
 data.json
 # downloaded tools (cloudflared)
 bin/
+# several bots (manager.js): bot list, web/Discord settings, per-world places; each bot's own folder
+manager.json
+bots/

@@ -4,8 +4,9 @@
   "description": "",
   "main": "bot.js",
   "scripts": {
-    "test": "node test/path-test.js && node test/nav-test.js && node test/web-test.js && node test/boat-test.js && node test/eat-test.js && node test/discord-test.js",
-    "start": "node bot.js"
+    "test": "node test/path-test.js && node test/nav-test.js && node test/web-test.js && node test/boat-test.js && node test/eat-test.js && node test/discord-test.js && node test/managed-bot-test.js && node test/manager-test.js",
+    "start": "node bot.js",
+    "manager": "node manager.js"
   },
   "keywords": [],
   "author": "",

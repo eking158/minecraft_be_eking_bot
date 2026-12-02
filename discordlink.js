@@ -133,4 +133,34 @@ class DiscordLink {
   }
 }
 
-module.exports = { DiscordLink, escapeMd }
+// terminal: !discord ... (shared by bot.js and manager.js)
+function discordSettingsCommand ({ args, reply, d, save, link, send, prefix: PREFIX }) {
+  const [sub = '', val = ''] = args
+  const discord = link; const saveData = save
+  const onoff = v => (/^(on|켬|켜)$/i.test(v) ? true : /^(off|끔|꺼)$/i.test(v) ? false : null)
+  switch (sub.toLowerCase()) {
+    case 'token':
+      if (!val || val.length < 50) return reply(`사용법: ${PREFIX}discord token <봇 토큰> (Developer Portal → Bot → Reset Token)`)
+      if (/^[0-9a-f]{64}$/i.test(val)) return reply('이건 "공개 키(Public Key)" 예요. 봇 토큰은 왼쪽 "봇(Bot)" 메뉴의 "토큰 재설정(Reset Token)" 으로 받아요')
+      if (val.split('.').length !== 3) return reply('봇 토큰 모양이 아니에요 (점 두 개로 나뉜 긴 문자열이에요). "봇(Bot)" 메뉴 → "토큰 재설정(Reset Token)" 으로 받아주세요')
+      d.token = val; saveData(); reply('디스코드 봇 토큰을 저장했어요 (data.json 에만 저장돼요)'); break
+    case 'channel':
+      if (!/^\d{15,25}$/.test(val)) return reply(`사용법: ${PREFIX}discord channel <채널 ID> (디스코드 설정 → 고급 → 개발자 모드 켜고, 채널 우클릭 → ID 복사)`)
+      d.channelId = val; saveData(); reply('디스코드 채널을 정했어요'); break
+    case 'on': d.enabled = true; saveData(); discord.start(); reply('디스코드 연결을 켰어요'); break
+    case 'off': d.enabled = false; saveData(); discord.stop(); reply('디스코드 연결을 껐어요'); break
+    case 'alerts': case 'chat': case 'commands': {
+      const v = onoff(val)
+      if (v === null) return reply(`사용법: ${PREFIX}discord ${sub} on|off`)
+      d[sub.toLowerCase()] = v; saveData(); reply(`디스코드 ${{ alerts: '알림', chat: '채팅 중계', commands: '명령어' }[sub.toLowerCase()]}: ${v ? '켬' : '끔'}`); break
+    }
+    case 'test': send('테스트 메시지예요 👋'); reply('테스트 메시지를 보냈어요'); break
+    default: {
+      const i = discord.info()
+      reply(`디스코드: ${i.state === 'on' ? `연결됨 (${i.user})` : i.state === 'connecting' ? '연결하는 중' : i.state === 'error' ? '오류' : '꺼짐'}${i.error ? ` - ${i.error}` : ''} / 토큰 ${d.token ? '있음' : '없음'}, 채널 ${d.channelId || '없음'} / 알림 ${d.alerts ? '켬' : '끔'}, 채팅 ${d.chat ? '켬' : '끔'}, 명령어 ${d.commands ? '켬' : '끔'}`)
+      reply(`설정: ${PREFIX}discord token <토큰>, ${PREFIX}discord channel <채널ID>, ${PREFIX}discord on|off, ${PREFIX}discord alerts|chat|commands on|off, ${PREFIX}discord test`)
+    }
+  }
+}
+
+module.exports = { DiscordLink, escapeMd, discordSettingsCommand }

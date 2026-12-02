@@ -1,0 +1,80 @@
+// bot.js as one of several bots under manager.js (IPC side), against the fake Bedrock connection.
+// Run: node test/managed-bot-test.js
+const ipcOut = [] // what the bot sends to the manager
+process.send = msg => { ipcOut.push(JSON.parse(JSON.stringify(msg))) }
+process.env.BOT_MANAGED = '1'
+process.env.BOT_ALIAS = '봇1'
+process.env.BOT_WEB_KEY = 'k'.repeat(48)
+const { loadBot, tester } = require('./mock')
+const m = loadBot({ port: 18094 })
+const { check, done } = tester(m.print)
+const fromManager = msg => process.emit('message', msg)
+const sentOf = (t, since = 0) => ipcOut.slice(since).filter(x => x.t === t)
+const api = (port, p, { body, key = process.env.BOT_WEB_KEY } = {}) => fetch(`http://127.0.0.1:${port}${p}`, {
+  method: body ? 'POST' : 'GET',
+  headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...(key ? { 'x-bot-key': key } : {}) },
+  body: body ? JSON.stringify(body) : undefined
+})
+
+;(async () => {
+  await m.spawn()
+  const web = await m.waitFor(() => sentOf('web')[0], 3000)
+  check('web: tells the manager its internal port', web && web.port > 0, JSON.stringify(web))
+  check('web: only with the manager\'s key', (await api(web.port, '/api/status', { key: 'x'.repeat(48) })).status === 403 && (await api(web.port, '/api/status', { key: '' })).status === 403)
+  let d = await (await api(web.port, '/api/status')).json()
+  check('web: status with the key (no password page of its own)', d.alias === '봇1' && d.connected === true, JSON.stringify({ alias: d.alias, c: d.connected }))
+  await m.wait(1200)
+  const st = sentOf('state').at(-1)
+  check('state: reports connection and gamertag', st && st.connected === true && st.gamertag === 'Yee 158' && st.alias === '봇1', JSON.stringify(st))
+
+  // chat → Discord goes through the manager
+  let n = ipcOut.length
+  m.say('Steve', '안녕')
+  check('game chat → manager (kind chat)', sentOf('discord', n).some(x => x.kind === 'chat' && /Steve/.test(x.text) && /안녕/.test(x.text)))
+
+  // siblings: their chat is neither relayed nor obeyed
+  fromManager({ t: 'siblings', list: [{ alias: '봇2', gamertag: 'Other Bot' }] })
+  n = ipcOut.length; let c = m.chats().length
+  m.say('Other Bot', '!health'); await m.wait(200)
+  check('sibling bot: chat not relayed, commands ignored', !sentOf('discord', n).some(x => x.kind === 'chat') && m.chats().length === c)
+
+  // who a command is for
+  const answers = async line => { const k = m.chats().length; m.say('Steve', line); await m.wait(250); return m.chats().length > k }
+  check('!health (no name): every bot answers', await answers('!health'))
+  check('!봇1 health: answers', await answers('!봇1 health'))
+  check('!Yee 158 health (own gamertag): answers', await answers('!Yee 158 health'))
+  check('!all health: answers', await answers('!all health'))
+  check('!봇2 health: not for this bot', !(await answers('!봇2 health')))
+  check('!Other Bot health (sibling gamertag): not for this bot', !(await answers('!Other Bot health')))
+
+  // places belong to the world
+  let r = await api(web.port, '/api/places', { body: { action: 'save', name: '집', pos: { x: 1, y: 64, z: 2 } } })
+  check('places: refused before joining a world', r.status === 400 && /월드에 들어간 뒤/.test((await r.json()).error))
+  n = ipcOut.length
+  m.client.opts.world.pickSession([{ customProperties: { hostName: 'Host Friend', worldName: 'My World' } }])
+  const join = sentOf('join', n)[0]
+  check('join: tells the manager the world', join && join.worldKey === 'host friend|my world', JSON.stringify(join))
+  fromManager({ t: 'places', worldKey: 'host friend|my world', places: { 창고: { x: 5, y: 70, z: -3 } } })
+  d = await (await api(web.port, '/api/status')).json()
+  check('places: the world\'s shared list shows up', d.places && d.places.창고?.x === 5 && Object.keys(d.places).length === 1, JSON.stringify(d.places))
+  fromManager({ t: 'places', worldKey: 'someone else|other', places: { 엉뚱: { x: 0, y: 0, z: 0 } } })
+  d = await (await api(web.port, '/api/status')).json()
+  check('places: another world\'s list is ignored', !d.places.엉뚱)
+  n = ipcOut.length
+  r = await api(web.port, '/api/places', { body: { action: 'save', name: '집', pos: { x: 1, y: 64, z: 2 } } })
+  const set = sentOf('placesSet', n)[0]
+  check('places: a change goes to the manager (for the other bots)', r.status === 200 && set && set.worldKey === 'host friend|my world' && set.places.집 && set.places.창고, JSON.stringify(set))
+
+  // Discord / terminal lines from the manager
+  n = ipcOut.length
+  fromManager({ t: 'discordIn', author: 'Friend', content: '!health' }); await m.wait(200)
+  check('discordIn: runs the command, answer goes back as a Discord reply', sentOf('discord', n).some(x => x.kind === 'reply'))
+  c = m.chats().length
+  fromManager({ t: 'discordIn', author: 'Friend', content: '다들 안녕' }); await m.wait(100)
+  check('discordIn chat: said in the game', m.chats().slice(c).some(x => /\[디스코드\] Friend: 다들 안녕/.test(x)))
+  n = ipcOut.length
+  fromManager({ t: 'console', id: 7, line: '!health' }); await m.wait(200)
+  check('console: answers come back over IPC', sentOf('console', n).some(x => x.id === 7 && x.text))
+  m.cleanup()
+  process.exit(done() ? 1 : 0)
+})().catch(e => { m.print(e); process.exit(1) })

@@ -14,7 +14,7 @@ const { World, isAirLike } = require('./world')
 const { Pathfinder } = require('./pathfinder')
 const { WebGuard, Tunnel, LOGIN_PAGE } = require('./webguard')
 const { XboxAccount } = require('./xboxaccount')
-const { DiscordLink, escapeMd } = require('./discordlink')
+const { DiscordLink, escapeMd, discordSettingsCommand } = require('./discordlink')
 
 // Newer hosts (seen on 1.26.65) advertise a PmsgId next to the NetherNetId and only answer on the
 // JSON-RPC signalling service, addressed by that PmsgId. The legacy path answers "Player not found".
@@ -62,10 +62,18 @@ async function waitForNonce (authflow, sessionName, client, timeoutMs = 15000) {
 }
 
 const ROOT = __dirname
+// Several bots (manager.js): each bot runs as its own process with its own folder (BOT_HOME = bots/<name>/) for
+// data.json, logs/ and auth-cache/, plus an optional config.json there that overrides the shared one.
+// The manager owns the web page, the tunnel and Discord, and talks to the bot over IPC (see "managed mode" below).
+const HOME = process.env.BOT_HOME ? path.resolve(process.env.BOT_HOME) : ROOT
+const MANAGED = !!(process.env.BOT_MANAGED && process.send)
+const ALIAS = process.env.BOT_ALIAS || ''
 const config = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'))
+if (HOME !== ROOT) { try { Object.assign(config, JSON.parse(fs.readFileSync(path.join(HOME, 'config.json'), 'utf8'))) } catch {} }
+if (MANAGED) config.terminalInput = false // the manager's terminal forwards lines ("!이름 명령")
 const PREFIX = config.commandPrefix || '!'
-const LOG_DIR = path.join(ROOT, 'logs')
-const PROFILES = path.resolve(ROOT, config.authCacheDir || 'auth-cache') // Microsoft login tokens are cached here
+const LOG_DIR = path.join(HOME, 'logs')
+const PROFILES = path.resolve(HOME, config.authCacheDir || 'auth-cache') // Microsoft login tokens are cached here
 fs.mkdirSync(LOG_DIR, { recursive: true })
 
 // ---------- logging ----------
@@ -73,7 +81,7 @@ const recentLog = [] // last lines, shown on the web status page
 function log (kind, msg) {
   const now = new Date()
   const line = `[${now.toLocaleString('ko-KR')}] [${kind}] ${msg}`
-  console.log(line)
+  console.log(ALIAS ? `[${ALIAS}] ${line}` : line)
   recentLog.push({ at: now.getTime(), kind, msg })
   if (recentLog.length > 200) recentLog.shift()
   const file = path.join(LOG_DIR, `${now.toISOString().slice(0, 10)}.log`)
@@ -127,7 +135,7 @@ const gameDay = t => Math.floor(Number(t) / 24000) + 1
 const isNight = t => { const d = timeOfDay(t); return d >= 13000 && d < 23000 }
 
 // ---------- saved data (bookmarks, stay spot, reminders) ----------
-const DATA_FILE = path.join(ROOT, 'data.json')
+const DATA_FILE = path.join(HOME, 'data.json')
 let data = { bookmarks: {}, stay: null, reminders: [] }
 try { data = { ...data, ...JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')) } } catch {}
 function saveData () {
@@ -305,30 +313,39 @@ function cleanPos (pos) {
   }
   return out
 }
+// Managed: places belong to the world and are shared by every bot in it (the manager keeps them).
+const worldKeyOf = (host, world) => `${String(host || '?').toLowerCase()}|${String(world || '?').toLowerCase()}`
+function placesChanged () {
+  if (MANAGED && shared.worldKey) ipcSend({ t: 'placesSet', worldKey: shared.worldKey, places: data.bookmarks })
+}
 // Find a saved place by name, ignoring case and extra spaces.
 function findPlaceName (text) {
   const t = String(text || '').trim().replace(/\s+/g, ' ').toLowerCase()
   return Object.keys(data.bookmarks).find(n => n.toLowerCase() === t) || null
 }
+const placesReady = () => { if (MANAGED && !shared.worldKey) throw new Error('월드에 들어간 뒤에 장소를 바꿀 수 있어요 (장소는 월드마다 따로예요)') }
 const places = {
   save (name, pos, by) {
+    placesReady()
     name = cleanPlaceName(name); pos = cleanPos(pos)
     const existing = findPlaceName(name)
     if (existing && existing !== name) delete data.bookmarks[existing]
     data.bookmarks[name] = pos
-    data.placesVersion++; saveData()
+    data.placesVersion++; saveData(); placesChanged()
     log('info', `장소 ${existing ? '덮어씀' : '저장'} (${by}): ${name} = ${fmt(pos)}`)
     return { name, pos, overwritten: !!existing }
   },
   remove (name, by) {
+    placesReady()
     const real = findPlaceName(name)
     if (!real) throw new Error(`'${name}' 장소가 없어요`)
     delete data.bookmarks[real]
-    data.placesVersion++; saveData()
+    data.placesVersion++; saveData(); placesChanged()
     log('info', `장소 삭제 (${by}): ${real}`)
     return real
   },
   rename (oldName, newName, by) {
+    placesReady()
     const real = findPlaceName(oldName)
     if (!real) throw new Error(`'${oldName}' 장소가 없어요`)
     newName = cleanPlaceName(newName)
@@ -337,7 +354,7 @@ const places = {
     const pos = data.bookmarks[real]
     delete data.bookmarks[real]
     data.bookmarks[newName] = pos
-    data.placesVersion++; saveData()
+    data.placesVersion++; saveData(); placesChanged()
     log('info', `장소 이름 변경 (${by}): ${real} → ${newName}`)
     return { from: real, to: newName }
   }
@@ -470,6 +487,7 @@ async function start () {
         const chosen = pickSession(sessions)
         shared.world = chosen.customProperties?.worldName || null
         shared.host = chosen.customProperties?.hostName || null
+        joinedWorld()
         return chosen
       }
     },
@@ -942,10 +960,12 @@ async function start () {
       if (key) onBedMessage(key)
     }
     if (p.type === 'chat' || p.type === 'whisper') log('chat', `<${from}> ${msg}`)
-    if (p.type === 'chat' && from && from !== myName()) discordOut('chat', `**${escapeMd(from)}**: ${escapeMd(msg)}`)
-    else log('server', `${msg}${p.parameters?.length ? ' ' + p.parameters.join(', ') : ''}`)
-    if (p.type !== 'chat' || from === myName() || !msg.startsWith(PREFIX)) return
-    handleCommand(from, msg.slice(PREFIX.length).trim(), say)
+    const sibling = isSibling(from) // another of our bots: neither relayed nor obeyed
+    if (p.type === 'chat' && from && from !== myName() && !sibling) discordOut('chat', `**${escapeMd(from)}**: ${escapeMd(msg)}`)
+    else if (!sibling) log('server', `${msg}${p.parameters?.length ? ' ' + p.parameters.join(', ') : ''}`)
+    if (p.type !== 'chat' || from === myName() || sibling || !msg.startsWith(PREFIX)) return
+    const line = commandForMe(msg.slice(PREFIX.length).trim(), myName())
+    if (line != null) handleCommand(from, line, say)
   })
 
   // ---- someone died: say something sad + something encouraging ----
@@ -3194,6 +3214,7 @@ async function start () {
     say,
     runCommand,
     handleCommand,
+    name: () => myName(),
     blockAt: (x, y, z) => state.world.blockAt(x, y, z),
     dropSlot: (slot, count) => new Promise(resolve => {
       const it = state.inventory[slot]
@@ -3276,8 +3297,9 @@ async function start () {
       return
     }
     shared.status = 'waiting'
-    const sec = config.reconnectDelaySec || 15
-    log('warn', `연결 끊김: ${reason}. ${sec}초 후 재접속합니다.`)
+    const { sec, short, hint } = reconnectPlan(reason)
+    log('warn', `연결 끊김: ${short}. ${sec}초 후 재접속합니다.`)
+    if (hint) log('warn', hint)
     try { client.close() } catch {}
     reconnectTimer = setTimeout(start, sec * 1000)
   }
@@ -3285,6 +3307,23 @@ async function start () {
   client.on('kick', p => scheduleReconnect(`킥 (${p.message || p.reason || '이유 없음'})`))
   client.on('close', () => scheduleReconnect('연결 종료'))
   client.on('error', err => scheduleReconnect(`오류 - ${err.message}`))
+}
+
+// How long to wait before the next try. Retrying every 15s on errors that won't fix themselves
+// (Minecraft refusing the account, Microsoft rate limiting) only gets the account blocked (429).
+function reconnectPlan (reason) {
+  const base = config.reconnectDelaySec || 15
+  // HTML error pages (e.g. the 429 page) are long: keep only the status line
+  const short = /<html|<!DOCTYPE/i.test(reason) ? reason.split('\n')[0].replace(/<!DOCTYPE.*/i, '').trim() : reason
+  if (/401 Unauthorized/.test(reason) && /sign-in to Minecraft|multiplayer/.test(reason)) {
+    return {
+      sec: Math.max(base, config.authFailDelaySec || 300),
+      short: '오류 - Minecraft 로그인 거부 (401)',
+      hint: '봇 계정이 Minecraft 에 로그인할 수 없어요. 새로 만든 계정이면 그 계정으로 Minecraft(베드록)를 한 번 실행·로그인하거나, Minecraft 를 가진 계정으로 바꿔 주세요 (웹의 Xbox 계정 칸).'
+    }
+  }
+  if (/429 Too Many Requests/.test(reason)) return { sec: Math.max(base, config.rateLimitDelaySec || 120), short, hint: '요청이 너무 많아 잠시 막혔어요. 기다렸다가 다시 시도합니다.' }
+  return { sec: base, short, hint: null }
 }
 
 // ---------- reminders (survive reconnects and restarts via data.json) ----------
@@ -3306,16 +3345,18 @@ setInterval(() => {
 if (process.stdin.isTTY && config.terminalInput !== false) {
   const rl = readline.createInterface({ input: process.stdin })
   const consoleReply = msg => log('console', msg)
-  rl.on('line', line => {
-    line = line.trim()
-    if (!line) return
-    if (line.startsWith(PREFIX) && globalCommand(line.slice(PREFIX.length).trim(), consoleReply)) return
-    if (!current) { consoleReply(`아직 월드에 접속하지 않았어요 (${PREFIX}connect 로 접속)`); return }
-    if (line.startsWith(PREFIX)) current.handleCommand(config.consoleName || '', line.slice(PREFIX.length).trim(), consoleReply)
-    else if (line.startsWith('/')) current.runCommand(line, consoleReply)
-    else current.say(line)
-  })
+  rl.on('line', line => terminalLine(line, consoleReply))
   log('info', `터미널 입력 사용 가능: ${PREFIX}명령어 / /슬래시명령어 / 그 외는 채팅으로 보내요`)
+}
+
+function terminalLine (line, reply) {
+  line = line.trim()
+  if (!line) return
+  if (line.startsWith(PREFIX) && globalCommand(line.slice(PREFIX.length).trim(), reply)) return
+  if (!current) { reply(`아직 월드에 접속하지 않았어요 (${PREFIX}connect 로 접속)`); return }
+  if (line.startsWith(PREFIX)) current.handleCommand(config.consoleName || '', line.slice(PREFIX.length).trim(), reply)
+  else if (line.startsWith('/')) current.runCommand(line, reply)
+  else current.say(line)
 }
 
 // ---------- terminal-only commands (also while not in a world) ----------
@@ -3384,6 +3425,7 @@ function globalCommand (line, reply) {
 data.discord = { enabled: false, token: null, channelId: null, alerts: true, chat: true, commands: true, ...(data.discord || {}) }
 const discord = new DiscordLink({ getConfig: () => data.discord, log, onMessage: onDiscordMessage })
 function discordOut (kind, text) { // kind: 'alert' (bot's own lines / connection), 'chat' (players), 'reply'
+  if (MANAGED) return ipcSend({ t: 'discord', kind, text, worldKey: shared.worldKey || null }) // the manager posts it
   if (kind === 'alert' && !data.discord.alerts) return
   if (kind === 'chat' && !data.discord.chat) return
   discord.send(text)
@@ -3414,34 +3456,65 @@ function onDiscordMessage ({ author, content }) {
   current.say(`[디스코드] ${author}: ${text.replace(/\s+/g, ' ')}`.slice(0, 250))
 }
 function discordCommand (args, reply) { // terminal: !discord ...
-  const [sub = '', val = ''] = args
-  const d = data.discord
-  const onoff = v => (/^(on|켬|켜)$/i.test(v) ? true : /^(off|끔|꺼)$/i.test(v) ? false : null)
-  switch (sub.toLowerCase()) {
-    case 'token':
-      if (!val || val.length < 50) return reply(`사용법: ${PREFIX}discord token <봇 토큰> (Developer Portal → Bot → Reset Token)`)
-      if (/^[0-9a-f]{64}$/i.test(val)) return reply('이건 "공개 키(Public Key)" 예요. 봇 토큰은 왼쪽 "봇(Bot)" 메뉴의 "토큰 재설정(Reset Token)" 으로 받아요')
-      if (val.split('.').length !== 3) return reply('봇 토큰 모양이 아니에요 (점 두 개로 나뉜 긴 문자열이에요). "봇(Bot)" 메뉴 → "토큰 재설정(Reset Token)" 으로 받아주세요')
-      d.token = val; saveData(); reply('디스코드 봇 토큰을 저장했어요 (data.json 에만 저장돼요)'); break
-    case 'channel':
-      if (!/^\d{15,25}$/.test(val)) return reply(`사용법: ${PREFIX}discord channel <채널 ID> (디스코드 설정 → 고급 → 개발자 모드 켜고, 채널 우클릭 → ID 복사)`)
-      d.channelId = val; saveData(); reply('디스코드 채널을 정했어요'); break
-    case 'on': d.enabled = true; saveData(); discord.start(); reply('디스코드 연결을 켰어요'); break
-    case 'off': d.enabled = false; saveData(); discord.stop(); reply('디스코드 연결을 껐어요'); break
-    case 'alerts': case 'chat': case 'commands': {
-      const v = onoff(val)
-      if (v === null) return reply(`사용법: ${PREFIX}discord ${sub} on|off`)
-      d[sub.toLowerCase()] = v; saveData(); reply(`디스코드 ${{ alerts: '알림', chat: '채팅 중계', commands: '명령어' }[sub.toLowerCase()]}: ${v ? '켬' : '끔'}`); break
-    }
-    case 'test': discordOut('reply', '테스트 메시지예요 👋'); reply('테스트 메시지를 보냈어요'); break
-    default: {
-      const i = discord.info()
-      reply(`디스코드: ${i.state === 'on' ? `연결됨 (${i.user})` : i.state === 'connecting' ? '연결하는 중' : i.state === 'error' ? '오류' : '꺼짐'}${i.error ? ` - ${i.error}` : ''} / 토큰 ${d.token ? '있음' : '없음'}, 채널 ${d.channelId || '없음'} / 알림 ${d.alerts ? '켬' : '끔'}, 채팅 ${d.chat ? '켬' : '끔'}, 명령어 ${d.commands ? '켬' : '끔'}`)
-      reply(`설정: ${PREFIX}discord token <토큰>, ${PREFIX}discord channel <채널ID>, ${PREFIX}discord on|off, ${PREFIX}discord alerts|chat|commands on|off, ${PREFIX}discord test`)
-    }
-  }
+  discordSettingsCommand({ args, reply, d: data.discord, save: saveData, link: discord, send: t => discordOut('reply', t), prefix: PREFIX })
 }
-if (data.discord.enabled) discord.start()
+if (data.discord.enabled && !MANAGED) discord.start()
+
+// ---------- managed mode: one of several bots under manager.js (IPC) ----------
+// The manager sends: siblings (the other bots, so their chat is neither relayed nor obeyed), places (the shared
+// places of the world we're in), discordIn (a Discord line meant for this bot), console (a terminal line).
+// The bot sends: state (connection, world, gamertag), web (its internal port), discord (lines to post),
+// join (entered a world), placesSet (places changed here), console (answers to terminal lines).
+let siblings = [] // [{ alias, gamertag }]
+if (MANAGED && data.placesSeeded) data.bookmarks = {} // the world's places arrive once we're in it
+function ipcSend (msg) { if (MANAGED && process.connected !== false) { try { process.send(msg, () => {}) } catch {} } } // errors (manager gone) are ignored
+const sameName = (a, b) => !!a && !!b && String(a).toLowerCase() === String(b).toLowerCase()
+function isSibling (name) { return !!name && siblings.some(s => sameName(s.gamertag, name)) }
+// "!봇1 follow" / "!Yee 158 follow" / "!all follow" / "!follow": the command for this bot, or null when it is
+// addressed to one of the other bots. Without a name every bot answers.
+function commandForMe (line, myGamertag) {
+  const names = [
+    ...[ALIAS, myGamertag, 'all', '모두'].filter(Boolean).map(n => ({ n, me: true })),
+    ...siblings.flatMap(s => [s.alias, s.gamertag]).filter(Boolean).map(n => ({ n, me: false }))
+  ].sort((a, b) => b.n.length - a.n.length)
+  const low = line.toLowerCase()
+  for (const { n, me } of names) {
+    const k = n.toLowerCase()
+    if (low === k || low.startsWith(k + ' ')) return me ? line.slice(n.length).trim() : null
+  }
+  return line
+}
+function joinedWorld () {
+  shared.worldKey = worldKeyOf(shared.host, shared.world)
+  if (!MANAGED) return
+  // the first time, the places this bot saved before (one bot, one data.json) become the world's places
+  const seed = !data.placesSeeded && Object.keys(data.bookmarks || {}).length ? data.bookmarks : null
+  ipcSend({ t: 'join', worldKey: shared.worldKey, world: shared.world, host: shared.host, seed })
+  if (!data.placesSeeded) { data.placesSeeded = true; saveData() }
+}
+if (MANAGED) {
+  process.on('message', msg => {
+    try {
+      if (msg?.t === 'siblings') siblings = Array.isArray(msg.list) ? msg.list : []
+      else if (msg?.t === 'places' && msg.worldKey === shared.worldKey) {
+        data.bookmarks = msg.places || {}; data.placesVersion++; saveData()
+      } else if (msg?.t === 'discordIn') onDiscordMessage({ author: String(msg.author || '?'), content: String(msg.content || '') })
+      else if (msg?.t === 'console') terminalLine(String(msg.line || ''), text => ipcSend({ t: 'console', id: msg.id, text: String(text) }))
+    } catch (err) { log('error', `관리자 메시지 처리 실패: ${err.message}`) }
+  })
+  process.on('disconnect', () => shutdown()) // the manager went away
+  let lastState = ''
+  const report = () => {
+    const st = {
+      t: 'state', alias: ALIAS, connected: shared.connected, status: shared.status, world: shared.world, host: shared.host,
+      worldKey: shared.connected ? shared.worldKey || null : null, gamertag: current?.name() || account.info().gamertag || null,
+      loggedIn: account.info().loggedIn
+    }
+    const j = JSON.stringify(st)
+    if (j !== lastState) { lastState = j; ipcSend(st) }
+  }
+  setInterval(report, 1000).unref()
+}
 
 if (process.env.BOT_TEST) global.__botGlobal = { globalCommand, connectBot, disconnectBot, shared, discord, account }
 
@@ -3456,9 +3529,10 @@ function startTunnel (by) {
   log('info', `터널 켜기 (${by})`)
   return '터널을 켜는 중이에요. 몇 초 뒤 주소가 나와요 (웹 페이지 / 로그)'
 }
-if (config.webPort !== 0) {
-  const port = config.webPort || 8080
-  const host = config.webHost || '127.0.0.1'
+if (config.webPort !== 0 || MANAGED) {
+  // managed: an internal port on this PC only; the manager checks the password and forwards with BOT_WEB_KEY
+  const port = MANAGED ? Number(process.env.BOT_WEB_PORT || 0) : config.webPort || 8080
+  const host = MANAGED ? '127.0.0.1' : config.webHost || '127.0.0.1'
   guard = new WebGuard({ get: () => data.web?.password || null, set: v => { data.web = { ...(data.web || {}), password: v }; saveData() } }, log)
   // a new tunnel address (it changes every time the free tunnel starts): tell the Discord channel
   let toldUrl = null
@@ -3468,7 +3542,7 @@ if (config.webPort !== 0) {
     discordOut('web', `🌐 웹 페이지 주소${data.web?.tunnelToken ? '' : '가 바뀌었어요'}: ${info.url} (비밀번호로 로그인)`)
   }
   tunnel = new Tunnel({ port, bin: Tunnel.findBin(ROOT, config.cloudflaredPath), log, onChange: onTunnelChange, named: () => (data.web?.tunnelToken ? { token: data.web.tunnelToken, url: data.web.tunnelUrl } : null) })
-  if (data.web?.tunnel && guard.hasPassword()) { try { tunnel.start() } catch (err) { log('warn', `터널을 못 켰어요: ${err.message}`) } }
+  if (data.web?.tunnel && guard.hasPassword() && !MANAGED) { try { tunnel.start() } catch (err) { log('warn', `터널을 못 켰어요: ${err.message}`) } }
   const page = fs.readFileSync(path.join(ROOT, 'status.html'))
   // JSON only: browsers must preflight a cross-site JSON POST, which this server never approves,
   // so other websites can't change anything through your browser.
@@ -3494,7 +3568,11 @@ if (config.webPort !== 0) {
     res.setHeader('x-frame-options', 'DENY')
     res.setHeader('referrer-policy', 'no-referrer')
     const sendJson = (code, obj, headers = {}) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers }); res.end(JSON.stringify(obj)) }
-    if (req.url === '/api/login' && req.method === 'POST') {
+    if (MANAGED) { // only the manager may talk to us (it did the login check)
+      const key = Buffer.from(String(req.headers['x-bot-key'] || ''))
+      const want = Buffer.from(String(process.env.BOT_WEB_KEY || ''))
+      if (!want.length || key.length !== want.length || !require('crypto').timingSafeEqual(key, want)) return sendJson(403, { error: 'forbidden' })
+    } else if (req.url === '/api/login' && req.method === 'POST') {
       if (!String(req.headers['content-type'] || '').startsWith('application/json')) return sendJson(415, { error: 'JSON 으로 보내주세요' })
       if (!guard.hasPassword()) return sendJson(400, { error: '비밀번호가 정해지지 않았어요' })
       let body = ''
@@ -3507,7 +3585,7 @@ if (config.webPort !== 0) {
       })
       return
     }
-    if (!guard.allowed(req)) {
+    if (!MANAGED && !guard.allowed(req)) {
       if (!guard.hasPassword()) { res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' }); return res.end('비밀번호가 정해지지 않아서 외부에서는 열 수 없어요') }
       if (req.url.startsWith('/api/')) return sendJson(401, { error: '로그인이 필요해요', login: true })
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
@@ -3543,6 +3621,7 @@ if (config.webPort !== 0) {
     if (req.url === '/api/status') {
       const body = {
         connected: shared.connected,
+        alias: ALIAS || null,
         conn: { status: shared.status, offline: shared.offline, target: targetHost() },
         discord: discord.info(),
         account: account.info(),
@@ -3643,9 +3722,11 @@ if (config.webPort !== 0) {
       res.writeHead(404); res.end('not found')
     }
   }
-  http.createServer(handler)
+  const server = http.createServer(handler)
+  server
     .on('error', err => log('error', `웹 상태 페이지를 열지 못했어요 (${port}번 포트): ${err.message}`))
     .listen(port, host, () => {
+      if (MANAGED) { ipcSend({ t: 'web', port: server.address().port }); return }
       if (host === '0.0.0.0') {
         const ips = Object.entries(require('os').networkInterfaces())
           .filter(([name]) => !/^(docker|br-|veth|virbr|lo)/.test(name)) // skip docker/VM bridges
@@ -3656,7 +3737,7 @@ if (config.webPort !== 0) {
       } else log('info', `웹 상태 페이지: http://localhost:${port}`)
     })
   // Some browsers try IPv6 (::1) first for "localhost"; answer there too when only this PC is allowed.
-  if (host === '127.0.0.1') http.createServer(handler).on('error', () => {}).listen(port, '::1')
+  if (host === '127.0.0.1' && !MANAGED) http.createServer(handler).on('error', () => {}).listen(port, '::1')
 }
 
 let shuttingDown = false
