@@ -816,7 +816,14 @@ async function start () {
     state.respawnTries = 0
     state.eat = null
     gotoTarget = null // follow and stay continue after respawn
-    if (state.route || state.explore) { say(`${state.explore ? '탐험' : '경로 이동'}을 멈췄어요 (죽었어요)`); cancelTasks() }
+    const lowHp = state.lowHpExplore && Date.now() - state.lowHpExplore.at < 120000 ? state.lowHpExplore.e : null
+    state.lowHpExplore = null
+    if (state.explore || lowHp) {
+      const e = state.explore || lowHp
+      say('죽었어요. 리스폰하면 다시 탐험할게요')
+      cancelTasks()
+      state.exploreAfterRespawn = e // picked up again in onAlive (cancelTasks / !stop drop it)
+    } else if (state.route) { say('경로 이동을 멈췄어요 (죽었어요)'); cancelTasks() }
     log('info', `봇이 죽었어요${cause ? ` (${cause})` : ''}. 리스폰을 기다려요`)
   }
   function requestRespawn () {
@@ -835,6 +842,12 @@ async function start () {
     const secs = ((Date.now() - state.deadSince) / 1000).toFixed(0)
     log('info', `리스폰 완료 (${secs}초 만에)`)
     say('다시 살아났어요!')
+    const e = state.exploreAfterRespawn
+    if (e) setTimeout(() => { // give the spawn area's chunks a moment to arrive
+      if (state.exploreAfterRespawn !== e || state.dead || !state.me.pos) return
+      state.exploreAfterRespawn = null
+      resumeExplore(e)
+    }, 3000)
   }
   client.on('death_info', p => onDeath(p.cause))
   client.on('respawn', p => {
@@ -2332,7 +2345,7 @@ async function start () {
   function cancelTasks () {
     if (state.explore) log('info', '탐험 중지')
     if (state.route) log('info', '경로 이동 중지')
-    state.route = null; state.explore = null
+    state.route = null; state.explore = null; state.exploreAfterRespawn = null; state.lowHpExplore = null
   }
 
   // ---- routes: several places / coordinates one after another ----
@@ -2404,6 +2417,15 @@ async function start () {
     state.explore = { center: { x: c.x, z: c.z }, radius, visited: new Set([chunkKey(c.x, c.z)]), blocked: new Set(), reply, startedAt: Date.now(), heading: null, legs: 0, fails: 0, trail: [{ x: c.x, z: c.z }], backtracking: false, backtracks: 0 }
     exploreLeg()
   }
+  // after dying: carry on from the spawn point, remembering where we've been (the old trail is far away now)
+  function resumeExplore (prev) {
+    cancelTasks()
+    const c = toFeet(state.me.pos)
+    state.explore = { ...prev, visited: new Set([...prev.visited, chunkKey(c.x, c.z)]), heading: null, fails: 0, trail: [{ x: c.x, z: c.z }], backtracking: false, deaths: (prev.deaths || 0) + 1 }
+    prev.reply(`다시 탐험할게요 (지금까지 ${prev.visited.size}개 청크, 리스폰 위치 ${fmt(c)})`)
+    log('info', `리스폰 후 탐험 다시 시작 (${state.explore.deaths}번째)`)
+    exploreLeg()
+  }
   function exploreTick () { // every second: note where we've been, stop when it's getting dangerous
     const e = state.explore
     if (!e || !state.me.pos) return
@@ -2415,6 +2437,7 @@ async function start () {
     if (state.me.health != null && state.me.health <= 8) {
       e.reply(`체력이 낮아서(${state.me.health}) 탐험을 멈춰요. 지금 위치: ${fmt(toFeet(state.me.pos))}`)
       state.explore = null; gotoTarget = null
+      state.lowHpExplore = { e, at: Date.now() } // dying anyway soon after: carry on after respawn
     }
   }
   function exploreTarget (e) { // the best unvisited spot around here, or null
@@ -2696,6 +2719,7 @@ async function start () {
         if (!state.me.pos) { reply('아직 봇 위치를 몰라요'); break }
         if (/^(status|상태)$/.test(arg)) {
           const e = state.explore
+          if (!e && state.exploreAfterRespawn) { reply(`죽어서 리스폰을 기다리는 중이에요. 리스폰하면 다시 탐험해요 (${state.exploreAfterRespawn.visited.size}개 청크)`); break }
           reply(e ? `탐험 중: ${e.visited.size}개 청크, ${formatDuration(Date.now() - e.startedAt)} 지났어요, 시작점에서 ${dist2d(toFeet(state.me.pos), e.center).toFixed(0)}블록${e.backtracking ? ', 길이 막혀서 왔던 길로 되돌아가는 중' : ''}${e.backtracks ? ` (되돌아간 횟수 ${e.backtracks})` : ''}` : '탐험 중이 아니에요')
           break
         }

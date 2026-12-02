@@ -122,6 +122,44 @@ const B = (x, y, z, name, states, solid) => ({ x, y, z, name, states, solid })
     m.say('Eking The God', '!stop'); await m.wait(300)
     check('explore: !stop ends it', !m.botState().explore)
   }
+  { // stay: pushed far away (more than stayTpDistance) → walks back, no /tp (stayUseTp: false)
+    await scene([], [-14.5, 0.5])
+    const n = m.chats().length
+    m.say('Eking The God', '!stay')
+    await m.waitFor(() => m.chats().slice(n).some(c => c.includes('지킬게요')), 2000)
+    const s0 = m.sent.length
+    m.client.emit('move_player', { runtime_id: 1n, position: { x: 28.5, y: 65.62, z: 0.5 }, mode: 'teleport' })
+    const back = await m.waitFor(() => { const p = m.botState().me.pos; return p && Math.hypot(p.x + 14.5, p.z - 0.5) <= 2 }, 40000)
+    const tp = m.sent.slice(s0).filter(p => p.name === 'command_request' && /\/tp/.test(p.params.command))
+    check('stay: 43 blocks away → walks back', !!back, JSON.stringify(m.botState().me.pos))
+    check('stay: no /tp used', tp.length === 0, tp.map(p => p.params.command).join(' | '))
+    m.say('Eking The God', '!unstay'); await m.wait(300)
+  }
+  { // explore: dies on the way → after respawning it explores again, remembering where it has been
+    await scene([])
+    const n = m.chats().length
+    m.say('Eking The God', '!explore')
+    await m.waitFor(() => m.botState().explore?.visited.size >= 2, 20000)
+    const before = m.botState().explore.visited.size
+    m.client.emit('set_health', { health: 0 })
+    await m.wait(300)
+    check('explore death: says it will carry on, waits', m.chats().slice(n).some(c => c.includes('리스폰하면 다시 탐험할게요')) && !m.botState().explore && m.botState().exploreAfterRespawn)
+    m.client.emit('respawn', { state: 1, position: { x: 0.5, y: 65.62, z: 0.5 }, runtime_entity_id: 1n })
+    await m.wait(100)
+    m.client.emit('set_health', { health: 20 })
+    const again = await m.waitFor(() => m.chats().slice(n).find(c => c.startsWith('다시 탐험할게요')), 8000)
+    const e = m.botState().explore
+    check('explore death: explores again after respawning', !!again && e && e.deaths === 1, again || '(답 없음)')
+    check('explore death: remembers the chunks it saw before', e && e.visited.size >= before)
+    m.say('Eking The God', '!stop'); await m.wait(300)
+    // !stop while dead: no exploring after the respawn
+    m.say('Eking The God', '!explore'); await m.waitFor(() => m.botState().explore, 2000)
+    m.client.emit('set_health', { health: 0 }); await m.wait(200)
+    m.say('Eking The God', '!stop'); await m.wait(200)
+    m.client.emit('respawn', { state: 1, position: { x: 0.5, y: 65.62, z: 0.5 }, runtime_entity_id: 1n })
+    await m.wait(100); m.client.emit('set_health', { health: 20 }); await m.wait(4000)
+    check('explore death: !stop while dead → stays stopped', !m.botState().explore)
+  }
   { // explore with no limit, walled in: 3 tries go nowhere → back along the trail → nowhere left → stops
     const walls = []
     for (let i = -12; i <= 12; i++) for (const [x, z] of [[i, -12], [i, 12], [-12, i], [12, i]]) for (let y = 64; y <= 66; y++) walls.push(B(x, y, z, 'stone'))

@@ -12,7 +12,7 @@
   "timeAlerts": true,
   "lookAtPlayers": true,
   "lookRange": 12,
-  "stayUseTp": true,
+  "stayUseTp": false,
   "stayTpDistance": 32,
   "terminalInput": true,
   "webPort": 8080,
