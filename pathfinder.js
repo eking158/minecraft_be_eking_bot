@@ -322,7 +322,8 @@ class Pathfinder {
   }
 
   // every spot we can walk to from `from` (feet), flood-filled with the same moves as find(); stops after maxNodes.
-  // returns { nodes, capped } or null when the start isn't known. A small area that isn't capped is a pit we're stuck in.
+  // returns { nodes, capped } or null when the start isn't known. An area that isn't capped (closed all round, no
+  // unloaded terrain at its edge) is a pit / cave we're shut in, however big.
   reach (from, maxNodes = 400) {
     const sx = Math.floor(from.x); const sz = Math.floor(from.z); const fy = Math.floor(from.y + 0.01)
     let start = null
@@ -335,6 +336,8 @@ class Pathfinder {
       // a ladder / vine here: find() can climb it, so we're not shut in
       if (this.cell(cur.x, cur.y, cur.z)?.climb || this.cell(cur.x, cur.y - 1, cur.z)?.climb) return { nodes, capped: true }
       for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        // terrain we haven't got yet next to the area: it may well go on there, so we can't call it closed
+        if (this.world.stateIdAt(cur.x + dx, cur.y, cur.z + dz) === null) return { nodes, capped: true }
         const step = this.stepTo(cur.x, cur.z, cur.y, cur.F, cur.x + dx, cur.z + dz)
         if (!step) continue
         const n = { x: cur.x + dx, y: step.y, z: cur.z + dz, F: step.F }

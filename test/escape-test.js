@@ -32,7 +32,7 @@ m.hooks.push((name, p) => {
   }
 })
 let track = []
-m.hooks.push((name, p) => { if (name === 'player_auth_input') track.push({ ...p.position, t: Date.now() }) })
+m.hooks.push((name, p) => { if (name === 'player_auth_input') track.push({ ...p.position, t: Date.now(), fwd: p.move_vector?.z === 1 && (Array.isArray(p.input_data) ? p.input_data.includes('up') : !!p.input_data?.up) }) })
 
 // ground: stone below 59, `wall` from 59 up to `top`, grass on top; the pit column(s) are air down to 59
 async function scene ({ wall = 'dirt', top = 62, pit = [[0, 0]], extra = () => [] } = {}) {
@@ -74,6 +74,40 @@ const waitSaid = (n, words, ms) => m.waitFor(() => saidSince(n).find(c => words.
     const said = saidSince(n)
     check('netherrack pit: staircase out, arrived', r?.startsWith('도착') && said.some(c => c.includes('구덩이에서 나왔어요')), said.join(' | '))
     check('netherrack pit: dug a step (no blocks placed)', digs >= 1 && places === 0, `dug ${digs}, placed ${places}`)
+  }
+
+  { // 2b. a 3-deep netherrack pit: two steps up; each time we must really stand on the step, not just near it
+    await scene({ wall: 'netherrack', top: 61 })
+    track = []
+    const n = say('!goto 10 62 0')
+    const r = await waitSaid(n, ['도착', '못 나가요', '포기', '못 찾았어요'], 90000)
+    const said = saidSince(n)
+    const onStep = y => track.some(p => Math.abs(p.y - 1.62 - y) < 0.01 && Math.abs((p.x % 1 + 1) % 1 - 0.5) < 0.1 && Math.abs((p.z % 1 + 1) % 1 - 0.5) < 0.1)
+    check('deeper netherrack pit: really stood on the dug step (centred), then walked out and arrived', r?.startsWith('도착') && onStep(60), said.join(' | '))
+    // the server moves us by our inputs: climbing the step must send "forward", not just a new position
+    const climbing = track.filter(p => p.y - 1.62 > 59.05 && p.y - 1.62 < 60 && p.x < 1.4)
+    check('deeper netherrack pit: climbs with the forward input held', climbing.length > 0 && climbing.every(p => p.fwd), `${climbing.filter(p => p.fwd).length}/${climbing.length}`)
+  }
+
+  { // 2c. standing on the edge of a ledge (centre over the pit): first gets properly onto the ledge
+    await scene({ wall: 'netherrack', top: 61 })
+    m.put(1, 60, 0, 'air'); m.put(1, 61, 0, 'air') // a notch in the east wall: ledge (1, 59, 0) with room above
+    m.client.emit('move_player', { runtime_id: 1n, position: { x: 0.85, y: 60 + 1.62, z: 0.5 }, mode: 'teleport' }) // feet at 60, centre over the pit
+    await m.wait(200)
+    track = []
+    const n = say('!goto 10 62 0')
+    const r = await waitSaid(n, ['도착', '못 나가요', '포기', '못 찾았어요'], 90000)
+    check('on a ledge\'s edge: moves onto it first, then gets out', r?.startsWith('도착') && track.some(p => Math.abs(p.x - 1.5) < 0.1 && Math.abs(p.y - 1.62 - 60) < 0.01), saidSince(n).join(' | '))
+  }
+
+  { // 2d. a big closed hollow (11 × 11 = 121 cells, 3 deep): still shut in, gets out the same way
+    const pit = []; for (let x = -5; x <= 5; x++) for (let z = -5; z <= 5; z++) pit.push([x, z])
+    await scene({ wall: 'netherrack', top: 61, pit })
+    check('big closed hollow: counts as trapped', global.__botBlocks.trappedHere())
+    const n = say('!goto 12 62 0')
+    const r = await waitSaid(n, ['도착', '못 나가요', '포기', '못 찾았어요'], 90000)
+    const said = saidSince(n)
+    check('big closed hollow: gets out and arrives', r?.startsWith('도착') && said.some(c => c.includes('구덩이에서 나왔어요')), said.join(' | '))
   }
 
   { // 3. planks (not natural): nothing we may dig, nothing to build with → asks for /tp; no retry at the same spot

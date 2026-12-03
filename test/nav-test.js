@@ -164,6 +164,7 @@ const B = (x, y, z, name, states, solid) => ({ x, y, z, name, states, solid })
     const walls = []
     for (let i = -12; i <= 12; i++) for (const [x, z] of [[i, -12], [i, 12], [-12, i], [12, i]]) for (let y = 64; y <= 66; y++) walls.push(B(x, y, z, 'stone'))
     await scene(walls)
+    m.say('Eking The God', '!move escape off'); await m.wait(100) // walled in all round is "trapped": test walking back, not digging out
     const n = m.chats().length; const l0 = m.logs.length
     m.say('Eking The God', '!explore')
     await m.waitFor(() => m.botState().explore, 2000)
@@ -180,6 +181,7 @@ const B = (x, y, z, name, states, solid) => ({ x, y, z, name, states, solid })
     check('explore: went back to the earlier spot on the trail', track.some(p => Math.hypot(p.x - 8.5, p.z - 8.5) < 1.5))
     check('explore: nowhere left to go back to → stops', !!end && !m.botState().explore, end || '(답 없음)')
     check('explore: stayed inside the walls', !inSolid(walls))
+    m.say('Eking The God', '!move escape on'); await m.wait(100)
   }
   { // pond in the way (no swimming yet): walks around
     const pond = []; for (let x = 3; x <= 7; x++) for (let z = -4; z <= 4; z++) pond.push(B(x, 63, z, 'water', undefined, false))

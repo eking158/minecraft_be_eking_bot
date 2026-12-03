@@ -181,7 +181,7 @@ if (typeof data.settings.weatherAlerts !== 'object' || !data.settings.weatherAle
 if (typeof data.settings.autoEat !== 'object' || !data.settings.autoEat) data.settings.autoEat = { enabled: true, below: 14 }
 if (typeof data.settings.biomeAlerts !== 'boolean') data.settings.biomeAlerts = true
 // movement: time limit for !goto/!go (0 = none), sprinting, swimming, keeping away from dangerous mobs
-data.settings.move = { timeoutSec: config.gotoTimeoutSec ?? 120, sprint: true, swim: true, avoidMobs: true, boat: true, ...(data.settings.move || {}) }
+data.settings.move = { timeoutSec: config.gotoTimeoutSec ?? 120, sprint: true, swim: true, avoidMobs: true, boat: true, escape: true, ...(data.settings.move || {}) }
 const TIMEOUT_MAX = 3600
 data.settings.version = data.settings.version || 1
 
@@ -215,7 +215,7 @@ function updateSettings ({ alertMobs, alertRadius, weatherAlerts, autoEat, biome
       if (!Number.isFinite(t) || t < 0 || t > TIMEOUT_MAX || (t > 0 && t < 10)) throw new Error(`이동 제한 시간은 10~${TIMEOUT_MAX}초, 또는 0(제한 없음)이어야 해요`)
       s.move.timeoutSec = Math.round(t)
     }
-    for (const k of ['sprint', 'swim', 'avoidMobs', 'boat']) if (move[k] !== undefined) s.move[k] = !!move[k]
+    for (const k of ['sprint', 'swim', 'avoidMobs', 'boat', 'escape']) if (move[k] !== undefined) s.move[k] = !!move[k]
   }
   s.version++
   saveData()
@@ -223,7 +223,7 @@ function updateSettings ({ alertMobs, alertRadius, weatherAlerts, autoEat, biome
 }
 
 const fmtTimeout = t => (!t ? '제한 없음' : t % 60 ? `${t}초` : `${t / 60}분`)
-const moveSummary = () => { const m = data.settings.move; return `이동 제한 시간 ${fmtTimeout(m.timeoutSec)}, 달리기 ${m.sprint ? '켬' : '끔'}, 수영 ${m.swim ? '켬' : '끔'}, 몹 피하기 ${m.avoidMobs ? '켬' : '끔'}, 보트 ${m.boat ? '켬' : '끔'}` }
+const moveSummary = () => { const m = data.settings.move; return `이동 제한 시간 ${fmtTimeout(m.timeoutSec)}, 달리기 ${m.sprint ? '켬' : '끔'}, 수영 ${m.swim ? '켬' : '끔'}, 몹 피하기 ${m.avoidMobs ? '켬' : '끔'}, 보트 ${m.boat ? '켬' : '끔'}, 구덩이 탈출 ${m.escape !== false ? '켬' : '끔'}` }
 
 // ---------- death messages ----------
 // The server announces deaths as a translation key + parameters: death.attack.mob [victim, %entity.zombie.name], ...
@@ -817,6 +817,7 @@ async function start () {
     state.eat = null
     gotoTarget = null // follow and stay continue after respawn
     if (state.escape) { log('move', '구덩이 탈출 중에 죽었어요'); state.escape = null; state.dig = null; state.place = null }
+    if (state.suicide) { log('info', `스스로 죽었어요 (${state.suicide.text})`); state.suicide = null; state.place = null }
     const lowHp = state.lowHpExplore && Date.now() - state.lowHpExplore.at < 120000 ? state.lowHpExplore.e : null
     state.lowHpExplore = null
     if (state.explore || lowHp) {
@@ -2040,7 +2041,7 @@ async function start () {
   const boatSlot = () => state.inventory.slice(0, 9).findIndex(it => it && isBoatItem(it.name))
   const hasBoat = () => state.inventory.some(it => it && isBoatItem(it.name))
   function maybeBoatTrip () {
-    if (!data.settings.move.boat || state.boat || state.flee || Date.now() < state.boatTripBlockedUntil) return false
+    if (!data.settings.move.boat || state.boat || state.flee || state.suicide || Date.now() < state.boatTripBlockedUntil) return false
     const nav = state.nav
     if (!nav?.path?.length) return false
     // a long run of swim waypoints starting within the next few steps
@@ -2500,7 +2501,7 @@ async function start () {
   if (process.env.BOT_TEST) global.__botBlocks = { digBlock, placeUnderFeet }
 
   // ---- getting out of a pit ----
-  // "Trapped": the walkable area around us is small and closed (pathfinder.reach). Then, one action at a time:
+  // "Trapped": the walkable area around us is closed all round (pathfinder.reach). Then, one action at a time:
   //  1. with a block in the hotbar: jump and put it under our feet (pillar up), digging the block over our head
   //     first when it's in the way
   //  2. without one: dig dirt out of the pit wall (it drops and we pick it up) and pillar with that
@@ -2511,7 +2512,7 @@ async function start () {
   const ESCAPE_MAX_DIG = 40
   const ESCAPE_MAX_PLACE = 30
   const ESCAPE_MAX_MS = 5 * 60000
-  const TRAP_AREA = 80 // a closed walkable area this small (cells) is a pit
+  const TRAP_AREA = 1500 // a walkable area closed all round, up to this many cells, is a pit (bigger: probably fine)
   const NATURAL = /^(dirt|grass_block|coarse_dirt|podzol|rooted_dirt|dirt_with_roots|mud|clay|mycelium|moss_block|stone|cobblestone|andesite|diorite|granite|tuff|calcite|deepslate|cobbled_deepslate|sandstone|red_sandstone|netherrack|soul_soil|dripstone_block|snow_block|(\w+_)?terracotta)$/
   const FALLING = /(^|_)sand$|gravel|concrete_powder|anvil|pointed_dripstone|scaffolding/
   const DIRS4 = [[1, 0], [-1, 0], [0, 1], [0, -1]]
@@ -2593,12 +2594,18 @@ async function start () {
     if (!trappedHere()) return endEscape()
     if (Date.now() - e.startedAt > ESCAPE_MAX_MS) return endEscape('5분 동안 못 나왔어요')
     if (e.dug >= ESCAPE_MAX_DIG || e.placed >= ESCAPE_MAX_PLACE) return endEscape(`블록을 ${e.dug}개 캐고 ${e.placed}개 쌓았는데도 못 나왔어요`)
-    if (e.fails >= 4) return endEscape('서버가 캐기나 쌓기를 계속 받아주지 않아요')
+    if (e.fails >= 4) return endEscape(e.lastWhy === 'refused' ? '서버가 캐기나 쌓기를 계속 받아주지 않아요' : `계속 안 돼요 (${e.lastWhy})`)
+    if ((e.moves || 0) >= 30) return endEscape('계단을 30번 올라가려 했는데도 못 나왔어요')
     const c = feetCell()
     const after = (count, wait = 300) => r => {
       if (state.escape !== e) return
-      if (r === 'ok') { e.fails = 0; count() } else { e.fails++; log('move', `탈출: ${r}`) }
+      if (r === 'ok') { e.fails = 0; count() } else { e.fails++; e.lastWhy = r; log('move', `탈출: ${r}`) }
       setTimeout(escapeStep, r === 'ok' ? wait : 1000)
+    }
+    // standing on the edge of a block next to our column (the centre is over air): get onto that block properly
+    if (!blockInfo(c.x, c.y - 1, c.z)?.solid && !/water/.test(blockInfo(c.x, c.y, c.z)?.name || '')) {
+      const sup = supportCell()
+      if (sup) return escapeMove({ x: sup.x, y: c.y, z: sup.z })
     }
     const dug = () => e.dug++
     const item = placeableSlot()
@@ -2614,15 +2621,67 @@ async function start () {
     }
     const s = stairStep(c, e.toward) // 3. staircase
     if (s?.dig) return digBlock(s.dig, after(dug))
-    if (s?.up) {
-      return startGoto({ x: s.up.x + 0.5, y: s.up.y, z: s.up.z + 0.5 }, { silent: true, task: true, timeoutSec: 8, onDone: r => after(() => {})(r === 'arrived' ? 'ok' : `계단을 못 올라갔어요 (${r})`) })
-    }
+    if (s?.up) return escapeMove(s.up)
     endEscape('캘 수 있는 블록도, 쌓을 블록도 없어요')
+  }
+  // the block next to our column that we're actually standing on (our 0.6-wide body can rest on its edge)
+  function supportCell () {
+    const f = toFeet(state.me.pos); const y = Math.floor(f.y + 0.05)
+    const out = []
+    for (const x of new Set([Math.floor(f.x - 0.3), Math.floor(f.x + 0.3)])) {
+      for (const z of new Set([Math.floor(f.z - 0.3), Math.floor(f.z + 0.3)])) {
+        if (blockInfo(x, y - 1, z)?.solid && blockInfo(x, y, z)?.air && blockInfo(x, y + 1, z)?.air) out.push({ x, z, d: dist2d(f, { x: x + 0.5, z: z + 0.5 }) })
+      }
+    }
+    return out.sort((a, b) => a.d - b.d)[0] || null
+  }
+  // move ourselves exactly onto the middle of cell `to` (feet at to.y), jumping up a step if it's higher.
+  // (walking with goto would stop as soon as we're within a block of it — often still at the bottom of the step)
+  function escapeMove (to) {
+    const e = state.escape
+    e.moves = (e.moves || 0) + 1
+    e.move = { to, since: Date.now(), vy: null }
+    log('move', `탈출: (${to.x}, ${to.y}, ${to.z}) 로 올라서요`)
+  }
+  // returns true when we're walking forward this tick (the caller sends the forward input: the server moves us
+  // by our inputs, the position we send alone isn't enough)
+  function escapeMoveTick (e, inputs) {
+    const mv = e.move; const me = state.me
+    const c = { x: mv.to.x + 0.5, z: mv.to.z + 0.5 }
+    let feetY = me.pos.y - EYE_HEIGHT
+    if (mv.y0 == null) mv.y0 = feetY
+    if (mv.to.y > feetY + 0.05 && mv.vy == null) { mv.vy = 0.42; inputs.push('start_jumping') }
+    if (mv.vy != null) { // our jump arc, capped at the step's top; back down where we started if we didn't make it
+      inputs.push('jump_down', 'jumping', 'want_up')
+      me.pos.y = Math.min(mv.to.y + EYE_HEIGHT, me.pos.y + mv.vy); mv.vy = (mv.vy - 0.08) * 0.98
+      feetY = me.pos.y - EYE_HEIGHT
+      if (feetY >= mv.to.y - 0.001) mv.vy = null
+      else if (mv.vy < 0 && feetY <= mv.y0) { me.pos.y = mv.y0 + EYE_HEIGHT; feetY = mv.y0; mv.vy = null }
+    }
+    const d = dist2d(me.pos, c)
+    me.yaw = yawTo(me.pos, c); me.pitch = 0; state.faceUntil = Date.now() + 1000
+    let walking = false
+    if (d > 0.08) { // push toward it the whole time (the server stops us at the step's face until we're up)
+      walking = true
+      if (feetY >= mv.to.y - 0.4) {
+        const step = Math.min(0.2, d)
+        me.pos = { x: me.pos.x + (c.x - me.pos.x) / d * step, y: me.pos.y, z: me.pos.z + (c.z - me.pos.z) / d * step }
+      }
+    }
+    if (dist2d(me.pos, c) <= 0.08 && Math.abs(feetY - mv.to.y) < 0.01) {
+      e.move = null
+      setTimeout(escapeStep, 400) // the server corrects us within that time if it didn't go through
+    } else if (Date.now() - mv.since > 4000) {
+      e.move = null; e.fails++; e.lastWhy = `(${mv.to.x}, ${mv.to.y}, ${mv.to.z}) 로 못 올라갔어요`
+      log('move', `탈출: ${e.lastWhy}`)
+      setTimeout(escapeStep, 1000)
+    }
+    return walking
   }
   // a walk can't go on: if we're shut in a pit, get out first, then carry on with the same walk
   function escapeThenResume () {
     const g = gotoTarget
-    if (!g || state.escape || (g.escapes || 0) >= 2 || !state.me.pos) return false
+    if (!g || state.escape || (g.escapes || 0) >= 2 || !state.me.pos || data.settings.move.escape === false) return false
     const ef = state.escapeFailed
     if (ef && Date.now() - ef.at < 10 * 60000 && dist3d(ef.pos, toFeet(state.me.pos)) < 3) return false
     if (!trappedHere()) return false
@@ -2635,11 +2694,153 @@ async function start () {
   }
   if (process.env.BOT_TEST) global.__botBlocks.trappedHere = trappedHere
 
+  // ---- !suicide: die on purpose (to respawn) without cheats ----
+  // /kill needs cheats, so we get ourselves killed the survival way, whichever works here first:
+  //  1. drown: walk/swim to deep water nearby (2+ blocks deep), sink to the bottom and stay there
+  //  2. fall: walk to a cliff edge we can reach whose drop is deadly (health + 4 blocks, onto something solid)
+  //  3. pillar: with that many blocks in the hotbar, stack them under our feet, then step off
+  // Never lava (it burns the items we drop). Asks for "!suicide yes" first since we drop everything.
+  state.suicide = null
+  const deadlyDrop = () => Math.ceil(state.me.health ?? 20) + 4 // fall damage is (blocks fallen - 3)
+  // deep water within reach: a surface cell with water below it and air above
+  function suicideWater () {
+    const f = toFeet(state.me.pos)
+    for (const w of state.world.find(['water', 'flowing_water'], f, 32, 4000)) {
+      const below = blockInfo(w.x, w.y - 1, w.z); const above = blockInfo(w.x, w.y + 1, w.z)
+      if (below && /water/.test(below.name) && above?.air) return { x: w.x, y: w.y, z: w.z }
+    }
+    return null
+  }
+  // a spot we can walk to next to a deadly drop: { stand: node, edge: {x, z}, land: feet y at the bottom }
+  function suicideCliff () {
+    state.pf = state.pf || new Pathfinder(state.world)
+    const r = state.pf.reach(toFeet(state.me.pos), 3000)
+    if (!r) return null
+    const need = deadlyDrop()
+    const me = toFeet(state.me.pos)
+    const nodes = [...r.nodes].sort((a, b) => dist2d(a, me) - dist2d(b, me))
+    for (const n of nodes) {
+      for (const [dx, dz] of DIRS4) {
+        const x = n.x + dx; const z = n.z + dz
+        let y = n.y; let ok = true
+        for (const cy of [n.y, n.y + 1]) { const c = state.pf.cell(x, cy, z); if (!c || c.collide || c.water || c.bad) ok = false }
+        if (!ok) continue
+        while (y > n.y - 80) { // fall until something solid (water or unknown: no good)
+          const c = state.pf.cell(x, y - 1, z)
+          if (!c || c.water || c.bad || c.climb) { ok = false; break }
+          if (c.collide) break
+          y--
+        }
+        if (ok && n.F - y >= need) return { stand: n, edge: { x, z }, land: y }
+      }
+    }
+    return null
+  }
+  // the way it would go now: { method, ... } or null
+  function suicidePlan () {
+    const w = suicideWater()
+    if (w) return { method: 'drown', water: w, text: `물에 빠지기 (${w.x}, ${w.y}, ${w.z})` }
+    const c = suicideCliff()
+    if (c) return { method: 'fall', cliff: c, text: `낭떠러지에서 떨어지기 (${c.edge.x}, ${c.stand.y}, ${c.edge.z}, ${Math.round(c.stand.F - c.land)}칸)` }
+    const item = placeableSlot(); const need = deadlyDrop()
+    const have = item ? state.inventory.slice(0, 9).reduce((n, it) => n + (it && shortName(it.name) === item.name ? it.count : 0), 0) : 0
+    if (item && have >= need) return { method: 'pillar', need, text: `블록 ${need}개 쌓고 떨어지기` }
+    return null
+  }
+  function startSuicide (reply) {
+    const plan = suicidePlan()
+    if (!plan) return reply(`스스로 죽을 방법이 없어요: 근처(32칸)에 깊은 물도, 걸어갈 수 있는 ${deadlyDrop()}칸 넘는 낭떠러지도 없고, 단축바에 블록이 ${deadlyDrop()}개도 없어요 (용암은 아이템이 타서 안 써요)`)
+    gotoTarget = null; followTarget = ''; cancelTasks()
+    const s = state.suicide = { ...plan, phase: 'walk', reply, startedAt: Date.now(), placed: 0 }
+    log('info', `스스로 죽기 시작: ${plan.text}`)
+    reply(`${plan.text}로 죽을게요. 리스폰하면 거기서부터 다시 시작해요`)
+    const fail = why => { if (state.suicide !== s) return; state.suicide = null; gotoTarget = null; log('warn', `스스로 죽기 실패: ${why}`); reply(`죽지 못했어요: ${why}`) }
+    s.fail = fail
+    if (plan.method === 'drown') {
+      startGoto({ x: plan.water.x + 0.5, z: plan.water.z + 0.5 }, { silent: true, task: true, timeoutSec: 90, onDone: r => {
+        if (state.suicide !== s) return
+        if (r !== 'arrived') return fail(`물까지 못 갔어요 (${r})`)
+        s.phase = 'drown'; s.since = Date.now()
+      } })
+    } else if (plan.method === 'fall') {
+      const n = plan.cliff.stand
+      startGoto({ x: n.x + 0.5, y: n.F, z: n.z + 0.5 }, { silent: true, task: true, timeoutSec: 90, onDone: r => {
+        if (state.suicide !== s) return
+        if (r !== 'arrived') return fail(`낭떠러지까지 못 갔어요 (${r})`)
+        s.phase = 'fall'; s.edge = plan.cliff.edge; s.land = plan.cliff.land; s.vy = 0
+      } })
+    } else {
+      s.phase = 'pillar'; s.base = toFeet(state.me.pos).y
+      const up = () => {
+        if (state.suicide !== s) return
+        if (toFeet(state.me.pos).y - s.base >= s.need) { // high enough: step off the side with room
+          const c = feetCell()
+          for (const [dx, dz] of DIRS4) {
+            if (!blockInfo(c.x + dx, c.y, c.z + dz)?.air || !blockInfo(c.x + dx, c.y + 1, c.z + dz)?.air) continue
+            const g = state.world.groundBelow(c.x + dx + 0.5, c.y, c.z + dz + 0.5, 80)
+            if (!g || g.name === 'air' || /water/.test(g.name)) continue
+            s.phase = 'fall'; s.edge = { x: c.x + dx, z: c.z + dz }; s.land = g.y + 1; s.vy = 0
+            return
+          }
+          return fail('기둥 옆으로 떨어질 곳이 없어요')
+        }
+        placeUnderFeet(r => {
+          if (state.suicide !== s) return
+          if (r !== 'ok') return fail(`블록을 못 쌓았어요 (${r})`)
+          s.placed++; setTimeout(up, 300)
+        })
+      }
+      up()
+    }
+  }
+  // drown / fall: we move ourselves (called from tick instead of walking)
+  function suicideTick (s, inputs) {
+    const me = state.me
+    if (s.phase === 'drown') {
+      // let go of the surface and sink to the bottom (sneak = swim down)
+      // "arrived" may be on the bank next to it: step into the middle of the water first
+      const w = s.water; const c = { x: w.x + 0.5, z: w.z + 0.5 }
+      const d = dist2d(me.pos, c)
+      let walking = false
+      if (d > 0.15) {
+        const step = Math.min(0.2, d); me.yaw = yawTo(me.pos, c); walking = true
+        me.pos = { x: me.pos.x + (c.x - me.pos.x) / d * step, y: me.pos.y, z: me.pos.z + (c.z - me.pos.z) / d * step }
+      }
+      inputs.push('sneak_down', 'sneaking', 'want_down')
+      if (Math.floor(me.pos.x) === w.x && Math.floor(me.pos.z) === w.z) {
+        let bottom = w.y
+        while (bottom > -64 && /water/.test(blockInfo(w.x, bottom - 1, w.z)?.name || '')) bottom--
+        me.pos.y = Math.max(bottom + EYE_HEIGHT, me.pos.y - 0.1)
+      }
+      me.pitch = 60; state.faceUntil = Date.now() + 1000
+      if (Date.now() - s.since > 90000) s.fail('물속에 90초 있었는데 안 죽었어요')
+      return walking
+    }
+    if (s.phase === 'fall') {
+      const c = { x: s.edge.x + 0.5, z: s.edge.z + 0.5 }
+      let walking = false
+      me.pitch = 0; state.faceUntil = Date.now() + 1000
+      if (dist2d(me.pos, c) > 0.15) { // walk over the edge
+        const d = dist2d(me.pos, c); const step = Math.min(0.2, d)
+        me.yaw = yawTo(me.pos, c); walking = true
+        me.pos = { x: me.pos.x + (c.x - me.pos.x) / d * step, y: me.pos.y, z: me.pos.z + (c.z - me.pos.z) / d * step }
+      }
+      const f = toFeet(me.pos)
+      if (Math.floor(f.x) === s.edge.x && Math.floor(f.z) === s.edge.z && f.y > s.land) { // falling
+        me.pos.y += s.vy; s.vy = Math.max(-3.9, (s.vy - 0.08) * 0.98)
+        if (me.pos.y - EYE_HEIGHT <= s.land) { me.pos.y = s.land + EYE_HEIGHT; s.phase = 'wait'; s.since = Date.now() }
+      }
+      return walking
+    }
+    if (s.phase === 'wait' && Date.now() - s.since > 5000) s.fail('떨어졌는데 안 죽었어요')
+  }
+
   function cancelTasks () {
     if (state.explore) log('info', '탐험 중지')
     if (state.route) log('info', '경로 이동 중지')
     state.route = null; state.explore = null; state.exploreAfterRespawn = null; state.lowHpExplore = null
     if (state.escape) { log('move', '구덩이 탈출 중지'); state.escape = null; state.dig = null; state.place = null }
+    if (state.suicide) { log('info', '스스로 죽기 중지'); state.suicide = null; state.place = null }
   }
 
   // ---- routes: several places / coordinates one after another ----
@@ -2855,7 +3056,7 @@ async function start () {
 
     switch ((cmd || '').toLowerCase()) {
       case 'help':
-        reply(`이동: ${PREFIX}follow [이름], ${PREFIX}goto <x> [y] <z>, ${PREFIX}tp [이름|장소|x y z], ${PREFIX}stop, ${PREFIX}stay [장소], ${PREFIX}unstay`)
+        reply(`이동: ${PREFIX}follow [이름], ${PREFIX}goto <x> [y] <z>, ${PREFIX}tp [이름|장소|x y z], ${PREFIX}stop, ${PREFIX}stay [장소], ${PREFIX}unstay, ${PREFIX}suicide (스스로 죽어서 리스폰)`)
         reply(`장소: ${PREFIX}save <이름> [x y z], ${PREFIX}places, ${PREFIX}place <이름>, ${PREFIX}go <이름>, ${PREFIX}tp <이름>, ${PREFIX}rename <옛 이름> <새 이름>, ${PREFIX}delplace <이름>`)
         reply(`경로/탐험: ${PREFIX}route <장소|x y z>, <...> [loop], ${PREFIX}explore [반경] (기본: 거리 제한 없음), ${PREFIX}explore status`)
         reply(`이동 설정: ${PREFIX}move [time <초|off> | sprint/swim/avoid/boat on/off]`)
@@ -3089,7 +3290,7 @@ async function start () {
         const [what = '', val = ''] = args.map(a => a.toLowerCase())
         const onoff = v => (/^(on|켬|켜|true|1)$/.test(v) ? true : /^(off|끔|꺼|false|0)$/.test(v) ? false : null)
         try {
-          if (!what) { reply(`${moveSummary()} (바꾸기: ${PREFIX}move time <초|off>, ${PREFIX}move sprint|swim|avoid|boat on/off)`); break }
+          if (!what) { reply(`${moveSummary()} (바꾸기: ${PREFIX}move time <초|off>, ${PREFIX}move sprint|swim|avoid|boat|escape on/off)`); break }
           if (what === 'time') {
             if (!val) { reply(`이동 제한 시간: ${fmtTimeout(data.settings.move.timeoutSec)}`); break }
             const mm = /^(\d+(?:\.\d+)?)(m|분|s|초)?$/.exec(val)
@@ -3098,9 +3299,9 @@ async function start () {
             reply(`이동 제한 시간을 ${fmtTimeout(data.settings.move.timeoutSec)}(으)로 바꿨어요`)
             break
           }
-          const key = { sprint: 'sprint', run: 'sprint', 달리기: 'sprint', swim: 'swim', 수영: 'swim', avoid: 'avoidMobs', 회피: 'avoidMobs', boat: 'boat', 보트: 'boat' }[what]
+          const key = { sprint: 'sprint', run: 'sprint', 달리기: 'sprint', swim: 'swim', 수영: 'swim', avoid: 'avoidMobs', 회피: 'avoidMobs', boat: 'boat', 보트: 'boat', escape: 'escape', 탈출: 'escape' }[what]
           const v = onoff(val)
-          if (!key || v === null) { reply(`사용법: ${PREFIX}move time <초|off>, ${PREFIX}move sprint|swim|avoid|boat on/off`); break }
+          if (!key || v === null) { reply(`사용법: ${PREFIX}move time <초|off>, ${PREFIX}move sprint|swim|avoid|boat|escape on/off`); break }
           updateSettings({ move: { [key]: v } }, from || '터미널')
           reply(moveSummary())
         } catch (err) { reply(err.message) }
@@ -3121,6 +3322,17 @@ async function start () {
         reply(data.stay ? `이동을 멈췄어요 (자리 지키기는 계속돼요. 끄려면 ${PREFIX}unstay)` : '이동을 멈췄어요')
         log('info', '이동 중지')
         break
+
+      // !suicide: explains how it would die; !suicide yes: does it
+      case 'suicide': case '자살': {
+        if (!/^(yes|네|응|확인)$/i.test(args[0] || '')) {
+          const plan = suicidePlan()
+          reply(plan ? `${plan.text}로 죽을 수 있어요. 가진 아이템은 그 자리에 떨어뜨려요. 정말 하려면 ${PREFIX}${cmd} yes` : `지금은 스스로 죽을 방법이 없어요 (근처 깊은 물, 걸어갈 수 있는 ${deadlyDrop()}칸 넘는 낭떠러지, 단축바 블록 ${deadlyDrop()}개 중 하나가 필요해요)`)
+          break
+        }
+        startSuicide(reply)
+        break
+      }
 
       // ----- blocks (world.js) -----
       // !block            → the block under whoever typed it (and under the bot)
@@ -3470,7 +3682,8 @@ async function start () {
       if (!state.eat.flagSent) { inputs.push('start_using_item'); state.eat.flagSent = true }
       if (state.eat.authUse) { useTx = state.eat.authUse; state.eat.authUse = null; inputs.push('item_interact') }
     }
-    let blockActions // !dig: block_action entries for this tick
+    let forward = false // escape / suicide moving us by hand: send the forward input with it
+    let blockActions // block_action entries for this tick (digging)
     let placeJump = false
     if (state.dead) { state.dig = null; state.place = null }
     if (state.dig) {
@@ -3478,6 +3691,12 @@ async function start () {
       blockActions = digTick(state.dig)
       if (blockActions) inputs.push('block_action')
       checkDig()
+    } else if (state.escape?.move) {
+      target = null
+      if (escapeMoveTick(state.escape, inputs)) { forward = true }
+    } else if (state.suicide && ['drown', 'fall', 'wait'].includes(state.suicide.phase)) {
+      target = null
+      if (suicideTick(state.suicide, inputs)) { forward = true }
     } else if (state.place && !state.eat) {
       target = null
       placeJump = placeTick(state.place)
@@ -3598,9 +3817,10 @@ async function start () {
       if (state.swimming) { inputs.push('stop_swimming'); state.swimming = false }
       // standing still in deep water: keep paddling up so we don't sink and drown
       const fy = Math.floor(toFeet(me.pos).y + 0.05)
-      if (!climb && state.pf?.isWater(Math.floor(me.pos.x), fy, Math.floor(me.pos.z)) && state.pf.isWater(Math.floor(me.pos.x), fy - 1, Math.floor(me.pos.z))) inputs.push('jump_down', 'jumping', 'want_up')
+      if (!climb && !state.suicide && state.pf?.isWater(Math.floor(me.pos.x), fy, Math.floor(me.pos.z)) && state.pf.isWater(Math.floor(me.pos.x), fy - 1, Math.floor(me.pos.z))) inputs.push('jump_down', 'jumping', 'want_up')
     }
     if (placeJump) inputs.push('jump_down', 'jumping', 'want_up', ...(placeJump === 'start' ? ['start_jumping'] : []))
+    if (forward) { move = { x: 0, z: 1 }; inputs.push('up') }
     client.queue('player_auth_input', {
       pitch: me.pitch,
       yaw: me.yaw,

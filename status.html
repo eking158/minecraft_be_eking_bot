@@ -275,6 +275,7 @@
         <label><input type="checkbox" id="mvSwim"> 수영</label>
         <label><input type="checkbox" id="mvAvoid"> 위험한 몹 피하기</label>
         <label title="넓은 물을 건널 때 단축바의 보트를 꺼내 타고, 건넌 뒤 다시 주워요"><input type="checkbox" id="mvBoat"> 넓은 물은 보트로</label>
+        <label title="걸어 나갈 수 없는 구덩이에 갇히면 흙을 캐서 쌓거나 계단을 파서 빠져나와요 (자연 블록만 캐요)"><input type="checkbox" id="mvEscape"> 구덩이에 갇히면 파서 나오기</label>
       </div>
       <div class="row">
         <span class="sub" id="mobSummary"></span>
@@ -548,9 +549,10 @@ function renderSettings (d, force) {
   $('mvSwim').checked = mv.swim !== false
   $('mvAvoid').checked = mv.avoidMobs !== false
   $('mvBoat').checked = mv.boat !== false
+  $('mvEscape').checked = mv.escape !== false
   setDirty(false)
 }
-for (const id of ['radius', 'wThunder', 'wRain', 'bAlert', 'eatOn', 'eatBelow', 'mvTime', 'mvSprint', 'mvSwim', 'mvAvoid', 'mvBoat']) $(id).addEventListener('input', () => setDirty(true))
+for (const id of ['radius', 'wThunder', 'wRain', 'bAlert', 'eatOn', 'eatBelow', 'mvTime', 'mvSprint', 'mvSwim', 'mvAvoid', 'mvBoat', 'mvEscape']) $(id).addEventListener('input', () => setDirty(true))
 $('selHostile').addEventListener('click', () => { allMobBoxes().forEach(x => { x.checked = !!x.dataset.hostile }); setDirty(true) })
 $('selAll').addEventListener('click', () => { allMobBoxes().forEach(x => { x.checked = true }); setDirty(true) })
 $('selNone').addEventListener('click', () => { allMobBoxes().forEach(x => { x.checked = false }); setDirty(true) })
@@ -567,7 +569,7 @@ $('save').addEventListener('click', async () => {
         weatherAlerts: { thunder: $('wThunder').checked, rain: $('wRain').checked },
         biomeAlerts: $('bAlert').checked,
         autoEat: { enabled: $('eatOn').checked, below: Number($('eatBelow').value) },
-        move: { timeoutSec: Number($('mvTime').value), sprint: $('mvSprint').checked, swim: $('mvSwim').checked, avoidMobs: $('mvAvoid').checked, boat: $('mvBoat').checked }
+        move: { timeoutSec: Number($('mvTime').value), sprint: $('mvSprint').checked, swim: $('mvSwim').checked, avoidMobs: $('mvAvoid').checked, boat: $('mvBoat').checked, escape: $('mvEscape').checked }
       })
     })
     const res = await r.json()
