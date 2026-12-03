@@ -865,7 +865,7 @@ async function start () {
     state.deathReport = null
     let why = r.key ? deathCause(r.key, r.killer) : null
     if (!why) why = r.hunger === 0 ? '굶주린 것 같아요 (서버가 이유를 안 알려줬어요)' : '이유를 몰라요 (서버가 안 알려줬어요)'
-    const text = `💀 ${myName()} 죽었어요: ${why}. 위치 ${fmt(r.pos)}${r.doing ? `, ${r.doing}였어요` : ''}`
+    const text = `💀 ${myName()} 죽었어요: ${why}. 위치 ${fmt(r.pos)}${r.doing ? ` (${r.doing}이었어요)` : ''}`
     log('death', text)
     discordOut('alert', escapeMd(text))
   }
@@ -2288,8 +2288,8 @@ async function start () {
   }
 
   // ---- doors ----
-  // When the path goes through a closed door: stop next to it, face it and "right-click" it. Once we're past it
-  // (2.5+ blocks away) we close it again (config closeDoors: false to leave them open).
+  // When the path goes through a closed door: stop next to it, face it and "right-click" it. Once we're out of the
+  // doorway we always close it again.
   state.doorTry = null
   state.openedDoors = []
   function faceToward (b) { // the face of block b that points at us, and where on that face we click
@@ -2326,22 +2326,53 @@ async function start () {
     }
     t.tries++; t.lastAt = now
     useDoor(d)
-    if (!state.openedDoors.some(o => o.key === key)) state.openedDoors.push({ key, door: d, at: now })
+    const o = state.openedDoors.find(o => o.key === key)
+    if (o) { o.at = now; o.tries = 0; o.closedAt = 0 } else state.openedDoors.push({ key, door: d, at: now })
     log('move', `문 열기 (${key})${t.tries > 1 ? ` ${t.tries}번째` : ''}`)
     return true
   }
-  // close doors we opened once we've walked past them
+  // any open door / fence gate / trapdoor we walk through (opened by us or by someone else) is closed behind us too
+  const OPENABLE = /(_door$|fence_gate$|trapdoor$)/
+  function noteDoorsWeAreIn () {
+    if (!state.me.pos) return
+    const fx = Math.floor(state.me.pos.x); const fz = Math.floor(state.me.pos.z); const fy = Math.floor(state.me.pos.y - EYE_HEIGHT + 0.05)
+    for (const y of [fy - 1, fy, fy + 1, fy + 2]) {
+      const b = state.world.blockAt(fx, y, fz)
+      if (!b || !OPENABLE.test(b.name) || /iron/.test(b.name)) continue
+      const d = { x: fx, y: b.properties?.upper_block_bit ? y - 1 : y, z: fz }
+      const key = `${d.x},${d.y},${d.z}`
+      if (state.openedDoors.some(o => o.key === key)) continue
+      if (!state.world.registry.blockStates[state.world.stateIdAt(d.x, d.y, d.z)]?.states?.open_bit?.value) continue
+      state.openedDoors.push({ key, door: d, at: Date.now() })
+    }
+  }
+  // always close those doors as soon as we're out of the doorway (even when we stopped right next to it).
+  // Stopped inside a door/gate for 2s: close it anyway (we stay put); a trapdoor only once we're out from under it.
+  // The click is checked: still open a second later → try again.
   function closeDoorsBehind () {
-    if (config.closeDoors === false || !state.openedDoors.length || !state.me.pos) return
+    if (!state.openedDoors.length || !state.me.pos) return
     const now = Date.now()
+    const inDoorway = (pos, feetY, d) => Math.abs(pos.x - (d.x + 0.5)) < 0.8 && Math.abs(pos.z - (d.z + 0.5)) < 0.8 && feetY > d.y - 2.2 && feetY < d.y + 2
     state.openedDoors = state.openedDoors.filter(o => {
       const d = o.door
       const dist = dist2d(state.me.pos, { x: d.x + 0.5, z: d.z + 0.5 })
-      if (now - o.at > 60000 || dist > 6) return false // left it behind long ago / too far to reach
-      if (dist < 2.5) return true // still in or next to it
-      const st = state.world.registry.blockStates[state.world.stateIdAt(d.x, d.y, d.z)]?.states
-      if (st?.open_bit?.value) { useDoor(d); log('move', `문 닫기 (${o.key})`) }
-      return false
+      const open = !!state.world.registry.blockStates[state.world.stateIdAt(d.x, d.y, d.z)]?.states?.open_bit?.value
+      if (!open) {
+        if (o.tries) { log('move', `문 닫힘 (${o.key})`); return false }
+        return now - o.at < 3000 // the server hasn't shown it open yet: wait a little
+      }
+      if (dist > 5 || now - o.at > 300000) { log('move', `문을 못 닫고 지나왔어요 (${o.key}, ${dist.toFixed(1)}블록)`); return false }
+      if (inDoorway(state.me.pos, state.me.pos.y - EYE_HEIGHT, d)) { // still in it: wait, unless we've stopped here
+        const still = o.lastPos && dist3d(o.lastPos, state.me.pos) < 0.1
+        o.lastPos = { ...state.me.pos }; o.stillChecks = still ? (o.stillChecks || 0) + 1 : 0
+        const hatch = /trapdoor$/.test(state.world.blockAt(d.x, d.y, d.z)?.name || '')
+        if (hatch || o.stillChecks < 4) return true
+      }
+      if (o.tries >= 3) { log('move', `문이 안 닫혀요 (${o.key})`); return false }
+      if (now - (o.closedAt || 0) < 1000) return true // wait for the server
+      o.tries = (o.tries || 0) + 1; o.closedAt = now
+      useDoor(d); log('move', `문 닫기 (${o.key})${o.tries > 1 ? ` ${o.tries}번째` : ''}`)
+      return true
     })
   }
 
@@ -2540,6 +2571,9 @@ async function start () {
   function trappedHere () {
     if (!state.me.pos) return false
     state.pf = state.pf || new Pathfinder(state.world)
+    // in water we swim (up, and out) rather than dig; the walkable-area check doesn't work from under the surface
+    const f = toFeet(state.me.pos); const bx = Math.floor(f.x); const bz = Math.floor(f.z)
+    if (state.pf.isWater(bx, Math.floor(f.y + 0.05), bz) || state.pf.isWater(bx, Math.floor(state.me.pos.y), bz)) return false
     const r = state.pf.reach(toFeet(state.me.pos), TRAP_AREA)
     return !!r && !r.capped
   }
@@ -3658,6 +3692,7 @@ async function start () {
       if (Date.now() - (state.respawnRequestedAt || state.deadSince) > 5000 && Date.now() - state.deadSince > 1500) requestRespawn()
     } else {
       if (state.tick % 20n === 0n) { checkMobs(); if (!state.sleeping && !state.sleepTask) checkStay() }
+      noteDoorsWeAreIn()
       if (state.tick % 10n === 0n) closeDoorsBehind()
       if (state.tick % 20n === 10n) { checkBiomes(); exploreTick() }
       if (!state.sleeping) checkEat()
@@ -3841,9 +3876,11 @@ async function start () {
     if (!aim) {
       if (state.sprinting) { inputs.push('stop_sprinting'); state.sprinting = false }
       if (state.swimming) { inputs.push('stop_swimming'); state.swimming = false }
-      // standing still in deep water: keep paddling up so we don't sink and drown
-      const fy = Math.floor(toFeet(me.pos).y + 0.05)
-      if (!climb && !state.suicide && state.pf?.isWater(Math.floor(me.pos.x), fy, Math.floor(me.pos.z)) && state.pf.isWater(Math.floor(me.pos.x), fy - 1, Math.floor(me.pos.z))) inputs.push('jump_down', 'jumping', 'want_up')
+      // standing still in deep water, or on the bottom with our head under: keep paddling up so we don't drown
+      const fy = Math.floor(toFeet(me.pos).y + 0.05); const bx = Math.floor(me.pos.x); const bz = Math.floor(me.pos.z)
+      const deep = state.pf?.isWater(bx, fy, bz) && state.pf.isWater(bx, fy - 1, bz)
+      const headUnder = state.pf?.isWater(bx, Math.floor(me.pos.y), bz)
+      if (!climb && !state.suicide && (deep || headUnder)) inputs.push('jump_down', 'jumping', 'want_up')
     }
     if (placeJump) inputs.push('jump_down', 'jumping', 'want_up', ...(placeJump === 'start' ? ['start_jumping'] : []))
     if (forward) { move = { x: 0, z: 1 }; inputs.push('up') }

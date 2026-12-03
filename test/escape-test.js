@@ -110,6 +110,16 @@ const waitSaid = (n, words, ms) => m.waitFor(() => saidSince(n).find(c => words.
     check('big closed hollow: gets out and arrives', r?.startsWith('도착') && said.some(c => c.includes('구덩이에서 나왔어요')), said.join(' | '))
   }
 
+  { // 2e. standing on the bottom of water with our head under: not "trapped", and we paddle up to breathe
+    await scene({ wall: 'netherrack', top: 62, extra: (x, z) => x === 0 && z === 0 ? [59, 60, 61].map(y => ({ y, name: 'water' })) : [] })
+    m.client.emit('move_player', { runtime_id: 1n, position: { x: 0.5, y: 59 + 1.62, z: 0.5 }, mode: 'teleport' })
+    await m.wait(100)
+    check('under water: not counted as trapped', !global.__botBlocks.trappedHere())
+    const k = m.sent.length; await m.wait(400)
+    const ins = m.sent.slice(k).filter(p => p.name === 'player_auth_input')
+    check('under water, standing still: paddles up', ins.length > 3 && ins.every(p => (Array.isArray(p.params.input_data) ? p.params.input_data.includes('jumping') : p.params.input_data?.jumping)))
+  }
+
   { // 3. planks (not natural): nothing we may dig, nothing to build with → asks for /tp; no retry at the same spot
     await scene({ wall: 'oak_planks', top: 61 })
     let n = say('!goto 10 62 0')

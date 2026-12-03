@@ -55,6 +55,34 @@ const B = (x, y, z, name, states, solid) => ({ x, y, z, name, states, solid })
     check('door: arrives through it', r.startsWith('도착') && !inSolid(w), r)
     check('door: opened it and closed it behind', m.opened >= 1 && m.closed >= 1, `opened ${m.opened}, closed ${m.closed}`)
   }
+  { // stops right behind the door (like following someone who waits there): still closes it once out of the doorway
+    const w = []; for (let z = -10; z <= 10; z++) if (z !== 0) for (let y = 64; y <= 66; y++) w.push(B(5, y, z, 'stone'))
+    w.push(B(5, 64, 0, 'wooden_door', { open_bit: 0, upper_block_bit: 0 }, false), B(5, 65, 0, 'wooden_door', { open_bit: 0, upper_block_bit: 1 }, false), B(5, 66, 0, 'stone'))
+    m.opened = m.closed = 0
+    await scene(w)
+    const r = await go('!goto 7 64 0')
+    await m.wait(1500)
+    check('door next to the goal: arrives', r.startsWith('도착'), r)
+    check('door next to the goal: closed it anyway', m.opened >= 1 && m.closed >= 1 && !m.world().blockAt(5, 64, 0).properties.open_bit, `opened ${m.opened}, closed ${m.closed}`)
+  }
+  { // a door someone else left open: walks through and closes it behind anyway
+    const w = []; for (let z = -10; z <= 10; z++) if (z !== 0) for (let y = 64; y <= 66; y++) w.push(B(5, y, z, 'stone'))
+    w.push(B(5, 64, 0, 'wooden_door', { open_bit: 1, upper_block_bit: 0 }, false), B(5, 65, 0, 'wooden_door', { open_bit: 0, upper_block_bit: 1 }, false), B(5, 66, 0, 'stone'))
+    m.opened = m.closed = 0
+    await scene(w)
+    const r = await go('!goto 10 64 0')
+    await m.wait(1500)
+    check('open door: walks through', r.startsWith('도착'), r)
+    check('open door: closes it behind', m.opened === 0 && m.closed >= 1 && !m.world().blockAt(5, 64, 0).properties.open_bit, `opened ${m.opened}, closed ${m.closed}`)
+  }
+  { // standing still inside an open fence gate: closes it anyway after a moment
+    const w = []; for (let z = -10; z <= 10; z++) if (z !== 0) for (let y = 64; y <= 66; y++) w.push(B(5, y, z, 'stone'))
+    w.push(B(5, 64, 0, 'fence_gate', { open_bit: 1, 'minecraft:cardinal_direction': 'east', in_wall_bit: 0 }, false), B(5, 65, 0, 'air', {}, false))
+    m.opened = m.closed = 0
+    await scene(w, [5.5, 0.5])
+    await m.wait(3500)
+    check('gate: closes the one we stand in after standing still', m.closed >= 1 && !m.world().blockAt(5, 64, 0).properties.open_bit, `opened ${m.opened}, closed ${m.closed}`)
+  }
   { // long walk: sprints, then stops sprinting near the end
     await scene([])
     const r = await go('!goto 14 64 0')
