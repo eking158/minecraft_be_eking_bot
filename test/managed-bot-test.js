@@ -112,6 +112,15 @@ const api = (port, p, { body, key = process.env.BOT_WEB_KEY } = {}) => fetch(`ht
   n = ipcOut.length
   fromManager({ t: 'console', id: 7, line: '!health' }); await m.wait(200)
   check('console: answers come back over IPC', sentOf('console', n).some(x => x.id === 7 && x.text))
+  // the bot dies: Discord hears why, where, and what it was doing (the chat death message adds the killer)
+  n = ipcOut.length; c = m.chats().length
+  m.client.emit('death_info', { cause: 'death.attack.mob', messages: ['Yee 158'] })
+  m.client.emit('text', { type: 'translation', needs_translation: true, source_name: '', message: '§c%death.attack.mob', parameters: ['Yee 158', '%entity.zombie.name'] })
+  await m.wait(1800)
+  const dead = sentOf('discord', n).find(x => x.kind === 'alert' && x.text.includes('💀'))
+  check('death: Discord gets the cause (with the killer) and where', dead && /Yee 158 죽었어요: 좀비에게 당했어요/.test(dead.text) && /위치/.test(dead.text), JSON.stringify(dead))
+  check('death: the report is Discord only (not said in game chat)', !m.chats().slice(c).some(x => x.includes('💀')))
+
   m.cleanup()
   process.exit(done() ? 1 : 0)
 })().catch(e => { m.print(e); process.exit(1) })

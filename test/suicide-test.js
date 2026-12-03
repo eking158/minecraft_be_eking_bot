@@ -60,6 +60,12 @@ async function revive () { // the server respawns us
     await revive()
   }
 
+  { // water only 2 deep: our eyes would stay at the surface, so it doesn't count
+    await scene((x, z) => (x >= 3 && x <= 6 && z >= -2 && z <= 2) ? [{ y: 60, name: 'stone' }, ...[61, 62].map(y => ({ y, name: 'water' }))] : [{ y: 63, name: 'grass_block' }])
+    const r = await ask('!suicide', ['죽을 수 있어요', '방법이 없어요'])
+    check('water 2 deep: not used for drowning', !r.includes('물에 빠지기'), r)
+  }
+
   { // deep water (3 blocks) next to us: swims there and sinks to the bottom
     await scene((x, z) => (x >= 3 && x <= 6 && z >= -2 && z <= 2) ? [{ y: 59, name: 'stone' }, ...[60, 61, 62].map(y => ({ y, name: 'water' }))] : [{ y: 63, name: 'grass_block' }])
     let r = await ask('!suicide', ['죽을 수 있어요', '방법이 없어요'])

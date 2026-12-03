@@ -809,8 +809,16 @@ async function start () {
   // Like pressing the Respawn button, we answer state 1 with player_action 'respawn' + respawn state 2 ("client ready").
   // We count as alive again once the health goes back above 0; if that doesn't happen we ask again every 5s.
   state.dead = false
-  function onDeath (cause) {
+  function onDeath (cause, messages) {
     if (state.dead) return
+    // what happened, for Discord (a moment later: the chat death message may still bring the killer's name)
+    if (state.spawned && state.me.pos) {
+      const doing = state.suicide ? `스스로 죽기 중 (${state.suicide.text})` : state.escape ? '구덩이에서 빠져나가는 중' : state.explore ? '탐험 중'
+        : state.route ? '경로 이동 중' : state.boatTrip ? '보트로 물 건너는 중' : followTarget ? `${followTarget} 님 따라가는 중`
+          : gotoTarget ? `(${Math.round(gotoTarget.x)}, ${Math.round(gotoTarget.z)}) 로 이동 중` : data.stay ? '자리 지키는 중' : null
+      const r = state.deathReport = { key: /^death\./.test(cause || '') ? cause : null, killer: (messages || [])[1], pos: toFeet(state.me.pos), doing, hunger: state.me.hunger, air: state.me.air }
+      setTimeout(() => sendDeathReport(r), 1500)
+    }
     state.dead = true
     state.deadSince = Date.now()
     state.respawnTries = 0
@@ -851,7 +859,16 @@ async function start () {
       resumeExplore(e)
     }, 3000)
   }
-  client.on('death_info', p => onDeath(p.cause))
+  client.on('death_info', p => onDeath(p.cause, p.messages))
+  function sendDeathReport (r) {
+    if (state.deathReport !== r) return
+    state.deathReport = null
+    let why = r.key ? deathCause(r.key, r.killer) : null
+    if (!why) why = r.hunger === 0 ? '굶주린 것 같아요 (서버가 이유를 안 알려줬어요)' : '이유를 몰라요 (서버가 안 알려줬어요)'
+    const text = `💀 ${myName()} 죽었어요: ${why}. 위치 ${fmt(r.pos)}${r.doing ? `, ${r.doing}였어요` : ''}`
+    log('death', text)
+    discordOut('alert', escapeMd(text))
+  }
   client.on('respawn', p => {
     if (p.state === 0) { // searching for a spawn point: we're dead (or logged in while dead)
       onDeath()
@@ -1025,6 +1042,7 @@ async function start () {
     state.deathSaidAt.set(victim, now)
     const cause = deathCause(key, params[1])
     log('death', `${victim} 님이 ${cause} (${key})`)
+    if (victim === myName() && state.deathReport) { state.deathReport.key = key; if (params[1]) state.deathReport.killer = params[1] } // more detail for the Discord report
     setTimeout(() => { // after the server's own death message
       if (victim === myName()) say(pick(SELF_LINES))
       else if (!isSibling(victim) && worldVoice()) say(`${pick(SAD_LINES)(`${victim}님이 ${cause}`)} / ${pick(CHEER_LINES)}`)
@@ -2702,12 +2720,14 @@ async function start () {
   // Never lava (it burns the items we drop). Asks for "!suicide yes" first since we drop everything.
   state.suicide = null
   const deadlyDrop = () => Math.ceil(state.me.health ?? 20) + 4 // fall damage is (blocks fallen - 3)
-  // deep water within reach: a surface cell with water below it and air above
-  function suicideWater () {
+  // deep water within reach: still water (not flowing) 3+ blocks deep with air above, so that standing on the
+  // bottom our eyes are a whole block under the surface (2 deep left our eyes at the surface: no drowning)
+  const stillWater = (x, y, z) => { const b = state.world.blockAt(x, y, z); return !!b && /water/.test(b.name) && !(Number(b.properties?.liquid_depth) > 0) }
+  function suicideWater (skip = new Set()) {
     const f = toFeet(state.me.pos)
     for (const w of state.world.find(['water', 'flowing_water'], f, 32, 4000)) {
-      const below = blockInfo(w.x, w.y - 1, w.z); const above = blockInfo(w.x, w.y + 1, w.z)
-      if (below && /water/.test(below.name) && above?.air) return { x: w.x, y: w.y, z: w.z }
+      if (skip.has(`${w.x},${w.z}`)) continue
+      if (stillWater(w.x, w.y, w.z) && stillWater(w.x, w.y - 1, w.z) && stillWater(w.x, w.y - 2, w.z) && blockInfo(w.x, w.y + 1, w.z)?.air) return { x: w.x, y: w.y, z: w.z }
     }
     return null
   }
@@ -2813,7 +2833,13 @@ async function start () {
         me.pos.y = Math.max(bottom + EYE_HEIGHT, me.pos.y - 0.1)
       }
       me.pitch = 60; state.faceUntil = Date.now() + 1000
-      if (Date.now() - s.since > 90000) s.fail('물속에 90초 있었는데 안 죽었어요')
+      // our air should be going down once we're under: if it isn't after 20s, we aren't really under water
+      if (s.air0 == null && Math.floor(me.pos.x) === w.x && Math.floor(me.pos.z) === w.z) { s.air0 = state.me.air ?? null; s.underAt = Date.now(); log('info', `물속으로 들어갔어요 (${fmt(toFeet(me.pos))}, 공기 ${s.air0 ?? '?'})`) }
+      if (s.underAt && Date.now() - s.underAt > 20000 && s.air0 != null && state.me.air != null && state.me.air >= s.air0) {
+        s.fail(`물속인데 숨(공기 ${state.me.air})이 줄지 않아요. 물이 얕은 것 같아요`)
+        return false
+      }
+      if (Date.now() - s.since > 90000) s.fail(`물속에 90초 있었는데 안 죽었어요 (공기 ${state.me.air ?? '?'})`)
       return walking
     }
     if (s.phase === 'fall') {
