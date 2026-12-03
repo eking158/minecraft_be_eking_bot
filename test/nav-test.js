@@ -83,6 +83,11 @@ const B = (x, y, z, name, states, solid) => ({ x, y, z, name, states, solid })
     await m.wait(3500)
     check('gate: closes the one we stand in after standing still', m.closed >= 1 && !m.world().blockAt(5, 64, 0).properties.open_bit, `opened ${m.opened}, closed ${m.closed}`)
   }
+  { // goal on top of a 2-high pillar we can't climb: right next to it counts as arrived (not "no way")
+    await scene([B(3, 64, 0, 'stone'), B(3, 65, 0, 'stone')])
+    const r = await go('!goto 3 66 0', 20000)
+    check('goal up on a pillar: arrives next to it', r.startsWith('도착'), r)
+  }
   { // long walk: sprints, then stops sprinting near the end
     await scene([])
     const r = await go('!goto 14 64 0')

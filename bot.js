@@ -2813,7 +2813,10 @@ async function start () {
     if (plan.method === 'drown') {
       startGoto({ x: plan.water.x + 0.5, z: plan.water.z + 0.5 }, { silent: true, task: true, timeoutSec: 90, onDone: r => {
         if (state.suicide !== s) return
-        if (r !== 'arrived') return fail(`물까지 못 갔어요 (${r})`)
+        // already in the water next to the spot (the path search can't start from under the surface): good enough
+        const f = toFeet(state.me.pos)
+        const inWater = state.pf?.isWater(Math.floor(f.x), Math.floor(f.y + 0.05), Math.floor(f.z)) && dist2d(f, { x: plan.water.x + 0.5, z: plan.water.z + 0.5 }) <= 3
+        if (r !== 'arrived' && !inWater) return fail(`물까지 못 갔어요 (${r})`)
         s.phase = 'drown'; s.since = Date.now()
       } })
     } else if (plan.method === 'fall') {
@@ -3794,6 +3797,11 @@ async function start () {
       } else if (nav.blocked && (flee || nav.failed >= 3)) {
         if (flee) { // no way to that spot: pick another direction (the next tick re-picks since we're "there")
           state.flee.x = me.pos.x; state.flee.z = me.pos.z
+        } else if (gotoTarget && gotoTarget.y != null && dist2d(me.pos, target.pos) <= 1.5 && Math.abs(toFeet(me.pos).y - gotoTarget.y) <= 3) {
+          // right there, only the height is off (swimming below the surface, goal on a block we can't step onto): count it as arrived
+          if (!gotoTarget.silent) say(`도착했어요: ${fmt(toFeet(me.pos))}`)
+          log('info', `좌표 도착 (높이 ${(toFeet(me.pos).y - gotoTarget.y).toFixed(1)} 차이): ${fmt(toFeet(me.pos))}`)
+          endGoto('arrived')
         } else if (gotoTarget && escapeThenResume()) { // shut in a pit: get out first
         } else if (gotoTarget) { // give up on unreachable coordinates
           if (!gotoTarget.silent) say(`그쪽으로 가는 길을 못 찾았어요 (벽이나 물, 울타리로 막혀 있어요). 지금 위치: ${fmt(toFeet(me.pos))}, 목표까지 ${dist2d(me.pos, target.pos).toFixed(0)}블록. ${PREFIX}tp 를 써보세요`)
@@ -3880,7 +3888,7 @@ async function start () {
       const fy = Math.floor(toFeet(me.pos).y + 0.05); const bx = Math.floor(me.pos.x); const bz = Math.floor(me.pos.z)
       const deep = state.pf?.isWater(bx, fy, bz) && state.pf.isWater(bx, fy - 1, bz)
       const headUnder = state.pf?.isWater(bx, Math.floor(me.pos.y), bz)
-      if (!climb && !state.suicide && (deep || headUnder)) inputs.push('jump_down', 'jumping', 'want_up')
+      if (!climb && state.suicide?.phase !== 'drown' && (deep || headUnder)) inputs.push('jump_down', 'jumping', 'want_up')
     }
     if (placeJump) inputs.push('jump_down', 'jumping', 'want_up', ...(placeJump === 'start' ? ['start_jumping'] : []))
     if (forward) { move = { x: 0, z: 1 }; inputs.push('up') }

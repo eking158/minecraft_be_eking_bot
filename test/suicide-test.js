@@ -80,6 +80,16 @@ async function revive () { // the server respawns us
     await revive()
   }
 
+  { // already under water at the edge of the pool (path search can't start there): drowns anyway, not "can't reach"
+    // the bot's own column is only 2 deep (head under the surface); the 3-deep part starts next to it
+    await scene((x, z) => (x === 3 && z === 2) ? [{ y: 60, name: 'stone' }, ...[61, 62].map(y => ({ y, name: 'water' }))]
+      : (x >= 3 && x <= 6 && z >= -2 && z <= 2) ? [{ y: 59, name: 'stone' }, ...[60, 61, 62].map(y => ({ y, name: 'water' }))] : [{ y: 63, name: 'grass_block' }], [3.5, 2.5], 61)
+    const r = await ask('!suicide yes', ['죽을게요', '못했어요', '방법이 없어요'])
+    await m.waitFor(() => m.botState().suicide?.phase === 'drown' || !m.botState().suicide, 20000)
+    check('under water at the edge: goes on to drown', m.botState().suicide?.phase === 'drown', r + ' / ' + m.chats().slice(-2).join(' | '))
+    setHealth(0); await m.wait(100)
+    await revive()
+  }
   { // flat ground, 12 dirt in the hotbar: pillar 9 up, step off
     await scene(() => [{ y: 63, name: 'grass_block' }])
     m.client.emit('inventory_content', { window_id: 'inventory', input: [dirtItem(12), ...Array(35).fill(EMPTY)] })
