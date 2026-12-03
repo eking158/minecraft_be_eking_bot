@@ -816,6 +816,7 @@ async function start () {
     state.respawnTries = 0
     state.eat = null
     gotoTarget = null // follow and stay continue after respawn
+    if (state.escape) { log('move', '구덩이 탈출 중에 죽었어요'); state.escape = null; state.dig = null; state.place = null }
     const lowHp = state.lowHpExplore && Date.now() - state.lowHpExplore.at < 120000 ? state.lowHpExplore.e : null
     state.lowHpExplore = null
     if (state.explore || lowHp) {
@@ -924,6 +925,11 @@ async function start () {
     const off = before ? dist3d(before, pos) : 0
     state.me.pos = { ...pos }
     if (kind === 'correction') state.moveDiag.corrections++; else state.moveDiag.serverMoves++
+    // a big correction while walking: we weren't where we thought (that's how we slip off edges). Stand still a
+    // moment and plan again from where the server says we are
+    if (kind === 'correction' && off >= 1.5 && (gotoTarget || followTarget) && !state.place) {
+      state.nav = null; state.holdUntil = Date.now() + 500
+    }
     // small corrections are normal while walking (server physics vs our estimate); only log big jumps
     if (off >= 2 && Date.now() - state.moveDiag.lastLogAt > 3000) {
       state.moveDiag.lastLogAt = Date.now()
@@ -2226,6 +2232,7 @@ async function start () {
     if (w.tries === 1 && gotoTarget && !gotoTarget.silent) say(`여기서 막혔어요 (${fmt(feet)}). 다른 길을 찾아볼게요`)
     if (w.tries >= 4) {
       state.stuckWatch = null
+      if (gotoTarget && escapeThenResume()) return
       if (gotoTarget) {
         if (!gotoTarget.silent) say(`계속 막혀서 포기할게요. 지금 위치: ${fmt(feet)} (${PREFIX}tp 를 써보세요)`)
         log('warn', `계속 막혀서 이동 포기: ${fmt(feet)}`)
@@ -2342,10 +2349,297 @@ async function start () {
     if (done) done(result)
   }
 
+  // ---- digging / placing single blocks (for getting out of pits) ----
+  // Live-verified on the 1.26.65 server (2026-12-03):
+  //  - breaking: player_auth_input carries block_action entries: start_break, continue_break every tick for the
+  //    block's bare-hand break time, then predict_break + stop_break; the server answers with update_block
+  //  - placing under our feet: jump holding the jump input, and at the top of the jump send an
+  //    inventory_transaction click_block on the top face of the block we stood on (placing too early, while
+  //    the server still has us in that spot, makes it take the item and drop it back)
+  function blockInfo (x, y, z) {
+    const b = state.world.blockAt(x, y, z)
+    if (!b) return null
+    const name = shortName(b.name); const def = state.world.registry.blocksByName[name] || {}
+    return { name, hardness: def.hardness, diggable: !!def.diggable, needsTool: !!(def.harvestTools && Object.keys(def.harvestTools).length), solid: def.boundingBox === 'block', air: /^(air|cave_air|void_air)$/.test(name) }
+  }
+  // bare-hand break time (vanilla: hardness × 1.5, × 5 for blocks that need a tool to drop anything)
+  const handBreakSec = info => info.hardness * (info.needsTool ? 5 : 1.5)
+  // which face of block b the bot's eyes look at
+  function digFace (b) {
+    const e = state.me.pos; const d = { x: e.x - (b.x + 0.5), y: e.y - (b.y + 0.5), z: e.z - (b.z + 0.5) }
+    const ax = Math.abs(d.x); const ay = Math.abs(d.y); const az = Math.abs(d.z)
+    if (ay >= ax && ay >= az) return d.y > 0 ? 1 : 0
+    if (ax >= az) return d.x > 0 ? 5 : 4
+    return d.z > 0 ? 3 : 2
+  }
+  const feetCell = () => { const f = toFeet(state.me.pos); return { x: Math.floor(f.x), y: Math.floor(f.y + 0.05), z: Math.floor(f.z) } }
+  const swingArm = () => client.queue('animate', { action_id: 'swing_arm', runtime_entity_id: BigInt(state.me.runtimeId), data: 0, has_swing_source: false, hand: 'main_hand' })
+  function selectSlot (slot) {
+    const it = state.inventory[slot]
+    if (state.selectedSlot === slot || !it) return
+    client.queue('mob_equipment', { runtime_entity_id: BigInt(state.me.runtimeId), item: it.raw, slot, selected_slot: slot, window_id: 'inventory' })
+    state.selectedSlot = slot
+  }
+
+  // break the block at pos with bare hands; done('ok' | 'refused' | reason text)
+  function digBlock (pos, done = () => {}) {
+    if (!state.me.pos) return done('아직 위치를 몰라요')
+    const info = blockInfo(pos.x, pos.y, pos.z)
+    if (!info) return done('그 블록 정보를 아직 몰라요')
+    if (info.air) return done('비어 있어요')
+    if (!info.diggable || !(info.hardness >= 0)) return done(`${info.name} 은(는) 캘 수 없어요`)
+    const reach = dist3d(state.me.pos, { x: pos.x + 0.5, y: pos.y + 0.5, z: pos.z + 0.5 })
+    if (reach > 5.5) return done(`너무 멀어요 (${reach.toFixed(1)}블록)`)
+    const sec = handBreakSec(info)
+    state.place = null
+    state.dig = { pos: { ...pos }, face: digFace(pos), name: info.name, needTicks: Math.max(1, Math.ceil(sec * 20 * 1.1)), ticks: 0, phase: 'start', done }
+    log('dig', `캐기 시작: ${info.name} (${pos.x}, ${pos.y}, ${pos.z}), 맨손 ${sec.toFixed(2)}초`)
+  }
+  // one tick of digging; returns the block_action list for this player_auth_input (or undefined)
+  function digTick (d) {
+    const c = { x: d.pos.x + 0.5, y: d.pos.y + 0.5, z: d.pos.z + 0.5 }
+    state.me.yaw = yawTo(state.me.pos, c); state.me.pitch = pitchTo(state.me.pos, c); state.faceUntil = Date.now() + 1000
+    const act = action => ({ action, position: { ...d.pos }, face: d.face })
+    if (d.phase === 'start') { d.phase = 'breaking'; d.startedAt = Date.now(); swingArm(); return [act('start_break')] }
+    if (d.phase === 'breaking') {
+      d.ticks++
+      if (d.ticks % 4 === 0) swingArm()
+      if (d.ticks < d.needTicks) return [act('continue_break')]
+      d.phase = 'wait'; d.sentAt = Date.now()
+      return [act('predict_break'), act('stop_break')]
+    }
+  }
+  // did the server take it? (the world copy changes when the server sends update_block)
+  function checkDig () {
+    const d = state.dig
+    if (!d || d.phase !== 'wait') return
+    const now = blockInfo(d.pos.x, d.pos.y, d.pos.z)
+    if (now && now.name !== d.name) {
+      state.dig = null
+      log('dig', `캐기 성공: ${d.name} → ${now.name} (${((Date.now() - d.startedAt) / 1000).toFixed(1)}초)`)
+      const f = feetCell()
+      if (d.pos.x === f.x && d.pos.z === f.z && d.pos.y === f.y - 1) { // dug out what we stood on: we fall onto what's below
+        const g = state.world.groundBelow(f.x + 0.5, d.pos.y, f.z + 0.5, 30)
+        if (g && g.name !== 'air') state.me.pos.y = g.y + 1 + EYE_HEIGHT
+      }
+      d.done('ok')
+    } else if (Date.now() - d.sentAt > 3000) {
+      state.dig = null
+      log('dig', `캐기 실패: 3초 기다려도 ${d.name} 그대로예요`)
+      d.done('refused')
+    }
+  }
+
+  // a block item in the hotbar to build with (plain building blocks first)
+  function placeableSlot () {
+    let best = null
+    for (let s = 0; s < 9; s++) {
+      const it = state.inventory[s]
+      if (!it || !(it.count > 0)) continue
+      const n = shortName(it.name); const def = state.world.registry.blocksByName[n]
+      if (!def || def.boundingBox !== 'block' || /sand|gravel|powder|anvil|tnt|bed$|chest|door|leaves|shulker|barrel|furnace|table/.test(n)) continue
+      const pref = /^(dirt|cobblestone|stone|cobbled_deepslate|netherrack|grass_block|coarse_dirt)$/.test(n) ? 0 : 1
+      if (!best || pref < best.pref) best = { slot: s, name: n, pref }
+    }
+    return best
+  }
+  // jump and put a block under our feet (one step of a pillar); done('ok' | 'refused' | reason text)
+  function placeUnderFeet (done = () => {}) {
+    if (!state.me.pos) return done('아직 위치를 몰라요')
+    const item = placeableSlot()
+    if (!item) return done('단축바에 놓을 블록(흙, 돌 등)이 없어요')
+    const c = feetCell()
+    if (!blockInfo(c.x, c.y + 2, c.z)?.air) return done('머리 위가 막혀 있어요')
+    if (!blockInfo(c.x, c.y - 1, c.z)?.solid) return done('발밑에 받침 블록이 없어요')
+    state.dig = null
+    state.place = { slot: item.slot, name: item.name, spot: c, click: { x: c.x, y: c.y - 1, z: c.z }, phase: 'start', done, y0: state.me.pos.y }
+    log('dig', `발밑에 블록 놓기 시작: ${item.name} (단축바 ${item.slot}) → (${c.x}, ${c.y}, ${c.z})`)
+  }
+  function sendPlace (p) {
+    const it = state.inventory[p.slot]
+    if (!it) return
+    selectSlot(p.slot); swingArm()
+    const tx = { ...useItemData(p.slot, it.raw, true), action_type: 'click_block', block_position: { ...p.click }, face: 1, click_pos: { x: 0.5, y: 1, z: 0.5 }, block_runtime_id: state.world.runtimeIdAt(p.click.x, p.click.y, p.click.z) ?? 0 }
+    p.sentAt = Date.now(); p.phase = 'wait'
+    log('dig', `블록 놓기 보냄: (${p.click.x}, ${p.click.y}, ${p.click.z}) 윗면, 내 위치 ${fmt(toFeet(state.me.pos))}`)
+    client.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0 }, transaction_type: 'item_use', actions: [], transaction_data: tx } })
+  }
+  // one tick of placing; returns the jump input for this player_auth_input: 'start' | 'hold' | undefined
+  function placeTick (p) {
+    const me = state.me
+    me.pitch = 89; state.faceUntil = Date.now() + 1000
+    let jump
+    // our own jump arc (vanilla: 0.42 up, gravity 0.08, drag 0.98), holding jump the whole way up
+    if (p.phase === 'start') { p.vy = 0.42; p.phase = 'rising'; jump = 'start' } else if (p.phase === 'rising') jump = 'hold'
+    if (p.vy != null) {
+      me.pos.y += p.vy; p.vy = (p.vy - 0.08) * 0.98
+      const placed = !blockInfo(p.spot.x, p.spot.y, p.spot.z)?.air
+      const floor = p.y0 + (placed ? 1 : 0)
+      if (p.vy < 0 && me.pos.y <= floor) { me.pos.y = floor; p.vy = null }
+    }
+    // place at the top of the jump (~1.25 up), so the server also has our feet clear of the spot
+    if (p.phase === 'rising' && me.pos.y - p.y0 >= 1.05 && p.vy <= 0.05) sendPlace(p)
+    return jump
+  }
+  function checkPlace () {
+    const p = state.place
+    if (!p || p.phase !== 'wait') return
+    const now = blockInfo(p.spot.x, p.spot.y, p.spot.z)
+    if (now && !now.air && p.vy == null) {
+      state.place = null
+      const it = state.inventory[p.slot]
+      if (it) state.inventory[p.slot] = it.count > 1 ? { ...it, count: it.count - 1, raw: { ...it.raw, count: it.count - 1 } } : null // the server often doesn't tell us
+      log('dig', `블록 놓기 성공: ${now.name} (${p.spot.x}, ${p.spot.y}, ${p.spot.z}), 내 위치 ${fmt(toFeet(state.me.pos))}`)
+      p.done('ok')
+    } else if (Date.now() - p.sentAt > 3000) {
+      state.place = null
+      log('dig', `블록 놓기 실패: 3초 기다려도 (${p.spot.x}, ${p.spot.y}, ${p.spot.z}) 그대로예요`)
+      p.done('refused')
+    }
+  }
+  if (process.env.BOT_TEST) global.__botBlocks = { digBlock, placeUnderFeet }
+
+  // ---- getting out of a pit ----
+  // "Trapped": the walkable area around us is small and closed (pathfinder.reach). Then, one action at a time:
+  //  1. with a block in the hotbar: jump and put it under our feet (pillar up), digging the block over our head
+  //     first when it's in the way
+  //  2. without one: dig dirt out of the pit wall (it drops and we pick it up) and pillar with that
+  //  3. walls that drop nothing (stone): dig a staircase up the wall and climb it
+  // Only natural blocks are dug (never next to water/lava, never under a sand/gravel block, never under our
+  // feet, never ones taking over 10s by hand). Gives up after 40 dug / 30 placed blocks or 5 minutes, asks for
+  // a /tp and doesn't try again at the same spot for 10 minutes.
+  const ESCAPE_MAX_DIG = 40
+  const ESCAPE_MAX_PLACE = 30
+  const ESCAPE_MAX_MS = 5 * 60000
+  const TRAP_AREA = 80 // a closed walkable area this small (cells) is a pit
+  const NATURAL = /^(dirt|grass_block|coarse_dirt|podzol|rooted_dirt|dirt_with_roots|mud|clay|mycelium|moss_block|stone|cobblestone|andesite|diorite|granite|tuff|calcite|deepslate|cobbled_deepslate|sandstone|red_sandstone|netherrack|soul_soil|dripstone_block|snow_block|(\w+_)?terracotta)$/
+  const FALLING = /(^|_)sand$|gravel|concrete_powder|anvil|pointed_dripstone|scaffolding/
+  const DIRS4 = [[1, 0], [-1, 0], [0, 1], [0, -1]]
+  state.escape = null
+  state.escapeFailed = null // { pos, at }: gave up here; don't keep trying (and announcing) at the same spot
+
+  function trappedHere () {
+    if (!state.me.pos) return false
+    state.pf = state.pf || new Pathfinder(state.world)
+    const r = state.pf.reach(toFeet(state.me.pos), TRAP_AREA)
+    return !!r && !r.capped
+  }
+  // may we dig this block? true, 'air' (nothing to dig) or false
+  function safeToDig (x, y, z) {
+    const info = blockInfo(x, y, z)
+    if (!info) return false
+    if (info.air) return 'air'
+    if (!NATURAL.test(info.name) || !info.diggable || !(info.hardness >= 0) || handBreakSec(info) > 10) return false
+    if (y < feetCell().y) return false // never what we (or anything at our level) stand on
+    for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) {
+      const n = blockInfo(x + dx, y + dy, z + dz)
+      if (!n || /water|lava/.test(n.name)) return false
+    }
+    const above = blockInfo(x, y + 1, z)
+    return !(above && FALLING.test(above.name))
+  }
+  // a wall block next to us that drops itself when dug by hand (dirt...), to build with
+  function wallBlockToCollect (c) {
+    for (const dy of [1, 0]) {
+      for (const [dx, dz] of DIRS4) {
+        const p = { x: c.x + dx, y: c.y + dy, z: c.z + dz }
+        const info = blockInfo(p.x, p.y, p.z)
+        if (info && !info.air && !info.needsTool && safeToDig(p.x, p.y, p.z) === true) return p
+      }
+    }
+    return null
+  }
+  // the next thing to do for one step of a staircase up a wall: { dig } or { up } (all clear: climb onto it)
+  function stairStep (c, toward) {
+    const dirs = [...DIRS4]
+    if (toward) dirs.sort(([ax, az], [bx, bz]) => dist2d({ x: c.x + ax, z: c.z + az }, toward) - dist2d({ x: c.x + bx, z: c.z + bz }, toward)) // toward where we were going first
+    for (const [dx, dz] of dirs) {
+      const n = { x: c.x + dx, z: c.z + dz }
+      if (!blockInfo(n.x, c.y, n.z)?.solid) continue // nothing to step up onto that way
+      const cells = [{ x: c.x, y: c.y + 2, z: c.z }, { x: n.x, y: c.y + 1, z: n.z }, { x: n.x, y: c.y + 2, z: n.z }]
+      const verdicts = cells.map(p => safeToDig(p.x, p.y, p.z))
+      if (verdicts.some(v => v === false)) continue
+      const i = verdicts.findIndex(v => v === true)
+      return i >= 0 ? { dig: cells[i] } : { up: { x: n.x, y: c.y + 1, z: n.z } }
+    }
+    return null
+  }
+
+  function startEscape (done, toward) {
+    const f = toFeet(state.me.pos)
+    state.escape = { done, toward, startedAt: Date.now(), from: { ...f }, dug: 0, placed: 0, fails: 0 }
+    log('move', `구덩이에 갇혔어요 (${fmt(f)}). 빠져나가 볼게요`)
+    say(`구덩이에 갇혔어요 (${fmt(f)}). 블록을 쌓거나 계단을 파서 나가 볼게요`)
+    escapeStep()
+  }
+  function endEscape (why) {
+    const e = state.escape
+    if (!e) return
+    state.escape = null; state.dig = null; state.place = null
+    const f = toFeet(state.me.pos)
+    if (!why) {
+      log('move', `구덩이에서 나왔어요 (${fmt(f)}, 캔 블록 ${e.dug}개, 쌓은 블록 ${e.placed}개)`)
+      say(`구덩이에서 나왔어요 (캔 블록 ${e.dug}개, 쌓은 블록 ${e.placed}개)`)
+    } else {
+      state.escapeFailed = { pos: { ...f }, at: Date.now() }
+      log('warn', `구덩이 탈출 실패 (${fmt(f)}): ${why}`)
+      say(`구덩이에서 못 나가요 (${fmt(f)}): ${why}. ${PREFIX}tp 로 꺼내 주세요`)
+    }
+    e.done(why ? 'fail' : 'ok')
+  }
+  function escapeStep () {
+    const e = state.escape
+    if (!e || state.dead) return
+    if (!trappedHere()) return endEscape()
+    if (Date.now() - e.startedAt > ESCAPE_MAX_MS) return endEscape('5분 동안 못 나왔어요')
+    if (e.dug >= ESCAPE_MAX_DIG || e.placed >= ESCAPE_MAX_PLACE) return endEscape(`블록을 ${e.dug}개 캐고 ${e.placed}개 쌓았는데도 못 나왔어요`)
+    if (e.fails >= 4) return endEscape('서버가 캐기나 쌓기를 계속 받아주지 않아요')
+    const c = feetCell()
+    const after = (count, wait = 300) => r => {
+      if (state.escape !== e) return
+      if (r === 'ok') { e.fails = 0; count() } else { e.fails++; log('move', `탈출: ${r}`) }
+      setTimeout(escapeStep, r === 'ok' ? wait : 1000)
+    }
+    const dug = () => e.dug++
+    const item = placeableSlot()
+    if (item) { // 1. pillar
+      const head = { x: c.x, y: c.y + 2, z: c.z }
+      const v = safeToDig(head.x, head.y, head.z)
+      if (v === 'air') return placeUnderFeet(after(() => e.placed++))
+      if (v === true) return digBlock(head, after(dug))
+    }
+    if (!item) { // 2. dirt from the wall to build with (wait a moment for the pickup)
+      const w = wallBlockToCollect(c)
+      if (w) return digBlock(w, after(dug, 1500))
+    }
+    const s = stairStep(c, e.toward) // 3. staircase
+    if (s?.dig) return digBlock(s.dig, after(dug))
+    if (s?.up) {
+      return startGoto({ x: s.up.x + 0.5, y: s.up.y, z: s.up.z + 0.5 }, { silent: true, task: true, timeoutSec: 8, onDone: r => after(() => {})(r === 'arrived' ? 'ok' : `계단을 못 올라갔어요 (${r})`) })
+    }
+    endEscape('캘 수 있는 블록도, 쌓을 블록도 없어요')
+  }
+  // a walk can't go on: if we're shut in a pit, get out first, then carry on with the same walk
+  function escapeThenResume () {
+    const g = gotoTarget
+    if (!g || state.escape || (g.escapes || 0) >= 2 || !state.me.pos) return false
+    const ef = state.escapeFailed
+    if (ef && Date.now() - ef.at < 10 * 60000 && dist3d(ef.pos, toFeet(state.me.pos)) < 3) return false
+    if (!trappedHere()) return false
+    g.escapes = (g.escapes || 0) + 1
+    gotoTarget = null; state.nav = null; state.stuckWatch = null
+    startEscape(r => {
+      if (r === 'ok') { gotoTarget = g; state.gotoStartedAt = Date.now(); log('move', '하던 이동을 계속해요') } else if (g.onDone) g.onDone('trapped')
+    }, { x: g.x, z: g.z })
+    return true
+  }
+  if (process.env.BOT_TEST) global.__botBlocks.trappedHere = trappedHere
+
   function cancelTasks () {
     if (state.explore) log('info', '탐험 중지')
     if (state.route) log('info', '경로 이동 중지')
     state.route = null; state.explore = null; state.exploreAfterRespawn = null; state.lowHpExplore = null
+    if (state.escape) { log('move', '구덩이 탈출 중지'); state.escape = null; state.dig = null; state.place = null }
   }
 
   // ---- routes: several places / coordinates one after another ----
@@ -2426,9 +2720,31 @@ async function start () {
     log('info', `리스폰 후 탐험 다시 시작 (${state.explore.deaths}번째)`)
     exploreLeg()
   }
+  // can't move on: stay put (keeping the trail) until someone gets us out, then carry on
+  function exploreWait (e, why) {
+    const f = toFeet(state.me.pos)
+    e.waiting = { pos: { ...f }, since: Date.now(), checkedAt: Date.now() }
+    e.backtracking = false; e.stillFails = 0
+    log('info', `탐험: 갇혀서 기다려요 (${fmt(f)})${why ? `: ${why}` : ''}`)
+    if (why) e.reply(`탐험 중에 갇혔어요 (${fmt(f)}): ${why}. ${PREFIX}tp 로 꺼내 주면 이어서 탐험할게요`)
+  }
   function exploreTick () { // every second: note where we've been, stop when it's getting dangerous
     const e = state.explore
     if (!e || !state.me.pos) return
+    if (e.waiting) {
+      const f = toFeet(state.me.pos)
+      const moved = dist3d(f, e.waiting.pos) > 3
+      // every minute: maybe someone dug us a way out
+      const opened = !moved && Date.now() - e.waiting.checkedAt > 60000 && (e.waiting.checkedAt = Date.now()) && !trappedHere()
+      if (moved || opened) {
+        e.waiting = null; e.fails = 0; e.heading = null; state.escapeFailed = null
+        log('info', `탐험: ${moved ? '다른 곳으로 옮겨졌어요' : '길이 생겼어요'}. 탐험을 이어가요 (${fmt(f)})`)
+        e.reply(`다시 움직일 수 있어서 탐험을 이어가요 (${fmt(f)})`)
+        e.trail.push({ x: f.x, z: f.z })
+        exploreLeg()
+      }
+      return
+    }
     const k = chunkKey(state.me.pos.x, state.me.pos.z)
     if (!e.visited.has(k)) {
       e.visited.add(k)
@@ -2471,6 +2787,7 @@ async function start () {
       timeoutSec: 90,
       onDone: result => {
         if (state.explore !== e) return
+        if (result === 'trapped') return exploreWait(e, null) // stuck in a pit and couldn't get out (already said)
         if (result === 'arrived') {
           e.fails = 0
           const me = toFeet(state.me.pos)
@@ -2496,13 +2813,23 @@ async function start () {
     }
     if (!e.backtracking) log('info', `탐험: ${why}. 왔던 길로 되돌아가요`)
     e.backtracking = true; e.backtracks++; e.heading = null; e.fails = 0
+    const from = { ...me }
     startGoto({ x: Math.round(back.x) + 0.5, z: Math.round(back.z) + 0.5 }, {
       silent: true,
       task: true,
       timeoutSec: 90,
       onDone: result => {
         if (state.explore !== e) return
-        if (result !== 'arrived') return exploreBacktrack(e, why) // can't get there either: one more step back
+        if (result === 'trapped') { e.trail.push(back); return exploreWait(e, null) }
+        if (result !== 'arrived') {
+          // didn't even get going: going further back won't work any better, so keep the trail and wait for help
+          if (dist2d(toFeet(state.me.pos), from) < 2) {
+            e.stillFails = (e.stillFails || 0) + 1
+            if (e.stillFails >= 3) { e.trail.push(back); return exploreWait(e, '되돌아갈 길로도 한 걸음도 못 움직여요') }
+          } else e.stillFails = 0
+          return exploreBacktrack(e, why) // can't get there: one more step back
+        }
+        e.stillFails = 0
         e.trail.push({ x: back.x, z: back.z })
         const next = exploreTarget(e)
         if (!next) return exploreBacktrack(e, why)
@@ -2720,7 +3047,7 @@ async function start () {
         if (/^(status|상태)$/.test(arg)) {
           const e = state.explore
           if (!e && state.exploreAfterRespawn) { reply(`죽어서 리스폰을 기다리는 중이에요. 리스폰하면 다시 탐험해요 (${state.exploreAfterRespawn.visited.size}개 청크)`); break }
-          reply(e ? `탐험 중: ${e.visited.size}개 청크, ${formatDuration(Date.now() - e.startedAt)} 지났어요, 시작점에서 ${dist2d(toFeet(state.me.pos), e.center).toFixed(0)}블록${e.backtracking ? ', 길이 막혀서 왔던 길로 되돌아가는 중' : ''}${e.backtracks ? ` (되돌아간 횟수 ${e.backtracks})` : ''}` : '탐험 중이 아니에요')
+          reply(e ? `탐험 중: ${e.visited.size}개 청크, ${formatDuration(Date.now() - e.startedAt)} 지났어요, 시작점에서 ${dist2d(toFeet(state.me.pos), e.center).toFixed(0)}블록${e.waiting ? `, 갇혀서 기다리는 중 (${formatDuration(Date.now() - e.waiting.since)}째, ${PREFIX}tp 로 꺼내 주세요)` : ''}${state.escape ? ', 구덩이에서 빠져나가는 중' : ''}${e.backtracking ? ', 길이 막혀서 왔던 길로 되돌아가는 중' : ''}${e.backtracks ? ` (되돌아간 횟수 ${e.backtracks})` : ''}` : '탐험 중이 아니에요')
           break
         }
         const r = arg ? Number(arg) : null
@@ -2790,6 +3117,7 @@ async function start () {
         } else if (state.boat) { if (state.boat.riding) { state.boat.target = null; state.boat.waypoints = null } else state.boat = null }
         state.sleepTask = null // also cancels walking to a bed
         state.nav = null
+        state.dig = null; state.place = null
         reply(data.stay ? `이동을 멈췄어요 (자리 지키기는 계속돼요. 끄려면 ${PREFIX}unstay)` : '이동을 멈췄어요')
         log('info', '이동 중지')
         break
@@ -3142,6 +3470,20 @@ async function start () {
       if (!state.eat.flagSent) { inputs.push('start_using_item'); state.eat.flagSent = true }
       if (state.eat.authUse) { useTx = state.eat.authUse; state.eat.authUse = null; inputs.push('item_interact') }
     }
+    let blockActions // !dig: block_action entries for this tick
+    let placeJump = false
+    if (state.dead) { state.dig = null; state.place = null }
+    if (state.dig) {
+      target = null
+      blockActions = digTick(state.dig)
+      if (blockActions) inputs.push('block_action')
+      checkDig()
+    } else if (state.place && !state.eat) {
+      target = null
+      placeJump = placeTick(state.place)
+      checkPlace()
+    }
+    if (state.holdUntil > Date.now()) target = null // just corrected by the server: re-plan before walking on
     // a creeper close by: run away from it first (whatever we were doing carries on afterwards)
     const flee = !state.dead && !state.sleeping ? checkFlee() : null
     if (flee) { target = { pos: { x: flee.x, y: me.pos.y, z: flee.z } }; stopDistance = 1 }
@@ -3172,6 +3514,7 @@ async function start () {
       } else if (nav.blocked && (flee || nav.failed >= 3)) {
         if (flee) { // no way to that spot: pick another direction (the next tick re-picks since we're "there")
           state.flee.x = me.pos.x; state.flee.z = me.pos.z
+        } else if (gotoTarget && escapeThenResume()) { // shut in a pit: get out first
         } else if (gotoTarget) { // give up on unreachable coordinates
           if (!gotoTarget.silent) say(`그쪽으로 가는 길을 못 찾았어요 (벽이나 물, 울타리로 막혀 있어요). 지금 위치: ${fmt(toFeet(me.pos))}, 목표까지 ${dist2d(me.pos, target.pos).toFixed(0)}블록. ${PREFIX}tp 를 써보세요`)
           log('warn', `길 찾기 실패: (${Math.round(target.pos.x)}, ${Math.round(target.pos.z)}), 현재 ${fmt(toFeet(me.pos))}`)
@@ -3257,6 +3600,7 @@ async function start () {
       const fy = Math.floor(toFeet(me.pos).y + 0.05)
       if (!climb && state.pf?.isWater(Math.floor(me.pos.x), fy, Math.floor(me.pos.z)) && state.pf.isWater(Math.floor(me.pos.x), fy - 1, Math.floor(me.pos.z))) inputs.push('jump_down', 'jumping', 'want_up')
     }
+    if (placeJump) inputs.push('jump_down', 'jumping', 'want_up', ...(placeJump === 'start' ? ['start_jumping'] : []))
     client.queue('player_auth_input', {
       pitch: me.pitch,
       yaw: me.yaw,
@@ -3272,7 +3616,7 @@ async function start () {
       delta: { x: 0, y: 0, z: 0 },
       transaction: useTx,
       item_stack_request: stackReq,
-      block_action: undefined,
+      block_action: blockActions,
       vehicle_rotation: undefined,
       predicted_vehicle: undefined,
       analogue_move_vector: move,
@@ -3323,7 +3667,8 @@ async function start () {
         .map(m => ({ type: mobLabel(shortName(m.type)), distance: +dist3d(m.pos, state.me.pos).toFixed(1) })),
       mobCount: state.mobs.size,
       route: state.route ? { stops: state.route.stops.map(s => s.name), i: state.route.i, loop: state.route.loop } : null,
-      explore: state.explore ? { chunks: state.explore.visited.size, radius: state.explore.radius, backtracking: state.explore.backtracking } : null,
+      explore: state.explore ? { chunks: state.explore.visited.size, radius: state.explore.radius, backtracking: state.explore.backtracking, waiting: !!state.explore.waiting } : null,
+      escaping: !!state.escape,
       fleeing: !!state.flee,
       boat: state.boat || state.boatTrip ? { riding: !!state.boat?.riding, phase: state.boat?.phase || state.boatTrip?.step, target: state.boat?.target || null, trip: !!state.boatTrip } : null,
       inventory: state.inventory.filter(Boolean).map(({ name, count }) => ({ name, count })),

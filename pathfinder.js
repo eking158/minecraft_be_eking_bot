@@ -17,6 +17,8 @@ const AVOID = new Set([
 const WATER = new Set(['water', 'flowing_water'])
 const SWIM_COST = 2.5 // swimming is about half walking speed, and we'd rather keep dry
 const HIGH_EXIT_COST = 25 // swim up to 10 more blocks to find a low bank rather than try a high one
+const EDGE_COST = 3 // standing next to a drop deeper than we'd ever jump down: one slip and we're in a pit
+const EDGE_DEPTH = 4 // a drop this deep (or more) next to a node counts as a cliff edge
 const SWIM_LIFT = 0.6 // floating at the surface: feet this far above the bottom of the top water cell
 
 const WALL = { collide: true, top: 1, tall: false, bad: false }
@@ -219,6 +221,12 @@ class Pathfinder {
       for (const d of danger) { const dist = Math.hypot(x + 0.5 - d.x, z + 0.5 - d.z); if (dist < d.r) c += (d.r - dist) * d.w }
       return c
     }
+    const edges = new Map() // cache: node key -> cliff edge next to it?
+    const edgeCost = n => {
+      const k = `${n.x},${n.y},${n.z}`
+      if (!edges.has(k)) edges.set(k, this.nearCliff(n.x, n.F, n.z))
+      return edges.get(k) ? EDGE_COST : 0
+    }
     const sx = Math.floor(from.x); const sz = Math.floor(from.z)
     const fy = Math.floor(from.y + 0.01)
     let start = null
@@ -284,6 +292,7 @@ class Pathfinder {
         const highExit = step.dh > 0.9 && !swim && this.swim && this.isWater(cur.x, cur.y, cur.z)
         const cost = (dx && dz ? 1.414 : 1) * (swim ? SWIM_COST : 1) + (step.dh > 0.6 ? 0.8 : 0) + (highExit ? HIGH_EXIT_COST : 0) + (step.dh < -0.6 ? -step.dh * 0.2 : 0) + (door ? 2 : 0) + (danger.length ? dangerCost(nx, nz) : 0)
         const n = { x: nx, y: step.y, z: nz, F: step.F, g: cur.g + cost, parent: cur, swim }
+        if (!swim) n.g += edgeCost(n)
         const k = key(n)
         if (avoided(n) || n.g >= (best.get(k) ?? Infinity)) continue
         best.set(k, n.g)
@@ -293,6 +302,48 @@ class Pathfinder {
     }
     if (closest === start) return { path: [], complete: false, expanded }
     return { path: this.unwind(closest), complete: false, expanded }
+  }
+
+  // is a column next to (x, floor F, z) a drop of EDGE_DEPTH+ blocks? (open air straight down; water or unknown
+  // chunks don't count)
+  nearCliff (x, F, z) {
+    const fy = Math.floor(F + 0.01)
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const top = this.cell(x + dx, fy, z + dz)
+      if (!top || top.collide || top.water) continue // a wall, or water, or not loaded
+      let deep = true
+      for (let y = fy - 1; y >= fy - EDGE_DEPTH; y--) {
+        const c = this.cell(x + dx, y, z + dz)
+        if (!c || c.collide || c.water || c.climb) { deep = false; break }
+      }
+      if (deep) return true
+    }
+    return false
+  }
+
+  // every spot we can walk to from `from` (feet), flood-filled with the same moves as find(); stops after maxNodes.
+  // returns { nodes, capped } or null when the start isn't known. A small area that isn't capped is a pit we're stuck in.
+  reach (from, maxNodes = 400) {
+    const sx = Math.floor(from.x); const sz = Math.floor(from.z); const fy = Math.floor(from.y + 0.01)
+    let start = null
+    for (const y of [fy, fy + 1, fy - 1]) { const F = this.floorAt(sx, y, sz); if (F !== null) { start = { x: sx, y, z: sz, F }; break } }
+    if (!start) { if (this.world.stateIdAt(sx, fy, sz) === null) return null; start = { x: sx, y: fy, z: sz, F: from.y } }
+    const key = n => `${n.x},${n.y},${n.z}`
+    const seen = new Set([key(start)]); const nodes = [start]; const queue = [start]
+    while (queue.length) {
+      const cur = queue.shift()
+      // a ladder / vine here: find() can climb it, so we're not shut in
+      if (this.cell(cur.x, cur.y, cur.z)?.climb || this.cell(cur.x, cur.y - 1, cur.z)?.climb) return { nodes, capped: true }
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const step = this.stepTo(cur.x, cur.z, cur.y, cur.F, cur.x + dx, cur.z + dz)
+        if (!step) continue
+        const n = { x: cur.x + dx, y: step.y, z: cur.z + dz, F: step.F }
+        if (seen.has(key(n))) continue
+        seen.add(key(n)); nodes.push(n); queue.push(n)
+        if (nodes.length >= maxNodes) return { nodes, capped: true }
+      }
+    }
+    return { nodes, capped: false }
   }
 
   // the closed door (lower block position) standing in the space of a node at floor F, or null
