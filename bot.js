@@ -180,6 +180,9 @@ if (!Number.isFinite(data.settings.alertRadius)) data.settings.alertRadius = con
 if (typeof data.settings.weatherAlerts !== 'object' || !data.settings.weatherAlerts) data.settings.weatherAlerts = { thunder: true, rain: false }
 if (typeof data.settings.autoEat !== 'object' || !data.settings.autoEat) data.settings.autoEat = { enabled: true, below: 14 }
 if (typeof data.settings.combat !== 'object' || !data.settings.combat) data.settings.combat = { enabled: false, hunt: true }
+// going back for our things after dying: on/off and which items count as worth it (parts of item ids; '인챈트' = anything enchanted)
+const RECOVER_DEFAULT = ['diamond', 'netherite', 'emerald', 'elytra', 'totem_of_undying', 'enchanted_golden_apple', 'shulker_box', 'trident', 'nether_star', 'heart_of_the_sea', 'beacon', '인챈트']
+if (typeof data.settings.recover !== 'object' || !data.settings.recover) data.settings.recover = { enabled: true, items: [...RECOVER_DEFAULT] }
 if (typeof data.settings.biomeAlerts !== 'boolean') data.settings.biomeAlerts = true
 // movement: time limit for !goto/!go (0 = none), sprinting, swimming, keeping away from dangerous mobs
 data.settings.move = { timeoutSec: config.gotoTimeoutSec ?? 120, sprint: true, swim: true, avoidMobs: true, boat: true, escape: true, ...(data.settings.move || {}) }
@@ -822,7 +825,7 @@ async function start () {
   // We count as alive again once the health goes back above 0; if that doesn't happen we ask again every 5s.
   state.dead = false
   function onDeath (cause, messages) {
-    if (state.dead) return
+    if (state.dead) { if (cause && state.deathLoot && !state.deathLoot.cause) state.deathLoot.cause = cause; return } // the reason came after the health hit 0
     // what happened, for Discord (a moment later: the chat death message may still bring the killer's name)
     if (state.spawned && state.me.pos) {
       const doing = state.suicide ? `스스로 죽기 중 (${state.suicide.text})` : state.escape ? '구덩이에서 빠져나가는 중' : state.explore ? '탐험 중'
@@ -831,6 +834,7 @@ async function start () {
       const r = state.deathReport = { key: /^death\./.test(cause || '') ? cause : null, killer: (messages || [])[1], pos: toFeet(state.me.pos), doing, hunger: state.me.hunger, air: state.me.air }
       setTimeout(() => sendDeathReport(r), 1500)
     }
+    if (state.spawned && state.me.pos) noteDeathLoot(cause)
     state.dead = true
     state.deadSince = Date.now()
     state.respawnTries = 0
@@ -865,8 +869,11 @@ async function start () {
     log('info', `리스폰 완료 (${secs}초 만에)`)
     say('다시 살아났어요!')
     const e = state.exploreAfterRespawn
-    if (e) setTimeout(() => { // give the spawn area's chunks a moment to arrive
-      if (state.exploreAfterRespawn !== e || state.dead || !state.me.pos) return
+    setTimeout(() => { // give the spawn area's chunks a moment to arrive
+      if (state.dead || !state.me.pos) return
+      // valuable things dropped where we died: fetch them first, then carry on exploring
+      if (startRecover(() => { if (e && state.exploreAfterRespawn === e && !state.dead) { state.exploreAfterRespawn = null; resumeExplore(e) } })) return
+      if (!e || state.exploreAfterRespawn !== e) return
       state.exploreAfterRespawn = null
       resumeExplore(e)
     }, 3000)
@@ -1527,7 +1534,7 @@ async function start () {
   const foodCount = () => state.inventory.reduce((n, it) => n + (it && FOOD.has(it.name) && !FOOD.get(it.name).risky ? it.count : 0), 0)
   // what we're doing that counts as "on the move" (combat then only hits what's in reach)
   const onTheMove = () => !!((gotoTarget && !gotoTarget.hunt) || followTarget || state.route || state.explore || state.boat)
-  const busyOtherwise = () => !!(state.escape || state.suicide || state.sleeping || state.sleepTask || state.eat || state.dig || state.place || state.dead || state.flee || data.stay)
+  const busyOtherwise = () => !!(state.recover || state.escape || state.suicide || state.sleeping || state.sleepTask || state.eat || state.dig || state.place || state.dead || state.flee || data.stay)
 
   state.hunt = null // { id, kind: 'combat' | 'food', since, hits, lastHit }
   state.loot = null // { pos, until }: pick up what dropped where something we killed died
@@ -1668,6 +1675,80 @@ async function start () {
     const x = Math.floor(a.x + Math.cos(ang) * r); const z = Math.floor(a.z + Math.sin(ang) * r)
     startGoto({ x: x + 0.5, z: z + 0.5 }, { silent: true, task: true, timeoutSec: 25 })
     if (gotoTarget) gotoTarget.hunt = true
+  }
+
+  // ---- going back for our things after dying ----
+  // When we die holding something on the valuable list (settings.recover.items, parts of item ids, '인챈트' =
+  // anything enchanted), we note what and where. After the respawn we walk back to that spot first (items stay on
+  // the ground for 5 minutes), walk over everything lying around it, then say what we got back and carry on (an
+  // exploration that died with us goes on afterwards). Not when the items are gone anyway (lava, fire, the void),
+  // when the world keeps inventories, or when it's been too long. !recover on|off|add|remove|list|reset.
+  const RECOVER_ALIAS = { 다이아: 'diamond', 다이아몬드: 'diamond', 네더라이트: 'netherite', 에메랄드: 'emerald', 겉날개: 'elytra', 엘리트라: 'elytra',
+    토템: 'totem_of_undying', 불사의토템: 'totem_of_undying', 셜커: 'shulker_box', 셜커상자: 'shulker_box', 삼지창: 'trident', 금: 'gold', 철: 'iron',
+    황금사과: 'golden_apple', 마법황금사과: 'enchanted_golden_apple', 인챈트북: 'enchanted_book', 네더별: 'nether_star', 신호기: 'beacon', 바다의심장: 'heart_of_the_sea', 인챈트: '인챈트' }
+  const isEnchanted = it => armorEnchants(it.raw).length > 0
+  const valuableMatch = (it, list = data.settings.recover.items) => it && list.some(k => (k === '인챈트' ? isEnchanted(it) : it.name.includes(k)))
+  function noteDeathLoot (cause) {
+    const all = [...(state.inventory || []), ...(state.windows?.armor || []), ...(state.windows?.offhand || [])].filter(Boolean)
+    const items = all.filter(it => valuableMatch(it)).map(it => ({ name: it.name, count: it.count, ench: isEnchanted(it) }))
+    state.deathLoot = items.length ? { pos: toFeet(state.me.pos), items, at: Date.now(), cause: cause || null } : null
+    if (items.length) log('info', `죽을 때 가진 귀한 아이템: ${items.map(i => `${itemLabel(i.name)} x${i.count}${i.ench ? '(인챈트)' : ''}`).join(', ')} / 위치 ${fmt(state.deathLoot.pos)}`)
+  }
+  const lootText = items => items.map(i => `${itemLabel(i.name)}${i.count > 1 ? ` x${i.count}` : ''}`).join(', ')
+  const countOf = name => [...state.inventory, ...(state.windows?.armor || []), ...(state.windows?.offhand || [])].reduce((n, it) => n + (it?.name === name ? it.count : 0), 0)
+  state.recover = null // { pos, items, phase: 'walk' | 'pick', startedAt, then }
+  // returns true when we're going back (then() runs when that's over)
+  function startRecover (then) {
+    const L = state.deathLoot
+    state.deathLoot = null
+    if (!L || data.settings.recover.enabled === false) return false
+    if (/lava|fire|onFire|inFire|outOfWorld|void/i.test(L.cause || '')) { say(`죽은 곳의 아이템은 ${/outOfWorld|void/i.test(L.cause) ? '세상 밖으로 떨어져서' : '불에 타서'} 못 찾아요: ${lootText(L.items)}`); return false }
+    const missing = L.items.filter(i => countOf(i.name) < i.count)
+    if (!missing.length) { log('info', '죽었는데 귀한 아이템이 그대로 있어요 (인벤토리 유지)'); return false }
+    const leftMs = 5 * 60000 - (Date.now() - L.at)
+    if (leftMs < 30000) { say(`죽은 지 너무 오래돼서 아이템이 사라졌을 거예요: ${lootText(missing)}`); return false }
+    const before = Object.fromEntries(missing.map(i => [i.name, countOf(i.name)]))
+    state.recover = { pos: L.pos, items: missing, before, phase: 'walk', startedAt: Date.now(), until: Date.now() + leftMs, then }
+    say(`죽은 자리 (${fmt(L.pos)}) 로 먼저 가서 아이템을 찾아올게요: ${lootText(missing)} (${Math.floor(leftMs / 60000)}분 안에 가야 해요)`)
+    log('info', `아이템 찾으러 죽은 자리로: ${fmt(L.pos)}, ${dist2d(L.pos, toFeet(state.me.pos)).toFixed(0)}블록`)
+    startGoto({ x: L.pos.x, y: L.pos.y, z: L.pos.z }, { silent: true, task: true, timeoutSec: Math.ceil(leftMs / 1000), onDone: r => recoverWalked(r) })
+    if (gotoTarget) gotoTarget.yTol = 3
+    return true
+  }
+  function recoverWalked (result) {
+    const R = state.recover
+    if (!R || R.phase !== 'walk') return
+    if (result === 'arrived' || (state.me.pos && dist2d(R.pos, state.me.pos) < 8)) { R.phase = 'pick'; R.pickUntil = Date.now() + 40000; log('info', '죽은 자리에 왔어요. 떨어진 아이템을 주워요'); return }
+    finishRecover(`죽은 자리까지 못 갔어요 (${result === 'noway' ? '길이 없어요' : result === 'timeout' ? '시간이 다 됐어요' : '멈췄어요'})`)
+  }
+  // every 10 ticks: at the spot, walk over the nearest item lying around it
+  function recoverTick () {
+    const R = state.recover
+    if (!R || R.phase !== 'pick' || state.dead) return
+    const now = Date.now()
+    if (now > R.pickUntil || now > R.until) return finishRecover()
+    if (gotoTarget) return
+    let best = null
+    for (const it of state.droppedItems.values()) {
+      if (dist2d(it.pos, R.pos) > 10 || Math.abs(it.pos.y - R.pos.y) > 6) continue
+      if ((R.tried?.get(it) || 0) >= 2) continue
+      if (!best || dist3d(it.pos, toFeet(state.me.pos)) < dist3d(best.pos, toFeet(state.me.pos))) best = it
+    }
+    if (!best) return finishRecover()
+    R.tried = R.tried || new Map(); R.tried.set(best, (R.tried.get(best) || 0) + 1)
+    startGoto({ x: best.pos.x, y: Math.floor(best.pos.y), z: best.pos.z }, { silent: true, task: true, timeoutSec: 12 })
+    if (gotoTarget) gotoTarget.yTol = 2
+  }
+  function finishRecover (why) {
+    const R = state.recover
+    if (!R) return
+    state.recover = null
+    if (gotoTarget) { gotoTarget = null; state.nav = null }
+    const got = R.items.filter(i => countOf(i.name) > (R.before[i.name] || 0))
+    const lost = R.items.filter(i => countOf(i.name) <= (R.before[i.name] || 0))
+    const text = why ? `${why}. 못 찾은 것: ${lootText(R.items)}` : got.length ? `죽은 자리에서 아이템을 되찾았어요: ${lootText(got)}${lost.length ? ` / 못 찾은 것: ${lootText(lost)}` : ''}` : `죽은 자리에 갔는데 아이템이 없어요 (누가 주웠거나 사라졌어요): ${lootText(R.items)}`
+    say(text); log('info', text)
+    R.then?.()
   }
 
   // which slots to drop for "<item> [count|all]"
@@ -3753,6 +3834,7 @@ async function start () {
     if (state.explore) log('info', '탐험 중지')
     if (state.route) log('info', '경로 이동 중지')
     state.route = null; state.explore = null; state.exploreAfterRespawn = null; state.lowHpExplore = null
+    if (state.recover) { log('info', '아이템 찾으러 가기 중지'); state.recover = null }
     if (state.escape) { log('move', '구덩이 탈출 중지'); state.escape = null; state.dig = null; state.place = null }
     if (state.suicide) { log('info', '스스로 죽기 중지'); state.suicide = null; state.place = null }
   }
@@ -3996,6 +4078,7 @@ async function start () {
         reply(`정보: ${PREFIX}pos, ${PREFIX}where <이름>, ${PREFIX}players, ${PREFIX}time, ${PREFIX}health, ${PREFIX}inv [all|log], ${PREFIX}remind <10m> <내용>, ${PREFIX}reminders`)
         reply(`먹기: ${PREFIX}eat (지금 먹기), ${PREFIX}autoeat [on|off|<배고픔 기준>] / 버리기: ${PREFIX}drop <아이템> [개수|all], ${PREFIX}drop slot <칸> [개수]`)
         reply(`방어구: ${PREFIX}armor (입은 것 보기), ${PREFIX}armor on|off (더 좋은 방어구를 받으면 알아서 입기, 기본 켜짐)`)
+        reply(`죽었을 때: ${PREFIX}recover (상태·귀한 아이템 목록), ${PREFIX}recover on|off, ${PREFIX}recover add|remove <이름>, ${PREFIX}recover reset`)
         reply(`전투: ${PREFIX}combat (상태), ${PREFIX}combat on|off (다이아몬드 이상 검·도끼로 적대적인 몹 사냥), ${PREFIX}combat hunt on|off (돌 검 이상으로 야생 동물 사냥해서 음식 모으기, 기본 켜짐)`)
         reply(`알림 설정: ${PREFIX}mobs [add|remove <몹>|all|none], ${PREFIX}range [블록], ${PREFIX}weather [thunder|rain on|off]`)
         if (multiBotHelp()) reply(multiBotHelp())
@@ -4063,6 +4146,24 @@ async function start () {
       case 'eat':
         startEat('manual', reply)
         break
+      case 'recover': { // !recover [on|off|list|add <이름>|remove <이름>|reset]
+        const R = data.settings.recover
+        const a = (args[0] || '').toLowerCase(); const term = args.slice(1).join('').trim().toLowerCase()
+        const key = t => RECOVER_ALIAS[t.replace(/\s+/g, '')] || t.replace(/^minecraft:/, '').replace(/\s+/g, '_')
+        if (['on', '켬', '켜기'].includes(a)) { R.enabled = true; saveData(); reply('죽으면 귀한 아이템을 찾으러 죽은 자리로 먼저 갈게요') } else if (['off', '끔', '끄기'].includes(a)) { R.enabled = false; saveData(); reply('죽어도 아이템을 찾으러 가지 않을게요') } else if (['add', '추가'].includes(a)) {
+          if (!term) { reply(`사용법: ${PREFIX}recover add <아이템 이름이나 그 일부> (예: diamond, 다이아, golden_apple, 인챈트)`); break }
+          const k = key(term)
+          if (R.items.includes(k)) reply(`'${k}'은(는) 이미 목록에 있어요`); else { R.items.push(k); saveData(); reply(`귀한 아이템 목록에 '${k}' 추가했어요 (이름에 ${k === '인챈트' ? '상관없이 인챈트된 것' : `'${k}'가 들어간 아이템`})`) }
+        } else if (['remove', 'del', '삭제', '빼기'].includes(a)) {
+          const k = key(term)
+          if (!R.items.includes(k)) reply(`'${k}'은(는) 목록에 없어요. 지금 목록: ${R.items.join(', ')}`); else { R.items = R.items.filter(x => x !== k); saveData(); reply(`목록에서 '${k}' 뺐어요`) }
+        } else if (['reset', '초기화'].includes(a)) { R.items = [...RECOVER_DEFAULT]; saveData(); reply(`귀한 아이템 목록을 기본으로 되돌렸어요: ${R.items.join(', ')}`) } else {
+          const now = state.recover
+          reply(`죽은 자리로 아이템 찾으러 가기: ${R.enabled === false ? '꺼짐' : '켜짐'} / 귀한 아이템: ${R.items.join(', ')}${now ? ` / 지금 찾으러 가는 중: ${lootText(now.items)}` : ''}`)
+          if (!a) reply(`${PREFIX}recover on|off, ${PREFIX}recover add <이름>, ${PREFIX}recover remove <이름>, ${PREFIX}recover reset`)
+        }
+        break
+      }
       case 'combat': { // !combat: status; !combat on|off; !combat hunt on|off (hunting animals for food)
         const a = (args[0] || '').toLowerCase(); const b = (args[1] || '').toLowerCase()
         const c = data.settings.combat
@@ -4808,6 +4909,7 @@ async function start () {
     if (state.tick % 20n === 5n) watchAir()
     if (state.tick % 60n === 7n && state.spawned) armorTick()
     if (state.tick % 5n === 3n) huntTick()
+    if (state.tick % 10n === 4n) recoverTick()
     if (state.tick % 20n === 5n) checkStuck(!!(target && (aim || climb || navInfo)) && !state.eat)
     if (!aim) {
       if (state.sprinting) { inputs.push('stop_sprinting'); state.sprinting = false }
