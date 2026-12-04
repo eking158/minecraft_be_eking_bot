@@ -4669,6 +4669,15 @@ if (config.webPort !== 0 || MANAGED) {
       return res.end(LOGIN_PAGE)
     }
     if (req.url === '/api/logout' && req.method === 'POST') { guard.logout(req); return sendJson(200, { ok: true }, { 'set-cookie': 'botsid=; Path=/; Max-Age=0' }) }
+    // a terminal line (same as typing it in the bot's / manager's terminal): answers that come within a second
+    if (req.url === '/api/console' && req.method === 'POST') {
+      return readJsonAsync(req, res, async b => {
+        const replies = []
+        terminalLine(String(b.line || ''), t => replies.push(String(t)))
+        await new Promise(resolve => setTimeout(resolve, 1000))
+        return { ok: true, replies }
+      })
+    }
     if (req.url === '/api/worlds') {
       return listWorlds(false).then(list => sendJson(200, { worlds: list, target: targetHost() })).catch(err => sendJson(502, { error: `월드 목록을 못 가져왔어요: ${err.message}` }))
     }
