@@ -179,6 +179,7 @@ if (!Array.isArray(data.settings.alertMobs)) data.settings.alertMobs = [...HOSTI
 if (!Number.isFinite(data.settings.alertRadius)) data.settings.alertRadius = config.alertRadius || 8
 if (typeof data.settings.weatherAlerts !== 'object' || !data.settings.weatherAlerts) data.settings.weatherAlerts = { thunder: true, rain: false }
 if (typeof data.settings.autoEat !== 'object' || !data.settings.autoEat) data.settings.autoEat = { enabled: true, below: 14 }
+if (typeof data.settings.combat !== 'object' || !data.settings.combat) data.settings.combat = { enabled: false, hunt: true }
 if (typeof data.settings.biomeAlerts !== 'boolean') data.settings.biomeAlerts = true
 // movement: time limit for !goto/!go (0 = none), sprinting, swimming, keeping away from dangerous mobs
 data.settings.move = { timeoutSec: config.gotoTimeoutSec ?? 120, sprint: true, swim: true, avoidMobs: true, boat: true, escape: true, ...(data.settings.move || {}) }
@@ -284,11 +285,11 @@ const FOODS = [
 ]
 const FOOD = new Map(FOODS.map(([id, ko, points, ticks, risky]) => [id, { id, ko, points, ticks, risky: !!risky }]))
 // armor in Korean: '<material> <piece>' (iron_helmet → 철 투구)
-const ARMOR_KO_MAT = { leather: '가죽', chainmail: '사슬', iron: '철', golden: '금', diamond: '다이아몬드', netherite: '네더라이트', copper: '구리' }
-const ARMOR_KO_PIECE = { helmet: '투구', chestplate: '흉갑', leggings: '레깅스', boots: '부츠' }
+const ARMOR_KO_MAT = { leather: '가죽', chainmail: '사슬', iron: '철', golden: '금', diamond: '다이아몬드', netherite: '네더라이트', copper: '구리', wooden: '나무', stone: '돌' }
+const ARMOR_KO_PIECE = { helmet: '투구', chestplate: '흉갑', leggings: '레깅스', boots: '부츠', sword: '검', axe: '도끼' }
 function armorLabel (id) {
   if (id === 'turtle_helmet') return '거북 등딱지'
-  const m = /^([a-z]+)_(helmet|chestplate|leggings|boots)$/.exec(id || '')
+  const m = /^([a-z]+)_(helmet|chestplate|leggings|boots|sword|axe)$/.exec(id || '')
   return m && ARMOR_KO_MAT[m[1]] ? `${ARMOR_KO_MAT[m[1]]} ${ARMOR_KO_PIECE[m[2]]}` : null
 }
 const itemLabel = id => FOOD.get(id)?.ko || armorLabel(id) || id
@@ -612,6 +613,8 @@ async function start () {
   client.on('update_player_game_type', p => log('move', `게임 모드 변경: ${p.gamemode}`))
   client.on('set_player_game_type', p => log('move', `게임 모드 변경: ${p.gamemode}`))
   client.on('set_entity_data', p => {
+    const mob = state.mobs.get(String(p.runtime_entity_id))
+    if (mob) noteMobData(mob, p.metadata)
     if (String(p.runtime_entity_id) !== state.me.runtimeId) return
     // air supply (in ticks; 300 = 10 bubbles): shown by !health / !air and on the web page
     for (const m of p.metadata || []) {
@@ -912,7 +915,8 @@ async function start () {
 
   client.on('add_entity', p => {
     const id = String(p.runtime_id)
-    state.mobs.set(id, { type: p.entity_type, pos: { ...p.position }, uid: String(p.unique_id) })
+    state.mobs.set(id, { type: p.entity_type, pos: { ...p.position }, uid: String(p.unique_id), seenAddAt: Date.now() })
+    noteMobData(state.mobs.get(id), p.metadata)
     state.uniqueToRuntime.set(String(p.unique_id), id)
     if (isBoatType(p.entity_type)) onBoatAdded(id, p)
   })
@@ -973,7 +977,9 @@ async function start () {
     state.uniqueToRuntime.delete(uid)
     const e = state.entities.get(id)
     if (e) { state.names.delete(e.name.toLowerCase()); state.entities.delete(id) }
+    const goneMob = state.mobs.get(id)
     state.mobs.delete(id)
+    if (goneMob) onMobGone(id, goneMob)
     // an item on the ground vanished without being picked up: usually the server merged it into a stack of the
     // same item next to it, so add its count there (picking that one up then gives the right number)
     const gone = state.droppedItems.get(id)
@@ -1329,6 +1335,7 @@ async function start () {
       const entry = state.pendingStacks.get(r.request_id)
       if (!entry) continue
       state.pendingStacks.delete(r.request_id)
+      if (entry.weapon) { finishWeaponMove(entry, r.status === 'ok'); continue }
       if (entry.equip) {
         if (r.status === 'ok') { if (data.dropMethod !== entry.method) { data.dropMethod = entry.method; saveData() } finishEquip(entry, true) } else if (entry.method === 'packet' && !entry.retried) {
           entry.retried = true; entry.method = 'auth'; entry.request = equipRequest(entry.invSlot, entry.armorSlot)
@@ -1463,6 +1470,203 @@ async function start () {
   function armorTick () { // every 3s from tick(): a refused piece waits a minute before we try again
     if (state.armorFailed && Date.now() - state.armorFailed.at < 60000) return
     checkArmor()
+  }
+
+  // ---- fighting and hunting ----
+  // Combat mode (!combat on) needs a diamond or netherite sword/axe (asks for one otherwise). With it:
+  //  - standing about (no walk, follow, route or exploring going on): wander around where combat mode was turned
+  //    on, chasing and killing hostile mobs we can see, then picking up what they drop
+  //  - on the move: keep going, only hitting hostile mobs that come within reach on the way
+  // Creepers, flying/water/boss mobs are left alone (creepers we keep running from).
+  // Without combat mode, a stone-or-better sword is used to hunt farm animals for food while we're standing about,
+  // when we're short of food — only wild ones: no babies, named, tamed, leashed, saddled or bred-in-love animals,
+  // none near fences/walls (a pen) and none near the world's saved places (someone's home/farm).
+  const MELEE_TARGETS = new Set(['zombie', 'zombie_villager_v2', 'zombie_villager', 'husk', 'drowned', 'skeleton', 'stray', 'bogged', 'parched',
+    'wither_skeleton', 'spider', 'cave_spider', 'witch', 'slime', 'magma_cube', 'silverfish', 'endermite', 'vindicator', 'pillager',
+    'evocation_illager', 'vex', 'hoglin', 'zoglin', 'piglin_brute', 'zombie_pigman'])
+  const FOOD_ANIMALS = new Set(['cow', 'pig', 'sheep', 'chicken', 'rabbit', 'mooshroom'])
+  const WEAPON_TIER = { wooden: 1, golden: 1, stone: 2, copper: 2, iron: 3, diamond: 4, netherite: 5 }
+  const REACH = 3.0 // eyes to the mob's middle
+  const HIT_EVERY_MS = 550 // a mob can't be hurt again for ~0.5s after a hit
+  function weaponTier (name) {
+    const m = /^([a-z]+)_(sword|axe)$/.exec(name || '')
+    return m ? { tier: WEAPON_TIER[m[1]] || 0, kind: m[2] } : null
+  }
+  // the best weapon in the inventory: { slot, it, tier, kind } (swords beat axes of the same material)
+  function bestWeapon (kinds = ['sword', 'axe']) {
+    let best = null
+    state.inventory.forEach((it, i) => {
+      const w = it && weaponTier(it.name)
+      if (!w || !kinds.includes(w.kind)) return
+      const rank = w.tier * 2 + (w.kind === 'sword' ? 1 : 0)
+      if (!best || rank > best.rank) best = { slot: i, it, ...w, rank }
+    })
+    return best
+  }
+  function noteMobData (mob, metadata) {
+    for (const m of metadata || []) {
+      if (m.key === 'flags' && m.value && typeof m.value === 'object') {
+        for (const k of ['baby', 'tamed', 'leashed', 'saddled', 'chested', 'inlove', 'sitting', 'no_ai']) if (m.value[k] !== undefined) mob[k] = !!m.value[k]
+      }
+      if (m.key === 'nametag') mob.named = !!String(m.value || '').trim()
+      if (m.key === 'owner_eid') mob.owned = m.value !== undefined && String(m.value) !== '-1' && String(m.value) !== '0'
+    }
+  }
+  // an animal nobody keeps: see the list above
+  function wildAnimal (mob) {
+    if (mob.baby || mob.tamed || mob.leashed || mob.saddled || mob.chested || mob.inlove || mob.named || mob.owned || mob.no_ai) return false
+    const p = mob.pos
+    for (const pl of Object.values(data.bookmarks || {})) if (pl && Number.isFinite(pl.x) && dist2d(pl, p) < 32) return false // near a saved place
+    const bx = Math.floor(p.x); const by = Math.floor(p.y); const bz = Math.floor(p.z)
+    for (let dx = -5; dx <= 5; dx++) for (let dz = -5; dz <= 5; dz++) for (let dy = -1; dy <= 2; dy++) {
+      if (/fence|_wall$|fence_gate/.test(blockInfo(bx + dx, by + dy, bz + dz)?.name || '')) return false // a pen
+    }
+    return true
+  }
+  const foodCount = () => state.inventory.reduce((n, it) => n + (it && FOOD.has(it.name) && !FOOD.get(it.name).risky ? it.count : 0), 0)
+  // what we're doing that counts as "on the move" (combat then only hits what's in reach)
+  const onTheMove = () => !!((gotoTarget && !gotoTarget.hunt) || followTarget || state.route || state.explore || state.boat)
+  const busyOtherwise = () => !!(state.escape || state.suicide || state.sleeping || state.sleepTask || state.eat || state.dig || state.place || state.dead || state.flee || data.stay)
+
+  state.hunt = null // { id, kind: 'combat' | 'food', since, hits, lastHit }
+  state.loot = null // { pos, until }: pick up what dropped where something we killed died
+  state.roam = null // { anchor, nextAt }
+  function combatOn () { return !!data.settings.combat?.enabled }
+  // move the weapon into the hotbar (it may be in the backpack) and hold it; true when it's in hand
+  function holdWeapon (w) {
+    if (w.slot < 9) { selectSlot(w.slot); return true }
+    if (state.weaponMove) return false
+    const to = state.inventory.slice(0, 9).findIndex(x => !x) >= 0 ? state.inventory.slice(0, 9).findIndex(x => !x) : 8
+    const dst = state.inventory[to]
+    const id = state.nextRequestId; state.nextRequestId -= 2
+    const source = { slot_type: { container_id: 'inventory', dynamic_container_id: undefined }, slot: w.slot, stack_id: w.it.raw.stack_id ?? 0 }
+    const destination = { slot_type: { container_id: 'hotbar', dynamic_container_id: undefined }, slot: to, stack_id: dst?.raw?.stack_id ?? 0 }
+    const request = { request_id: id, actions: [dst ? { type_id: 'swap', legacy_type_id: 2, source, destination } : { type_id: 'place', legacy_type_id: 1, count: 1, source, destination }], custom_names: [], cause: 'chat_public' }
+    const entry = { weapon: true, from: w.slot, to, method: data.dropMethod === 'auth' ? 'auth' : 'packet', request }
+    state.weaponMove = entry
+    state.pendingStacks.set(id, entry)
+    log('info', `무기를 단축바로 옮겨요: ${itemLabel(w.it.name)} (${w.slot + 1}번 칸 → ${to + 1}번 칸)`)
+    sendStackRequest(entry)
+    setTimeout(() => { if (state.weaponMove === entry) { state.weaponMove = null; state.pendingStacks.delete(id) } }, 4000)
+    return false
+  }
+  function finishWeaponMove (entry, ok) {
+    if (state.weaponMove === entry) state.weaponMove = null
+    if (!ok) { log('warn', '무기를 단축바로 옮기지 못했어요'); return }
+    const a = state.inventory[entry.from]; state.inventory[entry.from] = state.inventory[entry.to]; state.inventory[entry.to] = a
+  }
+  // the target we'd go for now, or null: { id, mob, kind }
+  function pickTarget (maxDist, kinds) {
+    const feet = toFeet(state.me.pos)
+    let best = null
+    for (const [id, mob] of state.mobs) {
+      const t = shortName(mob.type)
+      const kind = MELEE_TARGETS.has(t) ? 'combat' : FOOD_ANIMALS.has(t) ? 'food' : null
+      if (!kind || !kinds.includes(kind)) continue
+      if (Math.abs(mob.pos.y - feet.y) > 4) continue
+      const d = dist3d(mob.pos, feet)
+      if (d > maxDist || !canSeeMob(mob)) continue
+      if (kind === 'food' && !wildAnimal(mob)) continue
+      if ((state.huntGaveUp?.get(id) || 0) > Date.now()) continue
+      if (!best || d < best.d) best = { id, mob, kind, d }
+    }
+    return best
+  }
+  function onMobGone (id, mob) {
+    const h = state.hunt
+    if (!h || h.id !== id) return
+    if (h.hits > 0) {
+      log('info', `${mobLabel(shortName(mob.type))}을(를) 잡았어요 (${h.hits}번 때림)`)
+      state.loot = { pos: { ...mob.pos }, until: Date.now() + 8000 }
+    }
+    state.hunt = null
+    if (gotoTarget?.hunt) { gotoTarget = null; state.nav = null }
+  }
+  // every 5 ticks
+  function huntTick () {
+    if (!state.me.pos || !state.spawned || busyOtherwise()) return
+    const now = Date.now()
+    const combat = combatOn()
+    const strong = bestWeapon()
+    // combat mode without a diamond/netherite sword or axe: ask for one now and then
+    if (combat && !(strong && strong.tier >= 4)) {
+      if (now - (state.combatAskAt || 0) > 5 * 60000) {
+        state.combatAskAt = now
+        say(`전투 모드예요. 다이아몬드 이상 검이나 도끼를 주세요 (봇 근처에 던져 주세요)`)
+      }
+    }
+    const canFight = combat && strong && strong.tier >= 4
+    const sword = bestWeapon(['sword'])
+    const canHunt = data.settings.combat?.hunt !== false && sword && sword.tier >= 2 && foodCount() < 16
+    if (state.me.health != null && state.me.health <= 8) { // hurt: stop fighting until we heal
+      if (state.hunt) { log('info', '체력이 낮아서 싸움을 멈춰요'); state.hunt = null; if (gotoTarget?.hunt) { gotoTarget = null; state.nav = null } }
+      return
+    }
+    const moving = onTheMove()
+    // the current target: still there and worth it?
+    let h = state.hunt
+    if (h) {
+      const mob = state.mobs.get(h.id)
+      const tooLong = now - h.since > (h.kind === 'food' ? 30000 : 60000)
+      if (!mob || tooLong || (h.kind === 'combat' && !canFight) || (h.kind === 'food' && !canHunt && h.hits === 0)) {
+        if (mob && tooLong) { state.huntGaveUp = state.huntGaveUp || new Map(); state.huntGaveUp.set(h.id, now + 120000); log('info', `${mobLabel(shortName(mob.type))}을(를) 못 잡아서 그만둬요`) }
+        state.hunt = h = null
+        if (gotoTarget?.hunt) { gotoTarget = null; state.nav = null }
+      }
+    }
+    if (!h) {
+      const kinds = [...(canFight ? ['combat'] : []), ...(canHunt && !moving ? ['food'] : [])]
+      if (!kinds.length) return idleRoam(canFight, moving)
+      const t = pickTarget(moving ? REACH + 1.5 : canFight ? 16 : 12, kinds)
+      if (!t) return lootOrRoam(canFight, moving)
+      h = state.hunt = { id: t.id, kind: t.kind, since: now, hits: 0, lastHit: 0 }
+      log('info', `${t.kind === 'combat' ? '싸울' : '사냥할'} 상대: ${mobLabel(shortName(t.mob.type))} (${t.d.toFixed(1)}블록)`)
+    }
+    const mob = state.mobs.get(h.id)
+    const w = h.kind === 'combat' ? strong : sword
+    const center = { x: mob.pos.x, y: mob.pos.y + 0.8, z: mob.pos.z }
+    const reach = dist3d(state.me.pos, center)
+    if (reach <= REACH) {
+      if (gotoTarget?.hunt) { gotoTarget = null; state.nav = null }
+      if (!holdWeapon(w)) return
+      if (now - h.lastHit >= HIT_EVERY_MS) { h.lastHit = now; h.hits++; hitEntity(h.id, center) }
+      return
+    }
+    // out of reach: on the move we don't chase (it was in reach a moment ago); else walk up to it
+    if (moving) { state.hunt = null; return }
+    if (!gotoTarget || gotoTarget.hunt) {
+      if (!gotoTarget) startGoto({ x: mob.pos.x, z: mob.pos.z }, { silent: true, task: true, timeoutSec: 30 })
+      if (gotoTarget) { gotoTarget.hunt = true; gotoTarget.x = mob.pos.x; gotoTarget.z = mob.pos.z }
+    }
+  }
+  // after a kill: walk over what dropped (the server gives it to us when we're on it)
+  function lootOrRoam (canFight, moving) {
+    const L = state.loot
+    if (L && Date.now() < L.until && !moving) {
+      let best = null
+      for (const it of state.droppedItems.values()) {
+        const d = dist2d(it.pos, L.pos)
+        if (d < 6 && (!best || dist2d(it.pos, state.me.pos) < dist2d(best.pos, state.me.pos))) best = it
+      }
+      if (best) {
+        if (!gotoTarget) { startGoto({ x: best.pos.x, z: best.pos.z }, { silent: true, task: true, timeoutSec: 8 }); if (gotoTarget) gotoTarget.hunt = true }
+        return
+      }
+      state.loot = null
+    }
+    return idleRoam(canFight, moving)
+  }
+  // combat mode, nothing in sight, nothing else to do: wander about within 16 blocks of where we started
+  function idleRoam (canFight, moving) {
+    if (!canFight || moving || gotoTarget) { if (!canFight || moving) state.roam = null; return }
+    const now = Date.now()
+    if (!state.roam) state.roam = { anchor: toFeet(state.me.pos), nextAt: now + 3000 }
+    if (now < state.roam.nextAt) return
+    state.roam.nextAt = now + 15000 + Math.random() * 10000
+    const a = state.roam.anchor; const ang = Math.random() * Math.PI * 2; const r = 6 + Math.random() * 10
+    const x = Math.floor(a.x + Math.cos(ang) * r); const z = Math.floor(a.z + Math.sin(ang) * r)
+    startGoto({ x: x + 0.5, z: z + 0.5 }, { silent: true, task: true, timeoutSec: 25 })
+    if (gotoTarget) gotoTarget.hunt = true
   }
 
   // which slots to drop for "<item> [count|all]"
@@ -2381,7 +2585,8 @@ async function start () {
   }
   const nearbyDanger = r => dangerMobs(r).length > 0
   // for the pathfinder: stay this far away, and how much each block closer costs
-  const dangerZones = () => dangerMobs(32).map(m => m.type === 'creeper' ? { x: m.pos.x, z: m.pos.z, r: 7, w: 6 } : { x: m.pos.x, z: m.pos.z, r: 4, w: 2 })
+  // in combat mode with a proper weapon we go for hostile mobs instead of round them (creepers still kept away from)
+  const dangerZones = () => dangerMobs(32, combatOn() && (bestWeapon()?.tier || 0) >= 4).map(m => m.type === 'creeper' ? { x: m.pos.x, z: m.pos.z, r: 7, w: 6 } : { x: m.pos.x, z: m.pos.z, r: 4, w: 2 })
   // creeper within 5 blocks → pick a spot ~10 blocks away from it and go there; done once it's 9+ blocks away
   state.flee = null
   function checkFlee () {
@@ -3658,6 +3863,7 @@ async function start () {
         reply(`정보: ${PREFIX}pos, ${PREFIX}where <이름>, ${PREFIX}players, ${PREFIX}time, ${PREFIX}health, ${PREFIX}inv [all|log], ${PREFIX}remind <10m> <내용>, ${PREFIX}reminders`)
         reply(`먹기: ${PREFIX}eat (지금 먹기), ${PREFIX}autoeat [on|off|<배고픔 기준>] / 버리기: ${PREFIX}drop <아이템> [개수|all], ${PREFIX}drop slot <칸> [개수]`)
         reply(`방어구: ${PREFIX}armor (입은 것 보기), ${PREFIX}armor on|off (더 좋은 방어구를 받으면 알아서 입기, 기본 켜짐)`)
+        reply(`전투: ${PREFIX}combat (상태), ${PREFIX}combat on|off (다이아몬드 이상 검·도끼로 적대적인 몹 사냥), ${PREFIX}combat hunt on|off (돌 검 이상으로 야생 동물 사냥해서 음식 모으기, 기본 켜짐)`)
         reply(`알림 설정: ${PREFIX}mobs [add|remove <몹>|all|none], ${PREFIX}range [블록], ${PREFIX}weather [thunder|rain on|off]`)
         if (multiBotHelp()) reply(multiBotHelp())
         break
@@ -3724,6 +3930,27 @@ async function start () {
       case 'eat':
         startEat('manual', reply)
         break
+      case 'combat': { // !combat: status; !combat on|off; !combat hunt on|off (hunting animals for food)
+        const a = (args[0] || '').toLowerCase(); const b = (args[1] || '').toLowerCase()
+        const c = data.settings.combat
+        const on = x => ['on', '켬', '켜기'].includes(x); const off = x => ['off', '끔', '끄기'].includes(x)
+        if (a === 'hunt' && (on(b) || off(b))) { c.hunt = on(b); saveData(); reply(c.hunt ? '돌 검 이상이 있으면 야생 동물을 사냥해서 먹을 걸 모을게요' : '동물 사냥을 하지 않을게요'); break }
+        if (on(a)) {
+          c.enabled = true; saveData(); state.roam = null; state.combatAskAt = 0
+          const w = bestWeapon()
+          reply(w && w.tier >= 4 ? `전투 모드 켰어요. ${itemLabel(w.it.name)}로 적대적인 몹을 잡을게요 (가만히 있을 땐 주변을 돌아다니며 사냥, 이동 중엔 가까이 온 몹만)` : '전투 모드 켰어요. 다이아몬드 이상 검이나 도끼가 있어야 싸울 수 있어요. 봇 근처에 던져 주세요')
+          break
+        }
+        if (off(a)) {
+          c.enabled = false; saveData(); state.roam = null
+          if (state.hunt?.kind === 'combat') { state.hunt = null; if (gotoTarget?.hunt) { gotoTarget = null; state.nav = null } }
+          reply('전투 모드 껐어요'); break
+        }
+        const w = bestWeapon(); const sw = bestWeapon(['sword'])
+        const h = state.hunt && state.mobs.get(state.hunt.id)
+        reply(`전투 모드 ${c.enabled ? '켜짐' : '꺼짐'} / 무기: ${w ? `${itemLabel(w.it.name)}${w.tier >= 4 ? '' : ' (전투엔 다이아몬드 이상 필요)'}` : '없음'} / 동물 사냥 ${c.hunt === false ? '꺼짐' : `켜짐 (${sw && sw.tier >= 2 ? `${itemLabel(sw.it.name)}, 음식 ${foodCount()}개` : '돌 검 이상 필요'})`}${h ? ` / 지금 상대: ${mobLabel(shortName(h.type))}` : ''}`)
+        break
+      }
       case 'armor': { // !armor: what we wear and how good it is; !armor on|off: put on better armor by ourselves
         const a = (args[0] || '').toLowerCase()
         if (['on', '켬', '켜기'].includes(a)) { data.settings.autoArmor = true; saveData(); reply('더 좋은 방어구를 받으면 알아서 입을게요'); setTimeout(checkArmor, 100); break }
@@ -4434,6 +4661,7 @@ async function start () {
 
     if (state.tick % 20n === 5n) watchAir()
     if (state.tick % 60n === 7n && state.spawned) armorTick()
+    if (state.tick % 5n === 3n) huntTick()
     if (state.tick % 20n === 5n) checkStuck(!!(target && (aim || climb || navInfo)) && !state.eat)
     if (!aim) {
       if (state.sprinting) { inputs.push('stop_sprinting'); state.sprinting = false }
