@@ -88,6 +88,13 @@ const B = (x, y, z, name, states, solid) => ({ x, y, z, name, states, solid })
     const r = await go('!goto 3 66 0', 20000)
     check('goal up on a pillar: arrives next to it', r.startsWith('도착'), r)
   }
+  { // open ground, goal off at an angle: walks a straight line to it (not a grid zigzag)
+    await scene([])
+    const r = await go('!goto 12 64 5')
+    const off = Math.max(...track.map(p => Math.abs((p.x - 0.5) * 4.5 - (p.z - 0.5) * 11.5) / Math.hypot(11.5, 4.5)))
+    check('angled goal: arrives', r.startsWith('도착'), r)
+    check('angled goal: walks close to the straight line', off < 0.7, `furthest ${off.toFixed(2)} from the line`)
+  }
   { // long walk: sprints, then stops sprinting near the end
     await scene([])
     const r = await go('!goto 14 64 0')

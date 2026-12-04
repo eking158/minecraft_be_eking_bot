@@ -18,7 +18,7 @@ const WATER = new Set(['water', 'flowing_water'])
 const SWIM_COST = 2.5 // swimming is about half walking speed, and we'd rather keep dry
 const HIGH_EXIT_COST = 25 // swim up to 10 more blocks to find a low bank rather than try a high one
 const EDGE_COST = 3 // standing next to a drop deeper than we'd ever jump down: one slip and we're in a pit
-const EDGE_DEPTH = 4 // a drop this deep (or more) next to a node counts as a cliff edge
+const EDGE_DEPTH = 3 // a drop this deep (or more) next to a node counts as a cliff edge (3: deeper than we can climb out of)
 const SWIM_LIFT = 0.6 // floating at the surface: feet this far above the bottom of the top water cell
 
 const WALL = { collide: true, top: 1, tall: false, bad: false }
@@ -211,7 +211,14 @@ class Pathfinder {
   // don't plan through this spot for a while (the bot couldn't get onto it in the real world)
   avoidNode (x, y, z, ms = 120000) { this.avoid.set(`${x},${y},${z}`, Date.now() + ms) }
 
-  find (from, goal, { radius = 1, maxNodes = 12000, danger = [] } = {}) {
+  // A* to the goal; returns { path, complete, expanded } or null (start unknown). Runs to the end in one go.
+  find (from, goal, opts = {}) {
+    const it = this.search(from, goal, opts)
+    for (;;) { const r = it.next(); if (r.done) return r.value }
+  }
+  // the same search, a slice at a time: a generator that yields after every `slice` expanded nodes, and returns the
+  // result (as find) at the end. Lets the bot spread a long search over several ticks instead of freezing.
+  * search (from, goal, { radius = 1, maxNodes = 12000, danger = [], slice = Infinity } = {}) {
     const now = Date.now()
     for (const [k, t] of this.avoid) if (t < now) this.avoid.delete(k)
     const avoided = n => this.avoid.size > 0 && this.avoid.has(`${n.x},${n.y},${n.z}`)
@@ -246,6 +253,8 @@ class Pathfinder {
     const best = new Map()
     start.g = 0; start.f = h(start); start.parent = null
     open.push(start); best.set(key(start), 0)
+    // partial paths (goal not found in the budget) end at the node closest to the goal that we could still walk back
+    // from: one reached by dropping down further than we can jump back up may be the bottom of a pit
     let closest = start; let closestH = h(start)
     let expanded = 0
     const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]
@@ -254,8 +263,10 @@ class Pathfinder {
       const cur = open.pop()
       if (cur.g > (best.get(key(cur)) ?? Infinity)) continue
       expanded++
+      if (expanded % slice === 0) yield expanded
       if (done(cur)) return { path: this.unwind(cur), complete: true, expanded }
-      const hc = h(cur); if (hc < closestH) { closest = cur; closestH = hc }
+      const hc = h(cur)
+      if (!cur.oneWay && hc < closestH) { closest = cur; closestH = hc }
       // climbing: up/down one cell along ladders/vines, opening trapdoor hatches on the way
       const here = this.cell(cur.x, cur.y, cur.z)
       const vertical = []
@@ -271,7 +282,7 @@ class Pathfinder {
       if (below?.climb || (below?.hatch && below2?.climb)) vertical.push({ dy: -1, climb: 'down', door: here?.hatch ? cur.y : below.hatch ? cur.y - 1 : null })
       for (const v of vertical) {
         const n = { x: cur.x, y: cur.y + v.dy, z: cur.z, F: cur.y + v.dy, climb: v.climb, door: v.door != null ? { x: cur.x, y: v.door, z: cur.z } : null }
-        n.g = cur.g + 1.3 + (n.door ? 2 : 0); n.parent = cur
+        n.g = cur.g + 1.3 + (n.door ? 2 : 0); n.parent = cur; n.oneWay = cur.oneWay
         const k = key(n)
         if (avoided(n) || n.g >= (best.get(k) ?? Infinity)) continue
         best.set(k, n.g); n.f = n.g + h(n); open.push(n)
@@ -291,7 +302,7 @@ class Pathfinder {
         const swim = this.swim && this.isWater(nx, step.y, nz)
         const highExit = step.dh > 0.9 && !swim && this.swim && this.isWater(cur.x, cur.y, cur.z)
         const cost = (dx && dz ? 1.414 : 1) * (swim ? SWIM_COST : 1) + (step.dh > 0.6 ? 0.8 : 0) + (highExit ? HIGH_EXIT_COST : 0) + (step.dh < -0.6 ? -step.dh * 0.2 : 0) + (door ? 2 : 0) + (danger.length ? dangerCost(nx, nz) : 0)
-        const n = { x: nx, y: step.y, z: nz, F: step.F, g: cur.g + cost, parent: cur, swim }
+        const n = { x: nx, y: step.y, z: nz, F: step.F, g: cur.g + cost, parent: cur, swim, oneWay: cur.oneWay || (!swim && step.dh < -1.3) }
         if (!swim) n.g += edgeCost(n)
         const k = key(n)
         if (avoided(n) || n.g >= (best.get(k) ?? Infinity)) continue
@@ -324,7 +335,8 @@ class Pathfinder {
   // every spot we can walk to from `from` (feet), flood-filled with the same moves as find(); stops after maxNodes.
   // returns { nodes, capped } or null when the start isn't known. An area that isn't capped (closed all round, no
   // unloaded terrain at its edge) is a pit / cave we're shut in, however big.
-  reach (from, maxNodes = 400) {
+  // full: keep going past ladders and unloaded terrain (to list everything we can walk to, not to judge "shut in")
+  reach (from, maxNodes = 400, { full = false } = {}) {
     const sx = Math.floor(from.x); const sz = Math.floor(from.z); const fy = Math.floor(from.y + 0.01)
     let start = null
     for (const y of [fy, fy + 1, fy - 1]) { const F = this.floorAt(sx, y, sz); if (F !== null) { start = { x: sx, y, z: sz, F }; break } }
@@ -334,10 +346,10 @@ class Pathfinder {
     while (queue.length) {
       const cur = queue.shift()
       // a ladder / vine here: find() can climb it, so we're not shut in
-      if (this.cell(cur.x, cur.y, cur.z)?.climb || this.cell(cur.x, cur.y - 1, cur.z)?.climb) return { nodes, capped: true }
+      if (!full && (this.cell(cur.x, cur.y, cur.z)?.climb || this.cell(cur.x, cur.y - 1, cur.z)?.climb)) return { nodes, capped: true }
       for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
         // terrain we haven't got yet next to the area: it may well go on there, so we can't call it closed
-        if (this.world.stateIdAt(cur.x + dx, cur.y, cur.z + dz) === null) return { nodes, capped: true }
+        if (this.world.stateIdAt(cur.x + dx, cur.y, cur.z + dz) === null) { if (full) continue; return { nodes, capped: true } }
         const step = this.stepTo(cur.x, cur.z, cur.y, cur.F, cur.x + dx, cur.z + dz)
         if (!step) continue
         const n = { x: cur.x + dx, y: step.y, z: cur.z + dz, F: step.F }

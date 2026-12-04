@@ -1522,6 +1522,38 @@ async function start () {
   // we're stuck, at the end of a partial path, and every few seconds. Returns null when there's no terrain data
   // (then the caller walks straight, like before), or { blocked } when no way was found.
   state.nav = null
+  // the furthest waypoint (up to 8 ahead) we can walk straight to: same floor all the way, nothing special (ladder,
+  // door, water) in between, and every cell our body (0.3 each side) crosses is open with solid ground under it
+  function straightAhead (nav, feet) {
+    const pf = state.pf; let best = nav.i
+    const F = nav.path[nav.i]?.F
+    if (F == null || Math.abs(F - feet.y) > 0.05 || !pf) return best
+    const fy = Math.floor(F + 0.01)
+    const walkable = (x, z) => {
+      const bx = Math.floor(x); const bz = Math.floor(z)
+      const c = pf.cell(bx, fy, bz); const hd = pf.cell(bx, fy + 1, bz); const g = pf.cell(bx, fy - 1, bz)
+      if (pf.avoid.size && pf.avoid.has(`${bx},${fy},${bz}`)) return false // we got stuck there before (something the map doesn't show)
+      return c && hd && g && !c.collide && !c.bad && !c.water && !c.climb && !c.door && !hd.collide && !hd.bad && g.collide && !g.bad && Math.abs((pf.floorAt(bx, fy, bz) ?? -999) - F) < 0.05 &&
+        !pf.nearCliff(bx, F, bz) // never cut a corner along a drop (that's how we'd slip into a pit)
+    }
+    for (let k = nav.i + 1; k < Math.min(nav.path.length, nav.i + 9); k++) {
+      const w = nav.path[k]; const prev = nav.path[k - 1]
+      if (w.climb || w.door || w.swim || prev.door || Math.abs(w.F - F) > 0.05) break
+      const tx = w.x + 0.5; const tz = w.z + 0.5
+      const len = Math.hypot(tx - feet.x, tz - feet.z)
+      const nx = -(tz - feet.z) / (len || 1) * 0.3; const nz = (tx - feet.x) / (len || 1) * 0.3
+      let ok = true
+      for (let t = 0; t <= len && ok; t += 0.25) {
+        const x = feet.x + (tx - feet.x) * t / (len || 1); const z = feet.z + (tz - feet.z) * t / (len || 1)
+        ok = walkable(x, z) && walkable(x + nx, z + nz) && walkable(x - nx, z - nz)
+      }
+      if (!ok) break
+      best = k
+    }
+    return best
+  }
+  const NAV_MAX_NODES = 80000 // ~0.8s of searching in all
+  const NAV_SLICE = 2500 // nodes per tick (~25ms)
   function navigate (goal, radius, me) {
     const now = Date.now()
     const feet = toFeet(me.pos)
@@ -1529,17 +1561,33 @@ async function start () {
     const goalMoved = nav && Math.hypot(nav.goal.x - goal.x, nav.goal.z - goal.z) > 1.5
     const stuck = nav && nav.stuckSince && now - nav.stuckSince > 1500
     const ended = nav && nav.path.length && nav.i >= nav.path.length
-    const stale = nav && now - nav.plannedAt > (nearbyDanger(12) ? 1500 : 5000) // mobs move: re-plan more often near them
+    // mobs move: re-plan often near them; a whole path to the goal stays good for a while, a partial one less so
+    const stale = nav && now - nav.plannedAt > (nearbyDanger(12) ? 1500 : nav.complete ? 15000 : 5000)
     // re-plan at most every 0.3s; when nothing was found, wait 1s between tries (terrain may still be loading)
-    if ((!nav || goalMoved || stuck || ended || stale || !nav.path.length) && (!nav || now - nav.plannedAt > (nav.path.length ? 300 : 1000))) {
+    const wantPlan = (!nav || goalMoved || stuck || ended || stale || !nav.path.length) && (!nav || now - nav.plannedAt > (nav.path.length ? 300 : 1000))
+    let job = state.navJob
+    if (job && Math.hypot(job.goal.x - goal.x, job.goal.z - goal.z) > 1.5) job = state.navJob = null // the goal changed: start over
+    if (wantPlan && !job) {
       state.pf = state.pf || new Pathfinder(state.world)
       state.pf.swim = data.settings.move.swim || (data.settings.move.boat && boatSlot() >= 0) // a boat crosses water too
-      const r = state.pf.find(feet, goal, { radius, danger: dangerZones() })
-      if (!r) { state.nav = null; return null }
-      const failed = r.path.length || r.complete ? 0 : (nav?.failed || 0) + 1 // "already there" isn't a failure
-      nav = state.nav = { goal: { ...goal }, path: r.path, i: 0, plannedAt: now, complete: r.complete, failed, bestDist: Infinity, progressAt: now, stuckSince: 0 }
-      if (r.path.length) log('move', `경로: ${r.path.length}칸${r.complete ? '' : ' (일부만, 가서 다시 찾아요)'} (탐색 ${r.expanded}칸)`)
+      // the map is known: search far (up to NAV_MAX_NODES), a slice per tick so walking doesn't freeze
+      job = state.navJob = { it: state.pf.search(feet, goal, { radius, danger: dangerZones(), maxNodes: NAV_MAX_NODES, slice: NAV_SLICE }), goal: { ...goal }, startedAt: now }
     }
+    if (job) {
+      const step = job.it.next()
+      if (step.done) {
+        state.navJob = null
+        const r = step.value
+        if (!r) { state.nav = null; return null }
+        const failed = r.path.length || r.complete ? 0 : (nav?.failed || 0) + 1 // "already there" isn't a failure
+        // we kept walking while it searched: start from the waypoint nearest to where we are now
+        let i0 = 0
+        for (let i = 1; i < Math.min(r.path.length, 16); i++) if (Math.hypot(r.path[i].x + 0.5 - feet.x, r.path[i].z + 0.5 - feet.z) < Math.hypot(r.path[i0].x + 0.5 - feet.x, r.path[i0].z + 0.5 - feet.z)) i0 = i
+        nav = state.nav = { goal: { ...goal }, path: r.path, i: i0, plannedAt: now, complete: r.complete, failed, bestDist: Infinity, progressAt: now, stuckSince: 0 }
+        if (r.path.length) log('move', `경로: ${r.path.length}칸${r.complete ? '' : ' (일부만, 가서 다시 찾아요)'} (탐색 ${r.expanded}칸${now - job.startedAt > 60 ? `, ${((now - job.startedAt) / 1000).toFixed(1)}초` : ''})`)
+      } else if (!nav || goalMoved || !nav.path.length) return { searching: true } // nothing to follow meanwhile: wait
+    }
+    if (!nav) return { searching: true }
     if (!nav.path.length) return nav.complete ? { pathEnd: true, complete: true } : { blocked: true, failed: nav.failed }
     // move on to the next waypoint once we're on this one
     let wp = nav.path[nav.i]
@@ -1553,6 +1601,9 @@ async function start () {
       } else break
     }
     if (!wp) return { pathEnd: true, complete: nav.complete }
+    // cut corners: on flat ground, head straight for a waypoint further on when the straight line there is clear
+    const far = straightAhead(nav, feet)
+    if (far > nav.i) { nav.i = far; wp = nav.path[far]; nav.bestDist = Infinity; nav.progressAt = now; nav.stuckSince = 0 }
     const d = Math.hypot(wp.x + 0.5 - feet.x, wp.z + 0.5 - feet.z, wp.F - feet.y) // 3D: climbing counts as progress
     if (d < nav.bestDist - 0.05) { nav.bestDist = d; nav.progressAt = now; nav.stuckSince = 0 } else if (now - nav.progressAt > 1000 && !nav.stuckSince) nav.stuckSince = now
     const door = wp.door || state.pf.doorIn(wp.x, wp.F, wp.z) // a closed door/hatch on the way: open it first
@@ -2254,7 +2305,14 @@ async function start () {
     const wet = !!state.pf?.isWater(Math.floor(me.x), Math.floor(feet.y + 0.05), Math.floor(me.z))
     if (now - w.at < (wet ? 5000 : 30000)) return
     w.at = now; w.tries++
-    const wp = state.nav?.path?.[state.nav.i]
+    // the waypoint we head for may be several ahead (corner cutting): blame the path cell right in front of us
+    let wp = state.nav?.path?.[state.nav.i]
+    if (wp && state.nav.i > 0) {
+      const dl = Math.hypot(wp.x + 0.5 - me.x, wp.z + 0.5 - me.z) || 1
+      const probe = { x: me.x + (wp.x + 0.5 - me.x) / dl * 0.5, z: me.z + (wp.z + 0.5 - me.z) / dl * 0.5 }
+      let bestD = Infinity
+      for (const n of state.nav.path.slice(0, state.nav.i + 1)) { const d = Math.hypot(n.x + 0.5 - probe.x, n.z + 0.5 - probe.z); if (d < bestD) { bestD = d; wp = n } }
+    }
     const around = wp ? [-1, 0, 1, 2].map(dy => `${Math.floor(wp.F) + dy}:${state.world.blockAt(wp.x, Math.floor(wp.F) + dy, wp.z)?.name || '?'}`).join(' ') : ''
     log('move', `${wet ? '물속에서 5' : '30'}초 동안 거의 못 움직였어요 (${fmt(feet)}, ${w.tries}번째). ${wp ? `막힌 지점 (${wp.x}, ${wp.F}, ${wp.z}) [${around}] 을 피해서 ` : ''}다른 길을 찾아요`)
     if (wp) state.pf.avoidNode(wp.x, wp.y, wp.z)
@@ -2369,7 +2427,7 @@ async function start () {
   function closeDoorsBehind () {
     if (!state.openedDoors.length || !state.me.pos) return
     const now = Date.now()
-    const inDoorway = (pos, feetY, d) => Math.abs(pos.x - (d.x + 0.5)) < 0.8 && Math.abs(pos.z - (d.z + 0.5)) < 0.8 && feetY > d.y - 2.2 && feetY < d.y + 2
+    const inDoorway = (pos, feetY, d) => Math.abs(pos.x - (d.x + 0.5)) < 0.7 && Math.abs(pos.z - (d.z + 0.5)) < 0.7 && feetY > d.y - 2.2 && feetY < d.y + 2
     state.openedDoors = state.openedDoors.filter(o => {
       const d = o.door
       const dist = dist2d(state.me.pos, { x: d.x + 0.5, z: d.z + 0.5 })
@@ -2400,11 +2458,11 @@ async function start () {
   // ---- movement helpers ----
   // onDone('arrived' | 'timeout' | 'noway') is called when this walk ends by itself (not when it's cancelled);
   // without `task` a new walk also ends a running route / exploration
-  function startGoto (pos, { silent = false, onDone = null, timeoutSec, task = false } = {}) {
+  function startGoto (pos, { silent = false, onDone = null, timeoutSec, task = false, yTol } = {}) {
     if (state.sleeping) wake()
     if (!task) cancelTasks()
     log('move', `이동 시작 위치(예측): ${state.me.pos ? fmt(toFeet(state.me.pos)) : '?'}`)
-    gotoTarget = { x: pos.x, y: pos.y ?? null, z: pos.z, silent, onDone, timeoutSec }
+    gotoTarget = { x: pos.x, y: pos.y ?? null, z: pos.z, silent, onDone, timeoutSec, yTol }
     followTarget = ''
     state.gotoStartedAt = Date.now()
   }
@@ -2412,7 +2470,7 @@ async function start () {
   function endGoto (result) {
     const done = gotoTarget?.onDone
     gotoTarget = null
-    state.nav = null
+    state.nav = null; state.navJob = null
     if (done) done(result)
   }
 
@@ -3109,6 +3167,18 @@ async function start () {
       state.lowHpExplore = { e, at: Date.now() } // dying anyway soon after: carry on after respawn
     }
   }
+  // feet height of the open ground at x,z (the highest solid block that isn't a tree, or the top of water), or null
+  function surfaceFeet (x, z) {
+    const col = state.world.columns?.get(`${x >> 4},${z >> 4}`)
+    if (!col) return null
+    for (let y = (col.maxY ?? 320) - 1; y > (col.minY ?? -64); y--) {
+      const b = blockInfo(x, y, z)
+      if (!b || b.air) continue
+      if (/leaves|log$|wood$|vine|snow_layer|tallgrass|short_grass|flower/.test(b.name)) continue
+      if (/water/.test(b.name) || b.solid) return y + 1
+    }
+    return null
+  }
   function exploreTarget (e) { // the best unvisited spot around here, or null
     const me = toFeet(state.me.pos)
     let best = null
@@ -3134,7 +3204,11 @@ async function start () {
     const best = exploreTarget(e)
     if (!best) return exploreBacktrack(e, '근처에 안 가본 곳이 없어요')
     e.heading = best.ang; e.legs++
-    startGoto({ x: Math.round(best.x) + 0.5, z: Math.round(best.z) + 0.5 }, {
+    // stay on the surface (the map is known for moving): aim at the ground under the open sky there, not a cave below
+    const sx = Math.round(best.x); const sz = Math.round(best.z)
+    const surf = surfaceFeet(sx, sz)
+    startGoto({ x: sx + 0.5, y: surf ?? undefined, z: sz + 0.5 }, {
+      yTol: 3,
       silent: true,
       task: true,
       timeoutSec: 90,
@@ -3812,7 +3886,7 @@ async function start () {
       target = { pos: { x: gotoTarget.x, y: gotoTarget.y != null ? gotoTarget.y + EYE_HEIGHT : me.pos.y, z: gotoTarget.z } }
       stopDistance = 1
       // arrived: horizontally close and, when the target has a height, at about that height (not on a roof above it)
-      const levelOk = gotoTarget.y == null || Math.abs(toFeet(me.pos).y - gotoTarget.y) <= 0.5
+      const levelOk = gotoTarget.y == null || Math.abs(toFeet(me.pos).y - gotoTarget.y) <= (gotoTarget.yTol ?? 0.5)
       if (!levelOk && dist2d(me.pos, target.pos) <= stopDistance) stopDistance = 0.2 // keep navigating to the right level
       if (levelOk && dist2d(me.pos, target.pos) <= 1) {
         if (!gotoTarget.silent) say(`도착했어요: ${fmt(toFeet(me.pos))}`)
@@ -3871,7 +3945,7 @@ async function start () {
       const exact = gotoTarget && !flee
       const goalY = flee ? undefined : gotoTarget ? gotoTarget.y : target.pos.y - EYE_HEIGHT // feet height of the goal (players: eye - 1.62)
       // following a player: any spot near them is fine, height can differ more (they may be on a slab, jumping...)
-      const nav = navInfo = navigate({ x: target.pos.x, y: goalY ?? undefined, z: target.pos.z, yTolerance: exact ? 0.5 : 1.6 }, exact ? 0.8 : flee ? 2 : Math.max(1, stopDistance - 1), me)
+      const nav = navInfo = navigate({ x: target.pos.x, y: goalY ?? undefined, z: target.pos.z, yTolerance: exact ? (gotoTarget.yTol ?? 0.5) : 1.6 }, exact ? 0.8 : flee ? 2 : Math.max(1, stopDistance - 1), me)
       if (!nav) { // no terrain data here: old behaviour (straight line, jump when not making progress)
         aim = target.pos
         const now = Date.now(); const lp = state.lastProgress

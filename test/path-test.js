@@ -27,6 +27,24 @@ function makeWorld (build) {
 const feet = (x, z) => ({ x: x + 0.5, y: 64, z: z + 0.5 })
 const onPath = (r, pred) => r.path.some(pred)
 
+{ // the search a slice at a time gives the same answer as all at once, and a deep budget finds a long detour
+  const w = makeWorld(set => { for (let z = -29; z <= 29; z++) if (z !== 28) for (let y = 64; y <= 66; y++) set(5, y, z, 'stone') })
+  const pf = new Pathfinder(w)
+  const all = pf.find(feet(0, 0), { x: 10.5, y: 64, z: 0.5 }, { maxNodes: 80000 })
+  const it = pf.search(feet(0, 0), { x: 10.5, y: 64, z: 0.5 }, { maxNodes: 80000, slice: 500 })
+  let slices = 0; let r
+  for (;;) { const s = it.next(); if (s.done) { r = s.value; break } slices++ }
+  check('sliced search: same path as all at once, in several slices', all.complete && r.complete && r.path.length === all.path.length && slices > 1, `${slices} slices, ${r.path.length} vs ${all.path.length}`)
+}
+{ // goal out of reach behind a high wall, a 3-deep pit right in front of it: the partial path stops beside the pit, not in it
+  const w = makeWorld(set => {
+    for (let z = -30; z <= 30; z++) for (let y = 64; y <= 67; y++) set(9, y, z, 'stone')
+    for (let x = 6; x <= 8; x++) for (let z = -1; z <= 1; z++) { set(x, 60, z, 'stone'); for (let y = 61; y <= 63; y++) set(x, y, z, 'air') }
+  })
+  const r = new Pathfinder(w).find(feet(0, 0), { x: 25.5, y: 64, z: 0.5 }, { maxNodes: 3000 })
+  const end = r.path.at(-1)
+  check('partial path: never ends down in a pit it can\'t climb out of', !r.complete && end && end.F >= 64, JSON.stringify(end))
+}
 { // open field
   const r = new Pathfinder(makeWorld(() => {})).find(feet(0, 0), { x: 10.5, y: 64, z: 0.5 })
   check('open field: complete, ~10 steps', r.complete && r.path.length >= 9 && r.path.length <= 11, `${r.path.length} steps`)
