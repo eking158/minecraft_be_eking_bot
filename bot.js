@@ -283,7 +283,15 @@ const FOODS = [
   ['suspicious_stew', '수상한 스튜', 6, 32, true]
 ]
 const FOOD = new Map(FOODS.map(([id, ko, points, ticks, risky]) => [id, { id, ko, points, ticks, risky: !!risky }]))
-const itemLabel = id => FOOD.get(id)?.ko || id
+// armor in Korean: '<material> <piece>' (iron_helmet → 철 투구)
+const ARMOR_KO_MAT = { leather: '가죽', chainmail: '사슬', iron: '철', golden: '금', diamond: '다이아몬드', netherite: '네더라이트', copper: '구리' }
+const ARMOR_KO_PIECE = { helmet: '투구', chestplate: '흉갑', leggings: '레깅스', boots: '부츠' }
+function armorLabel (id) {
+  if (id === 'turtle_helmet') return '거북 등딱지'
+  const m = /^([a-z]+)_(helmet|chestplate|leggings|boots)$/.exec(id || '')
+  return m && ARMOR_KO_MAT[m[1]] ? `${ARMOR_KO_MAT[m[1]]} ${ARMOR_KO_PIECE[m[2]]}` : null
+}
+const itemLabel = id => FOOD.get(id)?.ko || armorLabel(id) || id
 // Korean words for common blocks → search term for World.matchNames (which matches every id containing it)
 const BLOCK_ALIASES = {
   다이아: 'diamond', 다이아몬드: 'diamond', 철: 'iron_ore', 철광석: 'iron_ore', 금: 'gold_ore', 금광석: 'gold_ore', 석탄: 'coal_ore',
@@ -1321,6 +1329,13 @@ async function start () {
       const entry = state.pendingStacks.get(r.request_id)
       if (!entry) continue
       state.pendingStacks.delete(r.request_id)
+      if (entry.equip) {
+        if (r.status === 'ok') { if (data.dropMethod !== entry.method) { data.dropMethod = entry.method; saveData() } finishEquip(entry, true) } else if (entry.method === 'packet' && !entry.retried) {
+          entry.retried = true; entry.method = 'auth'; entry.request = equipRequest(entry.invSlot, entry.armorSlot)
+          state.pendingStacks.set(entry.request.request_id, entry); sendStackRequest(entry)
+        } else finishEquip(entry, false, `서버가 거절 (${r.status})`)
+        continue
+      }
       if (r.status === 'ok') {
         // apply the slot contents the server reports back
         for (const c of r.containers || []) {
@@ -1347,6 +1362,108 @@ async function start () {
       }
     }
   })
+
+  // ---- wearing armor ----
+  // Armor given to the bot (picked up into the inventory) goes on by itself when it beats what we're wearing in that
+  // slot: material first (armor points + toughness), then enchantments (protection kinds count most), and a worn-out
+  // piece is worth less. Never anything with the curse of binding (it could never come off again).
+  // Equipping is an item_stack_request moving the piece into the armor container (slot 0 head .. 3 feet): 'place'
+  // into an empty slot, 'swap' with what's there (the old piece goes back to the inventory).
+  const ARMOR_SLOTS = ['머리', '몸통', '다리', '발']
+  const ARMOR_KIND = [/(_helmet|^turtle_helmet)$/, /_chestplate$/, /_leggings$/, /_boots$/]
+  const ARMOR_POINTS = { // [helmet, chestplate, leggings, boots], toughness
+    leather: [[1, 3, 2, 1], 0], golden: [[2, 5, 3, 1], 0], chainmail: [[2, 5, 4, 1], 0], copper: [[2, 4, 3, 1], 0],
+    iron: [[2, 6, 5, 2], 0], diamond: [[3, 8, 6, 3], 2], netherite: [[3, 8, 6, 3], 3], turtle: [[2, 0, 0, 0], 0]
+  }
+  const ENCH = { 0: '보호', 1: '화염 보호', 2: '가벼운 착지', 3: '폭발 보호', 4: '발사체 보호', 5: '가시', 6: '호흡', 7: '물갈퀴', 8: '친수성', 17: '내구성', 26: '수선', 27: '귀속 저주', 28: '소실 저주' }
+  const armorSlotOf = name => ARMOR_KIND.findIndex(re => re.test(name || ''))
+  // the item's NBT (Damage, ench list) in whichever shape the protocol library hands it to us
+  function itemNbt (raw) {
+    const n = raw?.extra?.nbt?.nbt ?? raw?.extra?.nbt
+    return n?.value || {}
+  }
+  const nbtVal = v => (v && typeof v === 'object' && 'value' in v ? v.value : v)
+  function armorEnchants (raw) {
+    const list = nbtVal(itemNbt(raw).ench)
+    const arr = Array.isArray(list) ? list : Array.isArray(list?.value) ? list.value : []
+    return arr.map(e => ({ id: Number(nbtVal(e.id ?? e.value?.id)), lvl: Number(nbtVal(e.lvl ?? e.value?.lvl)) || 1 })).filter(e => Number.isFinite(e.id))
+  }
+  // how good a piece is for its slot (higher is better), with the parts for the log; null = not armor / never wear
+  function armorScore (it) {
+    if (!it) return null
+    const slot = armorSlotOf(it.name)
+    if (slot < 0) return null
+    const mat = it.name.replace(/_(helmet|chestplate|leggings|boots)$/, '')
+    const [pts, tough] = ARMOR_POINTS[mat] || [[1, 1, 1, 1], 0]
+    const ench = armorEnchants(it.raw)
+    if (ench.some(e => e.id === 27)) return { slot, score: -Infinity, why: '귀속 저주' }
+    let bonus = 0
+    for (const e of ench) bonus += e.id === 0 ? e.lvl * 0.75 : [1, 3, 4].includes(e.id) ? e.lvl * 0.4 : e.id === 28 ? 0 : e.lvl * 0.2
+    const max = state.world?.registry?.itemsByName?.[it.name]?.maxDurability || 0
+    const damage = Number(nbtVal(itemNbt(it.raw).Damage)) || 0
+    const left = max ? Math.max(0, (max - damage) / max) : 1
+    const wear = left < 0.1 ? 0.4 : 0.85 + 0.15 * left // nearly broken: much less worth it
+    const score = (pts[slot] + tough * 0.5 + bonus) * wear
+    return { slot, score, left, ench, why: `${ARMOR_KO_MAT[mat] || mat} 방어 ${pts[slot]}${tough ? `+강도${tough}` : ''}${ench.length ? `, 인챈트 ${ench.map(e => `${ENCH[e.id] || e.id} ${e.lvl}`).join('/')}` : ''}, 내구도 ${Math.round(left * 100)}%` }
+  }
+  state.armorPending = null
+  function checkArmor () {
+    if (data.settings.autoArmor === false || state.dead || !state.windows?.armor || state.armorPending) return
+    for (let slot = 0; slot < 4; slot++) {
+      const worn = state.windows.armor[slot]
+      const cur = worn ? armorScore(worn)?.score ?? 0 : 0
+      if (worn && armorScore(worn)?.why === '귀속 저주') continue // can't take that one off
+      let best = null
+      state.inventory.forEach((it, i) => {
+        if (!it || it.guessed) return // picked up but not confirmed by the server yet: wait for the real slot
+        const sc = armorScore(it)
+        if (!sc || sc.slot !== slot || !(sc.score > cur + 0.01)) return
+        if (!best || sc.score > best.sc.score) best = { i, it, sc }
+      })
+      if (best) return equipArmor(best.i, slot, best.sc, worn)
+    }
+  }
+  function equipRequest (invSlot, armorSlot) {
+    const it = state.inventory[invSlot]; const worn = state.windows.armor[armorSlot]
+    const id = state.nextRequestId; state.nextRequestId -= 2
+    const source = { slot_type: { container_id: invSlot < 9 ? 'hotbar' : 'inventory', dynamic_container_id: undefined }, slot: invSlot, stack_id: it.raw.stack_id ?? 0 }
+    const destination = { slot_type: { container_id: 'armor', dynamic_container_id: undefined }, slot: armorSlot, stack_id: worn?.raw?.stack_id ?? 0 }
+    const action = worn ? { type_id: 'swap', legacy_type_id: 2, source, destination } : { type_id: 'place', legacy_type_id: 1, count: 1, source, destination }
+    return { request_id: id, actions: [action], custom_names: [], cause: 'chat_public' }
+  }
+  function equipArmor (invSlot, armorSlot, sc, worn) {
+    const method = data.dropMethod === 'auth' ? 'auth' : 'packet'
+    const request = equipRequest(invSlot, armorSlot)
+    const it = state.inventory[invSlot]
+    const entry = { equip: true, invSlot, armorSlot, method, request, name: it.name, worn }
+    state.armorPending = entry
+    state.pendingStacks.set(request.request_id, entry)
+    log('info', `방어구 입기: ${itemLabel(it.name)} → ${ARMOR_SLOTS[armorSlot]} (${sc.why})${worn ? `, 벗는 것: ${itemLabel(worn.name)}` : ''}`)
+    sendStackRequest(entry)
+    setTimeout(() => {
+      if (!state.pendingStacks.has(request.request_id)) return
+      state.pendingStacks.delete(request.request_id)
+      finishEquip(entry, false, '서버 응답 없음')
+    }, 4000)
+  }
+  function finishEquip (entry, ok, why) {
+    if (state.armorPending === entry) state.armorPending = null
+    if (ok) {
+      // the server's answer may not list both sides: swap them ourselves (the next full inventory corrects us)
+      const it = state.inventory[entry.invSlot]
+      state.windows.armor[entry.armorSlot] = it || state.windows.armor[entry.armorSlot]
+      state.inventory[entry.invSlot] = entry.worn || null
+      say(`${itemLabel(entry.name)}을(를) 입었어요${entry.worn ? ` (${itemLabel(entry.worn.name)} 벗음)` : ''}`)
+      setTimeout(checkArmor, 500) // maybe another piece to put on
+    } else {
+      log('warn', `방어구 입기 실패: ${itemLabel(entry.name)} (${why})`)
+      state.armorFailed = { name: entry.name, at: Date.now() }
+    }
+  }
+  function armorTick () { // every 3s from tick(): a refused piece waits a minute before we try again
+    if (state.armorFailed && Date.now() - state.armorFailed.at < 60000) return
+    checkArmor()
+  }
 
   // which slots to drop for "<item> [count|all]"
   function planDrop (term, countText) {
@@ -3540,6 +3657,7 @@ async function start () {
         reply(`블록: ${PREFIX}block [x y z], ${PREFIX}find <블록> [반경], ${PREFIX}world, ${PREFIX}biome [이름|all|alert on/off], ${PREFIX}sleep [반경], ${PREFIX}wake`)
         reply(`정보: ${PREFIX}pos, ${PREFIX}where <이름>, ${PREFIX}players, ${PREFIX}time, ${PREFIX}health, ${PREFIX}inv [all|log], ${PREFIX}remind <10m> <내용>, ${PREFIX}reminders`)
         reply(`먹기: ${PREFIX}eat (지금 먹기), ${PREFIX}autoeat [on|off|<배고픔 기준>] / 버리기: ${PREFIX}drop <아이템> [개수|all], ${PREFIX}drop slot <칸> [개수]`)
+        reply(`방어구: ${PREFIX}armor (입은 것 보기), ${PREFIX}armor on|off (더 좋은 방어구를 받으면 알아서 입기, 기본 켜짐)`)
         reply(`알림 설정: ${PREFIX}mobs [add|remove <몹>|all|none], ${PREFIX}range [블록], ${PREFIX}weather [thunder|rain on|off]`)
         if (multiBotHelp()) reply(multiBotHelp())
         break
@@ -3606,6 +3724,18 @@ async function start () {
       case 'eat':
         startEat('manual', reply)
         break
+      case 'armor': { // !armor: what we wear and how good it is; !armor on|off: put on better armor by ourselves
+        const a = (args[0] || '').toLowerCase()
+        if (['on', '켬', '켜기'].includes(a)) { data.settings.autoArmor = true; saveData(); reply('더 좋은 방어구를 받으면 알아서 입을게요'); setTimeout(checkArmor, 100); break }
+        if (['off', '끔', '끄기'].includes(a)) { data.settings.autoArmor = false; saveData(); reply('방어구를 알아서 입지 않을게요'); break }
+        const worn = [0, 1, 2, 3].map(i => {
+          const it = state.windows?.armor?.[i]; const sc = it && armorScore(it)
+          return `${ARMOR_SLOTS[i]}: ${it ? `${itemLabel(it.name)} (${sc?.why || '?'})` : '없음'}`
+        })
+        reply(`방어구 자동 입기 ${data.settings.autoArmor === false ? '꺼짐' : '켜짐'} / ${worn.join(' / ')}`)
+        if (data.settings.autoArmor !== false) checkArmor()
+        break
+      }
       case 'autoeat': {
         const ae = data.settings.autoEat
         const a = (args[0] || '').toLowerCase()
@@ -4303,6 +4433,7 @@ async function start () {
     }
 
     if (state.tick % 20n === 5n) watchAir()
+    if (state.tick % 60n === 7n && state.spawned) armorTick()
     if (state.tick % 20n === 5n) checkStuck(!!(target && (aim || climb || navInfo)) && !state.eat)
     if (!aim) {
       if (state.sprinting) { inputs.push('stop_sprinting'); state.sprinting = false }
