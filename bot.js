@@ -2300,8 +2300,14 @@ async function start () {
     const now = Date.now()
     const me = state.me.pos
     if (!moving || !me) { state.stuckWatch = null; return }
+    // judge by where the server last put us when it's been correcting us: our own guess runs ahead (up to ~2 blocks)
+    // before each correction pulls it back, which would keep restarting the watch while we really stand still
+    const ls = state.moveDiag.lastServer
+    const here = ls && now - ls.at < 3000 ? ls.pos : me
     const w = state.stuckWatch
-    if (!w || dist3d(w.pos, me) > 2) { state.stuckWatch = { pos: { ...me }, at: now, tries: w && dist3d(w.pos, me) < 6 ? w.tries : 0 }; return }
+    // moved on: 2 blocks sideways, or 3 up/down (bobbing in water or being pushed back up and down isn't progress)
+    const movedOn = (a, b) => dist2d(a, b) > 2 || Math.abs(a.y - b.y) > 3
+    if (!w || movedOn(w.pos, here)) { state.stuckWatch = { pos: { ...here }, at: now, tries: w && dist3d(w.pos, here) < 6 ? w.tries : 0 }; return }
     const feet = toFeet(me)
     const wet = !!state.pf?.isWater(Math.floor(me.x), Math.floor(feet.y + 0.05), Math.floor(me.z))
     if (now - w.at < (wet ? 5000 : 30000)) return
