@@ -2754,18 +2754,24 @@ async function start () {
     // in water we swim (up, and out) rather than dig; the walkable-area check doesn't work from under the surface
     const f = toFeet(state.me.pos); const bx = Math.floor(f.x); const bz = Math.floor(f.z)
     if (state.pf.isWater(bx, Math.floor(f.y + 0.05), bz) || state.pf.isWater(bx, Math.floor(state.me.pos.y), bz)) return false
-    const r = state.pf.reach(toFeet(state.me.pos), TRAP_AREA)
-    return !!r && !r.capped
+    const f0 = toFeet(state.me.pos)
+    const r = state.pf.reach(f0, TRAP_AREA)
+    if (!r || r.capped) return false
+    if (!r.climb) return true
+    // a ladder or vine inside: closed only if a real search (which climbs) also runs out of places to go
+    const far = { x: f0.x + 1000, y: f0.y, z: f0.z }
+    const s = state.pf.find(f0, far, { maxNodes: TRAP_AREA * 3 })
+    return !!s && !s.complete && s.expanded < TRAP_AREA * 3
   }
   // may we dig this block? true, 'air' (nothing to dig) or false
   // 'air' (nothing to dig), true (ok to dig), or why not (a short Korean reason)
-  function digVerdict (x, y, z, maxSec = 10) {
+  function digVerdict (x, y, z, maxSec = 10, below = false) {
     const info = blockInfo(x, y, z)
     if (!info) return '모름'
     if (info.air) return 'air'
     if (!NATURAL.test(info.name)) return `${info.name}(자연 블록 아님)`
     if (!info.diggable || !(info.hardness >= 0) || handBreakSec(info) > maxSec) return `${info.name}(맨손으로 ${handBreakSec(info).toFixed(0)}초)`
-    if (y < feetCell().y) return `${info.name}(발밑)`
+    if (y < feetCell().y && !below) return `${info.name}(발밑)`
     // getting out is moving, and for moving the map is known: never open a block onto water or lava behind it
     for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) {
       const n = blockInfo(x + dx, y + dy, z + dz)
@@ -2946,8 +2952,26 @@ async function start () {
     // sand/gravel fell into our head space: dig it out first (it's choking us)
     const headNow = blockInfo(c.x, c.y + 1, c.z)
     if (headNow?.solid && FALLING.test(headNow.name)) return digBlock({ x: c.x, y: c.y + 1, z: c.z }, after(dug, 1000))
-    const item = placeableSlot()
-    if (item) { // 1. pillar straight up: dig what's over our head, jump and put a block under us
+    // climbing down our own column (nothing to stand on beside it): don't build it straight back up
+    const aloneHere = DIRS4.every(([dx, dz]) => !blockInfo(c.x + dx, c.y - 1, c.z + dz)?.solid)
+    if (e.descending && !aloneHere) e.descending = false
+    const item = e.descending ? null : placeableSlot()
+    // a pillar only gets us out next to a wall we can step off onto: never build a tower in the open (that just
+    // strands us up in the air). No wall beside us: first step over to a spot next to one
+    const wallAt = (x, z) => DIRS4.some(([dx, dz]) => blockInfo(x + dx, c.y, z + dz)?.solid)
+    const wallBeside = wallAt(c.x, c.z)
+    if (item && !wallBeside) {
+      for (const [dx, dz] of DIRS4) {
+        const n = { x: c.x + dx, y: c.y, z: c.z + dz }
+        const open = y => { const b = blockInfo(n.x, y, n.z); return b && !b.solid && !/water|lava/.test(b.name) }
+        if (blockInfo(n.x, c.y - 1, n.z)?.solid && open(c.y) && open(c.y + 1) && wallAt(n.x, n.z) && !(e.wallSteps || new Set()).has(`${n.x},${n.z}`)) {
+          e.wallSteps = e.wallSteps || new Set(); e.wallSteps.add(`${n.x},${n.z}`)
+          log('move', `탈출: 벽 옆으로 가서 쌓을게요 (${n.x}, ${n.y}, ${n.z})`)
+          return escapeMove(n)
+        }
+      }
+    }
+    if (item && wallBeside) { // 1. pillar straight up: dig what's over our head, jump and put a block under us
       const head = { x: c.x, y: c.y + 2, z: c.z }
       const v = safeToDig(head.x, head.y, head.z, e.hard ? 40 : 10)
       if (v === 'air') return placeUnderFeet(after(() => e.placed++))
@@ -2963,7 +2987,7 @@ async function start () {
     if (!s && !e.hard) { // 4. nothing else works: also dig the slow ones (ores, deepslate… up to 40s each by hand)
       e.hard = true
       log('move', `탈출: 다른 방법이 없어서 오래 걸리는 블록도 캘게요 (계단 못 만드는 이유: ${stairWhyNot(c)})`)
-      if (item) return setTimeout(escapeStep, 100) // the pillar may work now
+      if (item && wallBeside) return setTimeout(escapeStep, 100) // the pillar may work now
       s = stairStep(c, e.toward, 40)
     } else if (!s) s = stairStep(c, e.toward, 40)
     if (!s) { // 5. no way up from this column (e.g. sand/gravel over our head): tunnel sideways a block and try from there
@@ -2973,6 +2997,19 @@ async function start () {
         e.sideSeen.add(`${side.go.x},${side.go.z}`)
         if (side.down) log('move', `탈출: 사방이 비어서 옆으로 내려가서 다시 해 볼게요 (${side.go.x}, ${side.go.y}, ${side.go.z})`)
         return escapeMove(side.go)
+      }
+    }
+    // 6. nothing beside us to stand on, nothing to dig or build with (on top of a tall column, e.g. our own pillar
+    // with the walls dug away): dig down through the block we stand on (we drop a block onto the one below and
+    // pick up what we dug), so we get back down to where there are walls again
+    if (!s) {
+      const under = { x: c.x, y: c.y - 1, z: c.z }
+      const floor2 = blockInfo(c.x, c.y - 2, c.z)
+      const alone = DIRS4.every(([dx, dz]) => !blockInfo(c.x + dx, c.y - 1, c.z + dz)?.solid) // a column on its own, not a pit floor
+      if (alone && (e.downs || 0) < 40 && floor2?.solid && !/water|lava/.test(floor2.name) && digVerdict(under.x, under.y, under.z, 40, true) === true) {
+        e.downs = (e.downs || 0) + 1; e.descending = true
+        log('move', `탈출: 디딜 곳이 없어서 발밑을 파고 한 칸 내려가요 (${under.x}, ${under.y}, ${under.z})`)
+        return digBlock(under, after(() => { dug(); state.me.pos = { ...state.me.pos, y: under.y + EYE_HEIGHT } }, 800)) // we drop onto the block below
       }
     }
     // sand/gravel above it will drop into the hole: give it time to land before we look again

@@ -343,10 +343,11 @@ class Pathfinder {
     if (!start) { if (this.world.stateIdAt(sx, fy, sz) === null) return null; start = { x: sx, y: fy, z: sz, F: from.y } }
     const key = n => `${n.x},${n.y},${n.z}`
     const seen = new Set([key(start)]); const nodes = [start]; const queue = [start]
+    let climb = false
     while (queue.length) {
       const cur = queue.shift()
-      // a ladder / vine here: find() can climb it, so we're not shut in
-      if (!full && (this.cell(cur.x, cur.y, cur.z)?.climb || this.cell(cur.x, cur.y - 1, cur.z)?.climb)) return { nodes, capped: true }
+      // a ladder / vine here: find() may climb it (only find() knows where it leads): the caller checks with find()
+      if (this.cell(cur.x, cur.y, cur.z)?.climb || this.cell(cur.x, cur.y - 1, cur.z)?.climb) climb = true
       for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
         // terrain we haven't got yet next to the area: it may well go on there, so we can't call it closed
         if (this.world.stateIdAt(cur.x + dx, cur.y, cur.z + dz) === null) { if (full) continue; return { nodes, capped: true } }
@@ -355,10 +356,10 @@ class Pathfinder {
         const n = { x: cur.x + dx, y: step.y, z: cur.z + dz, F: step.F }
         if (seen.has(key(n))) continue
         seen.add(key(n)); nodes.push(n); queue.push(n)
-        if (nodes.length >= maxNodes) return { nodes, capped: true }
+        if (nodes.length >= maxNodes) return { nodes, capped: true, climb }
       }
     }
-    return { nodes, capped: false }
+    return { nodes, capped: false, climb }
   }
 
   // the closed door (lower block position) standing in the space of a node at floor F, or null
