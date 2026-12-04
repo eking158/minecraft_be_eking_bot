@@ -296,7 +296,7 @@ function armorLabel (id) {
   return m && ARMOR_KO_MAT[m[1]] ? `${ARMOR_KO_MAT[m[1]]} ${ARMOR_KO_PIECE[m[2]]}` : null
 }
 const ITEM_KO = { carrot_on_a_stick: '당근 낚싯대', warped_fungus_on_a_stick: '뒤틀린 균 낚싯대', saddle: '안장' }
-const itemLabel = id => FOOD.get(id)?.ko || armorLabel(id) || ITEM_KO[id] || id
+const itemLabel = id => FOOD.get(id)?.ko || armorLabel(id) || ITEM_KO[id] || (/(^|_)bed$/.test(id || '') ? '침대' : id)
 // Korean words for common blocks → search term for World.matchNames (which matches every id containing it)
 const BLOCK_ALIASES = {
   다이아: 'diamond', 다이아몬드: 'diamond', 철: 'iron_ore', 철광석: 'iron_ore', 금: 'gold_ore', 금광석: 'gold_ore', 석탄: 'coal_ore',
@@ -1534,7 +1534,7 @@ async function start () {
   const foodCount = () => state.inventory.reduce((n, it) => n + (it && FOOD.has(it.name) && !FOOD.get(it.name).risky ? it.count : 0), 0)
   // what we're doing that counts as "on the move" (combat then only hits what's in reach)
   const onTheMove = () => !!((gotoTarget && !gotoTarget.hunt) || followTarget || state.route || state.explore || state.boat)
-  const busyOtherwise = () => !!(state.recover || state.escape || state.suicide || state.sleeping || state.sleepTask || state.eat || state.dig || state.place || state.dead || state.flee || data.stay)
+  const busyOtherwise = () => !!(state.bedTask || state.recover || state.escape || state.suicide || state.sleeping || state.sleepTask || state.eat || state.dig || state.place || state.dead || state.flee || data.stay)
 
   state.hunt = null // { id, kind: 'combat' | 'food', since, hits, lastHit }
   state.loot = null // { pos, until }: pick up what dropped where something we killed died
@@ -1553,14 +1553,14 @@ async function start () {
     const entry = { weapon: true, from: w.slot, to, method: data.dropMethod === 'auth' ? 'auth' : 'packet', request }
     state.weaponMove = entry
     state.pendingStacks.set(id, entry)
-    log('info', `무기를 단축바로 옮겨요: ${itemLabel(w.it.name)} (${w.slot + 1}번 칸 → ${to + 1}번 칸)`)
+    log('info', `단축바로 옮겨요: ${itemLabel(w.it.name)} (${w.slot + 1}번 칸 → ${to + 1}번 칸)`)
     sendStackRequest(entry)
     setTimeout(() => { if (state.weaponMove === entry) { state.weaponMove = null; state.pendingStacks.delete(id) } }, 4000)
     return false
   }
   function finishWeaponMove (entry, ok) {
     if (state.weaponMove === entry) state.weaponMove = null
-    if (!ok) { log('warn', '무기를 단축바로 옮기지 못했어요'); return }
+    if (!ok) { log('warn', '아이템을 단축바로 옮기지 못했어요'); return }
     const a = state.inventory[entry.from]; state.inventory[entry.from] = state.inventory[entry.to]; state.inventory[entry.to] = a
   }
   // the target we'd go for now, or null: { id, mob, kind }
@@ -1845,10 +1845,20 @@ async function start () {
     if (!state.me.pos) { reply('아직 위치를 몰라요'); return }
     const area = walkableArea()
     const beds = state.world.find(state.world.matchNames('bed').filter(n => n === 'bed' || n.endsWith('_bed')), toFeet(state.me.pos), radius).filter(b => nextToWalkable(b, area) && canSeeBlock(b))
-    if (!beds.length) { reply(`주변 ${radius}블록 안에 보이고 걸어갈 수 있는 침대가 없어요`); return }
-    const bed = beds[0]
+    if (!beds.length) {
+      if (bedItemSlot() >= 0) { startBedPlace(reply); return } // no bed around: put down our own
+      reply(`주변 ${radius}블록 안에 보이고 걸어갈 수 있는 침대가 없어요 (침대를 주면 직접 놓고 잘게요)`); return
+    }
+    useBed(beds[0], reply)
+  }
+  function useBed (bed, reply, extra = {}) {
+    // a bed we put down earlier counts as ours (we may pick it up again)
+    if (!extra.placed) {
+      const mine = (state.ownBeds || []).find(o => o.cells.some(c => c.x === bed.x && c.y === bed.y && c.z === bed.z))
+      if (mine) extra = { ...extra, placed: mine }
+    }
     followTarget = ''
-    state.sleepTask = { bed, reply, startedAt: Date.now(), clickedAt: 0 }
+    state.sleepTask = { bed, reply, startedAt: Date.now(), clickedAt: 0, ...extra }
     const d = dist2d(bedCenter(bed), state.me.pos)
     if (d > BED_REACH) {
       startGoto({ x: bed.x + 0.5, z: bed.z + 0.5 }, { silent: true })
@@ -1885,6 +1895,13 @@ async function start () {
     log('info', `침대: ${msg}`)
     if (key === 'tile.bed.respawnSet') return // also sent on success; not a failure
     if (!t) return
+    // monsters about: pick up our own bed, move away from them and put it down there (a while, then give up)
+    if (key === 'tile.bed.notSafe' && (t.placed || bedItemSlot() >= 0) && (t.moves || 0) < 3) {
+      state.sleepTask = null; gotoTarget = null
+      say(`근처에 몬스터가 있어서 못 자요. ${t.placed ? '침대를 챙겨서 ' : ''}다른 곳으로 옮겨서 잘게요`)
+      relocateBed(t)
+      return
+    }
     if (key === 'tile.bed.tooFar' && (t.retries || 0) < 2) { // our position guess was off: walk closer and try again
       t.retries = (t.retries || 0) + 1
       t.clickedAt = 0; t.arrivedAt = 0
@@ -1893,6 +1910,122 @@ async function start () {
       return
     }
     state.sleepTask = null; gotoTarget = null; t.reply(`못 자요: ${msg}`)
+  }
+
+  // ---- our own bed: put it down when there's none around, take it along when monsters keep us awake ----
+  const isBedItem = name => /(^|_)bed$/.test(name || '')
+  const bedItemSlot = () => state.inventory.findIndex(it => it && isBedItem(it.name))
+  state.bedTask = null // { phase: 'place' | 'break' | 'pickup' | 'move', reply, moves, ... }
+  // a spot for a bed next to us: foot cell A (beside us) and head cell B one further the same way; both open (2
+  // high) on full solid ground. Returns { foot, head, dir: [dx, dz], yaw } or null
+  function bedSpot (avoid = new Set()) {
+    const f = feetCell()
+    const open = (x, y, z) => { const b = blockInfo(x, y, z); return b && !b.solid && !/water|lava|fire/.test(b.name) }
+    const out = []
+    for (const [dx, dz] of DIRS4) {
+      for (const k of [1, 2]) {
+        for (const dy of [0, -1, 1]) {
+          const foot = { x: f.x + dx * k, y: f.y + dy, z: f.z + dz * k }; const head = { x: foot.x + dx, y: foot.y, z: foot.z + dz }
+          if (avoid.has(`${foot.x},${foot.z}`)) continue
+          if (![foot, head].every(c => open(c.x, c.y, c.z) && open(c.x, c.y + 1, c.z) && blockInfo(c.x, c.y - 1, c.z)?.solid)) continue
+          if (!canSeeBlock({ x: foot.x, y: foot.y - 1, z: foot.z })) continue
+          out.push({ foot, head, dir: [dx, dz], yaw: yawTo({ x: 0, z: 0 }, { x: dx, z: dz }), d: k + Math.abs(dy) })
+        }
+      }
+    }
+    return out.sort((a, b) => a.d - b.d)[0] || null
+  }
+  function startBedPlace (reply, prev = {}) {
+    const night = isNight(state.time) || state.weather?.thunder
+    if (!night) { reply('밤이나 뇌우가 칠 때만 잘 수 있어요 (침대는 안 놓았어요)'); return }
+    followTarget = ''; gotoTarget = null; state.nav = null
+    state.bedTask = { phase: 'place', reply, startedAt: Date.now(), tries: 0, moves: prev.moves || 0, avoid: prev.avoid || new Set() }
+    log('info', '근처에 침대가 없어서 가진 침대를 놓고 잘게요')
+  }
+  // every 5 ticks
+  function bedTick () {
+    const T = state.bedTask
+    if (!T || state.dead) return
+    const now = Date.now()
+    if (now - T.startedAt > 60000) { state.bedTask = null; T.reply('침대를 놓지 못했어요 (시간이 너무 걸려요)'); return }
+    if (T.phase === 'place') {
+      if (state.dig || state.place) return
+      const slot = bedItemSlot()
+      if (slot < 0) { state.bedTask = null; T.reply('가진 침대가 없어요'); return }
+      if (!holdWeapon({ slot, it: state.inventory[slot] })) return // into the hotbar and in hand first
+      const spot = bedSpot(T.avoid)
+      if (!spot) {
+        if ((T.walks = (T.walks || 0) + 1) > 3) { state.bedTask = null; T.reply('침대를 놓을 평평한 자리(2칸)가 근처에 없어요'); return }
+        const ang = Math.random() * Math.PI * 2 // look a few blocks off for flatter ground
+        startGoto({ x: state.me.pos.x + Math.cos(ang) * 5, z: state.me.pos.z + Math.sin(ang) * 5 }, { silent: true, task: true, timeoutSec: 10 })
+        T.phase = 'walk'; return
+      }
+      if (now - (T.clickedAt || 0) < 1500) return
+      if (T.tries >= 4) { state.bedTask = null; T.reply('침대를 놓지 못했어요 (서버가 받아주지 않았어요)'); return }
+      T.tries++; T.clickedAt = now; T.spot = spot
+      const ground = { x: spot.foot.x, y: spot.foot.y - 1, z: spot.foot.z }
+      state.me.yaw = spot.yaw; state.me.pitch = pitchTo(state.me.pos, { x: ground.x + 0.5, y: ground.y + 1, z: ground.z + 0.5 }); state.faceUntil = now + 1500
+      clickBlock(ground, 1, { x: 0.5, y: 1, z: 0.5 })
+      log('info', `침대 놓기 시도 ${T.tries}: (${spot.foot.x}, ${spot.foot.y}, ${spot.foot.z}) → (${spot.head.x}, ${spot.head.z}) 쪽`)
+      T.phase = 'placing'
+      return
+    }
+    if (T.phase === 'walk') { if (!gotoTarget) T.phase = 'place'; return }
+    if (T.phase === 'placing') {
+      const sp = T.spot
+      const at = [sp.foot, sp.head].find(c => /bed$/.test(blockInfo(c.x, c.y, c.z)?.name || ''))
+      if (at) {
+        state.bedTask = null
+        const pos = { x: at.x, y: at.y, z: at.z }
+        log('info', `침대를 놓았어요: (${pos.x}, ${pos.y}, ${pos.z})`)
+        const own = { cells: [sp.foot, sp.head] }
+        state.ownBeds = [...(state.ownBeds || []), own].slice(-5)
+        useBed(pos, T.reply, { placed: own, moves: T.moves, avoid: T.avoid })
+        return
+      }
+      if (now - T.clickedAt > 1500) T.phase = 'place'
+      return
+    }
+    if (T.phase === 'break') { // dig our bed up (it drops as an item)
+      if (state.dig) return
+      const cell = T.cells.find(c => /bed$/.test(blockInfo(c.x, c.y, c.z)?.name || ''))
+      if (!cell) { T.phase = 'pickup'; T.pickupUntil = now + 6000; return }
+      if ((T.digs = (T.digs || 0) + 1) > 4) { state.bedTask = null; T.reply('침대를 못 부쉈어요'); return }
+      digBlock(cell, () => {})
+      return
+    }
+    if (T.phase === 'pickup') { // walk onto the dropped bed
+      if (bedItemSlot() >= 0 && !state.droppedItems.size) { T.phase = 'move'; return }
+      const drop = [...state.droppedItems.values()].find(it => isBedItem(it.name) && dist2d(it.pos, T.cells[0]) < 4)
+      if (!drop || now > T.pickupUntil) { if (bedItemSlot() < 0) { state.bedTask = null; T.reply('부순 침대를 못 주웠어요'); return } T.phase = 'move'; return }
+      if (!gotoTarget) startGoto({ x: drop.pos.x, z: drop.pos.z }, { silent: true, task: true, timeoutSec: 6 })
+      return
+    }
+    if (T.phase === 'move') { // away from the monsters we can see (or anywhere ~20 blocks off), then put it down again
+      if (gotoTarget) return
+      if (T.movedAt) { startBedPlace(T.reply, { moves: T.moves, avoid: T.avoid }); return }
+      const me = toFeet(state.me.pos)
+      const mobs = [...state.mobs.values()].filter(m => HOSTILE_IDS.includes(shortName(m.type)) && dist3d(m.pos, me) < 24 && canSeeMob(m))
+      let ang
+      if (mobs.length) {
+        const c = mobs.reduce((a, m) => ({ x: a.x + m.pos.x / mobs.length, z: a.z + m.pos.z / mobs.length }), { x: 0, z: 0 })
+        ang = Math.atan2(me.z - c.z, me.x - c.x)
+      } else ang = Math.random() * Math.PI * 2
+      const to = { x: me.x + Math.cos(ang) * 20, z: me.z + Math.sin(ang) * 20 }
+      log('info', `몬스터를 피해 침대 놓을 곳으로 이동: (${to.x.toFixed(0)}, ${to.z.toFixed(0)})${mobs.length ? `, 보이는 몬스터 ${mobs.length}마리 반대쪽` : ''}`)
+      startGoto(to, { silent: true, task: true, timeoutSec: 30 })
+      T.movedAt = now
+    }
+  }
+  // the server said monsters are near: take our bed (if it's ours) and move on
+  function relocateBed (t) {
+    const moves = (t.moves || 0) + 1
+    const avoid = t.avoid || new Set()
+    if (t.placed) {
+      state.ownBeds = (state.ownBeds || []).filter(o => o !== t.placed)
+      for (const c of t.placed.cells) avoid.add(`${c.x},${c.z}`)
+      state.bedTask = { phase: 'break', cells: t.placed.cells, reply: t.reply, startedAt: Date.now(), moves, avoid }
+    } else state.bedTask = { phase: 'move', reply: t.reply, startedAt: Date.now(), moves, avoid } // someone else's bed: leave it, use ours elsewhere
   }
 
   // called every tick while a sleep task is pending
@@ -3835,6 +3968,7 @@ async function start () {
     if (state.route) log('info', '경로 이동 중지')
     state.route = null; state.explore = null; state.exploreAfterRespawn = null; state.lowHpExplore = null
     if (state.recover) { log('info', '아이템 찾으러 가기 중지'); state.recover = null }
+    if (state.bedTask) { log('info', '침대 놓기 중지'); state.bedTask = null }
     if (state.escape) { log('move', '구덩이 탈출 중지'); state.escape = null; state.dig = null; state.place = null }
     if (state.suicide) { log('info', '스스로 죽기 중지'); state.suicide = null; state.place = null }
   }
@@ -4910,6 +5044,7 @@ async function start () {
     if (state.tick % 60n === 7n && state.spawned) armorTick()
     if (state.tick % 5n === 3n) huntTick()
     if (state.tick % 10n === 4n) recoverTick()
+    if (state.tick % 5n === 2n) bedTick()
     if (state.tick % 20n === 5n) checkStuck(!!(target && (aim || climb || navInfo)) && !state.eat)
     if (!aim) {
       if (state.sprinting) { inputs.push('stop_sprinting'); state.sprinting = false }
