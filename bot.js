@@ -942,6 +942,7 @@ async function start () {
     const before = state.me.pos
     const off = before ? dist3d(before, pos) : 0
     state.me.pos = { ...pos }
+    state.moveDiag.lastServer = { pos: { ...pos }, at: Date.now(), off }
     if (kind === 'correction') state.moveDiag.corrections++; else state.moveDiag.serverMoves++
     // a big correction while walking: we weren't where we thought (that's how we slip off edges). Stand still a
     // moment and plan again from where the server says we are
@@ -3097,7 +3098,7 @@ async function start () {
   }
   // the way it would go now: { method, ... } or null
   function suicidePlan () {
-    const w = suicideWater()
+    const w = suicideWater(new Set([...(state.badWater || new Map())].filter(([, until]) => until > Date.now()).map(([k]) => k)))
     if (w) return { method: 'drown', water: w, text: `물에 빠지기 (${w.x}, ${w.y}, ${w.z})` }
     const c = suicideCliff()
     if (c) return { method: 'fall', cliff: c, text: `낭떠러지에서 떨어지기 (${c.edge.x}, ${c.stand.y}, ${c.edge.z}, ${Math.round(c.stand.F - c.land)}칸)` }
@@ -3106,11 +3107,11 @@ async function start () {
     if (item && have >= need) return { method: 'pillar', need, text: `블록 ${need}개 쌓고 떨어지기` }
     return null
   }
-  function startSuicide (reply) {
+  function startSuicide (reply, tries = 0) {
     const plan = suicidePlan()
     if (!plan) return reply(`스스로 죽을 방법이 없어요: 근처(32칸)에 깊은 물도, 걸어갈 수 있는 ${deadlyDrop()}칸 넘는 낭떠러지도 없고, 단축바에 블록이 ${deadlyDrop()}개도 없어요 (용암은 아이템이 타서 안 써요)`)
     gotoTarget = null; followTarget = ''; cancelTasks()
-    const s = state.suicide = { ...plan, phase: 'walk', reply, startedAt: Date.now(), placed: 0 }
+    const s = state.suicide = { ...plan, phase: 'walk', reply, tries, startedAt: Date.now(), placed: 0 }
     log('info', `스스로 죽기 시작: ${plan.text}`)
     reply(`${plan.text}로 죽을게요. 리스폰하면 거기서부터 다시 시작해요`)
     const fail = why => { if (state.suicide !== s) return; state.suicide = null; gotoTarget = null; log('warn', `스스로 죽기 실패: ${why}`); reply(`죽지 못했어요: ${why}`) }
@@ -3122,6 +3123,7 @@ async function start () {
         const f = toFeet(state.me.pos)
         const inWater = state.pf?.isWater(Math.floor(f.x), Math.floor(f.y + 0.05), Math.floor(f.z)) && dist2d(f, { x: plan.water.x + 0.5, z: plan.water.z + 0.5 }) <= 3
         if (r !== 'arrived' && !inWater) return fail(`물까지 못 갔어요 (${r})`)
+        if (f.y > plan.water.y + 2) return fail(`물 위쪽(높이 ${Math.round(f.y)})에 서 있어요. 물은 y=${plan.water.y} 에 있어요`) // standing over it (a lake under the ground)
         s.phase = 'drown'; s.since = Date.now()
       } })
     } else if (plan.method === 'fall') {
@@ -3176,10 +3178,31 @@ async function start () {
       }
       me.pitch = 60; state.faceUntil = Date.now() + 1000
       // our air should be going down once we're under: if it isn't after 20s, we aren't really under water
-      if (s.air0 == null && Math.floor(me.pos.x) === w.x && Math.floor(me.pos.z) === w.z) { s.air0 = state.me.air ?? null; s.underAt = Date.now(); log('info', `물속으로 들어갔어요 (${fmt(toFeet(me.pos))}, 공기 ${s.air0 ?? '?'})`) }
+      if (s.air0 == null && Math.floor(me.pos.x) === w.x && Math.floor(me.pos.z) === w.z) {
+        s.air0 = state.me.air ?? null; s.underAt = Date.now()
+        const col = [0, 1, 2, 3].map(d => `y${w.y - d}=${(state.world.layersAt(w.x, w.y - d, w.z) || ['?']).join('/')}`).join(' ')
+        log('info', `물속으로 들어갔어요 (${fmt(toFeet(me.pos))}, 공기 ${s.air0 ?? '?'}) 물기둥: ${col}`)
+      }
+      // the server keeps us standing on top of it (not sinking): it isn't water we can sink in. Avoid it and try another
+      const ls = state.moveDiag.lastServer
+      if (s.underAt && Date.now() - s.underAt > 4000 && ls && Date.now() - ls.at < 1500 && toFeet(ls.pos).y > w.y + 0.5) {
+        const key = `${w.x},${w.z}`
+        state.badWater = state.badWater || new Map(); state.badWater.set(key, Date.now() + 30 * 60000)
+        log('warn', `물에 안 가라앉아요: 서버에서는 (${w.x}, ${w.z}) 위 y=${toFeet(ls.pos).y.toFixed(1)} 에 서 있어요 → 30분 동안 이 물은 안 써요`)
+        const reply = s.reply; const tries = (s.tries || 0) + 1
+        s.fail(`(${w.x}, ${w.y}, ${w.z}) 물에 가라앉지 않아요 (서버에서는 그 위에 서 있어요)`)
+        if (tries < 3) setTimeout(() => { if (!state.suicide && !state.dead) startSuicide(reply, tries) }, 500)
+        return false
+      }
       if (s.underAt && Date.now() - s.underAt > 20000 && s.air0 != null && state.me.air != null && state.me.air >= s.air0) {
         s.fail(`물속인데 숨(공기 ${state.me.air})이 줄지 않아요. 물이 얕은 것 같아요`)
         return false
+      }
+      if (!s.diagAt || Date.now() - s.diagAt > 5000) { // where we think we are vs what the server last said, and our air
+        s.diagAt = Date.now()
+        const ls = state.moveDiag.lastServer
+        const eye = blockInfo(Math.floor(me.pos.x), Math.floor(me.pos.y), Math.floor(me.pos.z))?.name
+        log('info', `물속 상태: 예측 ${fmt(toFeet(me.pos))}, 눈 칸 ${eye || '?'}, 공기 ${state.me.air ?? '?'}, 서버 마지막 보정 ${ls ? `${fmt(toFeet(ls.pos))} (${((Date.now() - ls.at) / 1000).toFixed(0)}초 전, ${ls.off.toFixed(1)}블록 차이)` : '없음'}, 보정 누적 ${state.moveDiag.corrections}회`)
       }
       if (Date.now() - s.since > 90000) s.fail(`물속에 90초 있었는데 안 죽었어요 (공기 ${state.me.air ?? '?'})`)
       return walking
@@ -4465,7 +4488,7 @@ function discordOut (kind, text) { // kind: 'alert' (bot's own lines / connectio
   discord.send(text)
 }
 function onDiscordMessage ({ author, content }) {
-  const reply = msg => discordOut('reply', escapeMd(msg))
+  const reply = msg => { log('discord', `→ ${String(msg).slice(0, 200)}`); discordOut('reply', escapeMd(msg)) }
   const text = content.trim()
   log('discord', `<${author}> ${text}`)
   if (text.startsWith(PREFIX)) {

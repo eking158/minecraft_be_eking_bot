@@ -266,6 +266,15 @@ class World {
     } catch { return null }
   }
 
+  // names in both block layers at a position (layer 1 holds the water of waterlogged blocks), for diagnostics
+  layersAt (x, y, z) {
+    x = Math.floor(x); y = Math.floor(y); z = Math.floor(z)
+    const col = this.columns.get(`${x >> 4},${z >> 4}`)
+    if (!col) return null
+    const one = l => { try { return col.getBlock({ x: x & 15, y, z: z & 15, l }, false)?.name || '?' } catch { return '?' } }
+    return [one(0), one(1)]
+  }
+
   // first non-air block at or below y (e.g. what someone is standing on)
   groundBelow (x, y, z, maxDepth = 6) {
     for (let d = 0; d <= maxDepth; d++) {

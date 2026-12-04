@@ -105,6 +105,23 @@ async function revive () { // the server respawns us
     setHealth(0); await m.wait(100)
     await revive()
   }
+  { // "water" the server won't let us sink in (it keeps us standing on top): gives up on that spot, says why, doesn't use it again
+    await scene((x, z) => (x >= 3 && x <= 6 && z >= -2 && z <= 2) ? [{ y: 59, name: 'stone' }, ...[60, 61, 62].map(y => ({ y, name: 'water' }))] : [{ y: 63, name: 'grass_block' }])
+    const hold = setInterval(() => {
+      const st = m.botState().suicide
+      if (st?.phase === 'drown') m.client.emit('correct_player_move_prediction', { prediction_type: 'player', position: { x: 3.5, y: 63 + 1.62, z: 0.5 }, delta: { x: 0, y: 0, z: 0 }, on_ground: true, tick: 0n })
+    }, 200)
+    const k = m.chats().length
+    m.say('Eking The God', '!suicide yes')
+    const r = await m.waitFor(() => m.chats().slice(k).find(c => c.includes('가라앉지 않아요')), 15000) || '(답 없음)'
+    clearInterval(hold)
+    check('server keeps us on top: gives up on that water, says why', r.includes('가라앉지 않아요'), r)
+    await m.wait(1500)
+    const r2 = await ask('!suicide', ['죽을 수 있어요', '방법이 없어요'])
+    check('… and doesn\'t pick that water again', !r2.includes('물에 빠지기 (3,'), r2)
+    m.botState().badWater = null
+    m.say('Eking The God', '!stop'); await m.wait(300)
+  }
   { // flat ground, 12 dirt in the hotbar: pillar 9 up, step off
     await scene(() => [{ y: 63, name: 'grass_block' }])
     m.client.emit('inventory_content', { window_id: 'inventory', input: [dirtItem(12), ...Array(35).fill(EMPTY)] })
