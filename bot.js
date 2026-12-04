@@ -2304,6 +2304,24 @@ async function start () {
   // The waypoint we keep failing to reach gets avoided for 2 minutes and a new path is planned; after 4 tries
   // around the same spot a !goto gives up and says where we are. Logs the blocks there to help find out why.
   state.stuckWatch = null
+  // in water by what the server says: head under (not breathing) or its last correction (2s) has our feet in water
+  function underWaterByServer () {
+    if (state.me.breathing === false) return true
+    const ls = state.moveDiag.lastServer
+    if (!ls || Date.now() - ls.at > 2000 || !state.pf) return false
+    const f = toFeet(ls.pos)
+    return state.pf.isWater(Math.floor(f.x), Math.floor(f.y + 0.05), Math.floor(f.z))
+  }
+  // head under water for a while: say so in the log (once per dive), with our air, so a drowning can be traced
+  function watchAir () {
+    if (state.me.breathing !== false || state.dead) { state.airWarned = false; return }
+    const under = Date.now() - (state.me.airLostAt || Date.now())
+    if (under > 4000 && !state.airWarned && state.suicide?.phase !== 'drown') {
+      state.airWarned = true
+      const ls = state.moveDiag.lastServer
+      log('warn', `물속에서 숨을 못 쉬고 있어요 (${(under / 1000).toFixed(0)}초째, 공기 ${state.me.air ?? '?'}): 위로 헤엄쳐요. 예측 ${fmt(toFeet(state.me.pos))}, 서버 ${ls ? fmt(toFeet(ls.pos)) : '?'}`)
+    }
+  }
   function checkStuck (moving) {
     const now = Date.now()
     const me = state.me.pos
@@ -4236,12 +4254,14 @@ async function start () {
       inputs.push('up')
       // in water: keep jump held to stay at the surface; on long straight-ish stretches: sprint
       const feetY = toFeet(me.pos).y
-      const inWater = !!navInfo?.swim || !!state.pf?.isWater(Math.floor(me.pos.x), Math.floor(feetY + 0.05), Math.floor(me.pos.z))
+      // our own guess of where we are can be a block or two off (above the water while the server has us under it):
+      // the server's word counts too — our head is under water (not breathing), or its last correction put us in water
+      const inWater = !!navInfo?.swim || !!state.pf?.isWater(Math.floor(me.pos.x), Math.floor(feetY + 0.05), Math.floor(me.pos.z)) || underWaterByServer()
       const far = navInfo ? navInfo.left >= 2 : dist2d(me.pos, target.pos) > stopDistance + 2 // sprint until the last steps
       const canSprint = data.settings.move.sprint && far && !navInfo?.door && (state.me.hunger == null || state.me.hunger > 3)
       // fast swimming (sprint in water) on long stretches of water; come up when we've been under for 5s
       const wpUp = inWater && navInfo?.point && navInfo.point.y - EYE_HEIGHT > feetY + 0.3
-      const outOfAir = state.me.breathing === false && Date.now() - (state.me.airLostAt || 0) > 5000
+      const outOfAir = state.me.breathing === false && Date.now() - (state.me.airLostAt || 0) > 2000
       const swimFast = inWater && canSprint && !wpUp && !outOfAir
       const sprint = (!inWater && canSprint) || swimFast
       if (sprint) {
@@ -4265,7 +4285,7 @@ async function start () {
       // our height estimate follows the path: fall toward a lower cell / rise onto a higher one when close
       if (aim.y !== undefined && dist2d(me.pos, aim) < 0.8) {
         if (aim.y < me.pos.y - 0.05) me.pos.y = Math.max(aim.y, me.pos.y - 0.5)
-        else if (aim.y > me.pos.y + 0.05) me.pos.y = Math.min(aim.y, me.pos.y + 0.42)
+        else if (aim.y > me.pos.y + 0.05) me.pos.y = Math.min(aim.y, me.pos.y + (inWater ? 0.1 : 0.42)) // swimming up is slow
       }
       if (jump) inputs.push('jump_down', 'jumping', 'want_up')
     } else if (target && dist2d(me.pos, target.pos) > stopDistance) {
@@ -4282,6 +4302,7 @@ async function start () {
       }
     }
 
+    if (state.tick % 20n === 5n) watchAir()
     if (state.tick % 20n === 5n) checkStuck(!!(target && (aim || climb || navInfo)) && !state.eat)
     if (!aim) {
       if (state.sprinting) { inputs.push('stop_sprinting'); state.sprinting = false }
@@ -4290,7 +4311,7 @@ async function start () {
       const fy = Math.floor(toFeet(me.pos).y + 0.05); const bx = Math.floor(me.pos.x); const bz = Math.floor(me.pos.z)
       const deep = state.pf?.isWater(bx, fy, bz) && state.pf.isWater(bx, fy - 1, bz)
       const headUnder = state.pf?.isWater(bx, Math.floor(me.pos.y), bz)
-      if (!climb && state.suicide?.phase !== 'drown' && (deep || headUnder)) inputs.push('jump_down', 'jumping', 'want_up')
+      if (!climb && state.suicide?.phase !== 'drown' && (deep || headUnder || underWaterByServer())) inputs.push('jump_down', 'jumping', 'want_up')
     }
     if (placeJump) inputs.push('jump_down', 'jumping', 'want_up', ...(placeJump === 'start' ? ['start_jumping'] : []))
     if (forward) { move = { x: 0, z: 1 }; inputs.push('up') }

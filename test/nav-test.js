@@ -293,6 +293,22 @@ const B = (x, y, z, name, states, solid) => ({ x, y, z, name, states, solid })
     check('air: !air / !health / web show 5 of 10 bubbles', air.includes('5/10') && hp.includes('공기 5/10') && st.bot.air === 5, `${air} | ${hp} | web ${st.bot.air}`)
   }
 
+  { // the server says our head is under water (not breathing) while we think we're on dry ground: swim up anyway
+    await scene([])
+    const flags = breathing => m.client.emit('set_entity_data', { runtime_entity_id: 1n, metadata: [{ key: 'flags', type: 'long', value: { breathing } }], tick: 0n })
+    flags(false); m.botState().me.airLostAt = Date.now() - 5000
+    const k = track.length
+    await m.wait(1500)
+    const idleUp = track.slice(k).filter(p => (p.in || []).includes ? p.in.includes('want_up') : !!p.in?.want_up).length
+    check('head under water by the server, standing still: paddles up', idleUp > 10, `${idleUp} of ${track.length - k} ticks`)
+    check('… and says so in the log', m.logs.some(l => l.includes('물속에서 숨을 못 쉬고')))
+    const k2 = track.length
+    m.say('Eking The God', '!goto 8 64 0'); await m.wait(1000)
+    const walkUp = track.slice(k2).filter(p => (p.in || []).includes ? p.in.includes('want_up') : !!p.in?.want_up).length
+    check('… and while walking: swims up (jump held)', walkUp > 5, `${walkUp} of ${track.length - k2} ticks`)
+    m.say('Eking The God', '!stop'); flags(true); await m.wait(300)
+  }
+
   m.cleanup()
   process.exit(done() ? 1 : 0)
 })().catch(e => { m.print(e); process.exit(1) })
