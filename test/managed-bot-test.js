@@ -66,6 +66,7 @@ const api = (port, p, { body, key = process.env.BOT_WEB_KEY } = {}) => fetch(`ht
   check('alerts: "Other Bot" speaks for the world → this bot doesn\'t greet', !said.some(x => x.includes('Steve2')), said.join(' | '))
   said = await saidWhile(() => m.client.emit('level_event', { event: 'start_thunder', data: 30000 }))
   check('alerts: … nor announce thunder', !said.some(x => x.includes('뇌우')), said.join(' | '))
+  await m.sendTerrain(-1, -1, 1, 1, () => [{ y: 63, name: 'grass_block' }]) // open ground: the bot can see the creeper (no x-ray)
   m.client.emit('add_player', { runtime_id: 501n, username: 'Steve2', position: { x: 20, y: 65.62, z: 0.5 } })
   m.client.emit('add_player', { runtime_id: 502n, username: 'Other Bot', position: { x: 22, y: 65.62, z: 0.5 } })
   m.client.emit('add_entity', { runtime_id: 503n, unique_id: -503n, entity_type: 'minecraft:creeper', position: { x: 21, y: 64, z: 3 } })

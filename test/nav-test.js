@@ -132,6 +132,27 @@ const B = (x, y, z, name, states, solid) => ({ x, y, z, name, states, solid })
     const r = await m.waitFor(() => m.replyAfter(n, '도착', '그쪽으로', '시간 안에'), 15000)
     check('creeper gone: carries on to the goal', (r || '').startsWith('도착'), r || '(답 없음)')
   }
+  { // no x-ray: a creeper shut in a stone box next to us is unknown (no running, no warning); once it's out in the open, it counts
+    const box = []; for (let x = 3; x <= 5; x++) for (let z = -1; z <= 1; z++) for (let y = 64; y <= 66; y++) if (!(x === 4 && z === 0 && y < 66)) box.push(B(x, y, z, 'stone'))
+    await scene(box)
+    const n = m.chats().length
+    m.client.emit('add_entity', { runtime_id: 78n, unique_id: -78n, entity_type: 'minecraft:creeper', position: { x: 4.5, y: 64, z: 0.5 } })
+    await m.wait(1500)
+    check('hidden creeper: not run from, not warned about', !m.botState().flee && !m.chats().slice(n).some(c => c.includes('크리퍼')), m.chats().slice(n).join(' | '))
+    m.client.emit('remove_entity', { entity_id_self: -78n }); m.botState().mobs.delete('78')
+    m.client.emit('add_entity', { runtime_id: 78n, unique_id: -78n, entity_type: 'minecraft:creeper', position: { x: 2.5, y: 64, z: 0.5 } })
+    await m.wait(600)
+    check('creeper in the open: runs from it', !!m.botState().flee)
+    m.client.emit('remove_entity', { entity_id_self: -78n }); m.botState().mobs.delete('78'); m.botState().flee = null
+    await m.wait(300)
+  }
+  { // no x-ray: !find only reports blocks the bot can see (not the ore buried under the grass)
+    await scene([B(3, 64, 0, 'diamond_ore'), B(-2, 61, 2, 'diamond_ore')])
+    const n = m.chats().length
+    m.say('Eking The God', '!find diamond_ore')
+    const r = await m.waitFor(() => m.chats().slice(n).find(c => c.includes('diamond')), 3000) || '(답 없음)'
+    check('!find: only the ore in sight', r.includes('1개') && r.includes('(3, 64, 0)') && !r.includes('(-2, 61, 2)'), r)
+  }
   { // route: coordinates and a saved place, one after another
     await scene([])
     m.say('Eking The God', '!save 우물 3 64 9'); await m.wait(200)

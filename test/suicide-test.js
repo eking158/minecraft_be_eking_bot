@@ -66,6 +66,21 @@ async function revive () { // the server respawns us
     check('water 2 deep: not used for drowning', !r.includes('물에 빠지기'), r)
   }
 
+  { // a deep lake in a cave far under our feet: not used (we can't walk down there)
+    await scene((x, z) => (x >= 3 && x <= 6 && z >= -2 && z <= 2)
+      ? [{ y: 39, name: 'stone' }, ...[40, 41, 42].map(y => ({ y, name: 'water' })), ...Array.from({ length: 13 }, (_, i) => ({ y: 51 + i, name: 'stone' }))]
+      : [{ y: 63, name: 'grass_block' }])
+    const r = await ask('!suicide', ['죽을 수 있어요', '방법이 없어요'])
+    check('cave lake far below: not used for drowning', !r.includes('물에 빠지기'), r)
+  }
+  { // a deep pool walled in all round (we'd have to know it's there through the wall): not used
+    const pool = (x, z) => x >= 3 && x <= 6 && z >= -2 && z <= 2
+    const wall = (x, z) => x >= 2 && x <= 7 && z >= -3 && z <= 3 && !pool(x, z)
+    await scene((x, z) => pool(x, z) ? [{ y: 59, name: 'stone' }, ...[60, 61, 62].map(y => ({ y, name: 'water' }))]
+      : wall(x, z) ? [63, 64, 65, 66, 67].map(y => ({ y, name: 'stone' })) : [{ y: 63, name: 'grass_block' }])
+    const r = await ask('!suicide', ['죽을 수 있어요', '방법이 없어요'])
+    check('walled-in pool: not used for drowning', !r.includes('물에 빠지기'), r)
+  }
   { // deep water (3 blocks) next to us: swims there and sinks to the bottom
     await scene((x, z) => (x >= 3 && x <= 6 && z >= -2 && z <= 2) ? [{ y: 59, name: 'stone' }, ...[60, 61, 62].map(y => ({ y, name: 'water' }))] : [{ y: 63, name: 'grass_block' }])
     let r = await ask('!suicide', ['죽을 수 있어요', '방법이 없어요'])

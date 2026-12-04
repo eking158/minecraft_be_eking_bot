@@ -1421,11 +1421,27 @@ async function start () {
     })
   }
 
+  // No x-ray: we only go for things next to ground we can actually walk to from here (not a lake inside the rock, a bed
+  // behind a wall). The walkable cells around us (worked out when asked: it's only for one-off choices).
+  function walkableArea (maxNodes = 8000) {
+    state.pf = state.pf || new Pathfinder(state.world)
+    const r = state.pf.reach(toFeet(state.me.pos), maxNodes, { full: true })
+    return new Set((r?.nodes || []).map(n => `${n.x},${n.y},${n.z}`))
+  }
+  // block b touches a walkable cell (beside it or in it, at its level or one up/down): we could walk up to it
+  function nextToWalkable (b, set) {
+    for (const [dx, dz] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      for (const dy of [-1, 0, 1]) if (set.has(`${b.x + dx},${b.y + dy},${b.z + dz}`)) return true
+    }
+    return false
+  }
+
   function startSleep (radius, reply) {
     if (state.sleeping) { reply('이미 자고 있어요'); return }
     if (!state.me.pos) { reply('아직 위치를 몰라요'); return }
-    const beds = state.world.find(state.world.matchNames('bed').filter(n => n === 'bed' || n.endsWith('_bed')), toFeet(state.me.pos), radius)
-    if (!beds.length) { reply(`주변 ${radius}블록 안에 침대가 없어요`); return }
+    const area = walkableArea()
+    const beds = state.world.find(state.world.matchNames('bed').filter(n => n === 'bed' || n.endsWith('_bed')), toFeet(state.me.pos), radius).filter(b => nextToWalkable(b, area) && canSeeBlock(b))
+    if (!beds.length) { reply(`주변 ${radius}블록 안에 보이고 걸어갈 수 있는 침대가 없어요`); return }
     const bed = beds[0]
     followTarget = ''
     state.sleepTask = { bed, reply, startedAt: Date.now(), clickedAt: 0 }
@@ -2181,6 +2197,7 @@ async function start () {
       const t = shortName(mob.type)
       if (onlyCreepers ? t !== 'creeper' : !HOSTILE_IDS.includes(t)) continue
       if (Math.abs(mob.pos.y - feet.y) > 4 || dist2d(mob.pos, feet) > radius) continue
+      if (!canSeeMob(mob)) continue // behind a wall / under the ground: we don't know it's there
       out.push({ id, type: t, pos: mob.pos, d: dist2d(mob.pos, feet) })
     }
     return out.sort((a, b) => a.d - b.d)
@@ -2411,6 +2428,74 @@ async function start () {
     if (!b) return null
     const name = shortName(b.name); const def = state.world.registry.blocksByName[name] || {}
     return { name, hardness: def.hardness, diggable: !!def.diggable, needsTool: !!(def.harvestTools && Object.keys(def.harvestTools).length), solid: def.boundingBox === 'block', air: /^(air|cave_air|void_air)$/.test(name) }
+  }
+  // ---- what we can actually see (no x-ray) ----
+  // A full, non-see-through block stops the view (glass, leaves, fences, water... don't). Unloaded terrain: can't see.
+  const opaqueCache = new Map()
+  function opaqueAt (x, y, z) {
+    const sid = state.world.stateIdAt(x, y, z)
+    if (sid === null) return true
+    let v = opaqueCache.get(sid)
+    if (v === undefined) {
+      const st = state.world.registry.blockStates[sid]
+      const def = st && state.world.registry.blocksByName[shortName(st.name)]
+      v = !!def && def.boundingBox === 'block' && !def.transparent
+      opaqueCache.set(sid, v)
+    }
+    return v
+  }
+  // nothing opaque between a and b (cells of a and b themselves don't count); walks the cells the line crosses
+  function clearLine (a, b, maxDist = 64) {
+    const dx = b.x - a.x; const dy = b.y - a.y; const dz = b.z - a.z
+    const len = Math.hypot(dx, dy, dz)
+    if (len > maxDist) return false
+    let x = Math.floor(a.x); let y = Math.floor(a.y); let z = Math.floor(a.z)
+    const ex = Math.floor(b.x); const ey = Math.floor(b.y); const ez = Math.floor(b.z)
+    const sx = Math.sign(dx); const sy = Math.sign(dy); const sz = Math.sign(dz)
+    const tdx = sx ? Math.abs(1 / dx) : Infinity; const tdy = sy ? Math.abs(1 / dy) : Infinity; const tdz = sz ? Math.abs(1 / dz) : Infinity
+    let tx = sx ? (sx > 0 ? x + 1 - a.x : a.x - x) * tdx : Infinity
+    let ty = sy ? (sy > 0 ? y + 1 - a.y : a.y - y) * tdy : Infinity
+    let tz = sz ? (sz > 0 ? z + 1 - a.z : a.z - z) * tdz : Infinity
+    for (let i = 0; i < 400; i++) {
+      if (tx <= ty && tx <= tz) { if (tx > 1) break; x += sx; tx += tdx } else if (ty <= tz) { if (ty > 1) break; y += sy; ty += tdy } else { if (tz > 1) break; z += sz; tz += tdz }
+      if (x === ex && y === ey && z === ez) return true
+      if (opaqueAt(x, y, z)) return false
+    }
+    return true
+  }
+  const eyes = () => state.me.pos // our position is at eye level
+  // we can see block b: one of its faces that isn't covered has a clear line from our eyes
+  function canSeeBlock (b, maxDist = 64) {
+    if (!state.me.pos) return false
+    const e = eyes()
+    for (const [fx, fy, fz] of [[0, 1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, -1, 0]]) {
+      if (opaqueAt(b.x + fx, b.y + fy, b.z + fz)) continue // that face is covered
+      const p = { x: b.x + 0.5 + fx * 0.52, y: b.y + 0.5 + fy * 0.52, z: b.z + 0.5 + fz * 0.52 } // just outside that face
+      if ((p.x - e.x) * fx + (p.y - e.y) * fy + (p.z - e.z) * fz > 0) continue // face points away from us
+      if (Math.floor(p.x) === Math.floor(e.x) && Math.floor(p.y) === Math.floor(e.y) && Math.floor(p.z) === Math.floor(e.z)) return true
+      if (clearLine(e, p, maxDist)) return true
+    }
+    return false
+  }
+  // blocks of these names around us that we can actually see, nearest first (world.find knows everything: filter it)
+  function findVisible (names, radius, max = 50) {
+    const out = []
+    for (const b of state.world.find(names, toFeet(state.me.pos), radius)) {
+      if (canSeeBlock(b, radius + 2)) out.push(b)
+      if (out.length >= max) break
+    }
+    return out
+  }
+  // a mob we can see (its feet or head in view), or saw a moment ago; mob.pos is at its feet
+  const MOB_MEMORY_MS = 5000
+  function canSeeMob (mob, maxDist = 64) {
+    if (!state.me.pos || !mob?.pos) return false
+    const now = Date.now()
+    if (mob.seenCheck && now - mob.seenCheck < 500) return now - (mob.seenAt || 0) < MOB_MEMORY_MS
+    mob.seenCheck = now
+    const e = eyes()
+    if (clearLine(e, { x: mob.pos.x, y: mob.pos.y + 0.3, z: mob.pos.z }, maxDist) || clearLine(e, { x: mob.pos.x, y: mob.pos.y + 1.4, z: mob.pos.z }, maxDist)) mob.seenAt = now
+    return now - (mob.seenAt || 0) < MOB_MEMORY_MS
   }
   // bare-hand break time (vanilla: hardness × 1.5, × 5 for blocks that need a tool to drop anything)
   const handBreakSec = info => info.hardness * (info.needsTool ? 5 : 1.5)
@@ -2759,8 +2844,12 @@ async function start () {
   const stillWater = (x, y, z) => { const b = state.world.blockAt(x, y, z); return !!b && /water/.test(b.name) && !(Number(b.properties?.liquid_depth) > 0) }
   function suicideWater (skip = new Set()) {
     const f = toFeet(state.me.pos)
+    const area = walkableArea()
     for (const w of state.world.find(['water', 'flowing_water'], f, 32, 4000)) {
+      if (!nextToWalkable(w, area)) continue // water we can't walk to (inside the rock, behind a wall)
+      if (!canSeeBlock(w)) continue // no x-ray: only water we can see from here
       if (skip.has(`${w.x},${w.z}`)) continue
+      if (w.y < f.y - 6 || w.y > f.y + 3) continue // far above or below us (a lake deep underground): can't walk there
       if (stillWater(w.x, w.y, w.z) && stillWater(w.x, w.y - 1, w.z) && stillWater(w.x, w.y - 2, w.z) && blockInfo(w.x, w.y + 1, w.z)?.air) return { x: w.x, y: w.y, z: w.z }
     }
     return null
@@ -3433,8 +3522,8 @@ async function start () {
         const speaker = from && findPlayer(from)
         const origin = speaker ? toFeet(speaker.pos) : state.me.pos && toFeet(state.me.pos)
         if (!origin) { reply('아직 위치를 몰라요'); break }
-        const found = w.find(names, origin, radius)
-        if (!found.length) { reply(`${speaker ? speaker.name + '님' : '봇'} 주변 ${radius}블록 안에 ${term} 없어요 (불러온 땅 안에서만 찾아요)`); break }
+        const found = w.find(names, origin, radius).filter(b => canSeeBlock(b, radius + 64)).slice(0, 200) // no x-ray: only what the bot can see
+        if (!found.length) { reply(`${speaker ? speaker.name + '님' : '봇'} 주변 ${radius}블록 안에 봇 눈에 보이는 ${term} 없어요 (땅속이나 벽 너머는 못 봐요)`); break }
         const kinds = [...new Set(found.map(f => f.name))]
         const near = found.slice(0, 3).map(f => `${f.name} (${f.x}, ${f.y}, ${f.z}) ${f.distance.toFixed(0)}m`)
         reply(`${speaker ? speaker.name + '님' : '봇'} 주변 ${radius}블록: ${term} ${found.length}개${kinds.length > 1 ? ` (${kinds.join(', ')})` : ''} / 가까운 곳: ${near.join(', ')}`.slice(0, 480))
@@ -3658,6 +3747,7 @@ async function start () {
     const now = Date.now()
     for (const [id, mob] of state.mobs) {
       if (!types.has(shortName(mob.type))) continue
+      if (!canSeeMob(mob)) continue // only mobs the bot can actually see
       for (const person of people) {
         if (isSibling(person.name) || !closestBotTo(person.pos)) continue // our other bots aren't warned; the closest bot of ours warns
         const d = dist3d(mob.pos, person.pos)
@@ -3938,7 +4028,7 @@ async function start () {
     findBlocks: (term, radius, around) => {
       const names = state.world.matchNames(BLOCK_ALIASES[term] || term)
       const origin = around || (state.me.pos && toFeet(state.me.pos))
-      return { names, origin, results: names.length && origin ? state.world.find(names, origin, radius).slice(0, 50) : [] }
+      return { names, origin, results: names.length && origin ? state.world.find(names, origin, radius).filter(b => canSeeBlock(b, radius + 64)).slice(0, 50) : [] }
     },
     status: () => ({
       name: myName(),
@@ -3954,7 +4044,7 @@ async function start () {
       online: [...state.online.values()].filter(n => n !== myName()),
       nearby: [...state.entities.values()].map(e => ({ name: e.name, pos: toFeet(e.pos), biome: biomeOf(e.pos)?.ko || null, distance: +dist3d(e.pos, state.me.pos).toFixed(1) })),
       alertMobs: [...state.mobs.values()]
-        .filter(m => data.settings.alertMobs.includes(shortName(m.type)))
+        .filter(m => data.settings.alertMobs.includes(shortName(m.type)) && canSeeMob(m))
         .map(m => ({ type: mobLabel(shortName(m.type)), distance: +dist3d(m.pos, state.me.pos).toFixed(1) })),
       mobCount: state.mobs.size,
       route: state.route ? { stops: state.route.stops.map(s => s.name), i: state.route.i, loop: state.route.loop } : null,
