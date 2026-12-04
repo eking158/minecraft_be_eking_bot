@@ -1994,6 +1994,58 @@ async function start () {
     const reg = state.world.registry
     return /water/.test(reg.blocksByStateId[state.world.stateIdAt(x, y, z)]?.name || '') && /air/.test(reg.blocksByStateId[state.world.stateIdAt(x, y + 1, z)]?.name || '')
   }
+  // things the bot can ride besides boats: !ride <이름>. [entity types, Korean name, needs a saddle?]
+  const RIDEABLES = [
+    [['minecart'], '마인카트'], [['horse'], '말'], [['donkey'], '당나귀'], [['mule'], '노새'], [['pig'], '돼지', true],
+    [['strider'], '스트라이더', true], [['camel'], '낙타'], [['llama', 'trader_llama'], '라마'], [['skeleton_horse'], '해골 말'],
+    [['zombie_horse'], '좀비 말'], [['happy_ghast'], '행복한 가스트']
+  ]
+  const RIDE_ALIAS = { 카트: 'minecart', 광산수레: 'minecart', 마인카트: 'minecart', 해골말: 'skeleton_horse', 좀비말: 'zombie_horse', 가스트: 'happy_ghast' }
+  // "말" / "horse" / "마인카트" → that RIDEABLES entry, or 'boat', or null
+  function resolveRide (text) {
+    const t = String(text || '').trim().toLowerCase().replace(/^minecraft:/, '').replace(/\s+/g, '')
+    if (!t || ['boat', '보트', '배'].includes(t)) return 'boat'
+    const id = RIDE_ALIAS[t] || t
+    return RIDEABLES.find(([ids, ko]) => ids.includes(id) || ko.replace(/\s+/g, '') === t) || null
+  }
+  const rideLabel = b => (b?.label || '보트')
+  // !ride <이름>: walk up to the nearest one of those we can see (24 blocks) and get on (boats: !boat ride)
+  function startRide (what, reply) {
+    const r = resolveRide(what)
+    if (r === 'boat') return startBoatRide(reply)
+    if (!r) { reply(`'${what}'은(는) 탈 수 없어요. 탈 수 있는 것: 보트, ${RIDEABLES.map(x => x[1]).join(', ')}`); return }
+    const [ids, ko, needSaddle] = r
+    if (state.boat?.riding) { reply(`이미 ${rideLabel(state.boat)}에 타 있어요 (${PREFIX}ride leave 로 내려요)`); return }
+    const feet = toFeet(state.me.pos)
+    let best = null
+    for (const [id, m] of state.mobs) {
+      if (!ids.includes(shortName(m.type))) continue
+      const d = dist3d(m.pos, feet)
+      if (d > 24 || !canSeeMob(m) || (needSaddle && !m.saddled)) continue
+      if (!best || d < best.d) best = { id, m, d }
+    }
+    if (!best) {
+      const any = [...state.mobs.values()].some(m => ids.includes(shortName(m.type)) && dist3d(m.pos, feet) <= 24)
+      reply(any && needSaddle ? `근처 ${ko}에 안장이 없어요. 안장을 얹어 주세요` : `근처(24블록 안)에 보이는 ${ko}이(가) 없어요`)
+      return
+    }
+    gotoTarget = null; followTarget = ''; cancelTasks(); state.nav = null
+    state.boat = { phase: 'mount', boatId: best.id, kind: shortName(best.m.type), label: ko, reply, since: Date.now(), tries: 0 }
+    reply(`${best.d.toFixed(0)}블록 떨어진 ${ko}에 탈게요${/horse|donkey|mule|camel|llama/.test(shortName(best.m.type)) && !best.m.tamed ? ' (길들이지 않았으면 떨어뜨릴 수 있어요)' : ''}`)
+  }
+  // riding something that isn't a boat: we're a passenger (no steering); keep telling the server where we sit
+  function rideTick () {
+    const b = state.boat; const me = state.me
+    const v = state.mobs.get(b.boatId)
+    if (v) me.pos = { x: v.pos.x, y: v.pos.y + 1 + EYE_HEIGHT, z: v.pos.z } // roughly where we sit (the server places us)
+    client.queue('player_auth_input', {
+      pitch: me.pitch, yaw: me.yaw, position: me.pos, move_vector: { x: 0, z: 0 }, head_yaw: me.yaw, input_data: [],
+      input_mode: 'mouse', play_mode: 'normal', interaction_model: 'crosshair', interact_rotation: { x: me.pitch, z: me.yaw },
+      tick: state.tick, delta: { x: 0, y: 0, z: 0 }, transaction: undefined, item_stack_request: undefined, block_action: undefined,
+      vehicle_rotation: { x: 0, z: v?.yaw ?? me.yaw }, predicted_vehicle: BigInt(b.boatUid || 0),
+      analogue_move_vector: { x: 0, z: 0 }, camera_orientation: { x: 0, y: 0, z: 1 }, raw_move_vector: { x: 0, z: 0 }
+    })
+  }
   function boatReply (msg) { log('boat', msg); state.boat?.reply?.(msg) }
   function boatFail (msg) { if (!tripFailed(msg)) { boatReply(msg); state.boat = null } }
   function startBoatRide (reply) {
@@ -2025,7 +2077,7 @@ async function start () {
     const rid = state.uniqueToRuntime.get(String(link.ridden_entity_id)) || null
     const b = state.boat
     if (link.type === 0) { // got off
-      if (b?.riding && !b.trip) boatReply(`보트에서 내렸어요: ${fmt(toFeet(state.me.pos))}`)
+      if (b?.riding && !b.trip) boatReply(`${rideLabel(b)}에서 내렸어요: ${fmt(toFeet(state.me.pos))}`)
       const t = state.boatTrip
       if (t && b?.riding && t.step !== 'leaving') { // thrown out mid-crossing: carry on from here
         log('boat', `건너는 중에 보트에서 내려졌어요: ${fmt(toFeet(state.me.pos))}`)
@@ -2037,6 +2089,7 @@ async function start () {
     const boat = rid && state.mobs.get(rid)
     state.boat = { ...(b || {}), phase: 'ride', riding: true, boatId: rid, boatUid: String(link.ridden_entity_id), pos: boat ? { ...boat.pos } : null, target: null, since: Date.now(), diagAt: 0 }
     gotoTarget = null; state.nav = null // the walk to the boat is over
+    if (b?.kind) { boatReply(`${rideLabel(b)}에 탔어요${boat ? ': ' + fmt(boat.pos) : ''}. 내리려면 ${PREFIX}ride leave`); return }
     if (state.boat.trip) { tripBoarded(state.boat); log('boat', `보트에 탔어요. 물 건너편까지 ${state.boat.waypoints.length}칸 노를 저어요`); return }
     boatReply(`보트에 탔어요${boat ? ': ' + fmt(boat.pos) : ''}. ${PREFIX}boat go <x> <z> 로 노를 저어요`)
   }
@@ -2045,7 +2098,7 @@ async function start () {
     const b = state.boat
     if (!b || b.riding) return
     const now = Date.now()
-    if (now - b.since > 16000) { boatFail(b.phase === 'place' ? '보트를 놓지 못했어요 (서버가 받아주지 않았어요)' : '보트에 타지 못했어요'); return }
+    if (now - b.since > 16000) { boatFail(b.phase === 'place' ? '보트를 놓지 못했어요 (서버가 받아주지 않았어요)' : `${rideLabel(b)}에 타지 못했어요`); return }
     if (b.phase === 'place') {
       const c = { x: b.spot.x + 0.5, y: b.spot.y + 0.9, z: b.spot.z + 0.5 }
       if (dist3d(c, state.me.pos) > 4) { // walk to the shore first (the clock starts once we're there)
@@ -2082,10 +2135,12 @@ async function start () {
     }
     if (b.phase === 'mount') {
       const boat = state.mobs.get(b.boatId)
-      if (!boat) { boatFail('보트가 사라졌어요'); return }
+      if (!boat) { boatFail(`${rideLabel(b)}이(가) 사라졌어요`); return }
       state.me.yaw = yawTo(state.me.pos, boat.pos); state.me.pitch = pitchTo(state.me.pos, { ...boat.pos, y: boat.pos.y + 0.3 })
-      if (dist2d(boat.pos, state.me.pos) > 3.5) { // a bit far: step closer (straight, it's right there)
-        if (!gotoTarget) startGoto({ x: boat.pos.x, z: boat.pos.z }, { silent: true, task: true, timeoutSec: 10 })
+      if (dist2d(boat.pos, state.me.pos) > 3.5) { // a bit far: step closer (animals walk about: follow it)
+        b.since = Math.max(b.since, now - 8000) // walking there doesn't use up the boarding time
+        if (!gotoTarget) startGoto({ x: boat.pos.x, z: boat.pos.z }, { silent: true, task: true, timeoutSec: b.kind ? 30 : 10 })
+        else if (b.kind) { gotoTarget.x = boat.pos.x; gotoTarget.z = boat.pos.z }
         return
       }
       if (gotoTarget) { gotoTarget = null; state.nav = null }
@@ -2105,10 +2160,10 @@ async function start () {
   }
   function leaveBoat (reply) {
     const b = state.boat
-    if (!b?.riding) { state.boat = null; reply('보트에 안 타 있어요'); return }
+    if (!b?.riding) { state.boat = null; if (gotoTarget) { gotoTarget = null; state.nav = null } reply(b ? `${rideLabel(b)}에 타려던 걸 그만뒀어요` : '아무것도 안 타 있어요'); return }
     b.reply = reply; b.target = null
     client.queue('interact', { action_id: 'leave_vehicle', target_entity_id: BigInt(b.boatId), has_position: false })
-    log('boat', '보트에서 내리기 요청')
+    log('boat', `${rideLabel(b)}에서 내리기 요청`)
     setTimeout(() => { // no unlink from the server: assume we're off anyway
       if (state.boat === b) { state.boat = null; boatReply(`내렸어요 (서버 확인 없음): ${fmt(toFeet(state.me.pos))}`) }
     }, 3000)
@@ -3858,6 +3913,7 @@ async function start () {
         reply(`장소: ${PREFIX}save <이름> [x y z], ${PREFIX}places, ${PREFIX}place <이름>, ${PREFIX}go <이름>, ${PREFIX}tp <이름>, ${PREFIX}rename <옛 이름> <새 이름>, ${PREFIX}delplace <이름>`)
         reply(`경로/탐험: ${PREFIX}route <장소|x y z>, <...> [loop], ${PREFIX}explore [반경] (기본: 거리 제한 없음), ${PREFIX}explore status`)
         reply(`이동 설정: ${PREFIX}move [time <초|off> | sprint/swim/avoid/boat on/off]`)
+        reply(`타기: ${PREFIX}ride [보트|마인카트|말|당나귀|노새|돼지|낙타|라마|스트라이더|...] (근처에 보이는 것에 타기, 기본 보트), ${PREFIX}ride leave (내리기), 보트 조종은 ${PREFIX}boat`)
         reply(`상태: ${PREFIX}status (한눈에 보기), ${PREFIX}health (체력·배고픔·공기), ${PREFIX}air (공기방울)`)
         reply(`블록: ${PREFIX}block [x y z], ${PREFIX}find <블록> [반경], ${PREFIX}world, ${PREFIX}biome [이름|all|alert on/off], ${PREFIX}sleep [반경], ${PREFIX}wake`)
         reply(`정보: ${PREFIX}pos, ${PREFIX}where <이름>, ${PREFIX}players, ${PREFIX}time, ${PREFIX}health, ${PREFIX}inv [all|log], ${PREFIX}remind <10m> <내용>, ${PREFIX}reminders`)
@@ -4092,6 +4148,12 @@ async function start () {
         break
       }
       // !boat [ride|go x z|leave|take]
+      case 'ride': case '타기': { // !ride [보트|마인카트|말|...] / !ride leave
+        const what = args.join(' ').trim()
+        if (/^(leave|내리기|내려|off)$/i.test(what)) { leaveBoat(reply); break }
+        startRide(what, reply)
+        break
+      }
       case 'boat': case '보트': {
         const [sub = '', ...rest] = args
         switch (sub.toLowerCase()) {
@@ -4479,9 +4541,10 @@ async function start () {
       // asked to walk somewhere (goto / follow / route ...) while sitting in a boat: get out first
       if ((gotoTarget || followTarget) && !state.boat.target && !state.boat.waypoints && !state.boat.trip && !state.boat.leaving) {
         state.boat.leaving = true
-        log('boat', '걸어서 이동하라고 해서 보트에서 내려요')
+        log('boat', `걸어서 이동하라고 해서 ${rideLabel(state.boat)}에서 내려요`)
         leaveBoat(msg => log('boat', msg))
       }
+      if (state.boat.kind) { rideTick(); return } // a passenger on something else: no steering
       boatTick(); return // in a boat: steering replaces walking
     }
     const me = state.me
