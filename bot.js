@@ -2630,8 +2630,9 @@ async function start () {
       const it = state.inventory[s]
       if (!it || !(it.count > 0)) continue
       const n = shortName(it.name); const def = state.world.registry.blocksByName[n]
-      if (!def || def.boundingBox !== 'block' || /sand|gravel|powder|anvil|tnt|bed$|chest|door|leaves|shulker|barrel|furnace|table/.test(n)) continue
-      const pref = /^(dirt|cobblestone|stone|cobbled_deepslate|netherrack|grass_block|coarse_dirt)$/.test(n) ? 0 : 1
+      if (!def || def.boundingBox !== 'block' || /powder|anvil|tnt|bed$|chest|door|leaves|shulker|barrel|furnace|table|_ore$/.test(n)) continue
+      // sand/gravel fall, so only when nothing else: fine under our feet (there's a block below)
+      const pref = /^(dirt|cobblestone|stone|cobbled_deepslate|netherrack|grass_block|coarse_dirt)$/.test(n) ? 0 : /sand|gravel/.test(n) ? 2 : 1
       if (!best || pref < best.pref) best = { slot: s, name: n, pref }
     }
     return best
@@ -2648,18 +2649,45 @@ async function start () {
     state.place = { slot: item.slot, name: item.name, spot: c, click: { x: c.x, y: c.y - 1, z: c.z }, phase: 'start', done, y0: state.me.pos.y }
     log('dig', `발밑에 블록 놓기 시작: ${item.name} (단축바 ${item.slot}) → (${c.x}, ${c.y}, ${c.z})`)
   }
+  // put a block into cell `spot` (air or water/lava) by clicking the side of a solid neighbour facing it, standing still
+  const FACE_DIRS = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]] // face index → direction
+  function placeAt (spot, done = () => {}) {
+    if (!state.me.pos) return done('아직 위치를 몰라요')
+    const item = placeableSlot()
+    if (!item) return done('단축바에 놓을 블록(흙, 돌 등)이 없어요')
+    const e = state.me.pos
+    let best = null
+    FACE_DIRS.forEach(([dx, dy, dz], face) => { // the support sits at spot - dir, and we click its face pointing at spot
+      const sup = { x: spot.x - dx, y: spot.y - dy, z: spot.z - dz }
+      const info = blockInfo(sup.x, sup.y, sup.z)
+      if (!info?.solid || /water|lava/.test(info.name)) return
+      const d = dist3d(e, { x: spot.x + 0.5 - dx * 0.5, y: spot.y + 0.5 - dy * 0.5, z: spot.z + 0.5 - dz * 0.5 })
+      if (d <= 4.5 && (!best || d < best.d)) best = { sup, face, d, clickPos: { x: 0.5 + dx * 0.5, y: 0.5 + dy * 0.5, z: 0.5 + dz * 0.5 } }
+    })
+    if (!best) return done('붙일 블록이 옆에 없거나 너무 멀어요')
+    state.dig = null
+    state.place = { slot: item.slot, name: item.name, spot: { ...spot }, click: best.sup, face: best.face, clickPos: best.clickPos, still: true, phase: 'start', done }
+    log('dig', `블록 놓기 시작: ${item.name} → (${spot.x}, ${spot.y}, ${spot.z}) 자리 (${blockInfo(spot.x, spot.y, spot.z)?.name || '?'})`)
+  }
   function sendPlace (p) {
     const it = state.inventory[p.slot]
     if (!it) return
     selectSlot(p.slot); swingArm()
-    const tx = { ...useItemData(p.slot, it.raw, true), action_type: 'click_block', block_position: { ...p.click }, face: 1, click_pos: { x: 0.5, y: 1, z: 0.5 }, block_runtime_id: state.world.runtimeIdAt(p.click.x, p.click.y, p.click.z) ?? 0 }
+    const tx = { ...useItemData(p.slot, it.raw, true), action_type: 'click_block', block_position: { ...p.click }, face: p.face ?? 1, click_pos: p.clickPos || { x: 0.5, y: 1, z: 0.5 }, block_runtime_id: state.world.runtimeIdAt(p.click.x, p.click.y, p.click.z) ?? 0 }
     p.sentAt = Date.now(); p.phase = 'wait'
-    log('dig', `블록 놓기 보냄: (${p.click.x}, ${p.click.y}, ${p.click.z}) 윗면, 내 위치 ${fmt(toFeet(state.me.pos))}`)
+    log('dig', `블록 놓기 보냄: (${p.click.x}, ${p.click.y}, ${p.click.z}) ${p.face ?? 1}번 면, 내 위치 ${fmt(toFeet(state.me.pos))}`)
     client.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0 }, transaction_type: 'item_use', actions: [], transaction_data: tx } })
   }
   // one tick of placing; returns the jump input for this player_auth_input: 'start' | 'hold' | undefined
   function placeTick (p) {
     const me = state.me
+    if (p.still) { // look at the spot and click once
+      const c = { x: p.spot.x + 0.5, y: p.spot.y + 0.5, z: p.spot.z + 0.5 }
+      me.yaw = yawTo(me.pos, c); me.pitch = Math.max(-89, Math.min(89, -Math.atan2(c.y - me.pos.y, Math.hypot(c.x - me.pos.x, c.z - me.pos.z)) * 180 / Math.PI))
+      state.faceUntil = Date.now() + 1000
+      if (p.phase === 'start') sendPlace(p)
+      return undefined
+    }
     me.pitch = 89; state.faceUntil = Date.now() + 1000
     let jump
     // our own jump arc (vanilla: 0.42 up, gravity 0.08, drag 0.98), holding jump the whole way up
@@ -2678,7 +2706,7 @@ async function start () {
     const p = state.place
     if (!p || p.phase !== 'wait') return
     const now = blockInfo(p.spot.x, p.spot.y, p.spot.z)
-    if (now && !now.air && p.vy == null) {
+    if (now && !now.air && !/water|lava/.test(now.name) && p.vy == null) {
       state.place = null
       const it = state.inventory[p.slot]
       if (it) state.inventory[p.slot] = it.count > 1 ? { ...it, count: it.count - 1, raw: { ...it.raw, count: it.count - 1 } } : null // the server often doesn't tell us
@@ -2690,7 +2718,7 @@ async function start () {
       p.done('refused')
     }
   }
-  if (process.env.BOT_TEST) global.__botBlocks = { digBlock, placeUnderFeet }
+  if (process.env.BOT_TEST) global.__botBlocks = { digBlock, placeUnderFeet, placeAt }
 
   // ---- getting out of a pit ----
   // "Trapped": the walkable area around us is closed all round (pathfinder.reach). Then, one action at a time:
@@ -2701,11 +2729,13 @@ async function start () {
   // Only natural blocks are dug (never next to water/lava, never under a sand/gravel block, never under our
   // feet, never ones taking over 10s by hand). Gives up after 40 dug / 30 placed blocks or 5 minutes, asks for
   // a /tp and doesn't try again at the same spot for 10 minutes.
-  const ESCAPE_MAX_DIG = 40
-  const ESCAPE_MAX_PLACE = 30
-  const ESCAPE_MAX_MS = 5 * 60000
+  // deep pits by hand: stone takes ~8s a block and a step up needs up to 3, so a 30-block climb is ~90 blocks / ~13 min
+  const ESCAPE_MAX_DIG = 200
+  const ESCAPE_MAX_PLACE = 64
+  const ESCAPE_MAX_MS = 30 * 60000
+  const ESCAPE_MAX_MOVES = 100
   const TRAP_AREA = 1500 // a walkable area closed all round, up to this many cells, is a pit (bigger: probably fine)
-  const NATURAL = /^(dirt|grass_block|coarse_dirt|podzol|rooted_dirt|dirt_with_roots|mud|clay|mycelium|moss_block|stone|cobblestone|andesite|diorite|granite|tuff|calcite|deepslate|cobbled_deepslate|sandstone|red_sandstone|netherrack|soul_soil|dripstone_block|snow_block|(\w+_)?terracotta)$/
+  const NATURAL = /^(\w+_ore|\w+_log|\w+_stem|soul_sand|gravel|sand|red_sand|dirt|grass_block|coarse_dirt|podzol|rooted_dirt|dirt_with_roots|mud|clay|mycelium|moss_block|stone|cobblestone|andesite|diorite|granite|tuff|calcite|deepslate|cobbled_deepslate|sandstone|red_sandstone|netherrack|soul_soil|dripstone_block|snow_block|(\w+_)?terracotta)$/
   const FALLING = /(^|_)sand$|gravel|concrete_powder|anvil|pointed_dripstone|scaffolding/
   const DIRS4 = [[1, 0], [-1, 0], [0, 1], [0, -1]]
   state.escape = null
@@ -2721,39 +2751,119 @@ async function start () {
     return !!r && !r.capped
   }
   // may we dig this block? true, 'air' (nothing to dig) or false
-  function safeToDig (x, y, z) {
+  // 'air' (nothing to dig), true (ok to dig), or why not (a short Korean reason)
+  function digVerdict (x, y, z, maxSec = 10) {
     const info = blockInfo(x, y, z)
-    if (!info) return false
+    if (!info) return '모름'
     if (info.air) return 'air'
-    if (!NATURAL.test(info.name) || !info.diggable || !(info.hardness >= 0) || handBreakSec(info) > 10) return false
-    if (y < feetCell().y) return false // never what we (or anything at our level) stand on
+    if (!NATURAL.test(info.name)) return `${info.name}(자연 블록 아님)`
+    if (!info.diggable || !(info.hardness >= 0) || handBreakSec(info) > maxSec) return `${info.name}(맨손으로 ${handBreakSec(info).toFixed(0)}초)`
+    if (y < feetCell().y) return `${info.name}(발밑)`
+    // getting out is moving, and for moving the map is known: never open a block onto water or lava behind it
     for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) {
       const n = blockInfo(x + dx, y + dy, z + dz)
-      if (!n || /water|lava/.test(n.name)) return false
+      if (!n) return `${info.name}(옆 블록 모름)`
+      if (/water|lava/.test(n.name)) return `${info.name}(옆에 ${n.name})`
     }
-    const above = blockInfo(x, y + 1, z)
-    return !(above && FALLING.test(above.name))
+    // sand/gravel on top falls into the hole: fine beside us (we just dig it again), not over our own head
+    const above = blockInfo(x, y + 1, z); const f = feetCell()
+    if (above && FALLING.test(above.name) && x === f.x && z === f.z) return `${info.name}(위에 ${above.name})`
+    return true
   }
-  // a wall block next to us that drops itself when dug by hand (dirt...), to build with
+  function safeToDig (x, y, z, maxSec) {
+    const v = digVerdict(x, y, z, maxSec)
+    return v === 'air' || v === true ? v : false
+  }
+  // why no stair step works from c (for the log)
+  function stairWhyNot (c, maxSec) {
+    return DIRS4.map(([dx, dz]) => {
+      const n = { x: c.x + dx, z: c.z + dz }
+      const step = blockInfo(n.x, c.y, n.z)
+      const where = `${dx > 0 ? '동' : dx < 0 ? '서' : dz > 0 ? '남' : '북'}`
+      if (!step?.solid) return `${where}: 디딜 블록 없음(${step?.name || '모름'})`
+      const bad = [{ x: c.x, y: c.y + 2, z: c.z }, { x: n.x, y: c.y + 1, z: n.z }, { x: n.x, y: c.y + 2, z: n.z }]
+        .map(p => [p, digVerdict(p.x, p.y, p.z, maxSec)]).filter(([, v]) => v !== true && v !== 'air')
+      return `${where}: ${bad.map(([p, v]) => `(${p.x},${p.y},${p.z}) ${v}`).join(', ')}`
+    }).join(' / ')
+  }
+  // a block right next to us (at our feet or head height) that drops itself when dug by hand, to build with:
+  // dirt-like ground, sand, gravel, logs. Only these two levels beside us, so the item drops where we pick it up
+  // (dug higher or further out, it stays in the wall). Never a block with open air on top: that's the ground at
+  // the rim (or a step) we'd walk out on, and digging it widens the pit instead. Beside us before diagonal,
+  // lower before higher; we must be able to reach and see it
+  const DROPS_ITSELF = /^(dirt|grass_block|coarse_dirt|podzol|rooted_dirt|dirt_with_roots|mud|mycelium|moss_block|sand|red_sand|gravel|soul_sand|soul_soil|\w+_log|\w+_stem)$/
   function wallBlockToCollect (c) {
-    for (const dy of [1, 0]) {
-      for (const [dx, dz] of DIRS4) {
-        const p = { x: c.x + dx, y: c.y + dy, z: c.z + dz }
-        const info = blockInfo(p.x, p.y, p.z)
-        if (info && !info.air && !info.needsTool && safeToDig(p.x, p.y, p.z) === true) return p
+    let best = null
+    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) for (let dy = 0; dy <= 1; dy++) {
+      if (dx === 0 && dz === 0) continue // our own column: over our head is the pillar's job
+      const p = { x: c.x + dx, y: c.y + dy, z: c.z + dz }
+      const info = blockInfo(p.x, p.y, p.z)
+      if (!info || info.air || !DROPS_ITSELF.test(info.name) || safeToDig(p.x, p.y, p.z) !== true) continue
+      if (!blockInfo(p.x, p.y + 1, p.z)?.solid) continue // the top of the ground: what we'd climb out onto
+      const reach = dist3d(state.me.pos, { x: p.x + 0.5, y: p.y + 0.5, z: p.z + 0.5 })
+      if (reach > 4.5 || !canSeeBlock(p)) continue
+      const rank = (dx && dz ? 10 : 0) + dy * 2 + reach / 10
+      if (!best || rank < best.rank) best = { ...p, name: info.name, reach, rank }
+    }
+    return best
+  }
+  // a building block we dug that's lying in the cell right beside us (not picked up from where we stand):
+  // step into that cell to pick it up ({ x, y, z } to move to), or null. Each item once
+  function dropToFetch (c, e) {
+    e.fetched = e.fetched || new Set()
+    let best = null
+    for (const [id, it] of state.droppedItems) {
+      if (e.fetched.has(id) || !DROPS_ITSELF.test(shortName(it.name || ''))) continue
+      const p = { x: Math.floor(it.pos.x), y: Math.floor(it.pos.y + 0.1), z: Math.floor(it.pos.z) }
+      if (Math.abs(p.x - c.x) + Math.abs(p.z - c.z) !== 1 || p.y < c.y || p.y > c.y + 1) continue
+      const clear = y => { const b = blockInfo(p.x, y, p.z); return b && !b.solid && !/water|lava/.test(b.name) }
+      if (!blockInfo(p.x, p.y - 1, p.z)?.solid || !clear(p.y) || !clear(p.y + 1)) continue
+      if (p.y > c.y && !blockInfo(c.x, c.y + 2, c.z)?.air) continue // a step up needs room over our head
+      if (!best || p.y < best.y) best = { ...p, id }
+    }
+    if (best) e.fetched.add(best.id)
+    return best
+  }
+  // a sideways step on the same level (dig the 2-high gap next to us, then walk into it), to a column we haven't
+  // been in during this escape: { dig } or { go }, or null
+  function sideStep (c, e) {
+    e.sideSeen = e.sideSeen || new Set([`${c.x},${c.z}`])
+    const dirs = [...DIRS4]
+    if (e.toward) dirs.sort(([ax, az], [bx, bz]) => dist2d({ x: c.x + ax, z: c.z + az }, e.toward) - dist2d({ x: c.x + bx, z: c.z + bz }, e.toward))
+    for (const [dx, dz] of dirs) {
+      const n = { x: c.x + dx, z: c.z + dz }
+      if (e.sideSeen.has(`${n.x},${n.z}`) || !blockInfo(n.x, c.y - 1, n.z)?.solid) continue // been there / nothing to stand on
+      const cells = [{ x: n.x, y: c.y + 1, z: n.z }, { x: n.x, y: c.y, z: n.z }]
+      const v = cells.map(p => safeToDig(p.x, p.y, p.z, 40))
+      if (v.some(x => x === false)) continue
+      const i = v.findIndex(x => x === true)
+      return i >= 0 ? { dig: cells[i] } : { go: { x: n.x, y: c.y, z: n.z } }
+    }
+    // stuck on top of a column with air all round (e.g. our own pillar, the walls dug away): climb down beside it
+    // (up to 4 blocks, onto solid ground, no water/lava) and try again from there
+    for (const [dx, dz] of dirs) {
+      const n = { x: c.x + dx, z: c.z + dz }
+      if (e.sideSeen.has(`${n.x},${n.z}`) || blockInfo(n.x, c.y - 1, n.z)?.solid) continue
+      const open = y => { const b = blockInfo(n.x, y, n.z); return b && !b.solid && !/water|lava/.test(b.name) }
+      if (!open(c.y) || !open(c.y + 1)) continue
+      for (let y = c.y - 1; y >= c.y - 4; y--) {
+        if (!open(y)) break
+        const floor = blockInfo(n.x, y - 1, n.z)
+        if (!floor) break
+        if (/water|lava/.test(floor.name)) break
+        if (floor.solid) return { go: { x: n.x, y, z: n.z }, down: true }
       }
     }
     return null
   }
-  // the next thing to do for one step of a staircase up a wall: { dig } or { up } (all clear: climb onto it)
-  function stairStep (c, toward) {
+  function stairStep (c, toward, maxSec) {
     const dirs = [...DIRS4]
     if (toward) dirs.sort(([ax, az], [bx, bz]) => dist2d({ x: c.x + ax, z: c.z + az }, toward) - dist2d({ x: c.x + bx, z: c.z + bz }, toward)) // toward where we were going first
     for (const [dx, dz] of dirs) {
       const n = { x: c.x + dx, z: c.z + dz }
       if (!blockInfo(n.x, c.y, n.z)?.solid) continue // nothing to step up onto that way
       const cells = [{ x: c.x, y: c.y + 2, z: c.z }, { x: n.x, y: c.y + 1, z: n.z }, { x: n.x, y: c.y + 2, z: n.z }]
-      const verdicts = cells.map(p => safeToDig(p.x, p.y, p.z))
+      const verdicts = cells.map(p => safeToDig(p.x, p.y, p.z, maxSec))
       if (verdicts.some(v => v === false)) continue
       const i = verdicts.findIndex(v => v === true)
       return i >= 0 ? { dig: cells[i] } : { up: { x: n.x, y: c.y + 1, z: n.z } }
@@ -2783,19 +2893,42 @@ async function start () {
     }
     e.done(why ? 'fail' : 'ok')
   }
+  // the nearest water/lava we can see right around us (not in our own feet/head cells), or null
+  function liquidNear (c) {
+    let best = null
+    for (let dx = -2; dx <= 2; dx++) for (let dy = -1; dy <= 3; dy++) for (let dz = -2; dz <= 2; dz++) {
+      if (dx === 0 && dz === 0 && (dy === 0 || dy === 1)) continue
+      const p = { x: c.x + dx, y: c.y + dy, z: c.z + dz }
+      const info = blockInfo(p.x, p.y, p.z)
+      if (!info || !/water|lava/.test(info.name) || !canSeeBlock(p)) continue
+      const d = Math.abs(dx) + Math.abs(dy - 0.5) + Math.abs(dz) - (/lava/.test(info.name) ? 10 : 0) // lava first
+      if (!best || d < best.d) best = { ...p, name: info.name, d }
+    }
+    return best
+  }
   function escapeStep () {
     const e = state.escape
     if (!e || state.dead) return
     if (!trappedHere()) return endEscape()
-    if (Date.now() - e.startedAt > ESCAPE_MAX_MS) return endEscape('5분 동안 못 나왔어요')
+    if (Date.now() - e.startedAt > ESCAPE_MAX_MS) return endEscape(`${ESCAPE_MAX_MS / 60000}분 동안 못 나왔어요`)
     if (e.dug >= ESCAPE_MAX_DIG || e.placed >= ESCAPE_MAX_PLACE) return endEscape(`블록을 ${e.dug}개 캐고 ${e.placed}개 쌓았는데도 못 나왔어요`)
     if (e.fails >= 4) return endEscape(e.lastWhy === 'refused' ? '서버가 캐기나 쌓기를 계속 받아주지 않아요' : `계속 안 돼요 (${e.lastWhy})`)
-    if ((e.moves || 0) >= 30) return endEscape('계단을 30번 올라가려 했는데도 못 나왔어요')
+    if ((e.moves || 0) >= ESCAPE_MAX_MOVES) return endEscape(`계단을 ${ESCAPE_MAX_MOVES}번 올라가려 했는데도 못 나왔어요`)
     const c = feetCell()
     const after = (count, wait = 300) => r => {
       if (state.escape !== e) return
       if (r === 'ok') { e.fails = 0; count() } else { e.fails++; e.lastWhy = r; log('move', `탈출: ${r}`) }
       setTimeout(escapeStep, r === 'ok' ? wait : 1000)
+    }
+    // digging opened onto water or lava (now in sight): wall it off with a block if we have one; lava and nothing to block it: stop
+    const leak = liquidNear(c)
+    if (leak) {
+      if (placeableSlot() && (e.sealed || 0) < 12) {
+        if (!e.sealedSaid) { e.sealedSaid = true; say(`파다가 ${/lava/.test(leak.name) ? '용암' : '물'}이 나와서 블록으로 막을게요`) }
+        log('move', `탈출: ${leak.name} (${leak.x}, ${leak.y}, ${leak.z}) 막기`)
+        return placeAt(leak, after(() => { e.sealed = (e.sealed || 0) + 1; e.placed++ }))
+      }
+      if (/lava/.test(leak.name)) return endEscape('파다 보니 바로 옆에 용암이 있는데 막을 블록이 없어서 멈췄어요')
     }
     // standing on the edge of a block next to our column (the centre is over air): get onto that block properly
     if (!blockInfo(c.x, c.y - 1, c.z)?.solid && !/water/.test(blockInfo(c.x, c.y, c.z)?.name || '')) {
@@ -2803,20 +2936,42 @@ async function start () {
       if (sup) return escapeMove({ x: sup.x, y: c.y, z: sup.z })
     }
     const dug = () => e.dug++
+    // sand/gravel fell into our head space: dig it out first (it's choking us)
+    const headNow = blockInfo(c.x, c.y + 1, c.z)
+    if (headNow?.solid && FALLING.test(headNow.name)) return digBlock({ x: c.x, y: c.y + 1, z: c.z }, after(dug, 1000))
     const item = placeableSlot()
-    if (item) { // 1. pillar
+    if (item) { // 1. pillar straight up: dig what's over our head, jump and put a block under us
       const head = { x: c.x, y: c.y + 2, z: c.z }
-      const v = safeToDig(head.x, head.y, head.z)
+      const v = safeToDig(head.x, head.y, head.z, e.hard ? 40 : 10)
       if (v === 'air') return placeUnderFeet(after(() => e.placed++))
       if (v === true) return digBlock(head, after(dug))
     }
-    if (!item) { // 2. dirt from the wall to build with (wait a moment for the pickup)
+    if (!item) { // 2. no blocks: pick up ones we dug that landed beside us, else dig ones that drop themselves (dirt, sand, gravel, logs)
+      const fetch = dropToFetch(c, e)
+      if (fetch) { log('move', `탈출: 떨어진 블록을 주우러 가요 (${fetch.x}, ${fetch.y}, ${fetch.z})`); return escapeMove({ x: fetch.x, y: fetch.y, z: fetch.z }) }
       const w = wallBlockToCollect(c)
-      if (w) return digBlock(w, after(dug, 1500))
+      if (w) { log('move', `탈출: 쌓을 블록을 모아요 (${w.name} ${w.x}, ${w.y}, ${w.z})`); return digBlock(w, after(dug, 1500)) }
     }
-    const s = stairStep(c, e.toward) // 3. staircase
-    if (s?.dig) return digBlock(s.dig, after(dug))
+    let s = stairStep(c, e.toward) // 3. staircase
+    if (!s && !e.hard) { // 4. nothing else works: also dig the slow ones (ores, deepslate… up to 40s each by hand)
+      e.hard = true
+      log('move', `탈출: 다른 방법이 없어서 오래 걸리는 블록도 캘게요 (계단 못 만드는 이유: ${stairWhyNot(c)})`)
+      if (item) return setTimeout(escapeStep, 100) // the pillar may work now
+      s = stairStep(c, e.toward, 40)
+    } else if (!s) s = stairStep(c, e.toward, 40)
+    if (!s) { // 5. no way up from this column (e.g. sand/gravel over our head): tunnel sideways a block and try from there
+      const side = sideStep(c, e)
+      if (side?.dig) return digBlock(side.dig, after(dug, FALLING.test(blockInfo(side.dig.x, side.dig.y + 1, side.dig.z)?.name || '') ? 1500 : 300))
+      if (side?.go) {
+        e.sideSeen.add(`${side.go.x},${side.go.z}`)
+        if (side.down) log('move', `탈출: 사방이 비어서 옆으로 내려가서 다시 해 볼게요 (${side.go.x}, ${side.go.y}, ${side.go.z})`)
+        return escapeMove(side.go)
+      }
+    }
+    // sand/gravel above it will drop into the hole: give it time to land before we look again
+    if (s?.dig) return digBlock(s.dig, after(dug, FALLING.test(blockInfo(s.dig.x, s.dig.y + 1, s.dig.z)?.name || '') ? 1500 : 300))
     if (s?.up) return escapeMove(s.up)
+    log('move', `탈출 계단을 못 만드는 이유 (${c.x},${c.y},${c.z}): ${stairWhyNot(c, e.hard ? 40 : 10)}`)
     endEscape('캘 수 있는 블록도, 쌓을 블록도 없어요')
   }
   // the block next to our column that we're actually standing on (our 0.6-wide body can rest on its edge)
@@ -2862,6 +3017,9 @@ async function start () {
         const step = Math.min(0.2, d)
         me.pos = { x: me.pos.x + (c.x - me.pos.x) / d * step, y: me.pos.y, z: me.pos.z + (c.z - me.pos.z) / d * step }
       }
+    }
+    if (mv.to.y < feetY - 0.001 && dist2d(me.pos, c) < 0.5) { // stepping down: fall once we're over the cell
+      me.pos.y = Math.max(mv.to.y, feetY - 0.5) + EYE_HEIGHT; feetY = me.pos.y - EYE_HEIGHT
     }
     if (dist2d(me.pos, c) <= 0.08 && Math.abs(feetY - mv.to.y) < 0.01) {
       e.move = null

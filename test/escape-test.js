@@ -5,11 +5,20 @@ const { loadBot, tester } = require('./mock')
 const m = loadBot({ port: 18097 })
 const { check, done } = tester(m.print)
 const dirtItem = { network_id: 502, count: 1, metadata: 0, has_stack_id: true, stack_id: 0, block_runtime_id: 0, extra: { has_nbt: false, can_place_on: [], can_destroy: [] } }
-const DROPS_ITSELF = /^(dirt|grass_block)$/
+const DROPS_ITSELF = /^(dirt|grass_block|sand|gravel)$/
 
 let digs = 0; let places = 0; let itemId = 900n
+let pickupRange = null // null: we pick up every drop at once; a number: only items within that far (each axis) of us
+let lying = [] // drops not picked up yet
 m.hooks.push((name, p) => {
   if (name === 'player_auth_input') {
+    if (pickupRange != null) {
+      const f = { x: p.position.x, y: p.position.y - 1.62, z: p.position.z }
+      for (const it of lying.filter(it => Math.abs(it.x - f.x) <= pickupRange && Math.abs(it.z - f.z) <= pickupRange && it.y >= f.y - 1 && it.y <= f.y + 2)) {
+        lying = lying.filter(x => x !== it)
+        m.client.emit('take_item_entity', { runtime_entity_id: it.id, target: 1n })
+      }
+    }
     for (const a of p.block_action || []) {
       if (a.action !== 'predict_break') continue
       const { x, y, z } = a.position
@@ -20,15 +29,17 @@ m.hooks.push((name, p) => {
         if (DROPS_ITSELF.test(was)) { // it drops and we pick it up right away
           const id = itemId++
           m.client.emit('add_item_entity', { entity_id_self: -id, runtime_entity_id: id, item: dirtItem, position: { x: x + 0.5, y: y + 0.2, z: z + 0.5 }, velocity: { x: 0, y: 0, z: 0 }, metadata: [], is_from_fishing: false })
-          setTimeout(() => m.client.emit('take_item_entity', { runtime_entity_id: id, target: 1n }), 100)
+          if (pickupRange == null) setTimeout(() => m.client.emit('take_item_entity', { runtime_entity_id: id, target: 1n }), 100)
+          else lying.push({ id, x: x + 0.5, y, z: z + 0.5 })
         }
       }, 50)
     }
   }
   if (name === 'inventory_transaction' && p.transaction.transaction_type === 'item_use' && p.transaction.transaction_data.action_type === 'click_block') {
     const b = p.transaction.transaction_data.block_position
+    const [dx, dy, dz] = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]][p.transaction.transaction_data.face ?? 1]
     places++
-    setTimeout(() => m.put(b.x, b.y + 1, b.z, 'dirt'), 50)
+    setTimeout(() => m.put(b.x + dx, b.y + dy, b.z + dz, 'dirt'), 50)
   }
 })
 let track = []
@@ -65,8 +76,83 @@ const waitSaid = (n, words, ms) => m.waitFor(() => saidSince(n).find(c => words.
     check('dirt pit: got out and arrived', r?.startsWith('도착') && said.some(c => c.includes('구덩이에서 나왔어요')), said.join(' | '))
     check('dirt pit: collected dirt from the wall and built with it', digs >= 2 && places >= 2, `dug ${digs}, placed ${places}`)
     check('dirt pit: never dug under its own feet', m.botState().world.blockAt(0, 58, 0)?.name === 'stone')
+    const rim = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]].filter(([x, z]) => m.botState().world.blockAt(x, 62, z)?.name !== 'grass_block')
+    check('dirt pit: left the ground at the rim alone (that\'s the way out)', rim.length === 0, JSON.stringify(rim))
+    say('!stop'); await m.wait(300)
+    m.botState().escapeFailed = null
+  }
+  { // 1p. the same pit, but drops are only picked up from right on top of them: steps over to fetch them
+    await scene({ wall: 'dirt', top: 62 })
+    pickupRange = 0.5; lying = []
+    const L = m.logs.length
+    const n = say('!goto 10 63 0')
+    await waitSaid(n, ['나왔어요', '못 나가요'], 60000)
+    const said = saidSince(n)
+    check('drops left beside us: goes and picks them up, then gets out', m.logs.slice(L).some(l => l.includes('떨어진 블록을 주우러 가요')) && said.some(c => c.includes('나왔어요')), said.join(' | ') + ' / ' + m.logs.slice(L).filter(l => /탈출/.test(l)).slice(-4).join(' ; '))
+    pickupRange = null; lying = []
+    say('!stop'); await m.wait(300)
+    m.botState().escapeFailed = null
+  }
+  { // 1c. on top of a dirt column with the ground dug away all round (a 1-wide moat, 3 deep), nothing in the
+    // hotbar: nothing to stand on beside us, so it climbs down into the moat and gets out from there
+    await m.sendTerrain(-1, -1, 1, 1, (x, z) => {
+      const col = [{ y: 58, name: 'stone' }]
+      const ring = Math.max(Math.abs(x), Math.abs(z)) === 1
+      if (x === 0 && z === 0) for (let y = 59; y <= 61; y++) col.push({ y, name: 'dirt' })
+      else if (!ring) { for (let y = 59; y <= 63; y++) col.push({ y, name: 'dirt' }); col.push({ y: 64, name: 'grass_block' }) }
+      return col
+    })
+    m.client.emit('move_player', { runtime_id: 1n, position: { x: 0.5, y: 62 + 1.62, z: 0.5 }, mode: 'teleport' })
+    m.client.emit('inventory_content', { window_id: 'inventory', input: Array(36).fill({ network_id: 0 }) })
+    await m.wait(200)
+    const L = m.logs.length
+    const n = say('!goto 10 65 0')
+    await waitSaid(n, ['나왔어요', '못 나가요'], 90000)
+    const said = saidSince(n)
+    check('alone on a pillar: climbs down beside it and gets out from there', m.logs.slice(L).some(l => l.includes('옆으로 내려가서')) && said.some(c => c.includes('나왔어요')), said.join(' | ') + ' / ' + m.logs.slice(L).filter(l => /탈출/.test(l)).slice(-5).join(' ; '))
+    say('!stop'); await m.wait(300)
+    m.botState().escapeFailed = null
   }
 
+  { // 2g. a stone pit with gravel lying on top of the walls: digs the step under the gravel anyway (it'd just fall in beside us)
+    await scene({ wall: 'netherrack', top: 60, extra: (x, z) => (x || z) ? [{ y: 61, name: 'gravel' }] : [] })
+    const n = say('!goto 10 62 0')
+    const r = await waitSaid(n, ['도착', '못 나가요', '포기', '못 찾았어요'], 60000)
+    const said = saidSince(n)
+    check('gravel on the walls: still digs a staircase out', said.some(c => c.includes('구덩이에서 나왔어요')), said.join(' | '))
+    say('!stop'); await m.wait(300)
+    m.botState().escapeFailed = null
+  }
+  { // 2s. a netherrack pit with one sand block in its wall: digs that out to build with, then climbs
+    await scene({ wall: 'netherrack', top: 61, extra: (x, z) => (x === 1 && z === 0) ? [{ y: 60, name: 'sand' }] : [] })
+    const L = m.logs.length
+    const n = say('!goto 10 62 0')
+    await waitSaid(n, ['나왔어요', '못 나가요'], 40000)
+    const said = saidSince(n)
+    check('no blocks: digs a block around it that drops itself, to build with', m.logs.slice(L).some(l => l.includes('쌓을 블록을 모아요 (sand 1, 60, 0)')) && said.some(c => c.includes('나왔어요')), said.join(' | '))
+    say('!stop'); await m.wait(300)
+    m.botState().escapeFailed = null
+  }
+  { // 2h. a pit in coal ore (15s a block by hand, over the normal limit): as a last resort digs it anyway
+    await scene({ wall: 'coal_ore', top: 60 })
+    const n = say('!goto 10 62 0')
+    await waitSaid(n, ['나왔어요', '못 나가요'], 60000)
+    const said = saidSince(n)
+    check('only slow blocks around: digs them anyway and gets out', said.some(c => c.includes('나왔어요')), said.join(' | '))
+    say('!stop'); await m.wait(300)
+    m.botState().escapeFailed = null
+  }
+  { // 2t. a covered netherrack hole with gravel lying on its lid: can't dig up from here (it'd drop on us), so it
+    // tunnels a block sideways and climbs out from there
+    await scene({ wall: 'netherrack', top: 61, extra: (x, z) => (x === 0 && z === 0) ? [{ y: 61, name: 'netherrack' }, { y: 62, name: 'gravel' }] : [] })
+    const L = m.logs.length
+    const n = say('!goto 10 63 0')
+    await waitSaid(n, ['나왔어요', '못 나가요'], 60000)
+    const said = saidSince(n)
+    check('gravel over our own head: tunnels sideways, then gets out', said.some(c => c.includes('나왔어요')) && m.logs.slice(L).some(l => /탈출: \(-?1, 59, 0\)|탈출: \(0, 59, -?1\)/.test(l)), said.join(' | ') + ' / ' + m.logs.slice(L).filter(l => /탈출/.test(l)).slice(-4).join(' ; '))
+    say('!stop'); await m.wait(300)
+    m.botState().escapeFailed = null
+  }
   { // 2. a pit in netherrack (drops nothing by hand): dig a staircase and climb it
     await scene({ wall: 'netherrack', top: 60 })
     const n = say('!goto 10 61 0')
@@ -133,7 +219,7 @@ const waitSaid = (n, words, ms) => m.waitFor(() => saidSince(n).find(c => words.
     m.botState().escapeFailed = null
   }
 
-  { // 4. never dig next to water: a dirt pit with water behind every wall
+  { // 4. water hidden behind every wall: for getting out the map is known, so it never digs into it
     await scene({ wall: 'dirt', top: 61, extra: (x, z) => (Math.abs(x) + Math.abs(z) === 2 || (Math.abs(x) === 1 && Math.abs(z) === 1)) ? [59, 60, 61].map(y => ({ y, name: 'water' })) : [] })
     const n = say('!goto 10 62 0')
     await waitSaid(n, ['못 나가요', '도착'], 20000)
@@ -141,6 +227,26 @@ const waitSaid = (n, words, ms) => m.waitFor(() => saidSince(n).find(c => words.
     m.botState().escapeFailed = null
   }
 
+  { // 4b. water showing right next to us in the pit, dirt in the hotbar: blocks it off first, then gets out
+    await scene({ wall: 'dirt', top: 61, extra: (x, z) => (x === 1 && z === 0) ? [{ y: 59, name: 'water' }] : [] })
+    m.client.emit('inventory_content', { window_id: 'inventory', input: [{ ...dirtItem, count: 10 }, ...Array(35).fill({ network_id: 0 })] })
+    await m.wait(100)
+    const n = say('!goto 10 62 0')
+    await waitSaid(n, ['나왔어요', '못 나가요'], 20000)
+    const said = saidSince(n)
+    check('water in the pit wall: blocks it with dirt', m.botState().world.blockAt(1, 59, 0)?.name === 'dirt' && said.some(c => c.includes('물이 나와서 블록으로 막을게요')), said.join(' | '))
+    check('water in the pit wall: then gets out', said.some(c => c.includes('나왔어요')), said.join(' | '))
+    say('!stop'); await m.wait(300)
+    m.botState().escapeFailed = null
+  }
+  { // 4c. lava showing in the pit wall, no blocks to plug it: stops rather than digging on next to it
+    await scene({ wall: 'dirt', top: 61, extra: (x, z) => (x === 1 && z === 0) ? [{ y: 59, name: 'lava' }] : [] })
+    const n = say('!goto 10 62 0')
+    await waitSaid(n, ['나왔어요', '못 나가요'], 20000)
+    const said = saidSince(n)
+    check('lava in the pit wall, nothing to plug it: stops', said.some(c => c.includes('용암') && c.includes('못 나가요')), said.join(' | '))
+    m.botState().escapeFailed = null
+  }
   { // 5. exploring in a pit we can't get out of: wait (keeping the trail), carry on once someone moves us
     await scene({ wall: 'oak_planks', top: 61 })
     let n = say('!explore')
