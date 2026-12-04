@@ -292,7 +292,8 @@ function armorLabel (id) {
   const m = /^([a-z]+)_(helmet|chestplate|leggings|boots|sword|axe)$/.exec(id || '')
   return m && ARMOR_KO_MAT[m[1]] ? `${ARMOR_KO_MAT[m[1]]} ${ARMOR_KO_PIECE[m[2]]}` : null
 }
-const itemLabel = id => FOOD.get(id)?.ko || armorLabel(id) || id
+const ITEM_KO = { carrot_on_a_stick: '당근 낚싯대', warped_fungus_on_a_stick: '뒤틀린 균 낚싯대', saddle: '안장' }
+const itemLabel = id => FOOD.get(id)?.ko || armorLabel(id) || ITEM_KO[id] || id
 // Korean words for common blocks → search term for World.matchNames (which matches every id containing it)
 const BLOCK_ALIASES = {
   다이아: 'diamond', 다이아몬드: 'diamond', 철: 'iron_ore', 철광석: 'iron_ore', 금: 'gold_ore', 금광석: 'gold_ore', 석탄: 'coal_ore',
@@ -2033,6 +2034,78 @@ async function start () {
     state.boat = { phase: 'mount', boatId: best.id, kind: shortName(best.m.type), label: ko, reply, since: Date.now(), tries: 0 }
     reply(`${best.d.toFixed(0)}블록 떨어진 ${ko}에 탈게요${/horse|donkey|mule|camel|llama/.test(shortName(best.m.type)) && !best.m.tamed ? ' (길들이지 않았으면 떨어뜨릴 수 있어요)' : ''}`)
   }
+  // ---- steering what we ride (not boats: those have their own code) ----
+  // A saddled (and tamed) horse, donkey, mule, camel, skeleton/zombie horse; a saddled pig with a carrot on a stick
+  // in the hotbar; a saddled strider with a warped fungus on a stick. Asked to go somewhere (!goto, !go, !follow,
+  // a route...) while riding one, we ride there instead of getting off: along the bot's own path, the way the
+  // boat works on this server (live test: inputs plus our own positions): we send forward + look direction, and
+  // move the animal ourselves (our guess, corrected by the server's positions of it).
+  const MOUNT_SPEED = { horse: 0.3, donkey: 0.22, mule: 0.22, camel: 0.2, skeleton_horse: 0.3, zombie_horse: 0.25, pig: 0.12, strider: 0.1 }
+  const STICK = { pig: 'carrot_on_a_stick', strider: 'warped_fungus_on_a_stick' }
+  // can we steer what we're on? null = yes, else why not
+  function cantSteer (b) {
+    const v = state.mobs.get(b.boatId)
+    if (!v || !MOUNT_SPEED[b.kind]) return `${rideLabel(b)}은(는) 조종할 수 없어요`
+    if (/horse|donkey|mule|camel/.test(b.kind) && b.kind !== 'zombie_horse' && !v.saddled) return `${rideLabel(b)}에 안장이 없어요`
+    if (/^(horse|donkey|mule|skeleton_horse)$/.test(b.kind) && v.tamed === false) return `길들이지 않은 ${rideLabel(b)}이에요`
+    if (STICK[b.kind] && state.inventory.slice(0, 9).findIndex(it => it?.name === STICK[b.kind]) < 0) return `${itemLabel(STICK[b.kind])}이(가) 단축바에 없어요`
+    return null
+  }
+  function mountTick () {
+    const b = state.boat; const me = state.me; const now = Date.now()
+    const v = state.mobs.get(b.boatId)
+    if (!v) return rideTick()
+    if (STICK[b.kind]) selectSlot(state.inventory.slice(0, 9).findIndex(it => it?.name === STICK[b.kind])) // hold the stick
+    // where the animal is: our guess, pulled back to the server's word when they drift apart
+    if (!b.pred || dist3d(b.pred, v.pos) > 2.5) b.pred = { ...v.pos }
+    const follow = !gotoTarget && followTarget ? findPlayer(followTarget) : null
+    const goal = gotoTarget ? { x: gotoTarget.x, y: gotoTarget.y ?? undefined, z: gotoTarget.z } : follow ? { x: follow.pos.x, y: follow.pos.y - EYE_HEIGHT, z: follow.pos.z } : null
+    const stopAt = gotoTarget ? 1.5 : (config.followDistance || 3)
+    let move = { x: 0, z: 0 }; const inputs = ['client_predicted_vehicle']
+    if (goal && dist2d(b.pred, goal) > stopAt) {
+      // plan from where the animal stands (the pathfinder doesn't know it's wider; good enough in the open)
+      const proxy = { pos: { x: b.pred.x, y: b.pred.y + EYE_HEIGHT, z: b.pred.z } }
+      const nav = navigate({ x: goal.x, y: goal.y, z: goal.z, yTolerance: gotoTarget ? (gotoTarget.yTol ?? 1) : 1.6 }, gotoTarget ? 1 : stopAt - 1, proxy)
+      const aim = nav?.point || (!nav ? { x: goal.x, z: goal.z } : null)
+      if (nav?.blocked) { b.stuckWhy = '길이 없어요' } else if (aim) {
+        me.yaw = yawTo(b.pred, aim); me.pitch = 0
+        move = { x: 0, z: 1 }; inputs.push('up')
+        const step = Math.min(MOUNT_SPEED[b.kind] || 0.2, dist2d(b.pred, aim))
+        const rad = -me.yaw * Math.PI / 180
+        b.pred = { x: b.pred.x + Math.sin(rad) * step, y: b.pred.y, z: b.pred.z + Math.cos(rad) * step }
+        if (aim.y !== undefined) { // follow the ground: up a step with a jump, down as it drops
+          const want = aim.y - EYE_HEIGHT
+          if (want > b.pred.y + 0.5 && dist2d(b.pred, aim) < 1.5) { inputs.push('jump_down', 'jumping', 'want_up'); b.pred.y = Math.min(want, b.pred.y + 0.5) } else if (want < b.pred.y - 0.05) b.pred.y = Math.max(want, b.pred.y - 0.5)
+        }
+      }
+      // progress check: no closer for 6s → get off and walk the rest
+      const d = dist2d(v.pos, goal)
+      if (b.bestD == null || d < b.bestD - 0.5) { b.bestD = d; b.closerAt = now }
+      if (now - (b.closerAt || now) > 6000 || b.stuckWhy) {
+        log('boat', `${rideLabel(b)}로는 더 못 가요 (${b.stuckWhy || '6초 동안 가까워지지 않음'}): 내려서 걸어가요`)
+        b.leaving = true; b.stuckWhy = null
+        leaveBoat(msg => log('boat', msg))
+        return
+      }
+      if (now - (b.diagAt || 0) > 3000) { b.diagAt = now; log('boat', `${rideLabel(b)} 타고 가는 중: 서버 위치 ${fmt(v.pos)} / 예측 ${fmt(b.pred)}, 목표까지 ${d.toFixed(1)}블록`) }
+    } else if (goal && gotoTarget) { // there
+      if (!gotoTarget.silent) say(`${rideLabel(b)} 타고 도착했어요: ${fmt(v.pos)}`)
+      log('info', `${rideLabel(b)} 타고 좌표 도착: ${fmt(v.pos)}`)
+      b.bestD = null; endGoto('arrived')
+    } else { b.bestD = null; b.pred = { ...v.pos } }
+    me.pos = { x: b.pred.x, y: b.pred.y + 1 + EYE_HEIGHT, z: b.pred.z }
+    client.queue('player_auth_input', {
+      pitch: me.pitch, yaw: me.yaw, position: me.pos, move_vector: move, head_yaw: me.yaw, input_data: inputs,
+      input_mode: 'mouse', play_mode: 'normal', interaction_model: 'crosshair', interact_rotation: { x: me.pitch, z: me.yaw },
+      tick: state.tick, delta: { x: 0, y: 0, z: 0 }, transaction: undefined, item_stack_request: undefined, block_action: undefined,
+      vehicle_rotation: { x: 0, z: me.yaw }, predicted_vehicle: BigInt(b.boatUid || 0),
+      analogue_move_vector: move, camera_orientation: { x: 0, y: 0, z: 1 }, raw_move_vector: move
+    })
+    if (move.z) {
+      const rot = (Math.round((((me.yaw % 360) + 360) % 360) / 1.40625) % 256) * 1.40625
+      client.queue('move_entity', { runtime_entity_id: BigInt(b.boatId), flags: 1, position: b.pred, rotation: { yaw: rot, pitch: 0, head_yaw: rot } })
+    }
+  }
   // riding something that isn't a boat: we're a passenger (no steering); keep telling the server where we sit
   function rideTick () {
     const b = state.boat; const me = state.me
@@ -2089,7 +2162,11 @@ async function start () {
     const boat = rid && state.mobs.get(rid)
     state.boat = { ...(b || {}), phase: 'ride', riding: true, boatId: rid, boatUid: String(link.ridden_entity_id), pos: boat ? { ...boat.pos } : null, target: null, since: Date.now(), diagAt: 0 }
     gotoTarget = null; state.nav = null // the walk to the boat is over
-    if (b?.kind) { boatReply(`${rideLabel(b)}에 탔어요${boat ? ': ' + fmt(boat.pos) : ''}. 내리려면 ${PREFIX}ride leave`); return }
+    if (b?.kind) {
+      const why = cantSteer(state.boat)
+      boatReply(`${rideLabel(b)}에 탔어요${boat ? ': ' + fmt(boat.pos) : ''}. ${why ? `조종은 못 해요 (${why}), ${PREFIX}goto 등을 시키면 내려서 걸어가요` : `${PREFIX}goto·${PREFIX}follow 등을 시키면 타고 가요`}. 내리려면 ${PREFIX}ride leave`)
+      return
+    }
     if (state.boat.trip) { tripBoarded(state.boat); log('boat', `보트에 탔어요. 물 건너편까지 ${state.boat.waypoints.length}칸 노를 저어요`); return }
     boatReply(`보트에 탔어요${boat ? ': ' + fmt(boat.pos) : ''}. ${PREFIX}boat go <x> <z> 로 노를 저어요`)
   }
@@ -4538,6 +4615,12 @@ async function start () {
     }
 
     if (state.boat?.riding) {
+      // on something we can steer and asked to go somewhere: ride there
+      if (state.boat.kind && (gotoTarget || followTarget) && !state.boat.leaving && !gotoTarget?.hunt) {
+        const why = cantSteer(state.boat)
+        if (!why) { mountTick(); return }
+        if (!state.boat.toldWhy) { state.boat.toldWhy = true; log('boat', `${why}: 내려서 걸어가요`) }
+      }
       // asked to walk somewhere (goto / follow / route ...) while sitting in a boat: get out first
       if ((gotoTarget || followTarget) && !state.boat.target && !state.boat.waypoints && !state.boat.trip && !state.boat.leaving) {
         state.boat.leaving = true

@@ -13,7 +13,12 @@ function addEnt (type, x, z, metadata = []) {
   m.client.emit('add_entity', { runtime_id: id, unique_id: -id, entity_type: `minecraft:${type}`, position: { x, y: 64, z }, metadata })
   return String(id)
 }
+const moved = new Map() // vehicle runtime id → last position we moved it to (the server takes it, like the boat)
 m.hooks.push((name, p) => {
+  if (name === 'move_entity' && ents.has(String(p.runtime_entity_id))) {
+    moved.set(String(p.runtime_entity_id), p.position)
+    setTimeout(() => m.client.emit('move_entity', { runtime_entity_id: p.runtime_entity_id, flags: 1, position: p.position, rotation: p.rotation }), 20)
+  }
   const t = p.transaction
   if (name === 'inventory_transaction' && t.transaction_type === 'item_use_on_entity' && t.transaction_data.action_type === 'interact') {
     const id = String(t.transaction_data.entity_runtime_id)
@@ -43,10 +48,27 @@ const ask = async (cmd, words, ms = 15000) => { const n = m.chats().length; m.sa
     // a few ticks riding: still sending inputs (the server would drop a silent client), no steering
     const n0 = m.sent.length; await m.wait(500)
     check('… keeps sending inputs while riding', m.sent.slice(n0).some(x => x.name === 'player_auth_input'))
+    check('… says it can steer it', r.includes('타고 가요'), r)
+    // a saddled, tamed horse: a !goto rides it there (it doesn't get off)
+    const r3 = await ask('!goto 24 64 3', ['타고 도착했어요', '도착했어요', '못 찾았어요'], 20000)
+    const hp = moved.get(horse)
+    check('!goto while on a saddled horse: rides there', r3.includes('말 타고 도착했어요') && riding === horse && hp && Math.hypot(hp.x - 24, hp.z - 3) < 2.5 && leaves === 0, `${r3} / horse at ${hp && `${hp.x.toFixed(1)},${hp.z.toFixed(1)}`}`)
     const r2 = await ask('!ride leave', ['내렸어요'])
     check('!ride leave: gets off', r2.includes('말에서 내렸어요') && leaves === 1 && !riding, r2)
   }
+  { // a saddled pig but no carrot on a stick: can't steer it, so a !goto gets off and walks
+    m.client.emit('move_player', { runtime_id: 1n, position: { x: 0.5, y: 65.62, z: 0.5 }, mode: 'teleport' }); await m.wait(200)
+    const pig = addEnt('pig', 3.5, 3.5, [{ key: 'flags', type: 'long', value: { saddled: true } }])
+    const r = await ask('!ride 돼지', ['돼지에 탔어요', '타지 못했어요', '없어요'])
+    check('saddled pig, no stick: gets on, says it can\'t steer', r.includes('돼지에 탔어요') && r.includes('당근 낚싯대') && riding === pig, r)
+    m.say('Eking The God', '!goto 8 64 8')
+    await m.waitFor(() => !riding, 5000)
+    check('… a !goto gets off to walk', !riding && leaves === 2)
+    m.say('Eking The God', '!stop'); await m.wait(300)
+  }
   { // a pig without a saddle: says so, doesn't try
+    for (const [id, uid] of ents) m.client.emit('remove_entity', { entity_id_self: uid })
+    ents.clear()
     addEnt('pig', -4.5, 2.5)
     const k = interacted.length
     const r = await ask('!ride 돼지', ['안장', '탔어요', '없어요'])
