@@ -1425,7 +1425,7 @@ async function start () {
   // No x-ray: we only go for things next to ground we can actually walk to from here (not a lake inside the rock, a bed
   // behind a wall). The walkable cells around us (worked out when asked: it's only for one-off choices).
   function walkableArea (maxNodes = 8000) {
-    state.pf = state.pf || new Pathfinder(state.world)
+    state.pf = state.pf || Object.assign(new Pathfinder(state.world), { breakLeaves: true })
     const r = state.pf.reach(toFeet(state.me.pos), maxNodes, { full: true })
     return new Set((r?.nodes || []).map(n => `${n.x},${n.y},${n.z}`))
   }
@@ -1569,10 +1569,13 @@ async function start () {
     let job = state.navJob
     if (job && Math.hypot(job.goal.x - goal.x, job.goal.z - goal.z) > 1.5) job = state.navJob = null // the goal changed: start over
     if (wantPlan && !job) {
-      state.pf = state.pf || new Pathfinder(state.world)
+      state.pf = state.pf || Object.assign(new Pathfinder(state.world), { breakLeaves: true })
       state.pf.swim = data.settings.move.swim || (data.settings.move.boat && boatSlot() >= 0) // a boat crosses water too
       // the map is known: search far (up to NAV_MAX_NODES), a slice per tick so walking doesn't freeze
-      job = state.navJob = { it: state.pf.search(feet, goal, { radius, danger: dangerZones(), maxNodes: NAV_MAX_NODES, slice: NAV_SLICE }), goal: { ...goal }, startedAt: now }
+      // no going down into caves unless the goal itself is in one (someone sent us there: !goto to a spot underground,
+      // following a player down a cave); already in a cave, the path heads for the way out
+      const caves = goal.y != null && state.pf.underground(Math.floor(goal.x), goal.y, Math.floor(goal.z))
+      job = state.navJob = { it: state.pf.search(feet, goal, { radius, danger: dangerZones(), maxNodes: NAV_MAX_NODES, slice: NAV_SLICE, caves }), goal: { ...goal }, startedAt: now }
     }
     if (job) {
       const step = job.it.next()
@@ -1607,6 +1610,11 @@ async function start () {
     if (far > nav.i) { nav.i = far; wp = nav.path[far]; nav.bestDist = Infinity; nav.progressAt = now; nav.stuckSince = 0 }
     const d = Math.hypot(wp.x + 0.5 - feet.x, wp.z + 0.5 - feet.z, wp.F - feet.y) // 3D: climbing counts as progress
     if (d < nav.bestDist - 0.05) { nav.bestDist = d; nav.progressAt = now; nav.stuckSince = 0 } else if (now - nav.progressAt > 1000 && !nav.stuckSince) nav.stuckSince = now
+    // leaves in the way to this waypoint: break them first (still there, and in reach)
+    if (wp.leaves) {
+      const lf = wp.leaves.find(c => /leaves\d?$/.test(blockInfo(c.x, c.y, c.z)?.name || ''))
+      if (lf && dist3d(me.pos, { x: lf.x + 0.5, y: lf.y + 0.5, z: lf.z + 0.5 }) <= 4.5) return { dig: lf, wp }
+    }
     const door = wp.door || state.pf.doorIn(wp.x, wp.F, wp.z) // a closed door/hatch on the way: open it first
     // ladder in our column (to know which wall to push against while climbing)
     const ladder = state.pf.cell(wp.x, Math.floor(feet.y + 0.01), wp.z)?.climb ? state.pf.cell(wp.x, Math.floor(feet.y + 0.01), wp.z) : state.pf.cell(wp.x, wp.y, wp.z)
@@ -2742,7 +2750,7 @@ async function start () {
   const ESCAPE_MAX_MS = 30 * 60000
   const ESCAPE_MAX_MOVES = 100
   const TRAP_AREA = 1500 // a walkable area closed all round, up to this many cells, is a pit (bigger: probably fine)
-  const NATURAL = /^(\w+_ore|\w+_log|\w+_stem|soul_sand|gravel|sand|red_sand|dirt|grass_block|coarse_dirt|podzol|rooted_dirt|dirt_with_roots|mud|clay|mycelium|moss_block|stone|cobblestone|andesite|diorite|granite|tuff|calcite|deepslate|cobbled_deepslate|sandstone|red_sandstone|netherrack|soul_soil|dripstone_block|snow_block|(\w+_)?terracotta)$/
+  const NATURAL = /^(\w*leaves\d?|\w+_ore|\w+_log|\w+_stem|soul_sand|gravel|sand|red_sand|dirt|grass_block|coarse_dirt|podzol|rooted_dirt|dirt_with_roots|mud|clay|mycelium|moss_block|stone|cobblestone|andesite|diorite|granite|tuff|calcite|deepslate|cobbled_deepslate|sandstone|red_sandstone|netherrack|soul_soil|dripstone_block|snow_block|(\w+_)?terracotta)$/
   const FALLING = /(^|_)sand$|gravel|concrete_powder|anvil|pointed_dripstone|scaffolding/
   const DIRS4 = [[1, 0], [-1, 0], [0, 1], [0, -1]]
   state.escape = null
@@ -2750,7 +2758,7 @@ async function start () {
 
   function trappedHere () {
     if (!state.me.pos) return false
-    state.pf = state.pf || new Pathfinder(state.world)
+    state.pf = state.pf || Object.assign(new Pathfinder(state.world), { breakLeaves: true })
     // in water we swim (up, and out) rather than dig; the walkable-area check doesn't work from under the surface
     const f = toFeet(state.me.pos); const bx = Math.floor(f.x); const bz = Math.floor(f.z)
     if (state.pf.isWater(bx, Math.floor(f.y + 0.05), bz) || state.pf.isWater(bx, Math.floor(state.me.pos.y), bz)) return false
@@ -3116,7 +3124,7 @@ async function start () {
   }
   // a spot we can walk to next to a deadly drop: { stand: node, edge: {x, z}, land: feet y at the bottom }
   function suicideCliff () {
-    state.pf = state.pf || new Pathfinder(state.world)
+    state.pf = state.pf || Object.assign(new Pathfinder(state.world), { breakLeaves: true })
     const r = state.pf.reach(toFeet(state.me.pos), 3000)
     if (!r) return null
     const need = deadlyDrop()
@@ -4176,6 +4184,12 @@ async function start () {
         if (!lp.pos || dist2d(lp.pos, me.pos) > 0.5) { state.lastProgress = { pos: { ...me.pos }, at: now } }
         jump = now - lp.at > 600 || target.pos.y - me.pos.y > 0.8
         if (target.pos.y > me.pos.y + 0.5) me.pos.y = Math.min(target.pos.y, me.pos.y + 0.4)
+      } else if (nav.dig) { // leaves in the way: break them, then walk on
+        if (!state.dig) {
+          const lw = nav.wp
+          log('move', `나뭇잎을 부수고 지나가요 (${nav.dig.x}, ${nav.dig.y}, ${nav.dig.z})`)
+          digBlock(nav.dig, r => { if (r !== 'ok') { log('move', `나뭇잎을 못 부쉈어요 (${r}): 다른 길로 가요`); state.pf.avoidNode(lw.x, lw.y, lw.z); state.nav = null } })
+        }
       } else if (nav.point && !flee && maybeBoatTrip()) {
         // wide water ahead: taking the boat out (the boat steps take over from the next tick)
       } else if (nav.point) {

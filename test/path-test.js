@@ -27,6 +27,31 @@ function makeWorld (build) {
 const feet = (x, z) => ({ x: x + 0.5, y: 64, z: z + 0.5 })
 const onPath = (r, pred) => r.path.some(pred)
 
+{ // a stone ridge with a tunnel through it (a cave): by default walks round the ridge; through the tunnel only when
+  // caves are allowed; starting inside the tunnel, it still gets out
+  const w = makeWorld(set => {
+    for (let x = 4; x <= 6; x++) for (let z = -10; z <= 10; z++) for (let y = 64; y <= 70; y++) set(x, y, z, 'stone')
+    for (let x = 4; x <= 6; x++) { set(x, 64, 0, 'air'); set(x, 65, 0, 'air') }
+  })
+  const pf = new Pathfinder(w)
+  const goal = { x: 10.5, y: 64, z: 0.5 }
+  const off = pf.find(feet(0, 0), goal, { maxNodes: 20000, caves: false })
+  const on = pf.find(feet(0, 0), goal, { maxNodes: 20000 })
+  const inTunnel = r => r.path.some(p => p.x >= 4 && p.x <= 6 && p.z === 0)
+  check('cave tunnel: by default goes round, never in the tunnel', off.complete && !inTunnel(off), `len ${off.path.length}`)
+  check('cave tunnel: allowed → straight through it', on.complete && inTunnel(on), `len ${on.path.length}`)
+  check('underground(): tunnel yes, open ground no', pf.underground(5, 64, 0) && !pf.underground(0, 64, 0))
+  const out = pf.find(feet(5, 0), goal, { maxNodes: 20000, caves: false })
+  check('cave tunnel: starting inside it, still finds the way out', out.complete, `len ${out.path.length}`)
+}
+{ // a wall of leaves across the way: with breakLeaves the path goes straight through (marking the leaves to break)
+  const w = makeWorld(set => { for (let z = -30; z <= 30; z++) for (let y = 64; y <= 66; y++) set(4, y, z, 'oak_leaves') })
+  const off = new Pathfinder(w).find(feet(0, 0), { x: 9.5, y: 64, z: 0.5 }, { maxNodes: 3000 })
+  const on = Object.assign(new Pathfinder(w), { breakLeaves: true }).find(feet(0, 0), { x: 9.5, y: 64, z: 0.5 }, { maxNodes: 3000 })
+  const leafStep = on.path.find(p => p.leaves)
+  check('leaf wall: no way through without breaking leaves', !off.complete)
+  check('leaf wall: breakLeaves goes through, marking the two leaf blocks', on.complete && leafStep && leafStep.x === 4 && leafStep.leaves.length === 2, JSON.stringify(leafStep))
+}
 { // the search a slice at a time gives the same answer as all at once, and a deep budget finds a long detour
   const w = makeWorld(set => { for (let z = -29; z <= 29; z++) if (z !== 28) for (let y = 64; y <= 66; y++) set(5, y, z, 'stone') })
   const pf = new Pathfinder(w)

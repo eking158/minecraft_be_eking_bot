@@ -114,6 +114,51 @@ const waitSaid = (n, words, ms) => m.waitFor(() => saidSince(n).find(c => words.
     m.botState().escapeFailed = null
   }
 
+  { // 1t. on top of a tall dirt column (7 high) with a deep moat all round: too far to drop, so it digs down
+    // through its own column until it can climb down, then gets out
+    await m.sendTerrain(-1, -1, 1, 1, (x, z) => {
+      const col = [{ y: 58, name: 'stone' }]
+      const ring = Math.max(Math.abs(x), Math.abs(z)) === 1
+      if (x === 0 && z === 0) for (let y = 59; y <= 65; y++) col.push({ y, name: 'dirt' })
+      else if (!ring) { for (let y = 59; y <= 66; y++) col.push({ y, name: 'dirt' }); col.push({ y: 67, name: 'grass_block' }) }
+      return col
+    })
+    m.client.emit('move_player', { runtime_id: 1n, position: { x: 0.5, y: 66 + 1.62, z: 0.5 }, mode: 'teleport' })
+    m.client.emit('inventory_content', { window_id: 'inventory', input: Array(36).fill({ network_id: 0 }) })
+    await m.wait(200)
+    const L = m.logs.length
+    const n = say('!goto 10 68 0')
+    await waitSaid(n, ['나왔어요', '못 나가요'], 120000)
+    const said = saidSince(n)
+    check('alone on a tall pillar: digs down through it, then gets out', m.logs.slice(L).some(l => l.includes('발밑을 파고')) && said.some(c => c.includes('나왔어요')), said.join(' | ') + ' / ' + m.logs.slice(L).filter(l => /탈출|캐기|dig/.test(l)).slice(0, 12).join(' ; '))
+    say('!stop'); await m.wait(300)
+    m.botState().escapeFailed = null
+  }
+  { // 1w. a wide dirt pit (3 × 3, 3 deep), dirt in the hotbar, standing in the middle: never builds a tower in the
+    // open (it would strand us in the air): pillars up only beside a wall
+    const pit = []; for (let x = -1; x <= 1; x++) for (let z = -1; z <= 1; z++) pit.push([x, z])
+    await scene({ wall: 'dirt', top: 61, pit })
+    m.client.emit('inventory_content', { window_id: 'inventory', input: [{ ...dirtItem, count: 10 }, ...Array(35).fill({ network_id: 0 })] })
+    await m.wait(100)
+    const L = m.logs.length
+    const n = say('!goto 10 62 0')
+    await waitSaid(n, ['나왔어요', '못 나가요'], 60000)
+    const said = saidSince(n)
+    const towerInOpen = m.logs.slice(L).some(l => /블록 놓기 성공: dirt \(0, \d+, 0\)/.test(l))
+    check('wide pit: no tower in the middle, steps beside a wall and gets out', !towerInOpen && said.some(c => c.includes('나왔어요')), said.join(' | ') + ' / ' + m.logs.slice(L).filter(l => /탈출|놓기 성공/.test(l)).slice(0, 6).join(' ; '))
+    say('!stop'); await m.wait(300)
+    m.botState().escapeFailed = null
+  }
+  { // 1l. a wall of leaves across the way (3 high, wide): breaks through it instead of giving up
+    await m.sendTerrain(-1, -1, 1, 1, (x, z) => [{ y: 63, name: 'grass_block' }, ...(x === 4 ? [64, 65, 66].map(y => ({ y, name: 'oak_leaves' })) : [])])
+    m.client.emit('move_player', { runtime_id: 1n, position: { x: 0.5, y: 64 + 1.62, z: 0.5 }, mode: 'teleport' })
+    await m.wait(200)
+    const L = m.logs.length
+    const n = say('!goto 9 64 0')
+    const r = await waitSaid(n, ['도착', '못 찾았어요', '포기'], 30000)
+    check('leaf wall: breaks the leaves and gets there', r?.startsWith('도착') && m.logs.slice(L).some(l => l.includes('나뭇잎을 부수고')), (r || '') + ' / ' + m.logs.slice(L).filter(l => /move|dig/.test(l)).slice(0, 8).join(' ; '))
+    say('!stop'); await m.wait(300)
+  }
   { // 2g. a stone pit with gravel lying on top of the walls: digs the step under the gravel anyway (it'd just fall in beside us)
     await scene({ wall: 'netherrack', top: 60, extra: (x, z) => (x || z) ? [{ y: 61, name: 'gravel' }] : [] })
     const n = say('!goto 10 62 0')
