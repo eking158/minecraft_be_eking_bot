@@ -9,6 +9,7 @@
 //   Game chat → Discord comes from one bot per world (no duplicates); Discord chat → the game goes in through one
 //   bot per world.
 // - Saved places belong to the world: every bot in the same world sees and edits the same list (manager.json).
+//   So do chests (!chest: where they are and what to put in / take out).
 // - First start: the single bot's data.json / auth-cache/ move into bots/bot1/ (data.json is copied).
 const fs = require('fs')
 const path = require('path')
@@ -30,7 +31,8 @@ const LEGACY_DIR = path.resolve(process.env.MANAGER_LEGACY_DIR || ROOT) // where
 // names a bot can't have: they'd clash with commands ("!follow" must not mean a bot called follow)
 const RESERVED = new Set(('all 모두 bots 봇 use web 웹 webpass tunnel discord worlds connect disconnect help 상태 내리기 add air autoeat ' +
   'biome block boat del delplace drop eat explore find follow go goto health inv leave list mobs move none off on place places players ' +
-  'pos range remind reminders remove rename ride route save sleep status stay stop take time timeout tp unstay wake weather where world say').split(' '))
+  'pos range remind reminders remove rename ride route save sleep status stay stop take time timeout tp unstay wake weather where world say ' +
+  'chest 상자 combat armor recover suicide').split(' '))
 const ALIAS_RE = /^[A-Za-z0-9가-힣_-]{1,16}$/
 
 // ---------- logging ----------
@@ -40,13 +42,14 @@ function log (kind, msg) {
 }
 
 // ---------- saved state ----------
-let mgr = { bots: [], web: {}, discord: {}, places: {} }
+let mgr = { bots: [], web: {}, discord: {}, places: {}, chests: {} }
 function save () {
   try { fs.writeFileSync(STATE_FILE, JSON.stringify(mgr, null, 2)) } catch (err) { log('error', `${path.basename(STATE_FILE)} 저장 실패: ${err.message}`) }
 }
 if (fs.existsSync(STATE_FILE)) {
   try { mgr = { ...mgr, ...JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')) } } catch (err) { log('error', `${path.basename(STATE_FILE)} 를 못 읽었어요: ${err.message}`); process.exit(1) }
 } else migrate()
+mgr.chests = mgr.chests || {}
 mgr.discord = { enabled: false, token: null, channelId: null, alerts: true, chat: true, commands: true, ...(mgr.discord || {}) }
 
 // one bot → bots/bot1/: data.json is copied (bot.js alone still has its own), the login moves (tokens in one place)
@@ -166,6 +169,21 @@ function cleanPlaces (places) {
   return out
 }
 
+// a world's chests: { name: { x, y, z, put: [item], take: { item: count } } }
+function cleanChests (chests) {
+  const out = {}
+  if (!chests || typeof chests !== 'object') return out
+  for (const [name, c] of Object.entries(chests).slice(0, 200)) {
+    if (typeof name !== 'string' || !name || name.length > 30) continue
+    if (![c?.x, c?.y, c?.z].every(Number.isFinite)) continue
+    const put = Array.isArray(c.put) ? c.put.filter(x => typeof x === 'string' && x && x.length <= 40).slice(0, 50) : []
+    const take = {}
+    for (const [k, v] of Object.entries(c.take || {}).slice(0, 50)) if (k && k.length <= 40 && Number.isFinite(v) && v > 0) take[k] = Math.min(2304, Math.round(v))
+    out[name] = { x: Math.floor(c.x), y: Math.floor(c.y), z: Math.floor(c.z), put, take }
+  }
+  return out
+}
+
 function onBotMessage (bot, msg) {
   switch (msg?.t) {
     case 'web': bot.port = Number(msg.port) || null; sendSiblings(); break
@@ -181,6 +199,15 @@ function onBotMessage (bot, msg) {
       bot.joinedKey = key
       if (!mgr.places[key] && msg.seed) { mgr.places[key] = cleanPlaces(msg.seed); save(); log('info', `[${bot.alias}] 저장해 둔 장소 ${Object.keys(mgr.places[key]).length}개를 '${msg.world || key}' 월드 장소로 옮겼어요`) }
       bot.send({ t: 'places', worldKey: key, places: mgr.places[key] || {} })
+      if (!mgr.chests[key] && msg.chestSeed) { mgr.chests[key] = cleanChests(msg.chestSeed); save() }
+      bot.send({ t: 'chests', worldKey: key, chests: mgr.chests[key] || {} })
+      break
+    }
+    case 'chestsSet': {
+      const key = String(msg.worldKey || '')
+      if (!key) break
+      mgr.chests[key] = cleanChests(msg.chests); save()
+      for (const b of botList()) if (b !== bot && b.joinedKey === key) b.send({ t: 'chests', worldKey: key, chests: mgr.chests[key] })
       break
     }
     case 'placesSet': {

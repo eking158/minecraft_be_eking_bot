@@ -337,10 +337,74 @@ function findPlaceName (text) {
   return Object.keys(data.bookmarks).find(n => n.toLowerCase() === t) || null
 }
 const placesReady = () => { if (MANAGED && !shared.worldKey) throw new Error('월드에 들어간 뒤에 장소를 바꿀 수 있어요 (장소는 월드마다 따로예요)') }
+
+// ---------- chests: where they are and what the bot puts in / takes out (per world, shared by the world's bots) ----------
+// data.chests = the current world's { name: { x, y, z, put: [item], take: { item: count } } }. Managed: the manager keeps
+// them per world (like places); alone: data.chestWorlds[worldKey] keeps each world's list.
+data.chests = data.chests || {}
+data.chestWorlds = data.chestWorlds || {}
+data.chestsVersion = data.chestsVersion || 1
 // '철 삽' → '철 삽으로', '돌 곡괭이' → '돌 곡괭이로' (a final consonant other than ㄹ takes 으로)
 // '좀비' → '좀비가', '스켈레톤' → '스켈레톤이'
 const withI = w => { const c = String(w).charCodeAt(String(w).length - 1) - 0xac00; return `${w}${c >= 0 && c < 11172 && c % 28 ? '이' : '가'}` }
 const withRo = w => { const c = String(w).charCodeAt(String(w).length - 1) - 0xac00; return `${w}${c >= 0 && c < 11172 && c % 28 && c % 28 !== 8 ? '으로' : '로'}` }
+const cleanItemKey = t => String(t || '').trim().toLowerCase().replace(/^minecraft:/, '').replace(/\s+/g, '_').slice(0, 40)
+function chestsChanged () {
+  data.chestsVersion++
+  if (shared.worldKey) data.chestWorlds[shared.worldKey] = data.chests
+  saveData()
+  if (MANAGED && shared.worldKey) ipcSend({ t: 'chestsSet', worldKey: shared.worldKey, chests: data.chests })
+}
+function findChestName (text) {
+  const t = String(text || '').trim().replace(/\s+/g, ' ').toLowerCase()
+  return Object.keys(data.chests).find(n => n.toLowerCase() === t) || null
+}
+const chestsReady = () => { if (!shared.worldKey) throw new Error('월드에 들어간 뒤에 상자를 정할 수 있어요 (상자는 월드마다 따로예요)') }
+const chests = {
+  save (name, pos, by) {
+    chestsReady()
+    name = String(name || '').replace(/[\u0000-\u001f]/g, '').trim().replace(/\s+/g, ' ')
+    if (!name) throw new Error('상자 이름을 적어주세요')
+    if (name.length > 30) throw new Error('상자 이름은 30자까지 돼요')
+    const p = cleanPos(pos)
+    const existing = findChestName(name)
+    const old = existing ? data.chests[existing] : null
+    if (existing && existing !== name) delete data.chests[existing]
+    data.chests[name] = { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z), put: old?.put || [], take: old?.take || {} }
+    chestsChanged()
+    log('info', `상자 ${old ? '위치 바꿈' : '저장'} (${by}): ${name} = ${data.chests[name].x}, ${data.chests[name].y}, ${data.chests[name].z}`)
+    return { name, chest: data.chests[name], overwritten: !!old }
+  },
+  remove (name, by) {
+    chestsReady()
+    const real = findChestName(name)
+    if (!real) throw new Error(`'${name}' 상자가 없어요`)
+    delete data.chests[real]; chestsChanged()
+    log('info', `상자 삭제 (${by}): ${real}`)
+    return real
+  },
+  // put: items to put in (list; replaces it), take: { item: count } to take out (replaces it)
+  rules (name, { put, take }, by) {
+    chestsReady()
+    const real = findChestName(name)
+    if (!real) throw new Error(`'${name}' 상자가 없어요`)
+    const c = data.chests[real]
+    if (put !== undefined) c.put = [...new Set((Array.isArray(put) ? put : String(put).split(',')).map(cleanItemKey).filter(Boolean))].slice(0, 50)
+    if (take !== undefined) {
+      const out = {}
+      for (const [k, v] of Object.entries(take || {})) {
+        const key = cleanItemKey(k); const n = Math.round(Number(v))
+        if (!key) continue
+        if (!Number.isFinite(n) || n < 1 || n > 2304) throw new Error(`'${key}' 개수는 1~2304 사이여야 해요`)
+        out[key] = n
+      }
+      c.take = out
+    }
+    chestsChanged()
+    log('info', `상자 규칙 (${by}): ${real} 넣기 [${c.put.join(', ')}] / 빼기 [${Object.entries(c.take).map(([k, v]) => `${k} ${v}개`).join(', ')}]`)
+    return { name: real, chest: c }
+  }
+}
 const places = {
   save (name, pos, by) {
     placesReady()
@@ -1363,6 +1427,7 @@ async function start () {
       if (!entry) continue
       state.pendingStacks.delete(r.request_id)
       if (entry.weapon) { finishWeaponMove(entry, r.status === 'ok'); continue }
+      if (entry.chest) { finishChestMove(entry, r); continue }
       if (entry.equip) {
         if (r.status === 'ok') { if (data.dropMethod !== entry.method) { data.dropMethod = entry.method; saveData() } finishEquip(entry, true) } else if (entry.method === 'packet' && !entry.retried) {
           entry.retried = true; entry.method = 'auth'; entry.request = equipRequest(entry.invSlot, entry.armorSlot)
@@ -1553,7 +1618,7 @@ async function start () {
   const foodCount = () => state.inventory.reduce((n, it) => n + (it && FOOD.has(it.name) && !FOOD.get(it.name).risky ? it.count : 0), 0)
   // what we're doing that counts as "on the move" (combat then only hits what's in reach)
   const onTheMove = () => !!((gotoTarget && !gotoTarget.hunt) || followTarget || state.route || state.explore || state.boat)
-  const busyOtherwise = () => !!(state.bedTask || state.recover || state.escape || state.suicide || state.sleeping || state.sleepTask || state.eat || state.dig || state.place || state.dead || state.flee || data.stay)
+  const busyOtherwise = () => !!(state.chestTask || state.bedTask || state.recover || state.escape || state.suicide || state.sleeping || state.sleepTask || state.eat || state.dig || state.place || state.dead || state.flee || data.stay)
 
   state.hunt = null // { id, kind: 'combat' | 'food', since, hits, lastHit }
   state.loot = null // { pos, until }: pick up what dropped where something we killed died
@@ -1768,6 +1833,199 @@ async function start () {
     const text = why ? `${why}. 못 찾은 것: ${lootText(R.items)}` : got.length ? `죽은 자리에서 아이템을 되찾았어요: ${lootText(got)}${lost.length ? ` / 못 찾은 것: ${lootText(lost)}` : ''}` : `죽은 자리에 갔는데 아이템이 없어요 (누가 주웠거나 사라졌어요): ${lootText(R.items)}`
     say(text); log('info', text)
     R.then?.()
+  }
+
+  // ---- chests: put things in / take things out (!chest go <이름>) ----
+  // Walk next to it → use it (like a right-click) → the server opens a container window and sends its slots → move
+  // items one inventory request at a time ('place' between our inventory and the chest, whose side is "container")
+  // → close it. Puts in every stack matching the chest's put list; takes out until we hold the take count of each.
+  const CHEST_REACH = 3.5
+  const CHEST_BLOCKS = ['chest', 'trapped_chest', 'barrel', 'copper_chest']
+  // does item id `name` match a rule word (part of an id, or a Korean word: "다이아", "흙"...)?
+  function itemMatches (name, key) {
+    if (!name || !key) return false
+    const k = RECOVER_ALIAS[key.replace(/_/g, '')] || key
+    if (k === '인챈트') return false
+    return name === k || name.includes(k) || itemLabel(name).replace(/\s+/g, '').includes(key.replace(/_/g, ''))
+  }
+  state.chestTask = null
+  client.on('container_open', p => {
+    if (p.window_type === 'inventory') { state.invScreen = p.window_id; log('inv', `인벤토리 화면 열림 (창 ${p.window_id})`); return }
+    const T = state.chestTask
+    log('inv', `창 열림: ${p.window_type} 창 ${p.window_id} (${p.coordinates?.x}, ${p.coordinates?.y}, ${p.coordinates?.z})`)
+    if (T && T.phase === 'opening') { T.windowId = p.window_id; T.windowType = p.window_type; T.phase = 'loading'; T.at = Date.now() }
+  })
+  client.on('container_close', p => {
+    const T = state.chestTask
+    if (T && T.windowId !== undefined && String(p.window_id) === String(T.windowId) && T.phase !== 'closing') finishChest('서버가 상자를 닫았어요')
+  })
+  // the nearest chest block we can see within r blocks of us, or null
+  function nearestChest (r = 6) {
+    const names = state.world.matchNames('chest').concat(state.world.matchNames('barrel')).filter(n => CHEST_BLOCKS.includes(n))
+    return findVisible(names, r, 5)[0] || null
+  }
+  function startChest (name, reply) {
+    const real = findChestName(name)
+    if (!real) { reply(`'${name}' 상자가 없어요 (${PREFIX}chest list)`); return }
+    const c = data.chests[real]
+    if (!c.put.length && !Object.keys(c.take).length) { reply(`'${real}' 상자에 넣을 것도 뺄 것도 정해져 있지 않아요 (${PREFIX}chest put / take)`); return }
+    if (state.chestTask) { reply('이미 상자를 정리하는 중이에요'); return }
+    gotoTarget = null; followTarget = ''; cancelTasks(); state.nav = null
+    state.chestTask = { name: real, pos: { x: c.x, y: c.y, z: c.z }, c, phase: 'walk', reply, startedAt: Date.now(), at: Date.now(), walks: 0, opens: 0, fails: 0, put: {}, took: {}, skip: new Set() }
+    reply(`'${real}' 상자 (${c.x}, ${c.y}, ${c.z}) 로 가서 정리할게요`)
+  }
+  // a cell next to the chest we can stand in (feet), nearest to us
+  function chestStandCell (pos) {
+    state.pf = state.pf || Object.assign(new Pathfinder(state.world), { breakLeaves: true })
+    const me = toFeet(state.me.pos); const out = []
+    for (const [dx, dz] of DIRS4) for (const dy of [0, -1, 1]) {
+      const F = state.pf.floorAt(pos.x + dx, pos.y + dy, pos.z + dz)
+      if (F != null) out.push({ x: pos.x + dx + 0.5, y: F, z: pos.z + dz + 0.5 })
+    }
+    return out.sort((a, b) => dist3d(a, me) - dist3d(b, me))[0] || null
+  }
+  const chestCenter = T => ({ x: T.pos.x + 0.5, y: T.pos.y + 0.5, z: T.pos.z + 0.5 })
+  // every 5 ticks
+  function chestTick () {
+    const T = state.chestTask
+    if (!T || state.dead) return
+    const now = Date.now()
+    if (now - T.startedAt > 120000) return finishChest('시간이 너무 걸려요')
+    if (T.phase === 'walk') {
+      if (dist3d(state.me.pos, chestCenter(T)) <= CHEST_REACH) { if (gotoTarget) { gotoTarget = null; state.nav = null } T.phase = 'opening'; T.at = 0; return }
+      if (gotoTarget) return
+      if (T.walks++ >= 4) return finishChest('상자까지 가지 못했어요')
+      const cell = chestStandCell(T.pos)
+      startGoto(cell ? { x: cell.x, y: cell.y, z: cell.z } : { x: T.pos.x + 0.5, z: T.pos.z + 0.5 }, { silent: true, task: true, timeoutSec: 60 })
+      return
+    }
+    if (T.phase === 'opening') {
+      const b = blockInfo(T.pos.x, T.pos.y, T.pos.z)
+      if (b && !CHEST_BLOCKS.includes(b.name)) return finishChest(`그 자리에 상자가 없어요 (${b.name})`)
+      aimAt(chestCenter(T))
+      if (now - T.at < 2500) return
+      if (T.opens++ >= 3) return finishChest('상자가 안 열려요 (서버가 반응하지 않아요)')
+      T.at = now
+      clickBlock(T.pos, digFace(T.pos), { x: 0.5, y: 0.5, z: 0.5 })
+      log('inv', `상자 열기 시도 ${T.opens}: (${T.pos.x}, ${T.pos.y}, ${T.pos.z})`)
+      return
+    }
+    if (T.phase === 'loading') {
+      if (Array.isArray(state.windows[String(T.windowId)])) { T.phase = 'moving'; return }
+      if (now - T.at > 3000) return finishChest('상자 안 내용을 받지 못했어요')
+      return
+    }
+    if (T.phase === 'moving') {
+      if (T.pending) { if (now - T.pending.at > 4000) { state.pendingStacks.delete(T.pending.id); T.pending = null; T.fails++ } return }
+      if (T.fails >= 3) return finishChest('서버가 옮기기를 계속 거절해요')
+      const mv = nextChestMove(T)
+      if (!mv) return finishChest()
+      sendChestMove(T, mv)
+    }
+  }
+  const stackMax = name => state.world?.registry?.itemsByName?.[name]?.stackSize ?? 64
+  const sameItem = (a, b) => a && b && a.name === b.name && (a.raw?.metadata ?? 0) === (b.raw?.metadata ?? 0) && !a.raw?.extra?.has_nbt && !b.raw?.extra?.has_nbt
+  // the next stack to move: { from: 'inv' | 'chest', slot, to, n, name } or null (all done / nothing fits)
+  function nextChestMove (T) {
+    const box = state.windows[String(T.windowId)] || []
+    const inv = state.inventory
+    const room = (arr, it, range) => { // a slot in arr to put (some of) it: same stack with space, else empty
+      for (const i of range) if (arr[i] && sameItem(arr[i], it) && arr[i].count < stackMax(it.name)) return { i, space: stackMax(it.name) - arr[i].count }
+      for (const i of range) if (!arr[i]) return { i, space: stackMax(it.name) }
+      return null
+    }
+    const boxRange = [...Array(box.length).keys()]; const invRange = [...Array(36).keys()]
+    // put in
+    for (let i = 0; i < 36; i++) {
+      const it = inv[i]
+      if (!it || T.skip.has(`inv:${i}`) || !T.c.put.some(k => itemMatches(it.name, k))) continue
+      const r = room(box, it, boxRange)
+      if (!r) { T.full = true; break }
+      return { from: 'inv', slot: i, to: r.i, n: Math.min(it.count, r.space), name: it.name }
+    }
+    // take out, up to the wanted count
+    for (const [k, want] of Object.entries(T.c.take)) {
+      const have = inv.reduce((n, it) => n + (it && itemMatches(it.name, k) ? it.count : 0), 0)
+      if (have >= want) continue
+      for (let j = 0; j < box.length; j++) {
+        const it = box[j]
+        if (!it || T.skip.has(`chest:${j}`) || !itemMatches(it.name, k)) continue
+        const r = room(inv, it, invRange)
+        if (!r) { T.invFull = true; break }
+        return { from: 'chest', slot: j, to: r.i, n: Math.min(want - have, it.count, r.space), name: it.name }
+      }
+    }
+    return null
+  }
+  function sendChestMove (T, mv) {
+    const box = state.windows[String(T.windowId)]
+    const srcArr = mv.from === 'inv' ? state.inventory : box; const dstArr = mv.from === 'inv' ? box : state.inventory
+    const invSide = slot => ({ container_id: slot < 9 ? 'hotbar' : 'inventory', dynamic_container_id: undefined })
+    // the server names a barrel's slots 'barrel' (chests: 'container'); live: 'container' on a barrel → 50 / 49
+    const blockName = blockInfo(T.c.x, T.c.y, T.c.z)?.name || ''
+    const boxSide = { container_id: /barrel/.test(blockName) ? 'barrel' : 'container', dynamic_container_id: undefined }
+    const id = state.nextRequestId; state.nextRequestId -= 2
+    const source = { slot_type: mv.from === 'inv' ? invSide(mv.slot) : boxSide, slot: mv.slot, stack_id: srcArr[mv.slot]?.raw?.stack_id ?? 0 }
+    const destination = { slot_type: mv.from === 'inv' ? boxSide : invSide(mv.to), slot: mv.to, stack_id: dstArr[mv.to]?.raw?.stack_id ?? 0 }
+    const request = { request_id: id, actions: [{ type_id: 'place', legacy_type_id: 1, count: mv.n, source, destination }], custom_names: [], cause: 'chat_public' }
+    const entry = { chest: true, mv, method: data.dropMethod === 'auth' ? 'auth' : 'packet', request }
+    T.pending = { id, at: Date.now(), mv }
+    state.pendingStacks.set(id, entry)
+    log('inv', `상자 ${mv.from === 'inv' ? '넣기' : '빼기'}: ${itemLabel(mv.name)} x${mv.n} (${mv.from === 'inv' ? `인벤토리 ${mv.slot + 1} → 상자 ${mv.to + 1}` : `상자 ${mv.slot + 1} → 인벤토리 ${mv.to + 1}`})`)
+    sendStackRequest(entry)
+  }
+  // the server's answer to one move
+  function finishChestMove (entry, r) {
+    const T = state.chestTask
+    if (!T || T.pending?.id !== r.request_id) return
+    T.pending = null
+    const mv = entry.mv
+    const box = state.windows[String(T.windowId)] || []
+    if (r.status !== 'ok') {
+      T.fails++; T.refused = (T.refused || 0) + 1; T.skip.add(`${mv.from}:${mv.slot}`)
+      log('warn', `상자 옮기기 거절 (${r.status}): ${itemLabel(mv.name)}`)
+      return
+    }
+    T.fails = 0
+    const srcArr = mv.from === 'inv' ? state.inventory : box; const dstArr = mv.from === 'inv' ? box : state.inventory
+    const src = srcArr[mv.slot]
+    if (dstArr[mv.to]) dstArr[mv.to] = { ...dstArr[mv.to], count: dstArr[mv.to].count + mv.n }
+    else if (src) dstArr[mv.to] = { ...src, count: mv.n, raw: { ...src.raw, count: mv.n } }
+    if (src) srcArr[mv.slot] = src.count - mv.n > 0 ? { ...src, count: src.count - mv.n, raw: { ...src.raw, count: src.count - mv.n } } : null
+    // the stack ids the server gave the changed slots (needed for the next request on them)
+    for (const c of r.containers || []) {
+      const arr = ['container', 'barrel'].includes(c.slot_type?.container_id) ? box : state.inventory
+      for (const sl of c.slots || []) {
+        const it = arr[sl.slot]
+        if (!sl.count) arr[sl.slot] = null
+        else if (it) arr[sl.slot] = { ...it, count: sl.count, raw: { ...it.raw, count: sl.count, stack_id: sl.item_stack_id ?? it.raw?.stack_id } }
+      }
+    }
+    const tally = mv.from === 'inv' ? T.put : T.took
+    tally[mv.name] = (tally[mv.name] || 0) + mv.n
+  }
+  function finishChest (why) {
+    const T = state.chestTask
+    if (!T) return
+    state.chestTask = null
+    if (gotoTarget) { gotoTarget = null; state.nav = null }
+    if (T.windowId !== undefined) {
+      T.phase = 'closing'
+      client.queue('container_close', { window_id: T.windowId, window_type: T.windowType ?? 'container', server: false })
+    }
+    const list = o => Object.entries(o).map(([n, c]) => `${itemLabel(n)} ${c}개`).join(', ')
+    if (!why && T.refused && !Object.keys(T.put).length && !Object.keys(T.took).length) why = `서버가 옮기기를 거절했어요 (${T.refused}번)`
+    const parts = []
+    if (Object.keys(T.put).length) parts.push(`넣은 것: ${list(T.put)}`)
+    if (Object.keys(T.took).length) parts.push(`꺼낸 것: ${list(T.took)}`)
+    if (T.full) parts.push('상자가 꽉 찼어요')
+    if (T.invFull) parts.push('봇 인벤토리가 꽉 찼어요')
+    if (T.refused && (Object.keys(T.put).length || Object.keys(T.took).length)) parts.push(`서버가 거절한 옮기기 ${T.refused}번`)
+    const missing = Object.entries(T.c.take).filter(([k, want]) => state.inventory.reduce((n, it) => n + (it && itemMatches(it.name, k) ? it.count : 0), 0) < want).map(([k]) => k)
+    if (!why && missing.length) parts.push(`상자에 모자란 것: ${missing.join(', ')}`)
+    const text = `'${T.name}' 상자 ${why ? `정리 실패: ${why}` : '정리 끝'}${parts.length ? ` / ${parts.join(' / ')}` : (why ? '' : ' (옮길 게 없었어요)')}`
+    log(why ? 'warn' : 'info', text)
+    T.reply(text)
   }
 
   // which slots to drop for "<item> [count|all]"
@@ -4031,6 +4289,7 @@ async function start () {
     state.route = null; state.explore = null; state.exploreAfterRespawn = null; state.lowHpExplore = null
     if (state.recover) { log('info', '아이템 찾으러 가기 중지'); state.recover = null }
     if (state.bedTask) { log('info', '침대 놓기 중지'); state.bedTask = null }
+    if (state.chestTask) { const T = state.chestTask; state.chestTask = null; if (T.windowId !== undefined) client.queue('container_close', { window_id: T.windowId, window_type: T.windowType ?? 'container', server: false }); log('info', '상자 정리 중지') }
     if (state.escape) { log('move', '구덩이 탈출 중지'); state.escape = null; state.dig = null; state.place = null }
     if (state.suicide) { log('info', '스스로 죽기 중지'); state.suicide = null; state.place = null }
   }
@@ -4274,6 +4533,7 @@ async function start () {
         reply(`정보: ${PREFIX}pos, ${PREFIX}where <이름>, ${PREFIX}players, ${PREFIX}time, ${PREFIX}health, ${PREFIX}inv [all|log], ${PREFIX}remind <10m> <내용>, ${PREFIX}reminders`)
         reply(`먹기: ${PREFIX}eat (지금 먹기), ${PREFIX}autoeat [on|off|<배고픔 기준>] / 버리기: ${PREFIX}drop <아이템> [개수|all], ${PREFIX}drop slot <칸> [개수]`)
         reply(`방어구: ${PREFIX}armor (입은 것 보기), ${PREFIX}armor on|off (더 좋은 방어구를 받으면 알아서 입기, 기본 켜짐)`)
+        reply(`상자: ${PREFIX}chest (목록), ${PREFIX}chest add <이름> [x y z], ${PREFIX}chest put <이름> <아이템...>, ${PREFIX}chest take <이름> <아이템> <개수>, ${PREFIX}chest go <이름> (가서 넣고 빼기), del/unput/untake/show`)
         reply(`죽었을 때: ${PREFIX}recover (상태·귀한 아이템 목록), ${PREFIX}recover on|off, ${PREFIX}recover add|remove <이름>, ${PREFIX}recover reset`)
         reply(`전투: ${PREFIX}combat (상태), ${PREFIX}combat on|off (다이아몬드 이상 검·도끼로 적대적인 몹 사냥), ${PREFIX}combat hunt on|off (돌 검 이상으로 야생 동물 사냥해서 음식 모으기, 기본 켜짐)`)
         reply(`알림 설정: ${PREFIX}mobs [add|remove <몹>|all|none], ${PREFIX}range [블록], ${PREFIX}weather [thunder|rain on|off]`)
@@ -4342,6 +4602,65 @@ async function start () {
       case 'eat':
         startEat('manual', reply)
         break
+      // !chest                                  → list
+      // !chest add <이름> [x y z]               → save a chest (no coordinates: the nearest chest the bot can see)
+      // !chest del <이름>                        → forget it
+      // !chest put <이름> <아이템> [아이템...]   → also put these in;   !chest unput <이름> <아이템>
+      // !chest take <이름> <아이템> <개수>       → take out up to that many; !chest untake <이름> <아이템>
+      // !chest show <이름> / !chest go <이름>    → see the rules / go and do it now
+      case 'chest': case '상자': {
+        const [sub = '', nm = '', ...rest] = args
+        const fmtChest = (n, c) => `${n} (${c.x}, ${c.y}, ${c.z}) 넣기: ${c.put.length ? c.put.join(', ') : '없음'} / 빼기: ${Object.keys(c.take).length ? Object.entries(c.take).map(([k, v]) => `${k} ${v}개`).join(', ') : '없음'}`
+        try {
+          switch (sub.toLowerCase()) {
+            case '': case 'list': case '목록': {
+              const names = Object.keys(data.chests)
+              if (!names.length) { reply(`정해진 상자가 없어요. ${PREFIX}chest add <이름> [x y z] 로 정해요 (좌표 없으면 봇 근처 상자)`); break }
+              for (const n of names.slice(0, 10)) reply(fmtChest(n, data.chests[n]))
+              if (!sub) reply(`${PREFIX}chest add|del|put|unput|take|untake|show|go <이름> ...`)
+              break
+            }
+            case 'add': case 'save': case '추가': {
+              if (!nm) { reply(`사용법: ${PREFIX}chest add <이름> [x y z]`); break }
+              let pos
+              if (rest.length >= 3 && rest.slice(0, 3).every(v => Number.isFinite(Number(v)))) pos = { x: Number(rest[0]), y: Number(rest[1]), z: Number(rest[2]) }
+              else {
+                const b = state.me.pos && nearestChest(6)
+                if (!b) { reply('봇 근처(6블록 안)에 보이는 상자가 없어요. 좌표를 같이 적어주세요'); break }
+                pos = b
+              }
+              const r = chests.save(nm, pos, from || '터미널')
+              reply(`'${r.name}' 상자를 ${r.overwritten ? '옮겼어요' : '정했어요'}: (${r.chest.x}, ${r.chest.y}, ${r.chest.z})`)
+              break
+            }
+            case 'del': case 'remove': case '삭제': reply(`'${chests.remove(nm, from || '터미널')}' 상자를 지웠어요`); break
+            case 'put': case '넣기': case 'unput': {
+              const real = findChestName(nm); if (!real) throw new Error(`'${nm}' 상자가 없어요`)
+              const items = rest.join(' ').split(/[,\s]+/).map(cleanItemKey).filter(Boolean)
+              if (!items.length) throw new Error(`사용법: ${PREFIX}chest ${sub} <이름> <아이템> [아이템...]`)
+              const cur = data.chests[real].put
+              const put = sub.toLowerCase() === 'unput' ? cur.filter(x => !items.includes(x)) : [...cur, ...items]
+              reply(fmtChest(real, chests.rules(real, { put }, from || '터미널').chest))
+              break
+            }
+            case 'take': case '빼기': case 'untake': {
+              const real = findChestName(nm); if (!real) throw new Error(`'${nm}' 상자가 없어요`)
+              const take = { ...data.chests[real].take }
+              if (sub.toLowerCase() === 'untake') { for (const k of rest.map(cleanItemKey)) delete take[k] } else {
+                const n = Number(rest.at(-1)); const item = cleanItemKey(rest.slice(0, -1).join('_'))
+                if (!item || !Number.isFinite(n)) throw new Error(`사용법: ${PREFIX}chest take <이름> <아이템> <개수>`)
+                take[item] = n
+              }
+              reply(fmtChest(real, chests.rules(real, { take }, from || '터미널').chest))
+              break
+            }
+            case 'show': case '보기': { const real = findChestName(nm); if (!real) throw new Error(`'${nm}' 상자가 없어요`); reply(fmtChest(real, data.chests[real])); break }
+            case 'go': case 'run': case '정리': startChest(nm, reply); break
+            default: reply(`사용법: ${PREFIX}chest [list|add|del|put|unput|take|untake|show|go] <이름> ...`)
+          }
+        } catch (err) { reply(err.message) }
+        break
+      }
       case 'recover': { // !recover [on|off|list|add <이름>|remove <이름>|reset]
         const R = data.settings.recover
         const a = (args[0] || '').toLowerCase(); const term = args.slice(1).join('').trim().toLowerCase()
@@ -5107,6 +5426,7 @@ async function start () {
     if (state.tick % 5n === 3n) huntTick()
     if (state.tick % 10n === 4n) recoverTick()
     if (state.tick % 5n === 2n) bedTick()
+    if (state.tick % 5n === 1n) chestTick()
     if (state.tick % 20n === 5n) checkStuck(!!(target && (aim || climb || navInfo)) && !state.eat)
     if (!aim) {
       if (state.sprinting) { inputs.push('stop_sprinting'); state.sprinting = false }
@@ -5147,6 +5467,7 @@ async function start () {
 
   // ---- what the terminal, reminders and web page use ----
   const api = {
+    nearestChest: () => (state.me.pos ? nearestChest(6) : null),
     // leave properly so the server drops our session right away (otherwise the next start gets "server_id_conflict")
     leave: (why = '봇 종료') => { try { client.disconnect(why) } catch {} ; scheduleReconnect(why) },
     say,
@@ -5439,10 +5760,12 @@ function multiBotHelp () {
 }
 function joinedWorld () {
   shared.worldKey = worldKeyOf(shared.host, shared.world)
+  // this world's chests (the manager sends its list in a moment when managed)
+  data.chests = data.chestWorlds[shared.worldKey] || {}; data.chestsVersion++
   if (!MANAGED) return
   // the first time, the places this bot saved before (one bot, one data.json) become the world's places
   const seed = !data.placesSeeded && Object.keys(data.bookmarks || {}).length ? data.bookmarks : null
-  ipcSend({ t: 'join', worldKey: shared.worldKey, world: shared.world, host: shared.host, seed })
+  ipcSend({ t: 'join', worldKey: shared.worldKey, world: shared.world, host: shared.host, seed, chestSeed: Object.keys(data.chests).length ? data.chests : null })
   if (!data.placesSeeded) { data.placesSeeded = true; saveData() }
 }
 if (MANAGED) {
@@ -5451,6 +5774,8 @@ if (MANAGED) {
       if (msg?.t === 'siblings') siblings = Array.isArray(msg.list) ? msg.list : []
       else if (msg?.t === 'places' && msg.worldKey === shared.worldKey) {
         data.bookmarks = msg.places || {}; data.placesVersion++; saveData()
+      } else if (msg?.t === 'chests' && msg.worldKey === shared.worldKey) {
+        data.chests = msg.chests || {}; data.chestWorlds[shared.worldKey] = data.chests; data.chestsVersion++; saveData()
       } else if (msg?.t === 'discordIn') onDiscordMessage({ author: String(msg.author || '?'), content: String(msg.content || '') })
       else if (msg?.t === 'console') terminalLine(String(msg.line || ''), text => ipcSend({ t: 'console', id: msg.id, text: String(text) }))
     } catch (err) { log('error', `관리자 메시지 처리 실패: ${err.message}`) }
@@ -5594,6 +5919,8 @@ if (config.webPort !== 0 || MANAGED) {
         bot: current ? current.status() : null,
         places: data.bookmarks,
         placesVersion: data.placesVersion,
+        chests: data.chests,
+        chestsVersion: data.chestsVersion,
         stay: data.stay,
         reminders: data.reminders.map(r => ({ text: r.text, who: r.who, inMs: r.due - Date.now() })),
         settings: data.settings,
@@ -5632,6 +5959,29 @@ if (config.webPort !== 0 || MANAGED) {
           const r = await current.dropSlot(slot, count)
           json(r.ok ? 200 : 400, r.ok ? { ok: true, message: r.message } : { error: r.message })
         } catch (err) { json(400, { error: err.message }) }
+      })
+    } else if (req.url === '/api/chests' && req.method === 'POST') {
+      readJson(req, res, body => {
+        const { action, name, pos, put, take } = body
+        switch (action) {
+          case 'save': { const r = chests.save(name, pos, '웹'); return { ok: true, message: `'${r.name}' 상자를 ${r.overwritten ? '옮겼어요' : '정했어요'}` } }
+          case 'savenear': { // the nearest chest the bot can see
+            if (!current) throw new Error('봇이 월드에 없어요')
+            const b = current.nearestChest()
+            if (!b) throw new Error('봇 근처(6블록 안)에 보이는 상자가 없어요')
+            const r = chests.save(name, b, '웹')
+            return { ok: true, message: `'${r.name}' 상자를 정했어요: (${r.chest.x}, ${r.chest.y}, ${r.chest.z})` }
+          }
+          case 'remove': return { ok: true, message: `'${chests.remove(name, '웹')}' 상자를 지웠어요` }
+          case 'rules': { const r = chests.rules(name, { put, take }, '웹'); return { ok: true, message: `'${r.name}' 규칙을 저장했어요` } }
+          case 'go': {
+            if (!current) throw new Error('봇이 월드에 없어요')
+            const replies = []
+            current.handleCommand('', `chest go ${findChestName(name) || name}`, msg => { replies.push(msg); log('web', msg) })
+            return { ok: true, message: replies.join(' ') || '출발했어요' }
+          }
+          default: throw new Error('알 수 없는 작업이에요')
+        }
       })
     } else if (req.url === '/api/places' && req.method === 'POST') {
       readJson(req, res, body => {

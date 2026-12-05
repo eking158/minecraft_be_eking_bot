@@ -103,6 +103,15 @@ const api = (port, p, { body, key = process.env.BOT_WEB_KEY } = {}) => fetch(`ht
   const set = sentOf('placesSet', n)[0]
   check('places: a change goes to the manager (for the other bots)', r.status === 200 && set && set.worldKey === 'host friend|my world' && set.places.집 && set.places.창고, JSON.stringify(set))
 
+  // chests belong to the world too: a change goes to the manager, the manager's list replaces ours
+  n = ipcOut.length
+  fromManager({ t: 'chests', worldKey: 'host friend|my world', chests: { 창고: { x: 1, y: 64, z: 2, put: ['dirt'], take: {} } } })
+  d = await (await api(web.port, '/api/status')).json()
+  check('chests: the world\'s shared list shows up', d.chests?.창고?.x === 1, JSON.stringify(d.chests))
+  r = await api(web.port, '/api/chests', { body: { action: 'rules', name: '창고', put: ['dirt', 'cobblestone'], take: { bread: 8 } } })
+  const cset = sentOf('chestsSet', n)[0]
+  check('chests: a change goes to the manager', r.status === 200 && cset && cset.worldKey === 'host friend|my world' && cset.chests.창고.put.includes('cobblestone') && cset.chests.창고.take.bread === 8, JSON.stringify(cset))
+
   // Discord / terminal lines from the manager
   n = ipcOut.length
   fromManager({ t: 'discordIn', author: 'Friend', content: '!health' }); await m.wait(200)
