@@ -1248,7 +1248,9 @@ async function start () {
     const ok = p.success_count > 0
     const detail = (p.output || []).map(o => [o.message_id, ...(o.parameters || [])].join(' ')).join(' / ')
     log(ok ? 'info' : 'warn', `${pending.command} → ${ok ? '성공' : '실패'} ${detail}`)
-    if (!ok) pending.reply(`${pending.command} 실패: 치트가 켜져 있고 봇에게 운영자 권한이 있어야 해요 (${detail})`)
+    // only a permission problem needs cheats / operator; other failures (bad syntax, nothing to clear...) say what the game said
+    const perm = /permission|commands\.generic\.(unknown|disabled)|cheat/i.test(detail)
+    if (!ok) pending.reply(`${pending.command} 실패: ${perm ? '치트가 켜져 있고 봇에게 운영자 권한이 있어야 해요' : '게임이 받아주지 않았어요'} (${detail})`)
   })
 
   // ---- eating ----
@@ -4546,7 +4548,7 @@ async function start () {
     gotoTarget = null; followTarget = ''; cancelTasks()
     const s = state.suicide = { ...plan, phase: 'walk', reply, tries, startedAt: Date.now(), placed: 0 }
     log('info', `스스로 죽기 시작: ${plan.text}`)
-    reply(`${plan.text}로 죽을게요. 리스폰하면 거기서부터 다시 시작해요`)
+    reply(`${withRo(plan.text)} 죽을게요. 리스폰하면 거기서부터 다시 시작해요`)
     const fail = why => { if (state.suicide !== s) return; state.suicide = null; gotoTarget = null; log('warn', `스스로 죽기 실패: ${why}`); reply(`죽지 못했어요: ${why}`) }
     s.fail = fail
     if (plan.method === 'drown') {
@@ -4619,9 +4621,19 @@ async function start () {
       // the server keeps us standing on top of it (not sinking): it isn't water we can sink in. Avoid it and try another
       const ls = state.moveDiag.lastServer
       if (s.underAt && Date.now() - s.underAt > 4000 && ls && Date.now() - ls.at < 1500 && toFeet(ls.pos).y > w.y + 0.5) {
-        const key = `${w.x},${w.z}`
-        state.badWater = state.badWater || new Map(); state.badWater.set(key, Date.now() + 30 * 60000)
-        log('warn', `물에 안 가라앉아요: 서버에서는 (${w.x}, ${w.z}) 위 y=${toFeet(ls.pos).y.toFixed(1)} 에 서 있어요 → 30분 동안 이 물은 안 써요`)
+        // the whole pool, not just this column (its neighbours behave the same; the next try picked the one beside it)
+        state.badWater = state.badWater || new Map()
+        const seen = new Set([`${w.x},${w.z}`]); const todo = [[w.x, w.z]]
+        while (todo.length && seen.size < 400) {
+          const [x, z] = todo.pop()
+          for (const [dx, dz] of DIRS4) {
+            const k = `${x + dx},${z + dz}`
+            if (seen.has(k) || !/water/.test(blockInfo(x + dx, w.y, z + dz)?.name || '')) continue
+            seen.add(k); todo.push([x + dx, z + dz])
+          }
+        }
+        for (const k of seen) state.badWater.set(k, Date.now() + 30 * 60000)
+        log('warn', `물에 안 가라앉아요: 서버에서는 (${w.x}, ${w.z}) 위 y=${toFeet(ls.pos).y.toFixed(1)} 에 서 있어요 → 30분 동안 이 물(${seen.size}칸)은 안 써요`)
         const reply = s.reply; const tries = (s.tries || 0) + 1
         s.fail(`(${w.x}, ${w.y}, ${w.z}) 물에 가라앉지 않아요 (서버에서는 그 위에 서 있어요)`)
         if (tries < 3) setTimeout(() => { if (!state.suicide && !state.dead) startSuicide(reply, tries) }, 500)
@@ -5307,7 +5319,7 @@ async function start () {
       case 'suicide': case '자살': {
         if (!/^(yes|네|응|확인)$/i.test(args[0] || '')) {
           const plan = suicidePlan()
-          reply(plan ? `${plan.text}로 죽을 수 있어요. 가진 아이템은 그 자리에 떨어뜨려요. 정말 하려면 ${PREFIX}${cmd} yes` : `지금은 스스로 죽을 방법이 없어요 (근처 깊은 물, 걸어갈 수 있는 ${deadlyDrop()}칸 넘는 낭떠러지, 단축바 블록 ${deadlyDrop()}개 중 하나가 필요해요)`)
+          reply(plan ? `${withRo(plan.text)} 죽을 수 있어요. 가진 아이템은 그 자리에 떨어뜨려요. 정말 하려면 ${PREFIX}${cmd} yes` : `지금은 스스로 죽을 방법이 없어요 (근처 깊은 물, 걸어갈 수 있는 ${deadlyDrop()}칸 넘는 낭떠러지, 단축바 블록 ${deadlyDrop()}개 중 하나가 필요해요)`)
           break
         }
         startSuicide(reply)
