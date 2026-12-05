@@ -283,7 +283,7 @@ function deathCause (key, killer) {
   const k = killerName(killer)
   const causes = {
     mob: `${k}에게 당했어요`, player: `${k}님에게 당했어요`, arrow: `${k}의 화살에 맞았어요`, trident: `${k}의 삼지창에 맞았어요`,
-    explosion: k ? `${k} 폭발에 휘말렸어요` : '폭발에 휘말렸어요', fireball: `${k}의 화염구에 맞았어요`, thorns: `${k}을(를) 공격하다 가시에 찔렸어요`,
+    explosion: k ? `${k} 폭발에 휘말렸어요` : '폭발에 휘말렸어요', fireball: `${k}의 화염구에 맞았어요`, thorns: `${withEul(k)} 공격하다 가시에 찔렸어요`,
     fall: '높은 곳에서 떨어졌어요', accident: '높은 곳에서 떨어졌어요', outOfWorld: '공허로 떨어졌어요', drown: '물에 빠졌어요',
     lava: '용암에 빠졌어요', inFire: '불길에 휩싸였어요', onFire: '불에 탔어요', starve: '굶주렸어요', cactus: '선인장에 찔렸어요',
     magic: '마법에 당했어요', indirectMagic: `${k}의 마법에 당했어요`, wither: '위더 효과에 당했어요', lightningBolt: '번개에 맞았어요',
@@ -410,6 +410,8 @@ function itemEnglish (id) {
 // '철 삽' → '철 삽으로', '돌 곡괭이' → '돌 곡괭이로' (a final consonant other than ㄹ takes 으로)
 // '좀비' → '좀비가', '스켈레톤' → '스켈레톤이'
 const withI = w => { const c = String(w).charCodeAt(String(w).length - 1) - 0xac00; return `${w}${c >= 0 && c < 11172 && c % 28 ? '이' : '가'}` }
+// '소' → '소를', '허스크' → '허스크를', '다이아몬드 검' → '다이아몬드 검을'
+const withEul = w => { const c = String(w).charCodeAt(String(w).length - 1) - 0xac00; return `${w}${c >= 0 && c < 11172 && c % 28 ? '을' : '를'}` }
 const withRo = w => { const c = String(w).charCodeAt(String(w).length - 1) - 0xac00; return `${w}${c >= 0 && c < 11172 && c % 28 && c % 28 !== 8 ? '으로' : '로'}` }
 const cleanItemKey = t => String(t || '').trim().toLowerCase().replace(/^minecraft:/, '').replace(/\s+/g, '_').slice(0, 40)
 function chestsChanged () {
@@ -903,7 +905,7 @@ async function start () {
     const it = state.droppedItems.get(id)
     state.droppedItems.delete(id)
     const who = String(p.target) === state.me.runtimeId ? '봇' : (state.entities.get(String(p.target))?.name || `엔티티 ${p.target}`)
-    if (it && (who === '봇' || (state.me.pos && dist3d(it.pos, state.me.pos) <= 8))) invEvent(`${who}이(가) ${itemText(it)} 주움`)
+    if (it && (who === '봇' || (state.me.pos && dist3d(it.pos, state.me.pos) <= 8))) invEvent(`${withI(who)} ${itemText(it)} 주움`)
     if (it && who === '봇') addPickedUp(it)
   })
   // This server doesn't always send the slot update when we pick something up (seen: none for 2+ minutes), so
@@ -1101,8 +1103,13 @@ async function start () {
     if (isBoatType(p.entity_type)) onBoatAdded(id, p)
   })
   client.on('set_entity_link', p => onEntityLink(p.link))
+  // the player we follow swinging: remembered for a moment, to tell which hurt mob they hit (see onMobHurt)
+  const noteSwing = id => { const e = state.entities.get(String(id)); if (e?.name && followTarget && sameName(e.name, followTarget)) state.followSwingAt = Date.now() }
+  client.on('animate', p => { if (p.action_id === 'swing_arm' || p.action_id === 'critical_hit') noteSwing(p.runtime_entity_id) })
   client.on('entity_event', p => { // e.g. hurt_animation when our hit on a boat counted
     const id = String(p.runtime_entity_id)
+    if (p.event_id === 'arm_swing') noteSwing(id)
+    if (p.event_id === 'hurt_animation' && state.mobs.has(id)) onMobHurt(id)
     if (isBoatType(state.mobs.get(id)?.type) && state.me.pos && dist3d(state.mobs.get(id).pos, state.me.pos) < 8) log('boat', `보트 반응: ${p.event_id}`)
   })
 
@@ -1516,7 +1523,7 @@ async function start () {
       b.reply(`${b.label} ${b.dropped}개 떨어뜨렸어요${b.failed ? ` (일부는 실패)` : ''}`)
     } else {
       log('warn', `아이템 버리기 실패: ${b.label}`)
-      b.reply(`${b.label}을(를) 떨어뜨리지 못했어요 (서버가 거절했어요)`)
+      b.reply(`${withEul(b.label)} 떨어뜨리지 못했어요 (서버가 거절했어요)`)
     }
   }
 
@@ -1674,7 +1681,7 @@ async function start () {
       state.armorPending = null
       const sayWorn = e.worn ? ` (${itemLabel(e.worn.name)} 벗음)` : ''
       log('info', `방어구 입었어요 (사용): ${itemLabel(e.name)}`)
-      notify(`${itemLabel(e.name)}을(를) 입었어요${sayWorn}`)
+      notify(`${withEul(itemLabel(e.name))} 입었어요${sayWorn}`)
       setTimeout(checkArmor, 800)
     }
   }
@@ -1685,7 +1692,7 @@ async function start () {
       const it = state.inventory[entry.invSlot]
       state.windows.armor[entry.armorSlot] = it || state.windows.armor[entry.armorSlot]
       state.inventory[entry.invSlot] = entry.worn || null
-      notify(`${itemLabel(entry.name)}을(를) 입었어요${entry.worn ? ` (${itemLabel(entry.worn.name)} 벗음)` : ''}`)
+      notify(`${withEul(itemLabel(entry.name))} 입었어요${entry.worn ? ` (${itemLabel(entry.worn.name)} 벗음)` : ''}`)
       setTimeout(checkArmor, 500) // maybe another piece to put on
     } else {
       log('warn', `방어구 입기 실패: ${itemLabel(entry.name)} (${why})`)
@@ -1958,6 +1965,15 @@ async function start () {
     const a = state.inventory[entry.from]; state.inventory[entry.from] = state.inventory[entry.to]; state.inventory[entry.to] = a
   }
   // the target we'd go for now, or null: { id, mob, kind }
+  // a mob got hurt: if the player we follow swung just now and it's within their reach, they hit it — we go for it too
+  function onMobHurt (id) {
+    if (!followTarget || Date.now() - (state.followSwingAt || 0) > 700) return
+    const mob = state.mobs.get(id); const pl = findPlayer(followTarget)
+    if (!mob || !pl?.pos || mob.named) return // a name tag: never attacked, whoever hits it
+    if (dist3d(pl.pos, { x: mob.pos.x, y: mob.pos.y + 0.8, z: mob.pos.z }) > 6) return
+    if (state.assist?.id !== id) log('info', `${followTarget} 님이 때린 ${withEul(mobLabel(shortName(mob.type)))} 같이 공격해요`)
+    state.assist = { id, at: Date.now() }
+  }
   function pickTarget (maxDist, kinds) {
     const feet = toFeet(state.me.pos)
     let best = null
@@ -1979,7 +1995,7 @@ async function start () {
     const h = state.hunt
     if (!h || h.id !== id) return
     if (h.hits > 0 || h.shots > 0) {
-      log('info', `${mobLabel(shortName(mob.type))}을(를) 잡았어요 (${h.hits}번 때림${h.shots ? `, 화살 ${h.shots}발` : ''})`)
+      log('info', `${withEul(mobLabel(shortName(mob.type)))} 잡았어요 (${h.hits}번 때림${h.shots ? `, 화살 ${h.shots}발` : ''})`)
       state.loot = { pos: { ...mob.pos }, until: Date.now() + 8000 }
     }
     state.hunt = null
@@ -2025,13 +2041,25 @@ async function start () {
       if (!dm || dist3d(state.me.pos, { x: dm.pos.x, y: dm.pos.y + 0.8, z: dm.pos.z }) > REACH + 1) { state.hunt = null; return } // backed off: let it go
     }
     const moving = onTheMove()
+    // the player we follow hit a mob: go for it (combat mode or not, with whatever we have), then follow on
+    const A = state.assist
+    if (A) {
+      const am = state.mobs.get(A.id); const pl = followTarget ? findPlayer(followTarget) : null
+      if (!am || !pl?.pos || am.named || now - A.at > 20000 || dist2d(am.pos, pl.pos) > 16) {
+        state.assist = null
+        if (state.hunt?.kind === 'assist') { state.hunt = null; if (gotoTarget?.hunt) { gotoTarget = null; state.nav = null } }
+      } else if (state.hunt?.id !== A.id) {
+        if (gotoTarget?.hunt) { gotoTarget = null; state.nav = null }
+        state.hunt = { id: A.id, kind: 'assist', since: now, hits: 0, lastHit: 0 }
+      }
+    }
     // the current target: still there and worth it?
     let h = state.hunt
     if (h) {
       const mob = state.mobs.get(h.id)
       const tooLong = now - h.since > (h.kind === 'food' ? 30000 : 60000)
       if (!mob || tooLong || (h.kind === 'combat' && !canFight) || (h.kind === 'food' && !canHunt && h.hits === 0)) {
-        if (mob && tooLong) { state.huntGaveUp = state.huntGaveUp || new Map(); state.huntGaveUp.set(h.id, now + 120000); log('info', `${mobLabel(shortName(mob.type))}을(를) 못 잡아서 그만둬요`) }
+        if (mob && tooLong) { state.huntGaveUp = state.huntGaveUp || new Map(); state.huntGaveUp.set(h.id, now + 120000); log('info', `${withEul(mobLabel(shortName(mob.type)))} 못 잡아서 그만둬요`) }
         state.hunt = h = null
         if (gotoTarget?.hunt) { gotoTarget = null; state.nav = null }
       }
@@ -2046,18 +2074,19 @@ async function start () {
     }
     const mob = state.mobs.get(h.id)
     if (mob.named) { log('info', `${mobLabel(shortName(mob.type))}에 이름표가 있어서 그만둬요`); state.hunt = null; if (gotoTarget?.hunt) { gotoTarget = null; state.nav = null }; return }
-    const w = h.kind === 'combat' ? strong : (sword || bestWeapon())
+    const w = h.kind === 'combat' || h.kind === 'assist' ? strong : (sword || bestWeapon())
+    const chase = h.kind === 'assist' // following, but going after what the player hit
     const center = { x: mob.pos.x, y: mob.pos.y + 0.8, z: mob.pos.z }
     const reach = dist3d(state.me.pos, center)
     // the bow: preferred (ranged style) and the mob isn't right on us with a sword in hand, or the only weapon we have
-    const useBow = h.kind === 'combat' && bowOk && !moving && ((ranged && !(reach <= REACH && meleeOk)) || !meleeOk)
+    const useBow = (h.kind === 'combat' || chase) && bowOk && (!moving || chase) && ((ranged && !(reach <= REACH && meleeOk)) || !meleeOk)
     if (useBow && reach <= 22 && canSeeMob(mob)) {
       if (gotoTarget?.hunt) { gotoTarget = null; state.nav = null }
       if (bowStep(h.id, mob)) return
     }
     if (state.bow) cancelBow()
     if (useBow && reach > 22) { // too far for a good shot: walk closer
-      if (!gotoTarget) { startGoto({ x: mob.pos.x, z: mob.pos.z }, { silent: true, task: true, timeoutSec: 30 }); if (gotoTarget) gotoTarget.hunt = true }
+      if (!gotoTarget) { startGoto({ x: mob.pos.x, z: mob.pos.z }, { silent: true, task: true, timeoutSec: 30, keepFollow: chase }); if (gotoTarget) gotoTarget.hunt = true }
       return
     }
     if (h.kind === 'combat' && !meleeOk) return // bow only, and no shot right now
@@ -2068,21 +2097,21 @@ async function start () {
       return
     }
     // out of reach: on the move we don't chase (it was in reach a moment ago); else walk up to it
-    if (moving) { state.hunt = null; return }
+    if (moving && !chase) { state.hunt = null; return }
     if (h.defend) { if (gotoTarget?.hunt) { gotoTarget = null; state.nav = null }; return } // hurt: hit back what's in reach, never walk after it (live: followed a knocked-back husk into another one and died)
     // right next to it (above or below: in deep water, down a hole) and still out of reach: give up on it for now
     if (dist2d(state.me.pos, mob.pos) < 1.8) {
       h.closeSince = h.closeSince || now
       if (now - h.closeSince > 3000) {
         state.huntGaveUp = state.huntGaveUp || new Map(); state.huntGaveUp.set(h.id, now + 120000)
-        log('info', `${mobLabel(shortName(mob.type))}이(가) 손에 안 닿아요 (높이 차이 ${(mob.pos.y - toFeet(state.me.pos).y).toFixed(1)}블록). 그만둬요`)
+        log('info', `${withI(mobLabel(shortName(mob.type)))} 손에 안 닿아요 (높이 차이 ${(mob.pos.y - toFeet(state.me.pos).y).toFixed(1)}블록). 그만둬요`)
         state.hunt = null; if (gotoTarget?.hunt) { gotoTarget = null; state.nav = null }
       }
       return
     }
     h.closeSince = 0
     if (!gotoTarget || gotoTarget.hunt) {
-      if (!gotoTarget) startGoto({ x: mob.pos.x, z: mob.pos.z }, { silent: true, task: true, timeoutSec: 30 })
+      if (!gotoTarget) startGoto({ x: mob.pos.x, z: mob.pos.z }, { silent: true, task: true, timeoutSec: 30, keepFollow: chase })
       if (gotoTarget) { gotoTarget.hunt = true; gotoTarget.x = mob.pos.x; gotoTarget.z = mob.pos.z }
     }
   }
@@ -2890,7 +2919,7 @@ async function start () {
     }
     if (!best) {
       const any = [...state.mobs.values()].some(m => ids.includes(shortName(m.type)) && dist3d(m.pos, feet) <= 24)
-      reply(any && needSaddle ? `근처 ${ko}에 안장이 없어요. 안장을 얹어 주세요` : `근처(24블록 안)에 보이는 ${ko}이(가) 없어요`)
+      reply(any && needSaddle ? `근처 ${ko}에 안장이 없어요. 안장을 얹어 주세요` : `근처(24블록 안)에 보이는 ${withI(ko)} 없어요`)
       return
     }
     gotoTarget = null; followTarget = ''; cancelTasks(); state.nav = null
@@ -2911,7 +2940,7 @@ async function start () {
     if (!v || !MOUNT_SPEED[b.kind]) return `${rideLabel(b)}은(는) 조종할 수 없어요`
     if (/horse|donkey|mule|camel/.test(b.kind) && b.kind !== 'zombie_horse' && !v.saddled) return `${rideLabel(b)}에 안장이 없어요`
     if (/^(horse|donkey|mule|skeleton_horse)$/.test(b.kind) && v.tamed === false) return `길들이지 않은 ${rideLabel(b)}이에요`
-    if (STICK[b.kind] && state.inventory.slice(0, 9).findIndex(it => it?.name === STICK[b.kind]) < 0) return `${itemLabel(STICK[b.kind])}이(가) 단축바에 없어요`
+    if (STICK[b.kind] && state.inventory.slice(0, 9).findIndex(it => it?.name === STICK[b.kind]) < 0) return `${withI(itemLabel(STICK[b.kind]))} 단축바에 없어요`
     return null
   }
   function mountTick () {
@@ -3075,7 +3104,7 @@ async function start () {
     }
     if (b.phase === 'mount') {
       const boat = state.mobs.get(b.boatId)
-      if (!boat) { boatFail(`${rideLabel(b)}이(가) 사라졌어요`); return }
+      if (!boat) { boatFail(`${withI(rideLabel(b))} 사라졌어요`); return }
       state.me.yaw = yawTo(state.me.pos, boat.pos); state.me.pitch = pitchTo(state.me.pos, { ...boat.pos, y: boat.pos.y + 0.3 })
       if (dist2d(boat.pos, state.me.pos) > 3.5) { // a bit far: step closer (animals walk about: follow it)
         b.since = Math.max(b.since, now - 8000) // walking there doesn't use up the boarding time
@@ -3835,12 +3864,13 @@ async function start () {
   // ---- movement helpers ----
   // onDone('arrived' | 'timeout' | 'noway') is called when this walk ends by itself (not when it's cancelled);
   // without `task` a new walk also ends a running route / exploration
-  function startGoto (pos, { silent = false, onDone = null, timeoutSec, task = false, yTol } = {}) {
+  // keepFollow: a short detour (going for the mob the followed player hit) — following carries on after it
+  function startGoto (pos, { silent = false, onDone = null, timeoutSec, task = false, yTol, keepFollow = false } = {}) {
     if (state.sleeping) wake()
     if (!task) cancelTasks()
     log('move', `이동 시작 위치(예측): ${state.me.pos ? fmt(toFeet(state.me.pos)) : '?'}`)
     gotoTarget = { x: pos.x, y: pos.y ?? null, z: pos.z, silent, onDone, timeoutSec, yTol }
-    followTarget = ''
+    if (!keepFollow) followTarget = ''
     state.gotoStartedAt = Date.now()
   }
 

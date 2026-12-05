@@ -328,6 +328,35 @@ const removeAll = () => { for (const id of mobs.keys()) m.client.emit('remove_en
     m.client.emit('update_attributes', { runtime_entity_id: 1n, attributes: [{ name: 'minecraft:player.hunger', min: 0, max: 20, current: 20, default: 20, modifiers: [] }], tick: 0n })
   }
 
+  { // following a player: what they hit, the bot goes for too (combat mode off, by hand), then follows on
+    removeAll(); inv = Array(36).fill(EMPTY); send()
+    m.client.emit('move_player', { runtime_id: 1n, position: { x: 0.5, y: 65.62, z: 0.5 }, mode: 'teleport' })
+    m.client.emit('add_player', { runtime_id: 992n, username: 'Eking The God', position: { x: 3.5, y: 65.62, z: 0.5 } })
+    await m.wait(300)
+    await ask('!follow')
+    const movePl = (x, z) => m.client.emit('move_player', { runtime_id: 992n, position: { x, y: 65.62, z }, mode: 'normal' })
+    const swingHurt = id => { m.client.emit('animate', { action_id: 'swing_arm', runtime_entity_id: 992n, data: 0, has_swing_source: false, hand: 'main_hand' }); m.client.emit('entity_event', { runtime_entity_id: BigInt(id), event_id: 'hurt_animation', data: 0 }) }
+    // a zombie hurt with no swing (burning in the sun, say): not ours to go after
+    const burning = addMob('zombie', -3.5, 4.5, { hp: 100 })
+    m.client.emit('entity_event', { runtime_entity_id: BigInt(burning), event_id: 'hurt_animation', data: 0 })
+    // the player walks up to a pig and hits it
+    const pig = addMob('pig', -5.5, -4.5, { hp: 4 })
+    movePl(-4.5, -3); await m.wait(800)
+    swingHurt(pig)
+    await m.waitFor(() => !mobs.has(pig), 10000)
+    check('following: the pig the player hit gets hit too (by hand, combat mode off)', !mobs.has(pig) && hits.get(pig) > 0, `hits ${hits.get(pig) || 0}`)
+    check('… the zombie hurt without a swing is left alone', !hits.get(burning))
+    // a named one the player hits: never
+    const named = addMob('cow', -6.5, -1.5, { metadata: [{ key: 'nametag', type: 'string', value: 'Daisy' }] })
+    await m.wait(300); swingHurt(named); await m.wait(2500)
+    check('… a named mob the player hits: never', !hits.get(named))
+    // still following afterwards
+    movePl(8.5, 6.5); await m.wait(4000)
+    const me = m.botState().me.pos
+    check('… and it follows on afterwards', Math.hypot(me.x - 8.5, me.z - 6.5) < 5, `${me.x.toFixed(1)}, ${me.z.toFixed(1)}`)
+    m.say('Eking The God', '!stop'); removeAll(); await m.wait(300)
+  }
+
   m.cleanup()
   process.exit(done() ? 1 : 0)
 })().catch(e => { m.print(e); process.exit(1) })
