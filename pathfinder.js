@@ -234,7 +234,7 @@ class Pathfinder {
       if (F2 === null) continue
       const dh = F2 - F1
       // out of water: an easy step (bank at about water level) is fine; a higher bank only if allowed
-      if (dh > (fromWater ? (this.highWaterExit ? 1.5 : 0.9) : 1.25) || dh < -3.2) continue
+      if (dh > (fromWater ? (this.highWaterExit ? 1.5 : 0.9) : 1.25) || dh < -(this.maxDrop ?? 3.2)) continue // (maxDrop: e.g. only drops we can climb back up)
       // headroom to jump up: above our head, room up to where our head will be on the higher step (not a full
       // 1.25 jump on top of that — a staircase under a low ceiling is still climbable)
       if (dh > 0.6 && !this.clear(x, Math.floor(F1 + 1.8), Math.floor(F2 + 1.79), z)) continue

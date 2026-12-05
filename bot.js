@@ -435,7 +435,8 @@ const chests = {
     const existing = findChestName(name)
     const old = existing ? data.chests[existing] : null
     if (existing && existing !== name) delete data.chests[existing]
-    data.chests[name] = { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z), put: old?.put || [], take: old?.take || {} }
+    const dim = ['overworld', 'nether', 'end'].includes(pos?.dim) ? pos.dim : old?.dim
+    data.chests[name] = { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z), ...(dim ? { dim } : {}), put: old?.put || [], take: old?.take || {} }
     chestsChanged()
     log('info', `상자 ${old ? '위치 바꿈' : '저장'} (${by}): ${name} = ${data.chests[name].x}, ${data.chests[name].y}, ${data.chests[name].z}`)
     return { name, chest: data.chests[name], overwritten: !!old }
@@ -734,12 +735,45 @@ async function start () {
       log('move', `로딩 화면 ${type === 1 ? '시작' : '끝'} 신호 보냄${id !== undefined ? ` (id ${id})` : ''}`)
     } catch (err) { log('warn', `로딩 화면 신호 실패: ${err.message}`) }
   }
-  client.on('change_dimension', p => { // nether/end portals, some teleports: a new loading screen
-    state.world?.changeDimension(DIMENSIONS[p.dimension] || 'overworld')
-    loadingScreen(1, p.loading_screen_id)
-    setTimeout(() => { if (!state.ended) loadingScreen(2, p.loading_screen_id) }, 2000)
-    serverSetPos(p.position, 'move')
+  // Going through a portal (or respawning in another dimension): the server sends change_dimension, then the new
+  // dimension's chunks. Like a real client we stand still until the ground around us has arrived, then end the
+  // loading screen and send player_action dimension_change_ack. Until that ack the server ignores our movement
+  // (live: no corrections at all, our own guess drifted into the netherrack and we suffocated; dying there then
+  // got us kicked with unexpected_packet).
+  client.on('change_dimension', p => {
+    const dim = DIMENSIONS[p.dimension] || 'overworld'
+    const from = state.world?.dimension
+    state.world?.changeDimension(dim)
+    // everything we knew about is in the old dimension
+    state.mobs.clear(); state.droppedItems?.clear(); state.hunt = null; state.assist = null
+    for (const [id, e] of state.entities) { if (e.name) state.names.delete(e.name.toLowerCase()); state.entities.delete(id) }
+    state.pf = null; state.nav = null; state.dig = null; state.place = null; state.flee = null; state.stepIn = null
+    // (a respawn into another dimension comes without a loading screen id: sending the loading screen then got us
+    //  kicked with unexpected_packet)
+    if (p.loading_screen_id != null) loadingScreen(1, p.loading_screen_id)
+    // (live, the position given was about our feet, not our eyes like move_player: the server corrects the rest)
+    state.me.pos = { ...p.position, y: p.position.y + EYE_HEIGHT }
+    state.dimChange = { at: Date.now(), id: p.loading_screen_id, dim, from }
+    log('move', `차원 이동: ${DIM_KO[from] || from || '?'} → ${DIM_KO[dim] || dim} (${fmt(p.position)})`)
   })
+  // called every tick while a dimension change is pending: done once the chunk we stand in has arrived (2s at least,
+  // 15s at most)
+  function checkDimChange () {
+    const c = state.dimChange
+    if (!c) return
+    const waited = Date.now() - c.at
+    const f = toFeet(state.me.pos)
+    const loaded = state.world.blockAt(Math.floor(f.x), Math.floor(f.y), Math.floor(f.z)) != null
+    if (waited < 2000 || (!loaded && waited < 15000)) return
+    state.dimChange = null
+    if (c.id != null) loadingScreen(2, c.id)
+    const zero = { x: 0, y: 0, z: 0 }
+    client.queue('player_action', { runtime_entity_id: BigInt(state.me.runtimeId), action: 'dimension_change_ack', position: zero, result_position: zero, face: 0 })
+    log('move', `차원 이동 완료 신호 보냄 (${(waited / 1000).toFixed(1)}초, 땅 ${loaded ? '받음' : '아직'})`)
+    if (c.from && c.from !== c.dim) notify(`${DIM_KO[c.from] || c.from}에서 ${withRo(DIM_KO[c.dim] || c.dim)} 넘어왔어요${state.dead ? ' (죽어서 리스폰)' : ''}: ${fmt(toFeet(state.me.pos))}`)
+    if (state.dead) { state.respawnRequestedAt = 0; setTimeout(() => { if (state.dead) requestRespawn() }, 300) }
+    onDimensionArrived(c)
+  }
 
   // ---- what the server says about our ability to move (diagnostics) ----
   client.on('update_client_input_locks', p => {
@@ -872,7 +906,7 @@ async function start () {
     noteValuables()
     const slots = (p.input || []).map(toSlot)
     state.windows[w] = slots
-    if (w === 'inventory') { state.inventory = slots; onInventoryChanged() }
+    if (w === 'inventory') { state.inventory = slots; state.invAt = Date.now(); onInventoryChanged() }
     if (w === 'armor') onArmorChanged()
     const filled = slots.map((it, i) => it && `${i + 1}:${itemText(it)}`).filter(Boolean)
     invEvent(`인벤토리 전체 수신 [${w}${p.container ? '/' + p.container.container_id : ''}] ${slots.length}칸, 찬 칸: ${filled.join(', ') || '없음'}`)
@@ -882,7 +916,7 @@ async function start () {
     noteValuables()
     state.windows[w] = state.windows[w] || []
     state.windows[w][p.slot] = toSlot(p.item)
-    if (w === 'inventory') { state.inventory[p.slot] = state.windows[w][p.slot]; onInventoryChanged(p.slot) }
+    if (w === 'inventory') { state.inventory[p.slot] = state.windows[w][p.slot]; state.invAt = Date.now(); onInventoryChanged(p.slot) }
     if (w === 'armor') onArmorChanged()
     invEvent(`칸 변경 [${w}${p.container ? '/' + p.container.container_id : ''}] ${p.slot + 1}번 칸 → ${itemText(toSlot(p.item))}`)
   })
@@ -999,10 +1033,19 @@ async function start () {
   // We count as alive again once the health goes back above 0; if that doesn't happen we ask again every 5s.
   state.dead = false
   function onDeath (cause, messages) {
+    if (!state.dead && state.road && data.road) { // the road carries on after the respawn — unless we keep dying
+      const D = data.road
+      D.stats.deaths = (D.stats.deaths || 0) + 1
+      D.deathTimes = [...(D.deathTimes || []).filter(t => Date.now() - t < 10 * 60000), Date.now()]
+      state.road = null
+      // (live: 3 deaths in 2 minutes on the way to the start, each one losing a chest's worth of cobblestone)
+      if (D.deathTimes.length >= 3) { D.active = false; D.deathTimes = []; notify(`지옥 도로: 10분 안에 3번 죽어서 작업을 멈췄어요 (${D.done}/${D.len}블록). 위험한 곳인지 확인한 뒤 ${PREFIX}road 로 이어서 해요`) }
+      saveData()
+    }
     if (state.dead) { if (cause && state.deathLoot && !state.deathLoot.cause) state.deathLoot.cause = cause; return } // the reason came after the health hit 0
     // what happened, for Discord (a moment later: the chat death message may still bring the killer's name)
     if (state.spawned && state.me.pos) {
-      const doing = state.suicide ? `스스로 죽기 중 (${state.suicide.text})` : state.escape ? '구덩이에서 빠져나가는 중' : state.explore ? '탐험 중'
+      const doing = state.suicide ? `스스로 죽기 중 (${state.suicide.text})` : state.road ? `지옥 도로 파는 중 (${data.road?.done}/${data.road?.len})` : state.escape ? '구덩이에서 빠져나가는 중' : state.explore ? '탐험 중'
         : state.route ? '경로 이동 중' : state.boatTrip ? '보트로 물 건너는 중' : followTarget ? `${followTarget} 님 따라가는 중`
           : gotoTarget ? `(${Math.round(gotoTarget.x)}, ${Math.round(gotoTarget.z)}) 로 이동 중` : data.stay ? '자리 지키는 중' : null
       const r = state.deathReport = { key: /^death\./.test(cause || '') ? cause : null, killer: (messages || [])[1], pos: toFeet(state.me.pos), doing, hunger: state.me.hunger, air: state.me.air }
@@ -1039,12 +1082,20 @@ async function start () {
   function onAlive () {
     if (!state.dead) return
     state.dead = false
+    state.aliveAt = Date.now()
     const secs = ((Date.now() - state.deadSince) / 1000).toFixed(0)
     log('info', `리스폰 완료 (${secs}초 만에)`)
     notify('다시 살아났어요!')
     const e = state.exploreAfterRespawn
     setTimeout(() => { // give the spawn area's chunks a moment to arrive
       if (state.dead || !state.me.pos) return
+      // died working on the nether road with nothing left to work or fight with: the supply chests first, then back
+      // for our things (asked for) — the road's own loop does the supplying and starts the recovery after it
+      if (state.deathLoot && data.road?.active && data.road.worldKey === shared.worldKey && roadNeeds().length) {
+        state.recoverAfterSupply = true
+        log('info', '보급품부터 챙기고 죽은 자리로 아이템을 찾으러 갈게요')
+        return
+      }
       // valuable things dropped where we died: fetch them first, then carry on exploring
       if (startRecover(() => { if (e && state.exploreAfterRespawn === e && !state.dead) { state.exploreAfterRespawn = null; resumeExplore(e) } })) return
       if (!e || state.exploreAfterRespawn !== e) return
@@ -1067,7 +1118,10 @@ async function start () {
       onDeath()
     } else if (p.state === 1) { // server ready: press "Respawn"
       state.me.pos = { ...p.position }
-      if (state.dead) requestRespawn()
+      // died in another dimension: the server moves us first; answering before we've acked that got us kicked
+      // (unexpected_packet, live 2026-12-05), so press "Respawn" once the dimension change is done
+      if (state.dimChange) state.dimChange.respawnAfter = true
+      else if (state.dead) requestRespawn()
     }
   })
 
@@ -1076,13 +1130,24 @@ async function start () {
   const world = new World({ version: client.options?.version || '1.26.60', log, sampleDir: config.saveChunkSamples === false ? null : path.join(LOG_DIR, 'chunk-samples') })
   state.world = world
   const DIMENSIONS = { 0: 'overworld', 1: 'nether', 2: 'end' }
+  const DIM_KO = { overworld: '오버월드', nether: '지옥', end: '엔드' }
   client.on('level_chunk', p => {
     world.handleLevelChunk(p)
       .then(req => { if (req && !state.ended) client.queue('subchunk_request', req) })
       .catch(err => world.fail(`청크 처리 오류: ${err.message}`))
   })
   client.on('subchunk', p => { world.handleSubChunk(p).catch(err => world.fail(`섹션 처리 오류: ${err.message}`)) })
-  client.on('update_block', p => world.handleUpdateBlock(p))
+  client.on('update_block', p => {
+    // (diagnostics) a cobblestone of the road's walls/floor vanishing while we work on it
+    if (state.road && (p.layer || 0) === 0) {
+      const before = shortName(world.blockAt(p.position.x, p.position.y, p.position.z)?.name || '')
+      world.handleUpdateBlock(p)
+      const after = shortName(world.blockAt(p.position.x, p.position.y, p.position.z)?.name || '')
+      if (before === 'cobblestone' && after !== 'cobblestone') log('warn', `[지옥 도로] 조약돌이 사라졌어요: (${p.position.x}, ${p.position.y}, ${p.position.z}) → ${after}, 캐는 중: ${state.dig ? `${state.dig.name} (${state.dig.pos.x}, ${state.dig.pos.y}, ${state.dig.pos.z}) ${state.dig.phase}` : '없음'}, 내 위치 ${fmt(toFeet(state.me.pos))}`)
+      return
+    }
+    world.handleUpdateBlock(p)
+  })
   client.on('update_subchunk_blocks', p => world.handleUpdateSubchunkBlocks(p))
   client.on('network_chunk_publisher_update', p => world.handlePublisherUpdate(p))
   client.on('biome_definition_list', p => { try { world.handleBiomeDefinitions(p) } catch (err) { log('warn', `바이옴 목록 해석 실패: ${err.message}`) } })
@@ -1343,6 +1408,18 @@ async function start () {
     if (state.me.hunger != null && state.me.hunger >= 20) { reply?.('배가 불러서 못 먹어요 (배고픔 20/20)'); return false }
     const pick = pickFood()
     state.waitingForFood = !pick
+    if (!pick && foodInBackpack()) {
+      // food only in the backpack: bring the best one into the hotbar (asked for) and eat on the next try
+      let best = null
+      state.inventory.forEach((it, i) => { if (i >= 9 && i < 36 && it && FOOD.has(it.name) && !FOOD.get(it.name).risky && (!best || FOOD.get(it.name).points > FOOD.get(best.it.name).points)) best = { slot: i, it } })
+      if (best && !state.weaponMove) {
+        log('info', `음식이 가방에만 있어서 단축바로 옮겨요: ${itemLabel(best.it.name)}`)
+        holdWeapon(best)
+        if (reply) reply(`${withEul(itemLabel(best.it.name))} 단축바로 옮겼어요. 곧 먹을게요`)
+        setTimeout(() => { if (!state.eat) startEat(reason) }, 1500)
+        return false
+      }
+    }
     if (!pick) {
       const msg = foodInBackpack()
         ? '음식이 가방에만 있고 단축바(1~9칸)에 없어서 못 먹어요'
@@ -1532,7 +1609,7 @@ async function start () {
       const entry = state.pendingStacks.get(r.request_id)
       if (!entry) continue
       state.pendingStacks.delete(r.request_id)
-      if (entry.weapon) { finishWeaponMove(entry, r.status === 'ok'); continue }
+      if (entry.weapon) { if (r.status !== 'ok') log('inv', `단축바 옮기기 응답: ${r.status} / 보낸 것 ${JSON.stringify(entry.request.actions, (k, v) => (typeof v === 'bigint' ? String(v) : v))}`); finishWeaponMove(entry, r.status === 'ok'); continue }
       if (entry.chest) { finishChestMove(entry, r); continue }
       if (entry.offhand) { finishOffhand(entry, r); continue }
       if (entry.equip) {
@@ -1642,7 +1719,12 @@ async function start () {
   function equipArmor (invSlot, armorSlot, sc, worn) {
     // in the hotbar: hold it and "use" it, like a player right-clicking armor (live: the server refused moving it
     // into the armor slot with an inventory request, status 50); in the backpack: the inventory request
-    if (invSlot < 9 && !state.armorUseFailed?.[state.inventory[invSlot]?.name]) {
+    // in the backpack: bring it into the hotbar first, then put it on by using it (live: the inventory request into
+    // the armor slot was refused (49) every time, and the bot fought with its armor in the bag)
+    const useFailedAt = state.armorUseFailed?.[state.inventory[invSlot]?.name]
+    const useOk = !useFailedAt || Date.now() - useFailedAt > 120000
+    if (invSlot >= 9 && useOk && Date.now() - (state.armorReqFailedAt || 0) < 30 * 60000) { holdWeapon({ slot: invSlot, it: state.inventory[invSlot] }); return } // (once the request way was refused)
+    if (invSlot < 9 && useOk) {
       const it = state.inventory[invSlot]
       const entry = { equip: true, use: true, invSlot, armorSlot, name: it.name, worn, at: Date.now() }
       state.armorPending = entry
@@ -1654,7 +1736,7 @@ async function start () {
       }, 150) // the server needs to see us holding it first
       setTimeout(() => {
         if (state.armorPending !== entry) return
-        state.armorUseFailed = { ...(state.armorUseFailed || {}), [it.name]: true } // next time: the inventory request
+        state.armorUseFailed = { ...(state.armorUseFailed || {}), [it.name]: Date.now() } // for 2 minutes: the inventory request
         finishEquip(entry, false, '사용해도 안 입혀져요')
       }, 3000)
       return
@@ -1696,7 +1778,10 @@ async function start () {
       setTimeout(checkArmor, 500) // maybe another piece to put on
     } else {
       log('warn', `방어구 입기 실패: ${itemLabel(entry.name)} (${why})`)
-      state.armorFailed = { name: entry.name, at: Date.now() }
+      if (!entry.use) state.armorReqFailedAt = Date.now()
+      // 49: the stack id we sent was only our guess (taken from a chest, picked up): get the real inventory and try
+      // again in a few seconds instead of waiting a minute (live: a bot fought unarmored with diamond armor in its bag)
+      if (/49/.test(why || '')) { askInventory(); state.armorFailed = { name: entry.name, at: Date.now() - 55000 } } else state.armorFailed = { name: entry.name, at: Date.now() }
     }
   }
   function armorTick () { // every 3s from tick(): a refused piece waits a minute before we try again
@@ -1773,8 +1858,8 @@ async function start () {
   }
   const foodCount = () => state.inventory.reduce((n, it) => n + (it && FOOD.has(it.name) && !FOOD.get(it.name).risky ? it.count : 0), 0)
   // what we're doing that counts as "on the move" (combat then only hits what's in reach)
-  const onTheMove = () => !!((gotoTarget && !gotoTarget.hunt) || followTarget || state.route || state.explore || state.boat)
-  const busyOtherwise = () => !!(state.chestTask || state.bedTask || state.recover || state.escape || state.suicide || state.sleeping || state.sleepTask || state.eat || state.dig || state.place || state.dead || state.flee || data.stay)
+  const onTheMove = () => !!((gotoTarget && !gotoTarget.hunt && !state.road) || followTarget || state.route || state.explore || state.boat)
+  const busyOtherwise = () => !!(state.chestTask || state.bedTask || state.recover || state.escape || state.suicide || state.sleeping || state.sleepTask || state.eat || state.dig || state.place || state.dead || state.flee || (data.stay && !state.road))
 
   state.hunt = null // { id, kind: 'combat' | 'food', since, hits, lastHit }
   state.loot = null // { pos, until }: pick up what dropped where something we killed died
@@ -1942,27 +2027,45 @@ async function start () {
     closeInvScreen()
   }
   // move the weapon into the hotbar (it may be in the backpack) and hold it; true when it's in hand
+  // bring w (a backpack slot) into the hotbar. A full hotbar: the hotbar item we need least goes to an empty
+  // backpack slot first, then w takes its place — both as plain moves in one request (live: the server refused
+  // 'swap' with 49 every time, the bot stood still for minutes trying to get cobblestone into its hand)
   function holdWeapon (w) {
     if (w.slot < 9) { selectSlot(w.slot); return true }
     if (state.weaponMove) return false
-    const to = state.inventory.slice(0, 9).findIndex(x => !x) >= 0 ? state.inventory.slice(0, 9).findIndex(x => !x) : 8
-    const dst = state.inventory[to]
+    const inv = state.inventory
+    const keep = it => it && (/_(sword|axe|pickaxe|shovel)$|^(bow|shield|cobblestone|torch)$/.test(it.name) || FOOD.has(it.name))
+    let to = inv.slice(0, 9).findIndex(x => !x)
+    if (to < 0) { to = 8; for (let k = 8; k >= 0; k--) if (!keep(inv[k])) { to = k; break } }
+    const dst = inv[to]
+    const spare = dst ? inv.findIndex((x, k) => k >= 9 && k < 36 && !x) : -1
     const id = state.nextRequestId; state.nextRequestId -= 2
-    const source = { slot_type: { container_id: 'inventory', dynamic_container_id: undefined }, slot: w.slot, stack_id: w.it.raw.stack_id ?? 0 }
-    const destination = { slot_type: { container_id: 'hotbar', dynamic_container_id: undefined }, slot: to, stack_id: dst?.raw?.stack_id ?? 0 }
-    const request = { request_id: id, actions: [dst ? { type_id: 'swap', legacy_type_id: 2, source, destination } : { type_id: 'place', legacy_type_id: 1, count: 1, source, destination }], custom_names: [], cause: 'chat_public' }
-    const entry = { weapon: true, from: w.slot, to, method: data.dropMethod === 'auth' ? 'auth' : 'packet', request }
+    const slotOf = k => ({ container_id: k < 9 ? 'hotbar' : 'inventory', dynamic_container_id: undefined })
+    const place = (from, it, dest, n) => ({ type_id: 'place', legacy_type_id: 1, count: n, source: { slot_type: slotOf(from), slot: from, stack_id: it.raw.stack_id ?? 0 }, destination: { slot_type: slotOf(dest), slot: dest, stack_id: 0 } })
+    let actions
+    if (!dst) actions = [place(w.slot, w.it, to, w.it.count || 1)]
+    else if (spare >= 0) actions = [place(to, dst, spare, dst.count || 1), place(w.slot, w.it, to, w.it.count || 1)]
+    else actions = [{ type_id: 'swap', legacy_type_id: 2, source: { slot_type: slotOf(w.slot), slot: w.slot, stack_id: w.it.raw.stack_id ?? 0 }, destination: { slot_type: slotOf(to), slot: to, stack_id: dst.raw?.stack_id ?? 0 } }]
+    const request = { request_id: id, actions, custom_names: [], cause: 'chat_public' }
+    const entry = { weapon: true, from: w.slot, to, spare: dst && spare >= 0 ? spare : null, method: data.dropMethod === 'auth' ? 'auth' : 'packet', request }
     state.weaponMove = entry
     state.pendingStacks.set(id, entry)
-    log('info', `단축바로 옮겨요: ${itemLabel(w.it.name)} (${w.slot + 1}번 칸 → ${to + 1}번 칸)`)
-    sendStackRequest(entry)
+    log('info', `단축바로 옮겨요: ${itemLabel(w.it.name)} (${w.slot + 1}번 칸 → ${to + 1}번 칸${dst ? `, ${itemLabel(dst.name)}은(는) ${spare >= 0 ? `${spare + 1}번 칸으로` : '맞바꿔요'}` : ''})`)
+    // moves inside our own inventory: with our inventory screen open, like a player (live: without it → 50)
+    if (state.invScreen == null) {
+      client.queue('interact', { action_id: 'open_inventory', target_entity_id: BigInt(state.me.runtimeId), has_position: false })
+      setTimeout(() => sendStackRequest(entry), 300)
+    } else sendStackRequest(entry)
     setTimeout(() => { if (state.weaponMove === entry) { state.weaponMove = null; state.pendingStacks.delete(id) } }, 4000)
     return false
   }
   function finishWeaponMove (entry, ok) {
     if (state.weaponMove === entry) state.weaponMove = null
-    if (!ok) { log('warn', '아이템을 단축바로 옮기지 못했어요'); return }
-    const a = state.inventory[entry.from]; state.inventory[entry.from] = state.inventory[entry.to]; state.inventory[entry.to] = a
+    if (!state.offhandMove) closeInvScreen()
+    if (!ok) { log('warn', '아이템을 단축바로 옮기지 못했어요'); askInventory(); return } // (usually stack ids we only guessed: get the real ones)
+    const inv = state.inventory
+    if (entry.spare != null) { inv[entry.spare] = inv[entry.to]; inv[entry.to] = inv[entry.from]; inv[entry.from] = null; return }
+    const a = inv[entry.from]; inv[entry.from] = inv[entry.to]; inv[entry.to] = a
   }
   // the target we'd go for now, or null: { id, mob, kind }
   // a mob got hurt: if the player we follow swung just now and it's within their reach, they hit it — we go for it too
@@ -2067,7 +2170,9 @@ async function start () {
     if (!h) {
       const kinds = [...(canFight ? ['combat'] : []), ...(canHunt && !moving ? ['food'] : [])]
       if (!kinds.length) return idleRoam(canFight, moving)
-      const t = pickTarget(moving ? REACH + 1.5 : canFight ? 16 : 12, kinds)
+      // (the road: hostile mobs within 10 blocks are fought first, then the work goes on — asked for: the bots died to
+      //  mobs hitting them while they worked)
+      const t = pickTarget(moving ? REACH + 1.5 : state.road ? 10 : canFight ? 16 : 12, state.road ? kinds.filter(k => k === 'combat') : kinds)
       if (!t) return lootOrRoam(canFight, moving)
       h = state.hunt = { id: t.id, kind: t.kind, since: now, hits: 0, lastHit: 0 }
       log('info', `${t.kind === 'combat' ? '싸울' : '사냥할'} 상대: ${mobLabel(shortName(t.mob.type))} (${t.d.toFixed(1)}블록)`)
@@ -2134,6 +2239,7 @@ async function start () {
   }
   // combat mode, nothing in sight, nothing else to do: wander about within 16 blocks of where we started
   function idleRoam (canFight, moving) {
+    if (state.road) { state.roam = null; return }
     if (!canFight || moving || gotoTarget) { if (!canFight || moving) state.roam = null; return }
     const now = Date.now()
     // (re)start around where we are: first time, or after being moved far off (teleported, carried along by a walk)
@@ -2154,8 +2260,10 @@ async function start () {
   // when the world keeps inventories, or when it's been too long. !recover on|off|add|remove|list|reset.
   const isEnchanted = it => armorEnchants(it.raw).length > 0
   const valuableMatch = (it, list = data.settings.recover.items) => it && list.some(k => (k === '인챈트' ? isEnchanted(it) : it.name.includes(k)))
+  // (during the nether road everything we carry counts — cobblestone, pickaxes, armor, food — except the nether junk:
+  //  asked for, the bots lost a chest's worth of supplies at every death)
   const valuablesNow = () => [...(state.inventory || []), ...(state.windows?.armor || []), ...(state.windows?.offhand || [])]
-    .filter(it => it && valuableMatch(it)).map(it => ({ name: it.name, count: it.count, ench: isEnchanted(it) }))
+    .filter(it => it && (valuableMatch(it) || (data.road?.active && data.road.worldKey === shared.worldKey && !ROAD_JUNK.test(it.name)))).map(it => ({ name: it.name, count: it.count, ench: isEnchanted(it) }))
   // the server empties our inventory (and drops it) just BEFORE it says we died: keep what we had over the last few
   // seconds, before each inventory update, so the death can use the fullest one
   function noteValuables () {
@@ -2170,7 +2278,7 @@ async function start () {
     const empty = ![...(state.inventory || []), ...(state.windows?.armor || []), ...(state.windows?.offhand || [])].some(Boolean)
     if (empty) for (const h of state.valHist || []) if (Date.now() - h.at < 4000 && total(h.items) > total(items)) items = h.items
     state.valHist = []
-    state.deathLoot = items.length ? { pos: toFeet(state.me.pos), items, at: Date.now(), cause: cause || null } : null
+    state.deathLoot = items.length ? { pos: toFeet(state.me.pos), dim: state.world.dimension, items, at: Date.now(), cause: cause || null } : null
     if (items.length) log('info', `죽을 때 가진 귀한 아이템: ${items.map(i => `${itemLabel(i.name)} x${i.count}${i.ench ? '(인챈트)' : ''}`).join(', ')} / 위치 ${fmt(state.deathLoot.pos)}`)
   }
   const lootText = items => items.map(i => `${itemLabel(i.name)}${i.count > 1 ? ` x${i.count}` : ''}`).join(', ')
@@ -2190,8 +2298,22 @@ async function start () {
     state.recover = { pos: L.pos, items: missing, before, phase: 'walk', startedAt: Date.now(), until: Date.now() + leftMs, then }
     notify(`죽은 자리 (${fmt(L.pos)}) 로 먼저 가서 아이템을 찾아올게요: ${lootText(missing)} (${Math.floor(leftMs / 60000)}분 안에 가야 해요)`)
     log('info', `아이템 찾으러 죽은 자리로: ${fmt(L.pos)}, ${dist2d(L.pos, toFeet(state.me.pos)).toFixed(0)}블록`)
-    startGoto({ x: L.pos.x, y: L.pos.y, z: L.pos.z }, { silent: true, task: true, timeoutSec: Math.ceil(leftMs / 1000), onDone: r => recoverWalked(r) })
-    if (gotoTarget) gotoTarget.yTol = 3
+    const R = state.recover
+    const walk = () => {
+      if (state.recover !== R) return
+      // died working on the nether road: the way there may be our own stairs and tunnels the path search can't find
+      // a way through — dig our way like the road does (live: "no way" and a whole load of supplies lost)
+      if (data.road?.active && data.road.worldKey === shared.worldKey && state.world.dimension === 'nether') {
+        const t = { x: Math.floor(L.pos.x), y: Math.round(L.pos.y), z: Math.floor(L.pos.z) }
+        return digWalkTo(t, r => recoverWalked(r === 'ok' ? 'arrived' : 'noway'), { maxSteps: 600 })
+      }
+      startGoto({ x: L.pos.x, y: L.pos.y, z: L.pos.z }, { silent: true, task: true, timeoutSec: Math.ceil((R.until - Date.now()) / 1000), onDone: r => recoverWalked(r) })
+      if (gotoTarget) gotoTarget.yTol = 3
+    }
+    // died in the other dimension (e.g. the nether, respawned in the overworld): back through the portal first
+    if (L.dim && L.dim !== state.world.dimension) {
+      startPortalTrip(L.dim, r => { if (state.recover !== R) return; if (r === 'ok') walk(); else finishRecover(`${DIM_KO[L.dim]}에 못 가요 (${r})`) }, { task: true })
+    } else walk()
     return true
   }
   function recoverWalked (result) {
@@ -2321,6 +2443,7 @@ async function start () {
   const stackMax = name => state.world?.registry?.itemsByName?.[name]?.stackSize ?? 64
   const sameItem = (a, b) => a && b && a.name === b.name && (a.raw?.metadata ?? 0) === (b.raw?.metadata ?? 0) && !a.raw?.extra?.has_nbt && !b.raw?.extra?.has_nbt
   // the next stack to move: { from: 'inv' | 'chest', slot, to, n, name } or null (all done / nothing fits)
+  const goodEnough = (key, name) => (/_(sword|pickaxe)$/.test(key) ? /^(diamond|netherite)_/ : /^(iron|diamond|netherite)_/).test(name)
   function nextChestMove (T) {
     const box = state.windows[String(T.windowId)] || []
     const inv = state.inventory
@@ -2333,18 +2456,22 @@ async function start () {
     // put in
     for (let i = 0; i < 36; i++) {
       const it = inv[i]
-      if (!it || T.skip.has(`inv:${i}`) || !T.c.put.some(k => itemMatches(it.name, k))) continue
+      if (!it || T.skip.has(`inv:${i}`) || !(T.c.put.some(k => itemMatches(it.name, k)) || T.c.putSlots?.includes(i))) continue
       const r = room(box, it, boxRange)
       if (!r) { T.full = true; break }
       return { from: 'inv', slot: i, to: r.i, n: Math.min(it.count, r.space), name: it.name }
     }
     // take out, up to the wanted count
+    // what we have counts what we wear too (live: armor taken out got put on at once, and then more was taken)
+    const worn = [...(state.windows.armor || []), ...(state.windows.offhand || [])]
     for (const [k, want] of Object.entries(T.c.take)) {
-      const have = inv.reduce((n, it) => n + (it && itemMatches(it.name, k) ? it.count : 0), 0)
+      const tired = it => toolLeft(it) != null && toolLeft(it) <= 0.10 // nearly broken tools don't count, and aren't taken
+      const have = [...inv, ...worn].reduce((n, it) => n + (it && itemMatches(it.name, k) && !tired(it) && (!k.startsWith('_') || goodEnough(k, it.name)) ? it.count : 0), 0)
       if (have >= want) continue
       for (let j = 0; j < box.length; j++) {
         const it = box[j]
-        if (!it || T.skip.has(`chest:${j}`) || !itemMatches(it.name, k)) continue
+        if (!it || T.skip.has(`chest:${j}`) || !itemMatches(it.name, k) || tired(it)) continue
+        if (k.startsWith('_') && !goodEnough(k, it.name)) continue // '_helmet': iron or better; '_sword'/'_pickaxe': diamond or better
         const r = room(inv, it, invRange)
         if (!r) { T.invFull = true; break }
         return { from: 'chest', slot: j, to: r.i, n: Math.min(want - have, it.count, r.space), name: it.name }
@@ -2363,6 +2490,7 @@ async function start () {
     const source = { slot_type: mv.from === 'inv' ? invSide(mv.slot) : boxSide, slot: mv.slot, stack_id: srcArr[mv.slot]?.raw?.stack_id ?? 0 }
     const destination = { slot_type: mv.from === 'inv' ? boxSide : invSide(mv.to), slot: mv.to, stack_id: dstArr[mv.to]?.raw?.stack_id ?? 0 }
     const request = { request_id: id, actions: [{ type_id: 'place', legacy_type_id: 1, count: mv.n, source, destination }], custom_names: [], cause: 'chat_public' }
+    mv.item = srcArr[mv.slot] ? { ...srcArr[mv.slot] } : null // (the server may empty the source slot before it answers)
     const entry = { chest: true, mv, method: data.dropMethod === 'auth' ? 'auth' : 'packet', request }
     T.pending = { id, at: Date.now(), mv }
     state.pendingStacks.set(id, entry)
@@ -2383,10 +2511,11 @@ async function start () {
     }
     T.fails = 0
     const srcArr = mv.from === 'inv' ? state.inventory : box; const dstArr = mv.from === 'inv' ? box : state.inventory
-    const src = srcArr[mv.slot]
+    // live: the chest's slot update ("now empty") came before this answer, so the item is taken from what we sent
+    const src = srcArr[mv.slot] || mv.item
     if (dstArr[mv.to]) dstArr[mv.to] = { ...dstArr[mv.to], count: dstArr[mv.to].count + mv.n }
     else if (src) dstArr[mv.to] = { ...src, count: mv.n, raw: { ...src.raw, count: mv.n } }
-    if (src) srcArr[mv.slot] = src.count - mv.n > 0 ? { ...src, count: src.count - mv.n, raw: { ...src.raw, count: src.count - mv.n } } : null
+    if (srcArr[mv.slot]) srcArr[mv.slot] = src.count - mv.n > 0 ? { ...src, count: src.count - mv.n, raw: { ...src.raw, count: src.count - mv.n } } : null
     // the stack ids the server gave the changed slots (needed for the next request on them)
     for (const c of r.containers || []) {
       const arr = ['container', 'barrel'].includes(c.slot_type?.container_id) ? box : state.inventory
@@ -2416,7 +2545,7 @@ async function start () {
     if (T.full) parts.push('상자가 꽉 찼어요')
     if (T.invFull) parts.push('봇 인벤토리가 꽉 찼어요')
     if (T.refused && (Object.keys(T.put).length || Object.keys(T.took).length)) parts.push(`서버가 거절한 옮기기 ${T.refused}번`)
-    const missing = Object.entries(T.c.take).filter(([k, want]) => state.inventory.reduce((n, it) => n + (it && itemMatches(it.name, k) ? it.count : 0), 0) < want).map(([k]) => k)
+    const missing = Object.entries(T.c.take).filter(([k, want]) => [...state.inventory, ...(state.windows.armor || []), ...(state.windows.offhand || [])].reduce((n, it) => n + (it && itemMatches(it.name, k) ? it.count : 0), 0) < want).map(([k]) => k)
     if (!why && missing.length) parts.push(`상자에 모자란 것: ${missing.join(', ')}`)
     const text = `'${T.name}' 상자 ${why ? `정리 실패: ${why}` : '정리 끝'}${parts.length ? ` / ${parts.join(' / ')}` : (why ? '' : ' (옮길 게 없었어요)')}`
     log(why ? 'warn' : 'info', text)
@@ -3142,6 +3271,21 @@ async function start () {
   function aimAt (pos, ms = 1500) {
     state.me.yaw = yawTo(state.me.pos, pos); state.me.pitch = pitchTo(state.me.pos, pos)
     state.faceUntil = Date.now() + ms
+  }
+  // a ghast's fireball coming at us: hit it back (bare hands do; it flies back at the ghast) — before anything else,
+  // weapon or not (asked for: the bots kept dying to ghasts). Checked every tick; each fireball hit every 250ms.
+  function fireballTick () {
+    if (state.dead || !state.me.pos) return
+    const now = Date.now()
+    for (const [id, m] of state.mobs) {
+      if (!/^(minecraft:)?fireball$/.test(m.type || '')) continue
+      const d = dist3d(state.me.pos, m.pos)
+      if (d > 4.2 || now - (m.hitAt || 0) < 250) continue
+      m.hitAt = now
+      if (!m.toldHit) { m.toldHit = true; log('info', `가스트 화염구를 쳐서 돌려보내요 (${d.toFixed(1)}블록)`) }
+      state.faceUntil = now + 500
+      hitEntity(id, m.pos)
+    }
   }
   function hitEntity (runtimeId, pos) {
     aimAt(pos)
@@ -3980,11 +4124,16 @@ async function start () {
       if (!it) return
       let speed = 0
       const m = /^([a-z]+)_(pickaxe|axe|shovel|hoe|sword)$/.exec(it.name)
-      if (m && kinds.includes(m[2])) speed = TOOL_SPEED[m[1]] || 1
+      if (m && kinds.includes(m[2])) {
+        speed = TOOL_SPEED[m[1]] || 1
+        const eff = armorEnchants(it.raw).find(e => e.id === 15)?.lvl || 0 // efficiency: + level² + 1 (vanilla)
+        if (eff) speed += eff * eff + 1
+      }
       else if (it.name === 'shears' && shears) speed = 5
       if (!speed) return
       const canHarvest = !harvest || harvest.has(it.name)
-      const rank = (canHarvest ? 100 : 0) + speed
+      const left = toolLeft(it)
+      const rank = (canHarvest ? 100 : 0) + speed - (left != null && left <= 0.10 ? 50 : 0) // a nearly broken one last
       if (!best || rank > best.rank) best = { slot: i, it, speed, canHarvest, rank }
     })
     return best
@@ -4037,6 +4186,8 @@ async function start () {
     const c = { x: d.pos.x + 0.5, y: d.pos.y + 0.5, z: d.pos.z + 0.5 }
     state.me.yaw = yawTo(state.me.pos, c); state.me.pitch = pitchTo(state.me.pos, c); state.faceUntil = Date.now() + 1000
     const act = action => ({ action, position: { ...d.pos }, face: d.face })
+    // a block that breaks at once (efficiency pickaxe on netherrack): start, done and stop in the same input
+    if (d.phase === 'start' && d.needTicks <= 1) { d.phase = 'wait'; d.startedAt = d.sentAt = Date.now(); swingArm(); return [act('start_break'), act('predict_break'), act('stop_break')] }
     if (d.phase === 'start') { d.phase = 'breaking'; d.startedAt = Date.now(); swingArm(); return [act('start_break')] }
     if (d.phase === 'breaking') {
       d.ticks++
@@ -4068,12 +4219,13 @@ async function start () {
   }
 
   // a block item in the hotbar to build with (plain building blocks first)
-  function placeableSlot () {
+  function placeableSlot (only) {
     let best = null
     for (let s = 0; s < 9; s++) {
       const it = state.inventory[s]
       if (!it || !(it.count > 0)) continue
       const n = shortName(it.name); const def = state.world.registry.blocksByName[n]
+      if (only) { if (n === only) return { slot: s, name: n, pref: 0 }; continue }
       if (!def || def.boundingBox !== 'block' || /powder|anvil|tnt|bed$|chest|door|leaves|shulker|barrel|furnace|table|_ore$/.test(n)) continue
       // sand/gravel fall, so only when nothing else: fine under our feet (there's a block below)
       const pref = /^(dirt|cobblestone|stone|cobbled_deepslate|netherrack|grass_block|coarse_dirt)$/.test(n) ? 0 : /sand|gravel/.test(n) ? 2 : 1
@@ -4082,9 +4234,9 @@ async function start () {
     return best
   }
   // jump and put a block under our feet (one step of a pillar); done('ok' | 'refused' | reason text)
-  function placeUnderFeet (done = () => {}) {
+  function placeUnderFeet (done = () => {}, { block } = {}) {
     if (!state.me.pos) return done('아직 위치를 몰라요')
-    const item = placeableSlot()
+    const item = placeableSlot(block) || placeableSlot()
     if (!item) return done('단축바에 놓을 블록(흙, 돌 등)이 없어요')
     const c = feetCell()
     if (!blockInfo(c.x, c.y + 2, c.z)?.air) return done('머리 위가 막혀 있어요')
@@ -4095,10 +4247,10 @@ async function start () {
   }
   // put a block into cell `spot` (air or water/lava) by clicking the side of a solid neighbour facing it, standing still
   const FACE_DIRS = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]] // face index → direction
-  function placeAt (spot, done = () => {}) {
+  function placeAt (spot, done = () => {}, { block } = {}) {
     if (!state.me.pos) return done('아직 위치를 몰라요')
-    const item = placeableSlot()
-    if (!item) return done('단축바에 놓을 블록(흙, 돌 등)이 없어요')
+    const item = placeableSlot(block)
+    if (!item) return done(block ? `단축바에 ${itemLabel(block)}이 없어요` : '단축바에 놓을 블록(흙, 돌 등)이 없어요')
     const e = state.me.pos
     let best = null
     FACE_DIRS.forEach(([dx, dy, dz], face) => { // the support sits at spot - dir, and we click its face pointing at spot
@@ -4148,17 +4300,24 @@ async function start () {
   }
   function checkPlace () {
     const p = state.place
-    if (!p || p.phase !== 'wait') return
+    if (!p) return
+    p.startedAt = p.startedAt || Date.now()
+    // never got as far as clicking (live: a jump that never got high enough left the bot standing there 6+ minutes)
+    if (p.phase !== 'wait' && Date.now() - p.startedAt > 6000) { state.place = null; log('dig', '블록 놓기 실패: 6초 안에 놓지 못했어요'); p.done('timeout'); return }
+    if (p.phase !== 'wait') return
     const now = blockInfo(p.spot.x, p.spot.y, p.spot.z)
     if (now && !now.air && !/water|lava/.test(now.name) && p.vy == null) {
       state.place = null
       const it = state.inventory[p.slot]
-      if (it) state.inventory[p.slot] = it.count > 1 ? { ...it, count: it.count - 1, raw: { ...it.raw, count: it.count - 1 } } : null // the server often doesn't tell us
+      // the server often doesn't tell us; when it did (live, placing cobblestone: the whole inventory right after),
+      // taking one off again put us one short and the next placement was refused
+      if (it && !(state.invAt >= p.sentAt)) state.inventory[p.slot] = it.count > 1 ? { ...it, count: it.count - 1, raw: { ...it.raw, count: it.count - 1 } } : null
       log('dig', `블록 놓기 성공: ${now.name} (${p.spot.x}, ${p.spot.y}, ${p.spot.z}), 내 위치 ${fmt(toFeet(state.me.pos))}`)
       p.done('ok')
     } else if (Date.now() - p.sentAt > 3000) {
       state.place = null
       log('dig', `블록 놓기 실패: 3초 기다려도 (${p.spot.x}, ${p.spot.y}, ${p.spot.z}) 그대로예요`)
+      askInventory() // (often the held stack we sent no longer matched the server's: get the real inventory before the next try)
       p.done('refused')
     }
   }
@@ -4179,7 +4338,7 @@ async function start () {
   const ESCAPE_MAX_MS = 30 * 60000
   const ESCAPE_MAX_MOVES = 100
   const TRAP_AREA = 1500 // a walkable area closed all round, up to this many cells, is a pit (bigger: probably fine)
-  const NATURAL = /^(\w*leaves\d?|\w+_ore|\w+_log|\w+_stem|soul_sand|gravel|sand|red_sand|dirt|grass_block|coarse_dirt|podzol|rooted_dirt|dirt_with_roots|mud|clay|mycelium|moss_block|stone|cobblestone|andesite|diorite|granite|tuff|calcite|deepslate|cobbled_deepslate|sandstone|red_sandstone|netherrack|soul_soil|dripstone_block|snow_block|(\w+_)?terracotta)$/
+  const NATURAL = /^(\w*leaves\d?|\w+_ore|\w+_log|\w+_stem|soul_sand|gravel|sand|red_sand|dirt|grass_block|coarse_dirt|podzol|rooted_dirt|dirt_with_roots|mud|clay|mycelium|moss_block|stone|andesite|diorite|granite|tuff|calcite|deepslate|cobbled_deepslate|sandstone|red_sandstone|netherrack|soul_soil|dripstone_block|snow_block|(\w+_)?terracotta)$/
   const FALLING = /(^|_)sand$|gravel|concrete_powder|anvil|pointed_dripstone|scaffolding/
   const DIRS4 = [[1, 0], [-1, 0], [0, 1], [0, -1]]
   state.escape = null
@@ -4516,6 +4675,9 @@ async function start () {
   function escapeThenResume () {
     const g = gotoTarget
     if (!g || state.escape || (g.escapes || 0) >= 2 || !state.me.pos || data.settings.move.escape === false) return false
+    // the road digs its own stairs, also while it's paused (live: the pit escape pillared three bots up to the nether
+    // roof, and later, with the road paused for a moment, dug one from y15 up to y51)
+    if (state.road || (data.road && data.road.worldKey === shared.worldKey && !data.road.finishedAt)) return false
     const ef = state.escapeFailed
     if (ef && Date.now() - ef.at < 10 * 60000 && dist3d(ef.pos, toFeet(state.me.pos)) < 3) return false
     if (!trappedHere()) return false
@@ -4527,6 +4689,993 @@ async function start () {
     return true
   }
   if (process.env.BOT_TEST) global.__botBlocks.trappedHere = trappedHere
+
+  // ---- portals: going between the overworld and the nether ----
+  // Live (bot_test, 2026-12-05): standing in a nether portal for ~4s gets change_dimension; checkDimChange then
+  // acks it. The pathfinder never walks into portal blocks, so we walk to the cell in front of one and step in
+  // by hand (state.stepIn), wait there, and step out on the other side so we don't go straight back.
+  state.portalTrip = null // { want, entry, cell, phase: 'walk' | 'in' | 'out', since, tries, done }
+  state.stepIn = null // { to: {x, y, z}, since, done }: walk ourselves onto the middle of one cell next to us
+  const otherDim = d => (d === 'nether' ? 'overworld' : 'nether')
+  // portal cells we could step into (the bottom ones: something else below) with a cell in front to stand on
+  function portalEntries (radius = 48, around = toFeet(state.me.pos)) {
+    const pf = state.pf = state.pf || Object.assign(new Pathfinder(state.world), { breakLeaves: true })
+    const out = []
+    for (const b of state.world.find(['portal'], around, radius, 400)) {
+      if (shortName(state.world.blockAt(b.x, b.y - 1, b.z)?.name || '') === 'portal') continue
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const F = pf.floorAt(b.x + dx, b.y, b.z + dz)
+        if (F == null || Math.abs(F - b.y) > 0.6) continue
+        out.push({ cell: { x: b.x, y: b.y, z: b.z }, entry: { x: b.x + dx, y: b.y, z: b.z + dz }, d: dist3d(around, { x: b.x + 0.5, y: b.y, z: b.z + 0.5 }) })
+      }
+    }
+    return out.sort((a, b) => a.d - b.d)
+  }
+  // go to dimension `want` through the nearest portal; done('ok' | reason text)
+  function startPortalTrip (want, done = () => {}, { task = false } = {}) {
+    if (!state.me.pos) return done('아직 위치를 몰라요')
+    if (state.dimChange) return setTimeout(() => startPortalTrip(want, done, { task }), 1000) // still loading in: after that
+    if (state.world.dimension === want) return done('ok')
+    if (!task) cancelTasks()
+    const list = portalEntries()
+    if (!list.length) return done('근처(48블록)에 들어갈 수 있는 지옥문이 없어요')
+    state.portalTrip = { want, ...list[0], phase: 'walk', since: Date.now(), startedAt: Date.now(), tries: 0, done }
+    log('move', `지옥문으로 가요: (${list[0].cell.x}, ${list[0].cell.y}, ${list[0].cell.z}) → ${DIM_KO[want]}`)
+    portalWalk()
+  }
+  function portalWalk () {
+    const t = state.portalTrip
+    if (!t) return
+    t.phase = 'walk'
+    startGoto({ x: t.entry.x + 0.5, y: t.entry.y, z: t.entry.z + 0.5 }, {
+      silent: true,
+      task: true,
+      yTol: 1,
+      onDone: r => {
+        if (state.portalTrip !== t) return
+        if (r !== 'arrived') return endPortalTrip(`지옥문 앞까지 못 갔어요 (${r})`)
+        t.phase = 'in'; t.since = Date.now()
+        state.stepIn = { to: { ...t.cell }, since: Date.now() }
+        log('move', `지옥문 안으로 들어가요 (${t.cell.x}, ${t.cell.y}, ${t.cell.z})`)
+      }
+    })
+  }
+  function endPortalTrip (result) {
+    const t = state.portalTrip
+    if (!t) return
+    state.portalTrip = null; state.stepIn = null
+    log('move', `지옥문 이동 ${result === 'ok' ? '성공' : '실패: ' + result}`)
+    t.done(result)
+  }
+  // every few ticks: standing in the portal too long without being sent anywhere → step out and try again
+  function portalTick () {
+    const t = state.portalTrip
+    if (!t || state.dimChange) return
+    if (t.phase === 'in' && Date.now() - t.since > 12000) {
+      t.tries++
+      if (t.tries >= 3) return endPortalTrip('지옥문 안에 서 있어도 넘어가지지 않아요')
+      log('move', `지옥문에서 12초 기다려도 안 넘어가서 다시 들어가요 (${t.tries}번째)`)
+      state.stepIn = null; portalWalk()
+    }
+  }
+  // arrived in another dimension (portal or respawn). Standing in a portal there (always after a portal trip;
+  // also after reconnecting where we left off in one): step out of it, or it sends us back
+  function onDimensionArrived (c) {
+    const t = state.portalTrip && c.at >= state.portalTrip.startedAt ? state.portalTrip : null
+    if (t && c.dim !== t.want) return endPortalTrip(`엉뚱한 곳(${DIM_KO[c.dim] || c.dim})에 왔어요`)
+    if (t) { t.phase = 'out'; if (c.from) notePortal(c.from, t.cell) }
+    setTimeout(() => {
+      if (t && state.portalTrip !== t) return
+      const finish = () => { if (t && state.portalTrip === t) endPortalTrip('ok') }
+      const f = toFeet(state.me.pos)
+      const here = { x: Math.floor(f.x), y: Math.floor(f.y + 0.05), z: Math.floor(f.z) }
+      const inPortal = [0, 1].some(dy => shortName(state.world.blockAt(here.x, here.y + dy, here.z)?.name || '') === 'portal')
+      if (!inPortal) return finish()
+      notePortal(state.world.dimension, here)
+      const pf = state.pf = state.pf || Object.assign(new Pathfinder(state.world), { breakLeaves: true })
+      let best = null
+      for (let dx = -2; dx <= 2; dx++) {
+        for (let dz = -2; dz <= 2; dz++) {
+          for (const dy of [0, -1, 1]) {
+            const x = here.x + dx; const y = here.y + dy; const z = here.z + dz
+            if ([0, 1].some(h => shortName(state.world.blockAt(x, y + h, z)?.name || '') === 'portal')) continue
+            const F = pf.floorAt(x, y, z)
+            if (F == null) continue
+            const d = Math.abs(dx) + Math.abs(dz) + Math.abs(dy) * 2
+            if (!best || d < best.d) best = { x, y, z, d }
+          }
+        }
+      }
+      if (!best) return finish() // nowhere to step: stay (the portal won't send us back until we leave it)
+      log('move', `지옥문에서 나와요 → (${best.x}, ${best.y}, ${best.z})`)
+      walkOnto(best, finish)
+    }, 1000)
+  }
+  // walk onto the middle of cell `to` exactly (goto stops within a block): goto when it's further, then step
+  function walkOnto (to, done = () => {}, { quick = false } = {}) {
+    const step = () => { state.stepIn = { to: { ...to }, since: Date.now(), done, quick } }
+    if (dist2d(state.me.pos, { x: to.x + 0.5, z: to.z + 0.5 }) <= 1.5) return step()
+    startGoto({ x: to.x + 0.5, y: to.y, z: to.z + 0.5 }, { silent: true, task: true, yTol: 1, onDone: r => { if (r === 'arrived') step(); else done(r) } })
+  }
+  // one tick of stepping onto the middle of cell `to` (pushing forward the whole time, like escapeMoveTick)
+  function stepInTick (inputs) {
+    const st = state.stepIn; const me = state.me
+    const c = { x: st.to.x + 0.5, z: st.to.z + 0.5 }
+    let feetY = me.pos.y - EYE_HEIGHT
+    if (st.y0 == null) st.y0 = feetY
+    // a step up: our own jump arc, capped at the step's top (as in escapeMoveTick)
+    if (st.to.y > feetY + 0.05 && st.vy == null && !st.jumped) { st.vy = 0.42; st.jumped = true; inputs.push('start_jumping') }
+    if (st.vy != null) {
+      inputs.push('jump_down', 'jumping', 'want_up')
+      me.pos.y = Math.min(st.to.y + EYE_HEIGHT, me.pos.y + st.vy); st.vy = (st.vy - 0.08) * 0.98
+      feetY = me.pos.y - EYE_HEIGHT
+      if (feetY >= st.to.y - 0.001) st.vy = null
+      else if (st.vy < 0 && feetY <= st.y0) { me.pos.y = st.y0 + EYE_HEIGHT; st.vy = null; st.jumped = false }
+    }
+    const d = dist2d(me.pos, c)
+    me.yaw = yawTo(me.pos, c); me.pitch = 0; state.faceUntil = Date.now() + 1000
+    if (st.to.y < feetY - 0.001 && d < 0.5) { me.pos.y = Math.max(st.to.y, feetY - 0.5) + EYE_HEIGHT } // stepping down
+    if (d <= 0.1 && Math.abs(me.pos.y - EYE_HEIGHT - st.to.y) < 0.6) {
+      if (st.done) { state.stepIn = null; setTimeout(() => st.done('arrived'), st.quick ? 30 : 300) }
+      return false
+    }
+    if (st.done && Date.now() - st.since > 5000) { state.stepIn = null; st.done('stuck'); return false }
+    if (d <= 0.1) return false
+    if (feetY < st.to.y - 0.4) return true // still below the step: keep pushing, the jump lifts us
+    const step = Math.min(0.2, d)
+    me.pos = { x: me.pos.x + (c.x - me.pos.x) / d * step, y: me.pos.y, z: me.pos.z + (c.z - me.pos.z) / d * step }
+    return true
+  }
+  // standing still while the server loads us into another dimension
+  function sendStillInput () {
+    const me = state.me
+    client.queue('player_auth_input', {
+      pitch: me.pitch, yaw: me.yaw, position: me.pos, move_vector: { x: 0, z: 0 }, head_yaw: me.yaw, input_data: [], input_mode: 'mouse', play_mode: 'normal', interaction_model: 'crosshair', interact_rotation: { x: me.pitch, z: me.yaw }, tick: state.tick, delta: { x: 0, y: 0, z: 0 }, transaction: undefined, item_stack_request: undefined, block_action: undefined, vehicle_rotation: undefined, predicted_vehicle: undefined, analogue_move_vector: { x: 0, z: 0 }, camera_orientation: { x: 0, y: 0, z: 1 }, raw_move_vector: { x: 0, z: 0 }
+    })
+  }
+
+  // ---- nether road (!road): a straight 5 wide × 4 high corridor in the nether, walled with cobblestone ----
+  // data.road (saved): { worldKey, axis: 'x'|'z', dir: ±1, sx, sz (start), lat (the other coordinate), y (floor we
+  // walk on), len (slices), done (slices finished), chests: [names], active, stats }. Slice s is the 7×6 cross-section
+  // at sx/sz + s·dir: laterals -3..3, heights y-1..y+4. The middle 5×4 is dug out; the ring around it (floor y-1,
+  // ceiling y+4, walls ±3, corners too) ends up all cobblestone. We stand in the finished slice s-1 (middle, feet at
+  // y) and work on slice s, one action at a time, in this order of priority:
+  //   1. lava in or around the slice: fill it with cobblestone (cells next to our open space first, sources too)
+  //   2. ancient debris we can see from the opening: dig it (diamond pickaxe), tell, pick up what drops
+  //   3. dig everything in the 7×6 (top to bottom; gravel that falls in is dug again), the ring's cobblestone stays
+  //   4. floor ring, then walls (bottom up), then ceiling: cobblestone
+  //   5. step forward onto the new slice
+  // Before each slice: enough cobblestone, a pickaxe that mines ancient debris and food, else fetch them from the
+  // road's chests (through the portal if they're in the overworld); missing everywhere: ask every 15 minutes.
+  // Fights only what comes within reach (state.road counts as "on the move"), drops nether junk behind it.
+  state.road = null // runtime: { busy, why, waitUntil, supply, fails, ... }
+  const ROAD_MIN_COBBLE = 30 // one slice's ring is 22, plus some for lava
+  const ROAD_JUNK = /^(netherrack|soul_sand|soul_soil|basalt|smooth_basalt|polished_basalt|blackstone|gilded_blackstone|gravel|flint|magma|magma_block|quartz|nether_quartz_ore|quartz_ore|gold_nugget|glowstone|glowstone_dust|nether_gold_ore|crimson_\w+|warped_\w+|nether_wart_block|warped_wart_block|shroomlight|weeping_vines|twisting_vines|nether_sprouts|crimson_roots|warped_roots|bone_block)$/
+  const AIRISH = /^(air|cave_air|void_air)$/
+  // blocks that hurt us standing on them: never stood on, replaced when there's no way round (asked for)
+  const HURT_FLOOR = /^(magma|campfire|soul_campfire|cactus|pointed_dripstone|sweet_berry_bush|wither_rose)$/
+  const hurtFloor = c => HURT_FLOOR.test(nameAt(c) || '')
+  const isLavaName = n => /^(flowing_)?lava$/.test(n || '')
+  const isLiquidName = n => /^(flowing_)?(lava|water)$/.test(n || '')
+  const isLavaSource = c => { const sid = state.world.stateIdAt(c.x, c.y, c.z); return sid != null && state.world.registry.blockStates[sid]?.states?.liquid_depth?.value === 0 }
+  const invCount = test => state.inventory.reduce((n, it) => n + (it && test(it.name) ? it.count : 0), 0)
+  const cobbleCount = () => invCount(n => n === 'cobblestone')
+  const debrisPick = () => { const t = bestToolFor('ancient_debris'); return t && t.canHarvest ? t : null }
+  // a diamond/netherite pickaxe with more than 10% left: below that the road swaps it for a fresh one at the
+  // supply chest (the worn one goes into the chest) before the 5% stop rule would end the work
+  const WORN_SWAP = 0.10
+  const goodPick = () => state.inventory.some(it => it && /^(diamond|netherite)_pickaxe$/.test(it.name) && !(toolLeft(it) <= WORN_SWAP))
+  const swordWorn = () => { const w = bestWeapon(); return !!w && toolLeft(w.it) <= WORN_SWAP }
+  const roadHere = () => data.road && data.road.worldKey === shared.worldKey
+  // world cell of slice s, lateral l, height h
+  const roadCell = (D, s, l, h) => (D.axis === 'x' ? { x: D.sx + s * D.dir, y: h, z: D.lat + l } : { x: D.lat + l, y: h, z: D.sz + s * D.dir })
+  // where we stand to work on slice s: the middle of slice s-1 — on its floor (feet at y) once that's there, else on
+  // the ground of the dug-out 7×6 one lower (feet at y-1) while we're still only digging
+  const roadStand = (D, s) => { const c = roadCell(D, s - 1, 0, D.y); return s - 1 < D.done || blockInfo(c.x, D.y - 1, c.z)?.solid ? c : { ...c, y: D.y - 1 } } // (walkway placed over bad ground: on it)
+  // two passes (asked for): first the whole 7×6 dug out to the end (D.dug), then back to the start and the
+  // cobblestone ring put in slice by slice (D.done). Where the dug-out ground under the middle is missing we put a
+  // cobblestone at floor height (y-1) on the way — one up, so it already is the road's floor later
+  const roadPhase = D => ((D.dug ?? D.done) < D.len ? 'dig' : 'line')
+  const LAT_ORDER = [0, -1, 1, -2, 2, -3, 3]
+  function sliceParts (D, s) {
+    const y = D.y; const out = { interior: [], floor: [], walls: [], ceiling: [] }
+    for (let h = y + 3; h >= y; h--) for (const l of LAT_ORDER.slice(0, 5)) out.interior.push(roadCell(D, s, l, h))
+    for (const l of LAT_ORDER) out.floor.push(roadCell(D, s, l, y - 1))
+    for (let h = y; h <= y + 3; h++) for (const l of [-3, 3]) out.walls.push(roadCell(D, s, l, h))
+    for (const l of LAT_ORDER) out.ceiling.push(roadCell(D, s, l, y + 4))
+    return out
+  }
+  const nameAt = c => blockInfo(c.x, c.y, c.z)?.name
+  const reach = c => dist3d(state.me.pos, { x: c.x + 0.5, y: c.y + 0.5, z: c.z + 0.5 })
+  // a cell a block could be put into from here: some solid (non-liquid) neighbour face within 4.5 of our eyes
+  function placeable (c) {
+    for (const [dx, dy, dz] of FACE_DIRS) {
+      const info = blockInfo(c.x - dx, c.y - dy, c.z - dz)
+      if (!info?.solid || isLiquidName(info.name)) continue
+      if (dist3d(state.me.pos, { x: c.x + 0.5 - dx * 0.5, y: c.y + 0.5 - dy * 0.5, z: c.z + 0.5 - dz * 0.5 }) <= 4.5) return true
+    }
+    return false
+  }
+  // lava that could flow into our open space: lava in slices s-1..s's 7×6, or right next to an open (not solid)
+  // cell of it (slice s+1's lava touching slice s's front too). From those we follow the connected lava a few
+  // cells back to find its source and fill that first when we can reach it, then the rest, nearest first.
+  // (Live: sealing every lava cell in a 9×8 box had it trying to fill whole lava lakes beside the road.)
+  function lavaToSeal (D, s) {
+    const R = state.road
+    const now = Date.now()
+    const skip = k => R?.sealSkip?.get(k) > now
+    const inRegion = c => { for (let ds = -1; ds <= 0; ds++) for (let l = -3; l <= 3; l++) for (let h = D.y - 1; h <= D.y + 4; h++) { const r = roadCell(D, s + ds, l, h); if (r.x === c.x && r.y === c.y && r.z === c.z) return true } return false }
+    const open = c => { const n = nameAt(c); return n != null && (AIRISH.test(n) || isLiquidName(n) || !blockInfo(c.x, c.y, c.z)?.solid) }
+    const touching = []
+    for (let ds = -1; ds <= 1; ds++) {
+      for (let l = -4; l <= 4; l++) {
+        for (let h = D.y - 2; h <= D.y + 5; h++) {
+          const c = roadCell(D, s + ds, l, h)
+          if (!isLavaName(nameAt(c))) continue
+          if (inRegion(c) || FACE_DIRS.some(([dx, dy, dz]) => { const n = { x: c.x + dx, y: c.y + dy, z: c.z + dz }; return inRegion(n) && open(n) })) touching.push(c)
+        }
+      }
+    }
+    if (!touching.length) return null
+    // the lava they're fed from: walk the connected lava cells (up to 6 steps) looking for sources we can fill
+    const queue = touching.map(c => ({ c, d: 0 })); const visited = new Set(touching.map(c => `${c.x},${c.y},${c.z}`))
+    const sources = []
+    while (queue.length) {
+      const { c, d } = queue.shift()
+      if (isLavaSource(c) && placeable(c) && !skip(`${c.x},${c.y},${c.z}`)) sources.push(c)
+      if (d >= 6) continue
+      for (const [dx, dy, dz] of FACE_DIRS) {
+        const n = { x: c.x + dx, y: c.y + dy, z: c.z + dz }; const k = `${n.x},${n.y},${n.z}`
+        if (visited.has(k) || !isLavaName(nameAt(n))) continue
+        visited.add(k); queue.push({ c: n, d: d + 1 })
+      }
+    }
+    const byDist = list => list.sort((a, b) => reach(a) - reach(b))
+    const src = byDist(sources)[0]
+    if (src) return { ...src, src: true }
+    const fill = byDist(touching.filter(c => placeable(c) && !skip(`${c.x},${c.y},${c.z}`)))[0]
+    return fill ? { ...fill, src: isLavaSource(fill) } : null
+  }
+  // ancient debris we can actually see (not through blocks), around slice s and the one ahead
+  // ancient debris we can actually see (not through blocks) around the dug-out part near us: 12 slices back to 1
+  // ahead, 2 past the walls, from below the floor to above the ceiling. Out of reach: a cell in the dug-out tunnel
+  // to stand in where we reach it (asked for: always dig it — one high up on the wall was passed by, 5.7 away)
+  function debrisInSight (D, s) {
+    const lo = Math.max(0, s - 12)
+    for (let ds = lo - s; ds <= 1; ds++) {
+      for (let l = -5; l <= 5; l++) {
+        for (let h = D.y - 3; h <= D.y + 6; h++) {
+          const c = roadCell(D, s + ds, l, h)
+          if (nameAt(c) !== 'ancient_debris' || !canSeeBlock(c, 12)) continue
+          if (reach(c) <= 5.3) return c
+          // somewhere in the dug-out part to reach it from
+          let best = null
+          for (let ps = Math.max(-1, s + ds - 2); ps <= Math.min(s - 1, s + ds + 2); ps++) {
+            for (let pl = -3; pl <= 3; pl++) {
+              for (const fy of [D.y - 1, D.y]) {
+                const st = roadCell(D, ps, pl, fy)
+                if (!standable(st)) continue
+                const d = dist3d({ x: st.x + 0.5, y: st.y + EYE_HEIGHT, z: st.z + 0.5 }, { x: c.x + 0.5, y: c.y + 0.5, z: c.z + 0.5 })
+                if (d <= 4.8 && (!best || d < best.d)) best = { ...st, d }
+              }
+            }
+          }
+          if (best) return { ...c, standAt: best }
+        }
+      }
+    }
+    return null
+  }
+  // what still has to be done for slice s (null = finished)
+  // (onlyRepair: past the end, just the last slices' check before reporting)
+  function roadNext (D, s, onlyRepair = false) {
+    const digging = !onlyRepair && roadPhase(D) === 'dig'
+    const lava = lavaToSeal(D, s)
+    if (lava) return { type: 'seal', cell: lava }
+    const debris = !onlyRepair && debrisInSight(D, s)
+    if (debris) return { type: 'debris', cell: debris }
+    // the last two finished slices: a cobblestone the server took back (live: now and then a placed block
+    // turned back into air a moment later) is put in again
+    const f = toFeet(state.me.pos); const under = { x: Math.floor(f.x), y: Math.floor(f.y + 0.05) - 1, z: Math.floor(f.z) }
+    for (let ps = Math.max(0, (digging ? D.done : s) - 2); ps < (digging ? D.done : s); ps++) {
+      const Q = sliceParts(D, ps)
+      for (const c of [...Q.floor, ...Q.walls, ...Q.ceiling]) {
+        if (c.x === under.x && c.y === under.y && c.z === under.z) continue
+        const n = nameAt(c)
+        if (n != null && (AIRISH.test(n) || isLiquidName(n)) && placeable(c)) return { type: 'place', cell: c, repair: true }
+      }
+    }
+    if (onlyRepair) return null
+    const P = sliceParts(D, s)
+    if (digging) { // first pass: sweep from one side to the other, each column top to bottom (gravel falls into
+      // what's still to be dug), every other slice the other way round — no turning back and forth (asked for: faster)
+      const ls = s % 2 ? [3, 2, 1, 0, -1, -2, -3] : [-3, -2, -1, 0, 1, 2, 3]
+      for (const l of ls) {
+        for (let h = D.y + 4; h >= D.y - 1; h--) {
+          const c = roadCell(D, s, l, h); const n = nameAt(c)
+          if (n == null) return { type: 'unknown', cell: c }
+          const ring = Math.abs(l) === 3 || h === D.y - 1 || h === D.y + 4
+          if (!AIRISH.test(n) && !isLiquidName(n) && !(ring && n === 'cobblestone')) return { type: 'dig', cell: c }
+        }
+      }
+    }
+    for (const c of P.interior) { const n = nameAt(c); if (n == null) return { type: 'unknown', cell: c }; if (!AIRISH.test(n) && !isLiquidName(n)) return { type: 'dig', cell: c } }
+    for (const c of [...P.ceiling, ...P.walls, ...P.floor]) { const n = nameAt(c); if (n == null) return { type: 'unknown', cell: c }; if (!AIRISH.test(n) && !isLiquidName(n) && n !== 'cobblestone') return { type: 'dig', cell: c } }
+    const item = debrisItemNear(D, s)
+    if (item) return { type: 'collect', item }
+    if (digging) { // first pass: no ring yet; floor blocks only where the ground under the dug-out 7×6 is missing
+      // (or is magma etc.) — across all 7, not just where we walk (asked for), middle first so each one hangs on
+      // the one before; nothing to attach one to: a block under it first, against the ground below
+      for (const l of LAT_ORDER) {
+        const mid = roadCell(D, s, l, D.y - 1)
+        const under = { x: mid.x, y: mid.y - 1, z: mid.z }
+        if (blockInfo(mid.x, mid.y, mid.z)?.solid) continue
+        if (blockInfo(under.x, under.y, under.z)?.solid && !hurtFloor(under)) continue
+        if (!placeable(mid) && !blockInfo(under.x, under.y, under.z)?.solid && placeable(under)) return { type: 'place', cell: under, walkway: true }
+        if (placeable(mid) || l === 0) return { type: 'place', cell: mid, walkway: true } // (the middle, where we walk, must get one)
+      }
+      return null
+    }
+    for (const c of [...P.floor, ...P.walls, ...P.ceiling]) if (nameAt(c) !== 'cobblestone') return { type: 'place', cell: c }
+    const wet = P.interior.find(c => isLiquidName(nameAt(c)))
+    if (wet) return { type: 'stuck', why: `(${wet.x}, ${wet.y}, ${wet.z}) 의 ${nameAt(wet)}을(를) 막을 수가 없어요` }
+    return null
+  }
+  // an ancient debris item lying around the work area that we haven't given up on
+  function debrisItemNear (D, s) {
+    const R = state.road
+    for (const [id, it] of state.droppedItems) {
+      if (it.name !== 'ancient_debris' || (R.gaveUp && R.gaveUp.has(id))) continue
+      if (dist3d(it.pos, roadStand(D, s)) < 10) return { id, ...it }
+    }
+    return null
+  }
+  // a stack of `name` into the hotbar: true when it's there now
+  function toHotbar (name) {
+    const i = state.inventory.findIndex(it => it?.name === name)
+    if (i < 0) return false
+    if (i < 9) return true
+    holdWeapon({ slot: i, it: state.inventory[i] })
+    return false
+  }
+  // a tool (pickaxe, sword, shield...) we carry with 5% or less durability left: { it, pct } or null
+  const TOOL_RE = /_(pickaxe|axe|shovel|hoe|sword)$|^(shears|bow|crossbow|flint_and_steel|fishing_rod|trident|shield)$/
+  // durability left (0..1) of a tool/weapon/armor piece, or null for things that don't wear
+  function toolLeft (it) {
+    const max = it && state.world.registry.itemsByName[it.name]?.maxDurability
+    if (!max) return null
+    return (max - (Number(nbtVal(itemNbt(it.raw).Damage)) || 0)) / max
+  }
+  function wornOutTool (limit = 0.05) {
+    for (const it of [...state.inventory, ...(state.windows.offhand || [])]) {
+      if (!it || !TOOL_RE.test(it.name)) continue
+      const max = state.world.registry.itemsByName[it.name]?.maxDurability
+      if (!max) continue
+      const left = (max - (Number(nbtVal(itemNbt(it.raw).Damage)) || 0)) / max
+      if (left <= limit) return { it, pct: Math.max(0, Math.round(left * 100)) }
+    }
+    return null
+  }
+  const roadSay = msg => { log('info', `[지옥 도로] ${msg}`); notify(`지옥 도로: ${msg}`) }
+  // blocks we put down ourselves on the way (lava fills, floors): ours to dig again if they're in the way
+  state.myPlaced = new Set()
+  function notePlaced (c) { if (state.myPlaced.size > 5000) state.myPlaced.clear(); state.myPlaced.add(`${c.x},${c.y},${c.z}`) }
+  function roadBusy (R, why) { R.busy = true; R.why = why; R.busySince = Date.now() }
+  function roadFree (R) { if (state.road === R) { R.busy = false; R.why = null } }
+
+  // ---- the trail: every cell we've stood in while working on the road (nether, this world) ----
+  // The path search often finds no way through our own stairs and tunnels (and we then dug a new straight tunnel
+  // every trip). So we remember where we've walked and, going to the supply chests or back to work, follow that:
+  // a breadth-first search over the remembered cells (steps of one block across, up or down one).
+  const ROAD_TRAIL_MAX = 30000
+  function trailMap () {
+    const k = `${shared.worldKey || '?'}:${state.world.dimension}`
+    data.roadTrails = data.roadTrails || {}
+    if (!state.trail || state.trail.key !== k) state.trail = { key: k, set: new Set(data.roadTrails[k] || []), dirty: false }
+    return state.trail
+  }
+  function noteTrail () {
+    if (!state.me.pos || state.dead || state.dimChange || state.world.dimension !== 'nether') return
+    if (!(data.road && data.road.worldKey === shared.worldKey)) return
+    const f = state.me.pos; const x = Math.floor(f.x); const y = Math.floor(f.y - EYE_HEIGHT + 0.05); const z = Math.floor(f.z)
+    const k = `${x},${y},${z}`
+    if (state.lastTrail === k) return
+    state.lastTrail = k
+    if (!blockInfo(x, y - 1, z)?.solid || hurtFloor({ x, y: y - 1, z })) return // only cells we stood in on solid, safe ground
+    const T = trailMap()
+    if (T.set.has(k)) return
+    T.set.add(k); T.dirty = true
+    if (T.set.size > ROAD_TRAIL_MAX) { const first = T.set.values().next().value; T.set.delete(first) }
+    if (!state.trailSaveAt || Date.now() - state.trailSaveAt > 30000) { state.trailSaveAt = Date.now(); data.roadTrails[T.key] = [...T.set]; T.dirty = false; saveData() }
+  }
+  const standable = c => { const a = blockInfo(c.x, c.y, c.z); const b = blockInfo(c.x, c.y + 1, c.z); const fl = blockInfo(c.x, c.y - 1, c.z); return !!a && !!b && !a.solid && !b.solid && !isLiquidName(a.name) && !isLiquidName(b.name) && !!fl?.solid && !hurtFloor({ x: c.x, y: c.y - 1, z: c.z }) }
+  // cells from the trail cell nearest us to the one nearest `to` (both within 3 blocks), or null
+  function trailRoute (to) {
+    const T = trailMap(); if (T.set.size < 2) return null
+    const f = toFeet(state.me.pos); const me = { x: Math.floor(f.x), y: Math.floor(f.y + 0.05), z: Math.floor(f.z) }
+    const parse = k => { const [x, y, z] = k.split(',').map(Number); return { x, y, z } }
+    let start = null; let goal = null; let ds = 4; let dg = 4
+    for (const k of T.set) {
+      const c = parse(k)
+      const a = Math.abs(c.x - me.x) + Math.abs(c.z - me.z) + Math.abs(c.y - me.y); if (a < ds) { ds = a; start = k }
+      const b = Math.abs(c.x - to.x) + Math.abs(c.z - to.z) + Math.abs(c.y - to.y); if (b < dg) { dg = b; goal = k }
+    }
+    if (!start || !goal || start === goal) return null
+    const prev = new Map([[start, null]]); const q = [start]
+    while (q.length) {
+      const k = q.shift(); if (k === goal) break
+      const c = parse(k)
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        for (const dy of [0, 1, -1]) {
+          const n = `${c.x + dx},${c.y + dy},${c.z + dz}`
+          if (!prev.has(n) && T.set.has(n)) { prev.set(n, k); q.push(n) }
+        }
+      }
+    }
+    if (!prev.has(goal)) return null
+    const out = []; for (let k = goal; k; k = prev.get(k)) out.unshift(parse(k))
+    return out
+  }
+  // walk the trail route cell by cell; done(true) when at its end, done(false) when a cell isn't walkable any more
+  // (a wall went up there: the cell is dropped from the trail)
+  function followTrail (route, done) {
+    const owner = () => state.road || state.recover; const R = owner()
+    let i = 0
+    const next = () => {
+      if (owner() !== R) return
+      if (i >= route.length) return done(true)
+      const c = route[i++]
+      if (!standable(c)) { trailMap().set.delete(`${c.x},${c.y},${c.z}`); return done(false) }
+      walkOnto(c, r => (r === 'arrived' ? next() : done(false)), { quick: true })
+    }
+    log('move', `발자취를 따라가요 (${route.length}칸)`)
+    next()
+  }
+
+  // ---- getting somewhere: a path if there is one, else dig our own 1×2 way there (with a floor) ----
+  // done('ok' | reason)
+  function digWalkTo (to, done, { maxSteps = 400 } = {}) {
+    // whoever asked (the road's work, or going back for our things after a death): stop when that's over
+    const owner = () => state.road || state.recover
+    const R = owner()
+    let steps = 0; let tried = false; let trailTried = false
+    const visited = new Set() // cells we stood in (detours don't go back and forth)
+    let lastDir = null // the way the last step went (stairs keep going straight)
+    const step = () => {
+      if (owner() !== R) return
+      const f = state.me.pos; const fy = Math.floor(f.y - EYE_HEIGHT + 0.05)
+      const cx = Math.floor(f.x); const cz = Math.floor(f.z)
+      if (cx === to.x && cz === to.z && fy === to.y) return walkOnto(to, () => done('ok'))
+      if (cx === to.x && cz === to.z && fy < to.y && !blockInfo(to.x, to.y - 1, to.z)?.solid) { // in the hole where the floor should be: pillar up
+        if (!toHotbar('cobblestone')) return setTimeout(step, 400)
+        return placeUnderFeet(r => setTimeout(r === 'ok' ? step : () => done(`블록을 쌓지 못했어요 (${r})`), 300), { block: 'cobblestone' })
+      }
+      if (!tried && !trailTried && state.world.dimension === 'nether') { // our own trail first (stairs and tunnels we've dug)
+        trailTried = true
+        const route = trailRoute(to)
+        if (route && route.length > 3) return followTrail(route, () => setTimeout(step, 100))
+      }
+      if (!tried) { // try walking first
+        tried = true
+        return startGoto({ x: to.x + 0.5, y: to.y, z: to.z + 0.5 }, { silent: true, task: true, yTol: 0.5, timeoutSec: Math.max(30, Math.ceil(dist3d(f, to) * 1.5)), onDone: r => { if (owner() !== R) return; if (r === 'arrived') walkOnto(to, () => setTimeout(step, 200)); else step() } })
+      }
+      if (steps++ >= maxSteps) return done('너무 멀어요')
+      const dx = to.x - cx; const dz = to.z - cz; let dy = Math.sign(to.y - fy)
+      // straight up: pillar up. Straight down is never dug (live: the floor dug out from under us opened a 20 block
+      // drop into lava): we go down a staircase beside it instead (the step below, dy = -1 with a floor check)
+      if (!dx && !dz) {
+        if (dy > 0) {
+          const head = { x: cx, y: fy + 2, z: cz }
+          if (!AIRISH.test(nameAt(head) || 'air')) return digBlock(head, () => setTimeout(step, 150))
+          if (!toHotbar('cobblestone')) return setTimeout(step, 400)
+          return placeUnderFeet(r => setTimeout(r === 'ok' ? step : () => done(`블록을 쌓지 못했어요 (${r})`), 300), { block: 'cobblestone' })
+        }
+      }
+      // the step: along the longer way first, else the other way, else sideways around what's in the way (we only
+      // dig natural ground; live: the straight way ran into another road's cobblestone walls and the bot gave up)
+      let ny = fy + dy
+      const cellsFor = n => { const c = [{ ...n, y: ny }, { ...n, y: ny + 1 }]; if (dy > 0) c.push({ x: cx, y: fy + 2, z: cz }); if (dy < 0) c.push({ ...n, y: ny + 2 }); return c }
+      // (inside our own road's 7×6, the stand before it included, everything gets dug anyway: not "built" for us —
+      //  live: our own lava-fill cobblestone on the start cell kept the bot walking round it for 400 steps)
+      const inOwnRoad = c => { const D = data.road; if (!D || !roadHere()) return false; const a = (D.axis === 'x' ? c.x - D.sx : c.z - D.sz) * D.dir; const l = (D.axis === 'x' ? c.z : c.x) - D.lat; if (a === D.done - 1) return Math.abs(l) <= 2 && c.y >= D.y && c.y <= D.y + 3; if (c.y === D.y - 1 && nameAt(c) === 'cobblestone') return false /* the walkway floor stays */; return a >= D.done && a < D.len && Math.abs(l) <= 3 && c.y >= D.y - 1 && c.y <= D.y + 4 } // (the finished part's walls stay)
+      const builtIn = c => { const nm = nameAt(c); return !!nm && !AIRISH.test(nm) && !isLiquidName(nm) && !state.myPlaced.has(`${c.x},${c.y},${c.z}`) && !inOwnRoad(c) && (nm === 'cobblestone' || !(NATURAL.test(nm) || ROAD_JUNK.test(nm) || /^(ancient_debris|glowstone|\w+_nylium|\w+_wart_block|shroomlight)$/.test(nm))) }
+      const sx = Math.sign(dx); const sz = Math.sign(dz)
+      const down = !dx && !dz // right above (or below) the target: a stair step beside it
+      const major = down ? [1, 0] : Math.abs(dx) >= Math.abs(dz) ? [sx, 0] : [0, sz]
+      const minor = down ? [0, 1] : major[0] ? (sz ? [0, sz] : null) : (sx ? [sx, 0] : null)
+      const side = down ? [[-1, 0], [0, -1]] : major[0] ? [[0, 1], [0, -1]] : [[1, 0], [-1, 0]]
+      visited.add(`${cx},${fy},${cz}`)
+      // more to go down/up than across: keep the stair going the same way (a straight stair is a way back too;
+      // turning round every step made a cramped zigzag shaft)
+      const steep = dy && Math.abs(to.y - fy) > Math.abs(dx) + Math.abs(dz)
+      const options = [steep && lastDir, major, minor, ...side].filter(Boolean).map(([ax, az]) => ({ x: cx + ax, z: cz + az }))
+      const badFloor = o => hurtFloor({ x: o.x, y: ny - 1, z: o.z })
+      let n = options.find(o => !cellsFor(o).some(builtIn) && !visited.has(`${o.x},${ny},${o.z}`) && !badFloor(o)) || options.find(o => !cellsFor(o).some(builtIn) && !badFloor(o)) ||
+        options.find(o => !cellsFor(o).some(builtIn) && !visited.has(`${o.x},${ny},${o.z}`)) || options.find(o => !cellsFor(o).some(builtIn))
+      // no stair step anywhere (e.g. right under the bedrock roof, no room to step down): one level step sideways first
+      if (!n && dy) { const keep = { dy, ny }; dy = 0; ny = fy; n = options.find(o => !cellsFor(o).some(builtIn)); if (!n) { dy = keep.dy; ny = keep.ny } }
+      if (!n) { const b = cellsFor(options[0]).find(builtIn); return done(`가는 길에 ${withI(itemLabel(nameAt(b)))} 막고 있어요 (${b.x}, ${b.y}, ${b.z})`) }
+      const clear = cellsFor(n)
+      lastDir = [n.x - cx, n.z - cz]
+      for (const c of [...clear, { ...n, y: ny - 1 }]) { // lava where we'd open up: fill it first
+        for (const [ax, ay, az] of [[0, 0, 0], ...FACE_DIRS]) {
+          const l = { x: c.x + ax, y: c.y + ay, z: c.z + az }
+          if (isLavaName(nameAt(l)) && placeable(l)) { if (!placeableSlot() && !toHotbar('cobblestone')) return setTimeout(step, 400); return placeAt(l, r => { if (r === 'ok') notePlaced(l); setTimeout(step, 200) }) } // (lava: any block we hold)
+        }
+      }
+      const solid = clear.find(c => { const nm = nameAt(c); return nm && !AIRISH.test(nm) && !isLiquidName(nm) })
+      if (solid) return digBlock(solid, r => setTimeout(r === 'ok' || r === '비어 있어요' ? step : () => done(`길을 못 팠어요 (${r})`), 150))
+      let floor = { ...n, y: ny - 1 }
+      if (hurtFloor(floor)) { // no way round it: dig the magma (etc.) out — the floor check below puts a block in its place
+        return digBlock(floor, r => setTimeout(r === 'ok' || r === '비어 있어요' ? step : () => done(`${itemLabel(nameAt(floor) || '?')}을(를) 못 바꿨어요 (${r})`), 150))
+      }
+      // going down into open air with nothing to put the step's floor against (a big cave): build the stair out of
+      // blocks — first one under the block we stand on, then the step next to it hangs on that (asked for: when
+      // there's nothing to dig on the way down, make the stairs from blocks)
+      const helper = { x: cx, y: fy - 2, z: cz }
+      if (dy < 0 && !blockInfo(floor.x, floor.y, floor.z)?.solid && !placeable(floor) && blockInfo(cx, fy - 1, cz)?.solid &&
+          !blockInfo(helper.x, helper.y, helper.z)?.solid && placeable(helper)) {
+        if (!toHotbar('cobblestone')) return setTimeout(step, 400)
+        return placeAt(helper, r => { if (r === 'ok') notePlaced(helper); setTimeout(r === 'ok' ? step : () => done(`계단 블록을 못 놓았어요 (${r})`), 200) }, { block: 'cobblestone' })
+      }
+      // still nowhere to attach it: bridge across at our own level and go down further on
+      if (dy < 0 && !blockInfo(floor.x, floor.y, floor.z)?.solid && !placeable(floor)) {
+        dy = 0; ny = fy; floor = { ...n, y: fy - 1 }
+        clear.length = 0; clear.push(...cellsFor(n))
+        const solid2 = clear.find(c => { const nm = nameAt(c); return nm && !AIRISH.test(nm) && !isLiquidName(nm) })
+        if (solid2) return digBlock(solid2, r => setTimeout(r === 'ok' || r === '비어 있어요' ? step : () => done(`길을 못 팠어요 (${r})`), 150))
+      }
+      if (!blockInfo(floor.x, floor.y, floor.z)?.solid) {
+        if (!toHotbar('cobblestone')) return setTimeout(step, 400)
+        return placeAt(floor, r => { if (r === 'ok') notePlaced(floor); setTimeout(r === 'ok' ? step : () => done(`발판을 못 놓았어요 (${r})`), 200) }, { block: 'cobblestone' })
+      }
+      walkOnto({ ...n, y: ny }, r => setTimeout(r === 'arrived' ? step : () => done('한 칸 앞으로 못 갔어요'), 200))
+    }
+    step()
+  }
+
+  // ---- supplies ----
+  // armor pieces we don't have in iron or better (worn or carried) — asked for: iron at least
+  const GOOD_ARMOR = /^(iron|diamond|netherite)_/
+  function armorGaps () {
+    const have = [...(state.windows.armor || []), ...state.inventory].filter(it => it && GOOD_ARMOR.test(it.name))
+    return ['helmet', 'chestplate', 'leggings', 'boots'].filter(p => !have.some(it => it.name.endsWith('_' + p)))
+  }
+  function roadNeeds () {
+    const need = []
+    if (cobbleCount() < ROAD_MIN_COBBLE) need.push('cobblestone')
+    if (!goodPick()) need.push('diamond_pickaxe')
+    if (foodCount() < 2) need.push('food')
+    if (swordWorn() || (combatOn() && !(bestWeapon()?.tier >= 4))) need.push('diamond_sword') // (unarmed it only runs: died again and again to magma cubes)
+    if (armorGaps().length >= 2) need.push('armor')
+    return need
+  }
+  const NEED_KO = { cobblestone: '조약돌', diamond_pickaxe: '다이아몬드(이상) 곡괭이', food: '음식', diamond_sword: '다이아몬드(이상) 검', armor: '철 이상 방어구' }
+  // what to take out of the road's chests: fill up, not just the minimum
+  function roadTakeList () {
+    const take = {}
+    const freeSlots = state.inventory.slice(0, 36).filter(x => !x).length + Math.floor(cobbleCount() / 64)
+    take.cobblestone = Math.max(64, Math.min(64 * 12, (freeSlots - 6) * 64)) // (12 stacks a trip: the bots share the chests)
+    if (!goodPick()) take._pickaxe = 1
+    if (foodCount() < 16) for (const f of ['cooked_beef', 'cooked_porkchop', 'golden_carrot', 'cooked_mutton', 'cooked_chicken', 'bread', 'baked_potato', 'cooked_salmon', 'cooked_cod']) take[f] = 16
+    if (!(bestWeapon()?.tier >= 4) || swordWorn()) take._sword = 1
+    // one per missing piece, whichever iron-or-better one the chest has (live: one key per material took three
+    // helmets per bot and the chest's armor ran out at once)
+    for (const piece of armorGaps()) take['_' + piece] = 1
+    return take
+  }
+  // go to another dimension: through a portal within 48 blocks, else walk to the nearest one we've used first
+  function travelDim (dim, done) {
+    if (state.world.dimension === dim) return done('ok')
+    if (portalEntries().length) return startPortalTrip(dim, done, { task: true })
+    const known = portalsHere().filter(p => p.dim === state.world.dimension).sort((a, b) => dist3d(a, toFeet(state.me.pos)) - dist3d(b, toFeet(state.me.pos)))[0]
+    if (!known) return done(`${DIM_KO[state.world.dimension]}에서 지옥문 위치를 몰라요`)
+    startGoto({ x: known.x + 0.5, y: known.y, z: known.z + 0.5 }, { silent: true, task: true, yTol: 3, timeoutSec: 1800, onDone: r => (r === 'arrived' || dist3d(known, toFeet(state.me.pos)) < 30 ? startPortalTrip(dim, done, { task: true }) : done(`지옥문까지 못 갔어요 (${r})`)) })
+  }
+  // one chest of the list: walk there (other dimension: through the portal), take what we need
+  function roadChest (R, name, done) {
+    const c = data.chests[name]
+    if (!c) return done(`'${name}' 상자가 없어요`)
+    travelDim(c.dim || 'overworld', r => {
+      if (state.road !== R) return
+      if (r !== 'ok') return done(r)
+      const take = roadTakeList()
+      const putSlots = [] // nearly broken pickaxes/swords go into the chest
+      state.inventory.forEach((it, i) => { if (i < 36 && it && /_(pickaxe|sword|axe|shovel)$/.test(it.name) && toolLeft(it) <= WORN_SWAP) putSlots.push(i) })
+      const open = () => { state.chestTask = { name, pos: { x: c.x, y: c.y, z: c.z }, c: { ...c, put: [], putSlots, take }, phase: 'walk', reply: msg => { if (state.road === R) done('ok', msg) }, startedAt: Date.now(), at: Date.now(), walks: 0, opens: 0, fails: 0, put: {}, took: {}, skip: new Set() }
+      log('info', `[지옥 도로] '${name}' 상자에서 보급: ${Object.entries(take).map(([k, v]) => `${k} ${v}`).join(', ')}`) }
+      if (dist3d(state.me.pos, { x: c.x + 0.5, y: c.y + 0.5, z: c.z + 0.5 }) < 5) return open()
+      // a path if there is one, else our own stairs up/down (live: from deep in the stairs the walk to the chest
+      // found no way and the supply failed again and again)
+      const cell = chestStandCell({ x: c.x, y: c.y, z: c.z }) || { x: c.x + 1, y: c.y, z: c.z }
+      digWalkTo({ x: Math.floor(cell.x), y: Math.floor(cell.y), z: Math.floor(cell.z) }, () => { if (state.road === R) open() })
+    })
+  }
+  function roadResupply (R, D) {
+    const names = (data.roadChests || []).filter(n => data.chests[n])
+    const need = roadNeeds()
+    if (!names.length) return roadMissing(R, need, `보급 상자가 정해지지 않았어요 (${PREFIX}road chest <상자 이름>)`)
+    roadBusy(R, 'supply')
+    // a full inventory can't take anything out: the nether junk goes first, right here (live: "inventory full", no
+    // pickaxe taken, the bot waited for one forever)
+    const junk = []
+    state.inventory.forEach((it, i) => { if (i < 36 && it && ROAD_JUNK.test(it.name)) junk.push({ slot: i, count: it.count }) })
+    if (junk.length && state.inventory.slice(0, 36).filter(x => !x).length <= 3 && !R.supplyDropped) {
+      R.supplyDropped = true
+      // dropped where we stand it was picked straight back up (live: 653 dropped and picked up again every minute):
+      // walk 5–8 blocks off, drop it there, and come back for the chest
+      const pf = state.pf = state.pf || Object.assign(new Pathfinder(state.world), { breakLeaves: true })
+      const f = toFeet(state.me.pos); const fx = Math.floor(f.x); const fy = Math.floor(f.y + 0.05); const fz = Math.floor(f.z)
+      let spot = null
+      for (let r = 6; r <= 8 && !spot; r++) for (const [dx, dz] of [[r, 0], [-r, 0], [0, r], [0, -r], [r, r], [-r, r], [r, -r], [-r, -r]]) {
+        for (const dy of [0, -1, 1, -2, 2]) { if (pf.floorAt(fx + dx, fy + dy, fz + dz) != null) { spot = { x: fx + dx, y: fy + dy, z: fz + dz }; break } }
+        if (spot) break
+      }
+      const drop = () => {
+        if (state.invScreen == null) client.queue('interact', { action_id: 'open_inventory', target_entity_id: BigInt(state.me.runtimeId), has_position: false })
+        const list = []; state.inventory.forEach((it, i) => { if (i < 36 && it && ROAD_JUNK.test(it.name)) list.push({ slot: i, count: it.count }) })
+        setTimeout(() => dropSlots(list, '지옥 부산물', msg => { log('info', `[지옥 도로] ${msg}`); closeInvScreen(); setTimeout(() => roadFree(R), 300) }), 300)
+      }
+      if (!spot) { drop(); return }
+      return startGoto({ x: spot.x + 0.5, y: spot.y, z: spot.z + 0.5 }, { silent: true, task: true, yTol: 2, timeoutSec: 20, onDone: () => { if (state.road === R) drop() } })
+    }
+    R.supplyDropped = false
+    let i = 0
+    const next = () => {
+      if (state.road !== R) return
+      if (i >= names.length || !roadNeeds().length) {
+        const still = roadNeeds()
+        if (still.length) return roadMissing(R, still)
+        roadSay(`보급 끝: 조약돌 ${cobbleCount()}개${debrisPick() ? `, ${itemLabel(debrisPick().it.name)}` : ''}, 음식 ${foodCount()}개. 작업하러 돌아가요`)
+        return roadFree(R)
+      }
+      roadChest(R, names[i++], (r, msg) => { if (r !== 'ok') log('warn', `[지옥 도로] 상자 보급 실패: ${r}`); else if (msg) log('info', `[지옥 도로] ${msg}`); setTimeout(next, 500) })
+    }
+    next()
+  }
+  // missing everywhere: ask (game chat too: it's an item request) now and every 15 minutes, look again then
+  // missing everywhere: ask (game chat too: it's an item request) now and every 15 minutes. Meanwhile we wait right
+  // at the (first) supply chest and look in it again every minute, so a refill gets used at once (asked for: the
+  // bots used to sit out the whole 15 minutes wherever they were)
+  function roadMissing (R, need, why) {
+    // waiting for supplies after a death: don't let our things vanish meanwhile (5 minutes) — go and get them now
+    if (state.recoverAfterSupply && state.deathLoot) { state.recoverAfterSupply = false; R.busy = false; if (startRecover(() => {})) return }
+    const list = need.map(n => NEED_KO[n] || itemLabel(n)).join(', ')
+    const now = Date.now()
+    if (!R.askedAt || now - R.askedAt >= 15 * 60000 || R.askedWhat !== list) {
+      R.askedAt = now; R.askedWhat = list
+      say(`지옥 도로를 계속하려면 ${withI(list)} 필요한데 ${why || '인벤토리에도 보급 상자에도 없어요'}. 보급 상자 앞에서 기다리다가 채워지면 바로 가져갈게요`)
+    }
+    R.busy = false; R.waitUntil = now + 60000; R.waitWhy = 'supply'
+    const c = data.chests[(data.roadChests || []).find(n => data.chests[n])]
+    if (!c) return
+    const near = (c.dim || 'overworld') === state.world.dimension && dist3d(state.me.pos, { x: c.x + 0.5, y: c.y + 0.5, z: c.z + 0.5 }) < 6
+    if (near) return
+    roadBusy(R, 'travel')
+    travelDim(c.dim || 'overworld', r => {
+      if (state.road !== R) return
+      if (r !== 'ok') return roadFree(R)
+      const cell = chestStandCell({ x: c.x, y: c.y, z: c.z })
+      startGoto(cell ? { x: cell.x, y: cell.y, z: cell.z } : { x: c.x + 0.5, z: c.z + 0.5 }, { silent: true, task: true, yTol: 2, timeoutSec: 1800, onDone: () => { if (state.road === R) { roadFree(R); log('info', '[지옥 도로] 보급 상자 앞에서 기다려요') } } })
+    })
+  }
+
+  // ---- the work loop ----
+  function hostileClose (r) {
+    const f = toFeet(state.me.pos)
+    for (const m of state.mobs.values()) if (HOSTILE_IDS.includes(shortName(m.type)) && !m.named && dist3d(m.pos, f) < r && canSeeMob(m)) return m
+    return null
+  }
+  // lava right under our feet or beside them (feet/head level, and the cells below those): put a block into the lava
+  // cell itself at once, whatever we're doing (walking, digging our way) — asked for after bots walked into lava
+  function lavaGuard (R) {
+    if (state.place || state.dig || state.dead || state.dimChange || !state.me.pos) return false
+    const f = state.me.pos; const fy = Math.floor(f.y - EYE_HEIGHT + 0.05); const x = Math.floor(f.x); const z = Math.floor(f.z)
+    const cells = [{ x, y: fy - 1, z }, { x, y: fy, z }]
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (const dy of [-1, 0, 1]) cells.push({ x: x + dx, y: fy + dy, z: z + dz })
+    const lava = cells.find(c => isLavaName(nameAt(c)) && placeable(c) && !(R.sealSkip?.get(`${c.x},${c.y},${c.z}`) > Date.now()))
+    if (!lava) return false
+    if (!placeableSlot() && !toHotbar('cobblestone') && !toHotbar('netherrack')) return true
+    // (a walk in progress just pauses: placing comes before walking in the tick, and it re-plans afterwards)
+    state.holdUntil = Date.now() + 1500; state.nav = null
+    if (!R.lavaSaidAt || Date.now() - R.lavaSaidAt > 30000) { R.lavaSaidAt = Date.now(); roadSay(`${lava.y < fy ? '발밑' : '바로 옆'}에 용암이 있어서 블록으로 막아요 (${lava.x}, ${lava.y}, ${lava.z})`) }
+    placeAt(lava, r => {
+      if (r === 'ok') return notePlaced(lava)
+      const k = `${lava.x},${lava.y},${lava.z}`
+      R.sealFails = R.sealFails || new Map(); R.sealFails.set(k, (R.sealFails.get(k) || 0) + 1)
+      if (R.sealFails.get(k) >= 2) { R.sealSkip = R.sealSkip || new Map(); R.sealSkip.set(k, Date.now() + 30000); R.sealFails.delete(k) }
+    }, placeableSlot('cobblestone') ? { block: 'cobblestone' } : {})
+    return true
+  }
+  function roadTick () {
+    if (!state.road && roadHere() && data.road.active && state.spawned && !state.dead) startRoadRuntime()
+    if (state.pf) state.pf.maxDrop = data.road?.active && roadHere() ? 1.25 : undefined // (also while getting our things back)
+    const R = state.road
+    if (!R || state.dead || state.dimChange || !state.me.pos) return
+    const D = data.road
+    if (!roadHere() || !D.active) { state.road = null; return }
+    // walking for the road: never drop down further than we can climb back up (asked for: the way down must also be
+    // a way back up — the bots had jumped down ledges they could never climb again)
+    if (state.pf) state.pf.maxDrop = 1.25
+    if (state.world.dimension === 'nether' && lavaGuard(R)) return
+    const now = Date.now()
+    if (R.busy) {
+      if (now - R.busySince > (R.why === 'supply' || R.why === 'travel' ? 30 * 60000 : 90000)) { log('warn', `[지옥 도로] '${R.why}' 단계가 너무 오래 걸려서 다시 시작해요`); roadFree(R); state.dig = null; state.place = null; state.stepIn = null; gotoTarget = null; state.nav = null }
+      return
+    }
+    if (R.waitUntil && now < R.waitUntil) return
+    if (R.waitUntil) { R.waitUntil = 0; if (R.waitWhy === 'supply') return roadResupply(R, D) }
+    if (Date.now() - (state.aliveAt || 0) < 5000) return // just respawned
+    if (state.deathLoot && !state.recoverAfterSupply) return // getting our things back comes first
+    if (state.deathLoot && state.recoverAfterSupply && !roadNeeds().length && !R.busy) { // supplied: now back for our things
+      state.recoverAfterSupply = false
+      if (startRecover(() => {})) return
+    }
+    if (state.hunt || state.eat || state.flee || state.chestTask || state.recover || state.portalTrip || state.escape || gotoTarget || state.stepIn || state.dig || state.place || state.weaponMove) return
+    if (combatOn() && (bestWeapon()?.tier >= 4 || hasBow()) && hostileClose(10)) return // a mob close by: the fight comes first (huntTick), then we carry on
+    // the end: the last slices checked again a few seconds later (live: the server took back a floor block right
+    // after the last one was placed), then the report
+    if (D.done >= D.len && !roadNext(D, D.len, true)) {
+      if (!R.endCheckAt) { R.endCheckAt = now + 4000; return }
+      if (now < R.endCheckAt) return
+      return finishRoad(R, D)
+    }
+    if (D.done >= D.len) R.endCheckAt = 0 // something to fix: fix it, then wait and look again
+    // a tool about to break: stop the work and go back to the overworld (asked for: don't lose it in the nether)
+    const worn = wornOutTool()
+    if (worn) {
+      roadSay(`${itemLabel(worn.it.name)} 내구도가 ${worn.pct}%밖에 안 남아서 작업을 멈추고 오버월드로 돌아가요 (${D.done}/${D.len}블록, ${PREFIX}road 로 이어서 해요)`)
+      stopRoad(true)
+      if (state.world.dimension !== 'overworld') travelDim('overworld', r => notify(r === 'ok' ? `오버월드로 돌아왔어요: ${fmt(toFeet(state.me.pos))}` : `오버월드로 못 돌아갔어요: ${r}`))
+      return
+    } // (else: the last slices' fix-ups below first)
+    // in the overworld (died, or just started there): to the nether
+    if (state.world.dimension !== 'nether') {
+      if (roadNeeds().length) return roadResupply(R, D)
+      roadBusy(R, 'travel')
+      return travelDim('nether', r => { if (state.road !== R) return; roadFree(R); if (r !== 'ok') { roadSay(`지옥으로 못 가요: ${r}. 5분 뒤에 다시 해볼게요`); R.waitUntil = Date.now() + 5 * 60000 } })
+    }
+    if (D.dug == null) D.dug = D.done // (roads started before the two passes: carry on from there)
+    const phase = roadPhase(D)
+    if (phase === 'line' && !R.lineSaid && D.done === 0) { R.lineSaid = true; roadSay(`굴을 끝까지 팠어요 (${D.len}블록). 시작점으로 돌아가서 바닥·벽·천장을 조약돌로 만들게요`) }
+    const s = phase === 'dig' ? D.dug : D.done
+    const stand = roadStand(D, s)
+    const f = state.me.pos; const fy = Math.floor(f.y - EYE_HEIGHT + 0.05)
+    const atStand = Math.floor(f.x) === stand.x && Math.floor(f.z) === stand.z && fy === stand.y && dist2d(f, { x: stand.x + 0.5, z: stand.z + 0.5 }) < 0.35
+    // supplies (checked where we stand between slices, and after coming back)
+    const need = roadNeeds()
+    if (need.length) { if (!R.toldNeed) { R.toldNeed = true; roadSay(`${withI(need.map(n => NEED_KO[n]).join(', '))} 모자라서 보급하러 가요`) } return roadResupply(R, D) }
+    R.toldNeed = false
+    // walked over to some ancient debris we couldn't reach from the work spot: dig it from here before going back
+    if (!atStand) {
+      const dn = debrisInSight(D, s)
+      if (dn && !dn.standAt && goodPick()) {
+        roadBusy(R, 'debris')
+        return digBlock(dn, r => { if (r === 'ok') { D.stats.debris = (D.stats.debris || 0) + 1; saveData() } setTimeout(() => roadFree(R), 600) })
+      }
+    }
+    if (!atStand) {
+      // fell below the road: say so (the walk back pillars up / digs its own way)
+      if (fy < D.y - 1 && !R.fellSaid) { R.fellSaid = true; roadSay(`도로 아래로 떨어졌어요 (${fmt(toFeet(f))}). 블록을 쌓고 올라갈게요`) }
+      roadBusy(R, 'travel')
+      // outside the finished part of the road: get to its entrance first (the walls are never dug through), then
+      // walk in along it
+      const inRoad = (() => {
+        const a = D.axis === 'x' ? (Math.floor(f.x) - D.sx) * D.dir : (Math.floor(f.z) - D.sz) * D.dir
+        const l = D.axis === 'x' ? Math.floor(f.z) - D.lat : Math.floor(f.x) - D.lat
+        return a >= -1 && a <= s && Math.abs(l) <= 3 && Math.abs(fy - D.y) <= 1 // (the slice being worked on too)
+      })()
+      const target = s > 0 && !inRoad && !R.triedDirect ? roadStand(D, 0) : stand
+      if (target !== stand) log('info', `[지옥 도로] 도로 입구 (${target.x}, ${target.y}, ${target.z}) 로 먼저 가요`)
+      return digWalkTo(target, r => {
+        if (state.road !== R) return
+        if (target !== stand) { roadFree(R); if (r !== 'ok') R.triedDirect = true; return } // at the entrance: next tick walks in
+        R.triedDirect = false
+        roadFree(R)
+        if (r === 'ok') { R.fellSaid = false; R.walkFails = 0; return }
+        R.walkFails = (R.walkFails || 0) + 1
+        log('warn', `[지옥 도로] 작업 자리 (${stand.x}, ${stand.y}, ${stand.z}) 로 못 갔어요: ${r}`)
+        if (R.walkFails >= 3) { roadSay(`작업 자리로 돌아가지 못해서 멈췄어요 (${r}). ${PREFIX}road 로 다시 시작해요`); stopRoad(false) }
+      })
+    }
+    // junk out (facing back the way we came, so we don't walk over it again)
+    const junk = []
+    state.inventory.forEach((it, i) => { if (it && ROAD_JUNK.test(it.name)) junk.push({ slot: i, count: it.count }) })
+    // (only when the inventory is full — 2 free slots or fewer; asked for. Ancient debris is never junk)
+    if (junk.length && !(R.dropPauseUntil > now) && state.inventory.slice(0, 36).filter(x => !x).length <= 2) {
+      // picked-up stacks have guessed ids until the server resends the inventory (dropping them was refused live)
+      if (!R.invAskedAt || now - R.invAskedAt > 20000) { R.invAskedAt = now; askInventory(); roadBusy(R, 'drop'); return setTimeout(() => roadFree(R), 1500) }
+      // dropped at our feet it was picked straight back up, and fell into the floor hole we were about to fill (the
+      // block was then refused there): drop it 3 blocks back in the finished road and walk away before it can be
+      // picked up again
+      if (s < 4) { R.dropPauseUntil = now + 120000 } else {
+        roadBusy(R, 'drop')
+        const back = roadStand(D, s - 3)
+        return walkOnto(back, r => {
+          if (state.road !== R) return
+          if (r !== 'arrived') { R.dropPauseUntil = Date.now() + 60000; return roadFree(R) }
+          state.me.yaw = (D.axis === 'x' ? (D.dir > 0 ? 90 : -90) : (D.dir > 0 ? 180 : 0)); state.me.pitch = 0; state.faceUntil = Date.now() + 3000
+          const list = []
+          state.inventory.forEach((it, i) => { if (i < 36 && it && ROAD_JUNK.test(it.name)) list.push({ slot: i, count: it.count }) })
+          // with our inventory screen open (moves in our own inventory needed it)
+          if (state.invScreen == null) client.queue('interact', { action_id: 'open_inventory', target_entity_id: BigInt(state.me.runtimeId), has_position: false })
+          setTimeout(() => dropSlots(list, '지옥 부산물', msg => {
+            log('info', `[지옥 도로] ${msg}`)
+            closeInvScreen()
+            if (/못|실패/.test(msg)) R.dropPauseUntil = Date.now() + 60000
+            walkOnto(stand, () => roadFree(R)) // back to work at once, away from what we dropped
+          }), 300)
+        })
+      }
+    }
+    const a = roadNext(D, s, phase === 'line' && s >= D.len)
+    if (!a) { // slice finished: step onto it
+      roadBusy(R, 'advance')
+      const to = roadStand(D, s + 1)
+      if (phase === 'dig' && s + 1 >= D.len) { D.dug = D.len; saveData(); return roadFree(R) } // dug to the end: back to the start next
+      return walkOnto(to, r => {
+        if (state.road !== R) return
+        roadFree(R)
+        if (r !== 'arrived') return
+        if (phase === 'dig') {
+          D.dug = s + 1; saveData()
+          if (D.dug % 16 === 0) roadSay(`굴 ${D.dug}/${D.len}블록 (${Math.round(D.dug / D.len * 100)}%) 팠어요`)
+        } else {
+          D.done = s + 1; D.stats.slices = (D.stats.slices || 0) + 1; saveData()
+          if (D.done % 16 === 0) roadSay(`벽 ${D.done}/${D.len}블록 (${Math.round(D.done / D.len * 100)}%) 만들었어요. 조약돌 ${cobbleCount()}개 남음`)
+        }
+      })
+    }
+    R.lastAction = a
+    if (a.type === 'stuck') { roadSay(`${a.why}. 멈췄어요`); return stopRoad(false) }
+    if (a.type === 'unknown') { roadBusy(R, 'wait'); return setTimeout(() => roadFree(R), 1000) } // terrain not here yet
+    if (a.type === 'seal') { // (any block we hold does for lava; cobblestone when there's no other)
+      if (!placeableSlot() && !toHotbar('cobblestone')) return
+      if (!R.lavaSaidAt || now - R.lavaSaidAt > 60000) { R.lavaSaidAt = now; roadSay(`용암이 나와서 블록으로 막아요${a.cell.src ? " (근원지)" : ""} (${a.cell.x}, ${a.cell.y}, ${a.cell.z})`) }
+      D.stats.lava = (D.stats.lava || 0) + 1
+      roadBusy(R, 'seal')
+      return placeAt(a.cell, r => {
+        if (r === 'ok') notePlaced(a.cell)
+        if (r !== 'ok') { // don't keep trying the same cell: leave it for a minute
+          log('warn', `[지옥 도로] 용암 막기 실패: ${r}`)
+          const k = `${a.cell.x},${a.cell.y},${a.cell.z}`
+          R.sealFails = R.sealFails || new Map(); R.sealFails.set(k, (R.sealFails.get(k) || 0) + 1)
+          if (R.sealFails.get(k) >= 2) { R.sealSkip = R.sealSkip || new Map(); R.sealSkip.set(k, Date.now() + 60000); R.sealFails.delete(k) }
+        }
+        setTimeout(() => roadFree(R), 100)
+      }, placeableSlot('cobblestone') ? { block: 'cobblestone' } : {}) // (cobblestone first: a seal in the ring's place can stay)
+    }
+    if (a.type === 'debris') {
+      const key = `${a.cell.x},${a.cell.y},${a.cell.z}`
+      if (!R.debrisSaid?.has(key)) { R.debrisSaid = R.debrisSaid || new Set(); R.debrisSaid.add(key); roadSay(`고대의 잔해를 찾았어요! (${key.replace(/,/g, ', ')}) 캐서 가져갈게요`) }
+      roadBusy(R, 'debris')
+      if (a.cell.standAt) { // walk to where we reach it first (the next tick digs it, then we go back to work)
+        const st = a.cell.standAt
+        log('info', `[지옥 도로] 고대의 잔해가 손에 안 닿아서 (${st.x}, ${st.y}, ${st.z}) 로 가서 캐요`)
+        return walkOnto({ x: st.x, y: st.y, z: st.z }, () => setTimeout(() => roadFree(R), 200))
+      }
+      return digBlock(a.cell, r => {
+        if (r === 'ok') { D.stats.debris = (D.stats.debris || 0) + 1; saveData() } else log('warn', `[지옥 도로] 고대의 잔해 캐기 실패: ${r}`)
+        setTimeout(() => roadFree(R), 600) // let the drop appear
+      })
+    }
+    if (a.type === 'dig') {
+      // only with a diamond-or-better pickaxe in the inventory (asked for): none → fetch one first, never by hand
+      if (!goodPick()) return roadResupply(R, D)
+      const key = `${a.cell.x},${a.cell.y},${a.cell.z}`
+      R.digTries = R.digKey === key ? (R.digTries || 0) + 1 : 1; R.digKey = key
+      if (R.digTries > 40) { roadSay(`(${key.replace(/,/g, ', ')}) 블록이 계속 다시 생겨서(자갈?) 멈췄어요`); return stopRoad(false) }
+      roadBusy(R, 'dig')
+      return digBlock(a.cell, r => {
+        if (r !== 'ok' && r !== '비어 있어요') log('warn', `[지옥 도로] 캐기 실패 (${key}): ${r}`)
+        if (r !== 'ok' && /캘 수 없어요/.test(r)) { roadSay(`길에 캘 수 없는 블록(${nameAt(a.cell)})이 있어서 멈췄어요: (${key.replace(/,/g, ', ')})`); return stopRoad(false) }
+        // next block right away (not on the next road tick); falling blocks get a moment to land
+        if (/gravel|sand/.test(nameAt(a.cell) || '')) return setTimeout(() => roadFree(R), 400)
+        roadFree(R); setImmediate(roadTick)
+      })
+    }
+    if (a.type === 'collect') {
+      R.gaveUp = R.gaveUp || new Map()
+      roadBusy(R, 'collect')
+      const it = a.item
+      // lying in a hole above our reach (a wall's debris high up): dig what's under it so it drops down to us
+      // (live: one stayed 2 above the floor in its hole and was given up) — only natural blocks outside the road
+      if (it.pos.y > D.y + 1.3) {
+        const below = { x: Math.floor(it.pos.x), y: Math.floor(it.pos.y + 0.05) - 1, z: Math.floor(it.pos.z) }
+        const n = nameAt(below)
+        if (n && !AIRISH.test(n) && n !== 'cobblestone' && (NATURAL.test(n) || ROAD_JUNK.test(n)) && reach(below) <= 5.3) {
+          log('info', `[지옥 도로] 고대의 잔해가 높은 곳에 있어서 아래 ${withEul(itemLabel(n))} 파서 떨어뜨려요`)
+          return digBlock(below, () => setTimeout(() => roadFree(R), 1200))
+        }
+      }
+      log('info', `[지옥 도로] 고대의 잔해 주우러 가요 (${fmt(it.pos)})`)
+      return startGoto({ x: it.pos.x, y: Math.round(it.pos.y), z: it.pos.z }, {
+        silent: true, task: true, yTol: 2, timeoutSec: 15,
+        onDone: () => setTimeout(() => {
+          if (state.road !== R) return
+          if (state.droppedItems.has(it.id)) {
+            const n = (R.collectTries?.get(it.id) || 0) + 1
+            R.collectTries = R.collectTries || new Map(); R.collectTries.set(it.id, n)
+            if (n >= 5) { R.gaveUp.set(it.id, true); roadSay(`고대의 잔해를 캤는데 주울 수 없는 곳에 떨어졌어요 (${fmt(it.pos)})`) }
+          } else { D.stats.debrisPicked = (D.stats.debrisPicked || 0) + 1; roadSay(`고대의 잔해를 주웠어요 (지금까지 ${D.stats.debrisPicked}개)`); saveData() }
+          roadFree(R)
+        }, 800)
+      })
+    }
+    if (a.type === 'place') {
+      if (!toHotbar('cobblestone')) return
+      roadBusy(R, 'place')
+      const key = `${a.cell.x},${a.cell.y},${a.cell.z}`
+      R.placeTries = R.placeKey === key ? (R.placeTries || 0) + 1 : 1; R.placeKey = key
+      if (R.placeTries > 6) { roadSay(`(${key.replace(/,/g, ', ')}) 에 조약돌을 못 놓아서 멈췄어요`); return stopRoad(false) }
+      return placeAt(a.cell, r => {
+        if (r === 'ok') D.stats.cobble = (D.stats.cobble || 0) + 1
+        else log('warn', `[지옥 도로] 조약돌 놓기 실패 (${key}): ${r}`)
+        setTimeout(() => roadFree(R), 80)
+      }, { block: 'cobblestone' })
+    }
+  }
+  function startRoadRuntime () {
+    state.road = { busy: false, startedAt: Date.now() }
+    const D = data.road
+    log('info', `[지옥 도로] 작업 시작/계속: ${D.done}/${D.len}블록`)
+  }
+  function stopRoad (byUser) {
+    if (state.pf) state.pf.maxDrop = undefined
+    const D = data.road
+    if (D) { D.active = false; saveData() }
+    const R = state.road
+    state.road = null
+    if (R) { state.dig = null; state.place = null; state.stepIn = null; if (gotoTarget) { gotoTarget = null; state.nav = null } }
+    if (!byUser && D) roadSay(`작업을 멈췄어요 (${D.done}/${D.len}블록). ${PREFIX}road 로 이어서 할 수 있어요`)
+  }
+  function finishRoad (R, D) {
+    state.road = null
+    if (state.pf) state.pf.maxDrop = undefined
+    D.active = false; D.finishedAt = Date.now(); saveData()
+    const mins = Math.round((Date.now() - D.startedAt) / 60000)
+    const a = roadCell(D, 0, 0, D.y); const b = roadCell(D, D.len - 1, 0, D.y)
+    const st = D.stats || {}
+    say(`지옥 도로 완성! (${a.x}, ${a.y}, ${a.z}) → (${b.x}, ${b.y}, ${b.z}) ${D.len}블록, ${mins}분 걸렸어요. 조약돌 ${st.cobble || 0}개 사용, 고대의 잔해 ${st.debrisPicked || 0}개 주움${st.lava ? `, 용암 ${st.lava}번 막음` : ''}${st.deaths ? `, ${st.deaths}번 죽음` : ''}`)
+  }
+  // !road x1 y z1 x2 z2 [over]
+  function setupRoad (args, reply) {
+    const over = args.some(a => /^(over|overworld|오버월드)$/i.test(a))
+    const nums = args.filter(a => Number.isFinite(Number(a))).map(Number)
+    if (nums.length !== 5) return reply(`사용법: ${PREFIX}road <x1> <y> <z1> <x2> <z2> (지옥 좌표, y는 걸을 바닥 높이. 오버월드 좌표면 끝에 over)`)
+    let [x1, y, z1, x2, z2] = nums
+    if (over) { x1 = Math.floor(x1 / 8); z1 = Math.floor(z1 / 8); x2 = Math.floor(x2 / 8); z2 = Math.floor(z2 / 8) }
+    x1 = Math.floor(x1); z1 = Math.floor(z1); x2 = Math.floor(x2); z2 = Math.floor(z2); y = Math.floor(y)
+    if (y - 2 < 5 || y + 5 > 122) return reply('높이가 지옥 기반암에 너무 가까워요 (y 7~117 사이로 해주세요)')
+    const axis = Math.abs(x2 - x1) >= Math.abs(z2 - z1) ? 'x' : 'z'
+    const len = Math.abs(axis === 'x' ? x2 - x1 : z2 - z1) + 1
+    if (len < 2) return reply('시작점과 끝점이 너무 가까워요')
+    if (len > 4000) return reply('한 번에 4000블록까지만 할 수 있어요')
+    const off = axis === 'x' ? z2 - z1 : x2 - x1
+    cancelTasks()
+    data.road = { worldKey: shared.worldKey, axis, dir: Math.sign(axis === 'x' ? x2 - x1 : z2 - z1), sx: x1, sz: z1, lat: axis === 'x' ? z1 : x1, y, len, done: 0, active: true, startedAt: Date.now(), stats: {} }
+    saveData()
+    const end = roadCell(data.road, len - 1, 0, y)
+    reply(`지옥 도로를 팔게요: (${x1}, ${y}, ${z1}) → (${end.x}, ${y}, ${end.z}), ${len}블록, ${axis === 'x' ? 'x' : 'z'}축 일직선${off ? ` (끝점이 일직선에서 ${Math.abs(off)}블록 벗어나서 시작점에 맞췄어요)` : ''}. 안쪽 5×4, 벽은 모두 조약돌이에요`)
+    if (!(data.roadChests || []).length) reply(`보급 상자가 아직 없어요: ${PREFIX}road chest <상자 이름> [이름...] (조약돌·곡괭이·음식을 꺼내 와요)`)
+  }
+  function roadStatus () {
+    const D = data.road
+    if (!D || !roadHere()) return '지옥 도로 작업이 없어요'
+    const a = roadCell(D, 0, 0, D.y); const b = roadCell(D, D.len - 1, 0, D.y)
+    const R = state.road
+    const st = D.stats || {}
+    return `지옥 도로 (${a.x}, ${a.y}, ${a.z}) → (${b.x}, ${b.y}, ${b.z}): 굴 ${D.dug ?? D.done}/${D.len}, 벽 ${D.done}/${D.len}블록 ${D.finishedAt ? '완성' : D.active ? (R?.waitUntil > Date.now() ? '(보급 기다리는 중)' : '(작업 중)') : '(멈춤)'} / 조약돌 ${cobbleCount()}개, 고대의 잔해 ${st.debrisPicked || 0}개 / 보급 상자: ${(data.roadChests || []).join(', ') || '없음'}`
+  }
+  // the portals we've been through, per world (to find our way back from far away)
+  function portalsHere () { data.portalWorlds = data.portalWorlds || {}; return data.portalWorlds[shared.worldKey || '?'] || [] }
+  function notePortal (dim, pos) {
+    const list = portalsHere()
+    const p = { dim, x: Math.floor(pos.x), y: Math.floor(pos.y), z: Math.floor(pos.z) }
+    if (list.some(q => q.dim === dim && dist3d(q, p) < 6)) return
+    list.push(p); while (list.length > 20) list.shift()
+    data.portalWorlds[shared.worldKey || '?'] = list; saveData()
+  }
 
   // ---- !suicide: die on purpose (to respawn) without cheats ----
   // /kill needs cheats, so we get ourselves killed the survival way, whichever works here first:
@@ -4725,6 +5874,8 @@ async function start () {
     if (state.chestTask) { const T = state.chestTask; state.chestTask = null; if (T.windowId !== undefined) client.queue('container_close', { window_id: T.windowId, window_type: T.windowType ?? 'container', server: false }); log('info', '상자 정리 중지') }
     if (state.escape) { log('move', '구덩이 탈출 중지'); state.escape = null; state.dig = null; state.place = null }
     if (state.suicide) { log('info', '스스로 죽기 중지'); state.suicide = null; state.place = null }
+    if (state.portalTrip) { log('info', '지옥문 이동 중지'); state.portalTrip = null; state.stepIn = null }
+    if (state.road) { log('info', '지옥 도로 작업 멈춤'); stopRoad(true) }
   }
 
   // ---- routes: several places / coordinates one after another ----
@@ -4959,6 +6110,7 @@ async function start () {
         reply(`이동: ${PREFIX}follow [이름], ${PREFIX}goto <x> [y] <z>, ${PREFIX}tp [이름|장소|x y z], ${PREFIX}stop, ${PREFIX}stay [장소], ${PREFIX}unstay, ${PREFIX}suicide (스스로 죽어서 리스폰)`)
         reply(`장소: ${PREFIX}save <이름> [x y z], ${PREFIX}places, ${PREFIX}place <이름>, ${PREFIX}go <이름>, ${PREFIX}tp <이름>, ${PREFIX}rename <옛 이름> <새 이름>, ${PREFIX}delplace <이름>`)
         reply(`경로/탐험: ${PREFIX}route <장소|x y z>, <...> [loop], ${PREFIX}explore [반경] (기본: 거리 제한 없음), ${PREFIX}explore status`)
+        reply(`지옥: ${PREFIX}portal [nether|overworld] (근처 지옥문으로 넘어가기), ${PREFIX}road <x1> <y> <z1> <x2> <z2> [over] (지옥 도로 파기), ${PREFIX}road stop|status|cancel, ${PREFIX}road chest <상자...>`)
         reply(`이동 설정: ${PREFIX}move [time <초|off> | sprint/swim/avoid/boat on/off]`)
         reply(`타기: ${PREFIX}ride [보트|마인카트|말|당나귀|노새|돼지|낙타|라마|스트라이더|...] (근처에 보이는 것에 타기, 기본 보트), ${PREFIX}ride leave (내리기), 보트 조종은 ${PREFIX}boat`)
         reply(`상태: ${PREFIX}status (한눈에 보기), ${PREFIX}health (체력·배고픔·공기), ${PREFIX}air (공기방울)`)
@@ -5062,7 +6214,7 @@ async function start () {
                 if (!b) { reply('봇 근처(6블록 안)에 보이는 상자가 없어요. 좌표를 같이 적어주세요'); break }
                 pos = b
               }
-              const r = chests.save(nm, pos, from || '터미널')
+              const r = chests.save(nm, { ...pos, dim: state.world.dimension }, from || '터미널')
               reply(`'${r.name}' 상자를 ${r.overwritten ? '옮겼어요' : '정했어요'}: (${r.chest.x}, ${r.chest.y}, ${r.chest.z})`)
               break
             }
@@ -5147,6 +6299,41 @@ async function start () {
         const w = bestWeapon(); const sw = bestWeapon(['sword'])
         const h = state.hunt && state.mobs.get(state.hunt.id)
         reply(`전투 모드 ${c.enabled ? '켜짐' : '꺼짐'} (${c.style === 'ranged' ? '원거리' : '근접'} 선호) / 무기: ${w ? `${itemLabel(w.it.name)}${w.tier >= 4 ? '' : ' (근접 전투엔 다이아몬드 이상 필요)'}` : '없음'} / 활: ${bowSlot() >= 0 ? `있음, 화살 ${arrowCount()}개` : '없음'} / 방패: ${hasShieldOff() ? '왼손에 듦' : state.inventory.some(it => it?.name === 'shield') ? '있음' : '없음'}${c.shield === false ? ' (안 씀)' : ''} / 동물 사냥 ${c.hunt === false ? '꺼짐' : `켜짐 (음식 ${c.huntBelow ?? 8}개 이하일 때, ${sw && sw.tier >= 2 ? `${itemLabel(sw.it.name)}, 지금 음식 ${foodCount()}개` : '돌 검 이상 필요'})`}${h ? ` / 지금 상대: ${mobLabel(shortName(h.type))}` : ''}`)
+        break
+      }
+      case 'road': case '도로': case '지옥도로': { // !road x1 y z1 x2 z2 [over] | stop | status | cancel | chest <names>
+        const words = arg ? arg.split(/\s+/) : []
+        const sub = (words[0] || '').toLowerCase()
+        if (!sub) {
+          if (!data.road || !roadHere() || data.road.finishedAt) { reply(`사용법: ${PREFIX}road <x1> <y> <z1> <x2> <z2> [over] / ${PREFIX}road stop|status|cancel / ${PREFIX}road chest <상자 이름...>`); break }
+          cancelTasks(); data.road.active = true; saveData()
+          reply(`지옥 도로를 이어서 팔게요 (${data.road.done}/${data.road.len}블록)`)
+          break
+        }
+        if (['stop', '멈춰', '정지', 'pause'].includes(sub)) { if (!data.road?.active) { reply('하고 있는 지옥 도로 작업이 없어요'); break } stopRoad(true); reply(`지옥 도로 작업을 멈췄어요 (${data.road.done}/${data.road.len}블록). ${PREFIX}road 로 이어서 해요`); break }
+        if (['status', '상태'].includes(sub)) { reply(roadStatus()); break }
+        if (['cancel', '취소', '삭제'].includes(sub)) { if (state.road) stopRoad(true); data.road = null; saveData(); reply('지옥 도로 작업을 지웠어요'); break }
+        if (['chest', '상자'].includes(sub)) {
+          const list = words.slice(1).join(' ').split(/\s*,\s*|\s+/).filter(Boolean)
+          if (!list.length) { reply(`지옥 도로 보급 상자: ${(data.roadChests || []).join(', ') || '없음'} (바꾸기: ${PREFIX}road chest <상자 이름> [이름...], 지우기: ${PREFIX}road chest none)`); break }
+          if (/^(none|없음)$/i.test(list[0])) { data.roadChests = []; saveData(); reply('지옥 도로 보급 상자를 지웠어요'); break }
+          const real = list.map(n => findChestName(n))
+          const bad = list.filter((n, i) => !real[i])
+          if (bad.length) { reply(`없는 상자예요: ${bad.join(', ')} (${PREFIX}chest add <이름> 으로 먼저 정해요)`); break }
+          data.roadChests = [...new Set(real)]; saveData()
+          reply(`지옥 도로 보급 상자: ${data.roadChests.map(n => `${n}(${DIM_KO[data.chests[n].dim || 'overworld']})`).join(', ')}. 조약돌·다이아몬드 곡괭이·음식(·무기·방어구)을 여기서 꺼내 와요`)
+          break
+        }
+        setupRoad(words, reply)
+        break
+      }
+      case 'portal': case '지옥문': case '포탈': { // !portal [nether|overworld]: through the nearest nether portal
+        const a = (arg || '').toLowerCase()
+        const want = /^(nether|지옥|네더)$/.test(a) ? 'nether' : /^(overworld|over|오버월드|지상)$/.test(a) ? 'overworld' : otherDim(state.dimChange ? state.dimChange.from : state.world.dimension)
+        if (!state.dimChange && state.world.dimension === want) { reply(`이미 ${DIM_KO[want]}에 있어요`); break }
+        reply(`가까운 지옥문으로 ${DIM_KO[want]}에 갈게요`)
+        cancelTasks()
+        travelDim(want, r => reply(r === 'ok' ? `${DIM_KO[want]}에 왔어요: ${fmt(toFeet(state.me.pos))}` : `${DIM_KO[want]}에 못 갔어요: ${r}`)) // (no portal close by: walks to one we've used)
         break
       }
       case 'chat': case '채팅': { // !chat: what goes in the game chat; !chat quiet|all
@@ -5521,7 +6708,7 @@ async function start () {
         } else if (state.me.pos) {
           pos = toFeet(state.me.pos)
         } else { reply('아직 봇 위치를 몰라요'); break }
-        data.stay = pos; saveData()
+        data.stay = { ...pos, dim: state.world.dimension }; saveData()
         followTarget = ''; gotoTarget = null; cancelTasks()
         reply(`이 자리(${fmt(pos)})를 지킬게요. 죽거나 재접속해도 돌아와요. 끄려면 ${PREFIX}unstay`)
         log('info', `자리 지키기: ${fmt(pos)}`)
@@ -5655,6 +6842,7 @@ async function start () {
 
   function checkStay () {
     if (!data.stay || followTarget || gotoTarget || Date.now() < state.stayCooldownUntil) return
+    if ((data.stay.dim || 'overworld') !== state.world.dimension || state.portalTrip || state.road) return // the spot is in the other dimension / busy
     const d = dist2d(state.me.pos, data.stay)
     if (d <= 2) return
     state.stayCooldownUntil = Date.now() + 30000
@@ -5671,6 +6859,8 @@ async function start () {
   function tick () {
     if (!state.spawned || !state.me.pos) return
     state.tick++
+    fireballTick()
+    if (state.dimChange) { checkDimChange(); if (state.dimChange) { sendStillInput(); return } }
     checkTime()
     if (state.dead) {
       // still dead: ask again if the server hasn't respawned us after 5s (also covers a missed "ready" packet)
@@ -5761,6 +6951,9 @@ async function start () {
       target = null
       placeJump = placeTick(state.place)
       checkPlace()
+    } else if (state.stepIn) {
+      target = null
+      if (stepInTick(inputs)) forward = true
     }
     if (state.holdUntil > Date.now()) target = null // just corrected by the server: re-plan before walking on
     // a creeper close by: run away from it first (whatever we were doing carries on afterwards)
@@ -5890,6 +7083,9 @@ async function start () {
     if (state.tick % 10n === 4n) recoverTick()
     if (state.tick % 5n === 2n) bedTick()
     if (state.tick % 5n === 1n) chestTick()
+    if (state.tick % 10n === 6n) portalTick()
+    if (state.tick % 5n === 4n) roadTick()
+    if (state.tick % 4n === 1n) noteTrail()
     if (state.tick % 4n === 0n) shieldTick()
     if (state.tick % 20n === 5n) checkStuck(!!(target && (aim || climb || navInfo)) && !state.eat)
     if (!aim) {
@@ -5939,6 +7135,7 @@ async function start () {
     handleCommand,
     name: () => myName(),
     blockAt: (x, y, z) => state.world.blockAt(x, y, z),
+    dimension: () => state.world.dimension,
     dropSlot: (slot, count) => new Promise(resolve => {
       const it = state.inventory[slot]
       if (state.dead) return resolve({ ok: false, message: '죽어 있어서 못 버려요' })
@@ -5999,7 +7196,9 @@ async function start () {
       ground: state.me.pos ? (() => { const f = toFeet(state.me.pos); return state.world.groundBelow(f.x, f.y - 0.01, f.z) })() : null,
       food: state.inventory.slice(0, 9).filter(it => it && FOOD.has(it.name) && !FOOD.get(it.name).risky).map(it => `${FOOD.get(it.name).ko} x${it.count}`),
       follow: followTarget || null,
-      goto: gotoTarget
+      goto: gotoTarget,
+      dimension: state.world.dimension,
+      road: data.road && roadHere() ? { done: data.road.done, len: data.road.len, active: !!data.road.active, finished: !!data.road.finishedAt, start: roadCell(data.road, 0, 0, data.road.y), end: roadCell(data.road, data.road.len - 1, 0, data.road.y), cobble: cobbleCount(), debris: data.road.stats?.debrisPicked || 0, waiting: !!(state.road?.waitUntil > Date.now()), doing: state.road?.why || null, chests: data.roadChests || [] } : null
     })
   }
 
@@ -6435,12 +7634,12 @@ if (config.webPort !== 0 || MANAGED) {
       readJson(req, res, body => {
         const { action, name, pos, put, take } = body
         switch (action) {
-          case 'save': { const r = chests.save(name, pos, '웹'); return { ok: true, message: `'${r.name}' 상자를 ${r.overwritten ? '옮겼어요' : '정했어요'}` } }
+          case 'save': { const r = chests.save(name, { ...pos, dim: pos?.dim || current?.dimension?.() }, '웹'); return { ok: true, message: `'${r.name}' 상자를 ${r.overwritten ? '옮겼어요' : '정했어요'}` } }
           case 'savenear': { // the nearest chest the bot can see
             if (!current) throw new Error('봇이 월드에 없어요')
             const b = current.nearestChest()
             if (!b) throw new Error('봇 근처(6블록 안)에 보이는 상자가 없어요')
-            const r = chests.save(name, b, '웹')
+            const r = chests.save(name, { ...b, dim: current.dimension() }, '웹')
             return { ok: true, message: `'${r.name}' 상자를 정했어요: (${r.chest.x}, ${r.chest.y}, ${r.chest.z})` }
           }
           case 'remove': return { ok: true, message: `'${chests.remove(name, '웹')}' 상자를 지웠어요` }

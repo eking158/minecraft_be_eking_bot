@@ -32,7 +32,7 @@ const LEGACY_DIR = path.resolve(process.env.MANAGER_LEGACY_DIR || ROOT) // where
 const RESERVED = new Set(('all 모두 bots 봇 use web 웹 webpass tunnel discord worlds connect disconnect help 상태 내리기 add air autoeat chat 채팅 ' +
   'biome block boat del delplace drop eat explore find follow go goto health inv leave list mobs move none off on place places players ' +
   'pos range remind reminders remove rename ride route save sleep status stay stop take time timeout tp unstay wake weather where world say ' +
-  'chest 상자 combat armor recover suicide').split(' '))
+  'chest 상자 combat armor recover suicide road 도로 지옥도로 portal 지옥문 포탈').split(' '))
 const ALIAS_RE = /^[A-Za-z0-9가-힣_-]{1,16}$/
 
 // ---------- logging ----------
@@ -169,7 +169,7 @@ function cleanPlaces (places) {
   return out
 }
 
-// a world's chests: { name: { x, y, z, put: [item], take: { item: count } } }
+// a world's chests: { name: { x, y, z, dim?, put: [item], take: { item: count } } }
 function cleanChests (chests) {
   const out = {}
   if (!chests || typeof chests !== 'object') return out
@@ -179,7 +179,8 @@ function cleanChests (chests) {
     const put = Array.isArray(c.put) ? c.put.filter(x => typeof x === 'string' && x && x.length <= 40).slice(0, 50) : []
     const take = {}
     for (const [k, v] of Object.entries(c.take || {}).slice(0, 50)) if (k && k.length <= 40 && Number.isFinite(v) && v > 0) take[k] = Math.min(2304, Math.round(v))
-    out[name] = { x: Math.floor(c.x), y: Math.floor(c.y), z: Math.floor(c.z), put, take }
+    const dim = ['overworld', 'nether', 'end'].includes(c.dim) ? c.dim : undefined // which dimension it's in
+    out[name] = { x: Math.floor(c.x), y: Math.floor(c.y), z: Math.floor(c.z), ...(dim ? { dim } : {}), put, take }
   }
   return out
 }
