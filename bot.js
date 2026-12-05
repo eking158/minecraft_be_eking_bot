@@ -1226,8 +1226,16 @@ async function start () {
       const rank = FOODS.findIndex(x => x[0] === f.id)
       if (!best || rank < best.rank) best = { slot, item: it, food: f, rank }
     }
+    // nothing safe and nearly starving (hard: starving kills): rotten flesh / raw chicken only make us hungry for a while
+    if (!best && state.me.hunger != null && state.me.hunger <= 4) {
+      for (let slot = 0; slot < 9; slot++) {
+        const it = state.inventory[slot]
+        if (it && LAST_RESORT_FOOD.has(it.name)) return { slot, item: it, food: FOOD.get(it.name), rank: 999 }
+      }
+    }
     return best
   }
+  const LAST_RESORT_FOOD = new Set(['rotten_flesh', 'chicken'])
   const foodInBackpack = () => state.inventory.slice(9).some(it => it && FOOD.has(it.name) && !FOOD.get(it.name).risky)
 
   const useItemData = (slot, raw, legacy) => ({
@@ -3492,16 +3500,25 @@ async function start () {
 
   // ---- dangerous mobs ----
   // Paths keep a distance from hostile mobs (a creeper much more), and a creeper that comes close makes us run.
-  const dangerMobs = (radius, onlyCreepers) => {
+  // hostile mobs worth walking away from when we can't fight (not the flying / water / stuck-in-place ones)
+  const SHOOTERS = new Set(['skeleton', 'stray', 'bogged', 'parched', 'pillager', 'witch'])
+  const RUN_FROM = new Set(HOSTILE_IDS.filter(t => !['phantom', 'ghast', 'guardian', 'elder_guardian', 'shulker', 'wither', 'ender_dragon', 'vex', 'blaze'].includes(t)))
+  // can we deal with a hostile mob where we stand? combat mode with a diamond+ melee weapon or a bow with arrows (at 1
+  // heart it still hits back what's in reach), or a shield in the left hand to block with
+  const canFightBack = () => (combatOn() && ((bestWeapon()?.tier || 0) >= 4 || hasBow())) || (data.settings.combat?.shield !== false && hasShieldOff())
+  // anyHostile: every hostile mob we'd run from (idle with nothing to fight with), not just creepers / named ones
+  const dangerMobs = (radius, onlyCreepers, runOnly = false, anyHostile = false) => {
     if (!data.settings.move.avoidMobs || !state.me.pos) return []
     const feet = toFeet(state.me.pos)
     const out = []
     for (const [id, mob] of state.mobs) {
       const t = shortName(mob.type)
-      if (onlyCreepers ? t !== 'creeper' : !HOSTILE_IDS.includes(t)) continue
+      // "only creepers" = the ones we run from / always keep away from: creepers. (Named hostile mobs are only kept
+      // away from in paths: running from them made the bot stop dead whenever its way passed one.)
+      if (onlyCreepers ? !(t === 'creeper' || (mob.named && HOSTILE_IDS.includes(t) && !runOnly) || (anyHostile && RUN_FROM.has(t))) : !HOSTILE_IDS.includes(t)) continue
       if (Math.abs(mob.pos.y - feet.y) > 4 || dist2d(mob.pos, feet) > radius) continue
       if (!canSeeMob(mob)) continue // behind a wall / under the ground: we don't know it's there
-      out.push({ id, type: t, pos: mob.pos, d: dist2d(mob.pos, feet) })
+      out.push({ id, type: t, pos: mob.pos, d: dist2d(mob.pos, feet), named: !!mob.named })
     }
     return out.sort((a, b) => a.d - b.d)
   }
@@ -3512,9 +3529,17 @@ async function start () {
   // creeper within 5 blocks → pick a spot ~10 blocks away from it and go there; done once it's 9+ blocks away
   state.flee = null
   function checkFlee () {
-    const c = dangerMobs(state.flee ? 9 : 5, true)[0]
+    // named hostile mobs (never hit back): stepped away from only while standing about — on the way somewhere we
+    // just pass them (running made the bot stop dead), but standing still next to one it would kill us
+    const idle = !(gotoTarget && !gotoTarget.hunt) && !followTarget && !state.route && !state.explore // (wandering about in combat mode counts as idle)
+    // standing about with nothing to fight with (or 1 heart left): walk away from any hostile mob coming at us — live:
+    // unarmed bots respawned among the zombies at the spawn point and died there hundreds of times a night
+    const weak = idle && !canFightBack()
+    // archers shoot from ~15 blocks: from them, unarmed, we keep going until 20 away (live: shot dead by a skeleton)
+    const archer = weak ? dangerMobs(state.flee ? 20 : 14, true, !idle, true).find(o => SHOOTERS.has(o.type)) : null
+    const c = dangerMobs(state.flee ? 9 : 5, true, !idle, weak)[0] || archer
     if (!c) {
-      if (state.flee) { log('move', '크리퍼에게서 멀어졌어요'); state.flee = null; state.nav = null }
+      if (state.flee) { log('move', `${state.flee.what || '크리퍼'}에게서 멀어졌어요`); state.flee = null; state.nav = null }
       return null
     }
     const me = state.me.pos
@@ -3523,22 +3548,32 @@ async function start () {
     if (!f || dist2d(me, f) < 1.5 || dist2d(c.pos, f) < 6) {
       const dx = me.x - c.pos.x; const dz = me.z - c.pos.z; const len = Math.hypot(dx, dz) || 1
       // where we were going: flee to the side of the creeper that keeps us closest to it (not straight back)
-      const goal = gotoTarget ? { x: gotoTarget.x, z: gotoTarget.z } : followTarget ? findPlayer(followTarget)?.pos : null
+      const goal = gotoTarget && !gotoTarget.hunt ? { x: gotoTarget.x, z: gotoTarget.z } : followTarget ? findPlayer(followTarget)?.pos : null
+      // a crowd (the spawn point at night): away from all of them, not into the next one
+      const crowd = weak ? dangerMobs(20, true, !idle, true) : []
       let best = null
       for (const turn of [0, 30, -30, 60, -60, 90, -90, 120, -120]) {
         if (f && f.tried?.includes(turn)) continue
         const a = Math.atan2(dz, dx) + turn * Math.PI / 180
         const p = { x: me.x + Math.cos(a) * 9, z: me.z + Math.sin(a) * 9 }
         if (dist2d(p, c.pos) < 8) continue // must really get away from it
-        const score = goal ? dist2d(p, goal) : Math.abs(turn) // no goal: straight away is best
+        const nearest = crowd.length ? Math.min(...crowd.map(o => dist2d(p, o.pos))) : 99
+        if (crowd.length > 1 && nearest < 6) continue
+        const score = goal ? dist2d(p, goal) : crowd.length > 1 ? -nearest * 10 + Math.abs(turn) / 30 : Math.abs(turn) // no goal: straight away is best
         if (!best || score < best.score) best = { ...p, turn, score }
       }
       if (!best) best = { x: me.x + dx / len * 10, z: me.z + dz / len * 10, turn: 0 }
-      state.flee = { x: best.x, z: best.z, tried: [...(f?.tried || []), best.turn].slice(-6) }
+      const what = c.type === 'creeper' ? '크리퍼' : c.named ? `이름표 붙은 ${mobLabel(c.type)}` : mobLabel(c.type)
+      state.flee = { x: best.x, z: best.z, tried: [...(f?.tried || []), best.turn].slice(-6), what }
       state.nav = null
       if (!f) {
-        log('alert', `크리퍼가 ${c.d.toFixed(1)}블록 앞에 있어서 피해요`)
-        if (Date.now() - (state.fleeSaidAt || 0) > 20000) { state.fleeSaidAt = Date.now(); say('크리퍼다! 잠깐 피할게요') }
+        log('alert', `${withI(what)} ${c.d.toFixed(1)}블록 앞에 있어서 피해요${c.type !== 'creeper' && !c.named ? ' (싸울 수 없어요)' : ''}`)
+        const plain = c.type !== 'creeper' && !c.named
+        const key = plain ? 'weakFleeSaidAt' : 'fleeSaidAt'
+        if (Date.now() - (state[key] || 0) > (plain ? 120000 : 20000)) {
+          state[key] = Date.now()
+          say(c.type === 'creeper' ? '크리퍼다! 잠깐 피할게요' : c.named ? `${withI(what)} 다가와요. 때릴 수 없어서 피할게요` : `${withI(what)} 다가와요. 싸울 무기가 없어서 피할게요`)
+        }
       }
     }
     return state.flee
