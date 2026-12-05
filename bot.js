@@ -7219,7 +7219,18 @@ async function start () {
     })
   }
 
-  const slotView = it => (it ? { id: it.name, name: itemLabel(it.name), count: it.count, food: FOOD.has(it.name) && !FOOD.get(it.name).risky } : null)
+  // what the web page shows for a slot: also the enchantments and how worn a tool / weapon / armor piece is (asked for:
+  // see them by hovering over the item)
+  const ENCH_KO = { protection: '보호', fire_protection: '화염으로부터 보호', feather_falling: '가벼운 착지', blast_protection: '폭발로부터 보호', projectile_protection: '발사체로부터 보호', thorns: '가시', respiration: '호흡', depth_strider: '물갈퀴', aqua_affinity: '친수성', sharpness: '날카로움', smite: '강타', bane_of_arthropods: '살충', knockback: '밀치기', fire_aspect: '발화', looting: '약탈', efficiency: '효율', silk_touch: '섬세한 손길', unbreaking: '견고', fortune: '행운', power: '힘', punch: '밀어내기', flame: '화염', infinity: '무한', luck_of_the_sea: '바다의 행운', lure: '미끼', frost_walker: '차가운 걸음', mending: '수선', binding: '귀속 저주', vanishing: '소실 저주', impaling: '찌르기', riptide: '급류', loyalty: '충성', channeling: '집전', multishot: '다중 발사', piercing: '관통', quick_charge: '빠른 장전', soul_speed: '영혼 가속', swift_sneak: '신속한 잠행', wind_burst: '돌풍', density: '밀도', breach: '돌파' }
+  const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V']
+  function itemDetail (it) {
+    const reg = state.world?.registry
+    const ench = armorEnchants(it.raw).map(e => { const n = reg?.enchantments?.[e.id]?.name; return `${ENCH_KO[n] || n || `#${e.id}`} ${ROMAN[e.lvl] || e.lvl}` })
+    const max = reg?.itemsByName?.[it.name]?.maxDurability
+    const used = Number(nbtVal(itemNbt(it.raw).Damage)) || 0
+    return { ench, dur: max ? { left: max - used, max, pct: Math.round((max - used) / max * 100) } : null }
+  }
+  const slotView = it => (it ? { id: it.name, name: itemLabel(it.name), count: it.count, food: FOOD.has(it.name) && !FOOD.get(it.name).risky, ...itemDetail(it) } : null)
 
   // ---- what the terminal, reminders and web page use ----
   const api = {
@@ -7274,7 +7285,7 @@ async function start () {
         hotbar: Array.from({ length: 9 }, (_, i) => slotView(state.inventory[i])),
         backpack: Array.from({ length: 27 }, (_, i) => slotView(state.inventory[i + 9])),
         armor: (state.windows.armor || []).map(slotView),
-        armorInfo: [0, 1, 2, 3].map(i => { const it = state.windows.armor?.[i]; return it ? { name: itemLabel(it.name), why: armorScore(it)?.why || '' } : null }),
+        armorInfo: [0, 1, 2, 3].map(i => { const it = state.windows.armor?.[i]; return it ? { name: itemLabel(it.name), why: armorScore(it)?.why || '', ...itemDetail(it) } : null }),
         offhand: (state.windows.offhand || []).map(slotView),
         selected: state.selectedSlot ?? null
       },

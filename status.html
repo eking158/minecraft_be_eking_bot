@@ -85,6 +85,8 @@
   .slot.sel { outline: 2px solid var(--accent); outline-offset: -1px; }
   .invlog { list-style: none; margin: 6px 0 0; padding: 0; font-size: 12px; max-height: 220px; overflow-y: auto; }
   .invlog li { display: block; padding: 3px 0; }
+  .slot .dur { height: 3px; background: var(--line); border-radius: 2px; margin-top: 2px; overflow: hidden; }
+  .slot .durFill { height: 100%; }
   @media (max-width: 560px) { .slot { min-height: 40px; font-size: 10px; } }
   #placeMsg.ok { color: var(--ok); } #placeMsg.err { color: var(--bad); }
   #blockMsg { font-size: 13px; }
@@ -445,11 +447,25 @@ async function dropFromSlot (slot, it) {
     refresh()
   } catch (err) { m.className = 'err'; m.textContent = err.message }
 }
+// enchantments and durability for the hover text, and a small bar under worn-out tools / armor
+function detailText (it) {
+  let t = ''
+  if (it?.ench?.length) t += `\n인챈트: ${it.ench.join(', ')}`
+  if (it?.dur) t += `\n내구도: ${it.dur.left}/${it.dur.max} (${it.dur.pct}%)`
+  return t
+}
+function durBar (d) {
+  const b = el('div', 'dur'); const f = el('div', 'durFill')
+  f.style.width = Math.max(2, d.pct) + '%'
+  f.style.background = d.pct > 50 ? 'var(--ok, #3a3)' : d.pct > 15 ? '#d9a400' : '#d33'
+  b.append(f); return b
+}
 function slotCell (it, num, selected) {
   const c = el('div', 'slot' + (it ? ' filled' : ' empty') + (it?.food ? ' food' : '') + (selected ? ' sel' : ''))
-  c.title = it ? `${num}번 칸: ${it.name} (minecraft:${it.id}) x${it.count}${it.food ? ' · 먹을 수 있음' : ''} · 누르면 떨어뜨리기` : `${num}번 칸: 비어 있음`
+  c.title = it ? `${num}번 칸: ${it.name} (minecraft:${it.id}) x${it.count}${detailText(it)}${it.food ? '\n먹을 수 있음' : ''}\n누르면 떨어뜨리기` : `${num}번 칸: 비어 있음`
   if (it) c.addEventListener('click', () => dropFromSlot(num - 1, it))
-  c.append(el('span', 'n', String(num)), el('span', 'i', it ? it.name : ''), el('span', 'c', it ? `x${it.count}` : ''))
+  c.append(el('span', 'n', String(num) + (it?.ench?.length ? ' ✦' : '')), el('span', 'i', it ? it.name : ''), el('span', 'c', it ? `x${it.count}` : ''))
+  if (it?.dur) c.append(durBar(it.dur))
   return c
 }
 function renderInventory (b) {
@@ -461,8 +477,9 @@ function renderInventory (b) {
   $('armorSlots').replaceChildren(...armorNames.map((label, i) => {
     const a = s?.armorInfo?.[i]
     const c = el('div', 'slot' + (a ? '' : ' empty'))
-    c.title = a ? `${label}: ${a.name}${a.why ? ' · ' + a.why : ''}` : `${label}: 없음`
-    c.append(el('span', 'n', label), el('span', 'i', a ? a.name : ''), el('span', 'c', a?.why ? a.why.replace(/^.*?방어 /, '방어 ').slice(0, 24) : ''))
+    c.title = a ? `${label}: ${a.name}${a.why ? ' · ' + a.why : ''}${detailText(a)}` : `${label}: 없음`
+    c.append(el('span', 'n', label + (a?.ench?.length ? ' ✦' : '')), el('span', 'i', a ? a.name : ''), el('span', 'c', a?.why ? a.why.replace(/^.*?방어 /, '방어 ').slice(0, 24) : ''))
+    if (a?.dur) c.append(durBar(a.dur))
     return c
   }))
   const gear = []
