@@ -81,6 +81,9 @@ function loadBot ({ port = 18090, config = {} } = {}) {
 
   m.wait = ms => new Promise(res => setTimeout(res, ms))
   m.chats = () => m.sent.filter(p => p.name === 'text').map(p => p.params.message)
+  // the bot's own progress messages (arrived, put armor on, running from a mob...) go to Discord only by default:
+  // tests that check them in the game chat turn them on
+  m.chatAll = async () => { m.say('Eking The God', '!chat all'); await m.wait(200) }
   m.lastChat = () => m.chats().at(-1)
   m.say = (from, message) => m.client.emit('text', { type: 'chat', source_name: from, message })
   m.realDecode = (name, params) => des.parsePacketBuffer(ser.createPacketBuffer({ name, params })).data.params

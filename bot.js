@@ -196,14 +196,20 @@ const RECOVER_ALIAS = { 다이아: 'diamond', 다이아몬드: 'diamond', 네더
   토템: 'totem_of_undying', 불사의토템: 'totem_of_undying', 셜커: 'shulker_box', 셜커상자: 'shulker_box', 삼지창: 'trident', 금: 'gold', 철: 'iron',
   황금사과: 'golden_apple', 마법황금사과: 'enchanted_golden_apple', 인챈트북: 'enchanted_book', 네더별: 'nether_star', 신호기: 'beacon', 바다의심장: 'heart_of_the_sea', 인챈트: '인챈트' }
 if (typeof data.settings.biomeAlerts !== 'boolean') data.settings.biomeAlerts = true
+// game chat: 'quiet' = only answers to commands, item requests and day/night (everything else goes to Discord); 'all'
+if (!['quiet', 'all'].includes(data.settings.chat)) data.settings.chat = 'quiet'
 // movement: time limit for !goto/!go (0 = none), sprinting, swimming, keeping away from dangerous mobs
 data.settings.move = { timeoutSec: config.gotoTimeoutSec ?? 120, sprint: true, swim: true, avoidMobs: true, boat: true, escape: true, ...(data.settings.move || {}) }
 const TIMEOUT_MAX = 3600
 data.settings.version = data.settings.version || 1
 
 // Single place that validates and applies a settings change, whoever makes it.
-function updateSettings ({ alertMobs, alertRadius, weatherAlerts, autoEat, biomeAlerts, move, combat, autoArmor, recover }, by) {
+function updateSettings ({ alertMobs, alertRadius, weatherAlerts, autoEat, biomeAlerts, move, combat, autoArmor, recover, chat }, by) {
   const s = data.settings
+  if (chat !== undefined) {
+    if (!['quiet', 'all'].includes(chat)) throw new Error('게임 채팅은 quiet(필요한 것만) 또는 all(전부)이에요')
+    s.chat = chat
+  }
   if (combat !== undefined) {
     if (combat.enabled !== undefined) s.combat.enabled = !!combat.enabled
     if (combat.hunt !== undefined) s.combat.hunt = !!combat.hunt
@@ -259,7 +265,7 @@ function updateSettings ({ alertMobs, alertRadius, weatherAlerts, autoEat, biome
   }
   s.version++
   saveData()
-  log('info', `알림 설정 변경 (${by}): 몹 ${s.alertMobs.length}종, 범위 ${s.alertRadius}블록, 뇌우 ${s.weatherAlerts.thunder ? '켬' : '끔'}, 비 ${s.weatherAlerts.rain ? '켬' : '끔'}, 자동 먹기 ${s.autoEat.enabled ? s.autoEat.below + ' 이하' : '끔'}, 전투 ${s.combat?.enabled ? '켬' : '끔'}, 동물 사냥 ${s.combat?.hunt === false ? '끔' : '켬'}, 방어구 자동 ${s.autoArmor === false ? '끔' : '켬'}, 아이템 찾으러 가기 ${s.recover?.enabled === false ? '끔' : '켬'}, ${moveSummary()}`)
+  log('info', `알림 설정 변경 (${by}): 몹 ${s.alertMobs.length}종, 범위 ${s.alertRadius}블록, 뇌우 ${s.weatherAlerts.thunder ? '켬' : '끔'}, 비 ${s.weatherAlerts.rain ? '켬' : '끔'}, 자동 먹기 ${s.autoEat.enabled ? s.autoEat.below + ' 이하' : '끔'}, 전투 ${s.combat?.enabled ? '켬' : '끔'}, 동물 사냥 ${s.combat?.hunt === false ? '끔' : '켬'}, 방어구 자동 ${s.autoArmor === false ? '끔' : '켬'}, 아이템 찾으러 가기 ${s.recover?.enabled === false ? '끔' : '켬'}, 게임 채팅 ${s.chat === 'all' ? '전부' : '필요한 것만'}, ${moveSummary()}`)
 }
 
 const fmtTimeout = t => (!t ? '제한 없음' : t % 60 ? `${t}초` : `${t / 60}분`)
@@ -670,9 +676,10 @@ async function start () {
     return true
   }
 
-  function say (message) {
+  // in the game chat (and Discord): answers to commands, item requests, day / night, reminders
+  function say (message, toDiscord = true) {
     if (!state.spawned) return
-    if (!String(message).startsWith('[디스코드]')) discordOut('alert', `🤖 ${escapeMd(message)}`)
+    if (toDiscord && !String(message).startsWith('[디스코드]')) discordOut('alert', `🤖 ${escapeMd(message)}`)
     client.queue('text', {
       needs_translation: false,
       category: 'authored',
@@ -683,6 +690,14 @@ async function start () {
       platform_chat_id: '',
       has_filtered_message: false
     })
+  }
+
+  // everything else the bot has to tell (arrived in a biome, put armor on, running from a mob, died...): Discord, and
+  // the game chat only with !chat all (it covered the players' chat)
+  function notify (message) {
+    if (!state.spawned) return
+    discordOut('alert', `🤖 ${escapeMd(message)}`)
+    if (data.settings.chat === 'all') say(message, false)
   }
 
   function findPlayer (name) {
@@ -819,7 +834,7 @@ async function start () {
     current = api
     log('info', `스폰 완료! (${myName()})`)
     discordOut('alert', `🟢 ${escapeMd(shared.host || '')} 님의 월드${shared.world ? ` (${escapeMd(shared.world)})` : ''}에 접속했어요`)
-    say(`${myName()} 봇이 접속했어요. ${PREFIX}help 로 명령어를 볼 수 있어요.`)
+    notify(`${myName()} 봇이 접속했어요. ${PREFIX}help 로 명령어를 볼 수 있어요.`)
     state.loop = setInterval(tick, 50) // 20 ticks/s
   })
 
@@ -972,8 +987,8 @@ async function start () {
     const clock = state.time == null ? '' : ` (게임 시간 ${gameClock(state.time)})`
     log('weather', `날씨: ${weatherName(state.weather)}${clock}`)
     if (!state.spawned || !data.settings.weatherAlerts[kind] || !worldVoice()) return // the first events arrive before spawn
-    if (kind === 'thunder') say(on ? `뇌우가 시작됐어요! 번개와 몬스터를 조심하세요${clock}` : `뇌우가 그쳤어요${clock}`)
-    else say(on ? `비가 오기 시작했어요${clock}` : `비가 그쳤어요${clock}`)
+    if (kind === 'thunder') notify(on ? `뇌우가 시작됐어요! 번개와 몬스터를 조심하세요${clock}` : `뇌우가 그쳤어요${clock}`)
+    else notify(on ? `비가 오기 시작했어요${clock}` : `비가 그쳤어요${clock}`)
   })
 
   // ---- death & respawn ----
@@ -1003,10 +1018,10 @@ async function start () {
     state.lowHpExplore = null
     if (state.explore || lowHp) {
       const e = state.explore || lowHp
-      say('죽었어요. 리스폰하면 다시 탐험할게요')
+      notify('죽었어요. 리스폰하면 다시 탐험할게요')
       cancelTasks()
       state.exploreAfterRespawn = e // picked up again in onAlive (cancelTasks / !stop drop it)
-    } else if (state.route) { say('경로 이동을 멈췄어요 (죽었어요)'); cancelTasks() }
+    } else if (state.route) { notify('경로 이동을 멈췄어요 (죽었어요)'); cancelTasks() }
     log('info', `봇이 죽었어요${cause ? ` (${cause})` : ''}. 리스폰을 기다려요`)
   }
   function requestRespawn () {
@@ -1024,7 +1039,7 @@ async function start () {
     state.dead = false
     const secs = ((Date.now() - state.deadSince) / 1000).toFixed(0)
     log('info', `리스폰 완료 (${secs}초 만에)`)
-    say('다시 살아났어요!')
+    notify('다시 살아났어요!')
     const e = state.exploreAfterRespawn
     setTimeout(() => { // give the spawn area's chunks a moment to arrive
       if (state.dead || !state.me.pos) return
@@ -1166,14 +1181,14 @@ async function start () {
         if (isNew && r.username !== myName()) {
           log('join', `${r.username} 님이 들어왔어요`)
           // the first list arrives before spawn with everyone already online: don't greet those
-          if (state.spawned && config.greet !== false && !isSibling(r.username) && worldVoice()) say(`${r.username}님 어서 오세요!`)
+          if (state.spawned && config.greet !== false && !isSibling(r.username) && worldVoice()) notify(`${r.username}님 어서 오세요!`)
         }
       } else if (r.type === 'remove') {
         const name = state.online.get(r.uuid)
         state.online.delete(r.uuid)
         if (name && name !== myName()) {
           log('leave', `${name} 님이 나갔어요`)
-          if (state.spawned && config.greet !== false && !isSibling(name) && worldVoice()) say(`${name}님이 나갔어요. 다음에 또 봐요!`)
+          if (state.spawned && config.greet !== false && !isSibling(name) && worldVoice()) notify(`${name}님이 나갔어요. 다음에 또 봐요!`)
         }
       }
     }
@@ -1224,8 +1239,8 @@ async function start () {
     log('death', `${victim} 님이 ${cause} (${key})`)
     if (victim === myName() && state.deathReport) { state.deathReport.key = key; if (params[1]) state.deathReport.killer = params[1] } // more detail for the Discord report
     setTimeout(() => { // after the server's own death message
-      if (victim === myName()) say(pick(SELF_LINES))
-      else if (!isSibling(victim) && worldVoice()) say(`${pick(SAD_LINES)(`${victim}님이 ${cause}`)} / ${pick(CHEER_LINES)}`)
+      if (victim === myName()) notify(pick(SELF_LINES))
+      else if (!isSibling(victim) && worldVoice()) notify(`${pick(SAD_LINES)(`${victim}님이 ${cause}`)} / ${pick(CHEER_LINES)}`)
     }, 600)
   }
 
@@ -1383,7 +1398,7 @@ async function start () {
     if (state.eatFails >= 3) {
       // the server keeps refusing: stop freezing the bot every few seconds, try again in 10 minutes
       state.eatCooldownUntil = Date.now() + 10 * 60 * 1000
-      if (state.eatFails === 3) say('먹기가 계속 실패해요. 10분 뒤에 다시 시도할게요')
+      if (state.eatFails === 3) notify('먹기가 계속 실패해요. 10분 뒤에 다시 시도할게요')
       log('warn', `먹기 ${state.eatFails}번 연속 실패 → 10분 뒤 재시도`)
     } else state.eatCooldownUntil = Date.now() + 5000
   }
@@ -1659,7 +1674,7 @@ async function start () {
       state.armorPending = null
       const sayWorn = e.worn ? ` (${itemLabel(e.worn.name)} 벗음)` : ''
       log('info', `방어구 입었어요 (사용): ${itemLabel(e.name)}`)
-      say(`${itemLabel(e.name)}을(를) 입었어요${sayWorn}`)
+      notify(`${itemLabel(e.name)}을(를) 입었어요${sayWorn}`)
       setTimeout(checkArmor, 800)
     }
   }
@@ -1670,7 +1685,7 @@ async function start () {
       const it = state.inventory[entry.invSlot]
       state.windows.armor[entry.armorSlot] = it || state.windows.armor[entry.armorSlot]
       state.inventory[entry.invSlot] = entry.worn || null
-      say(`${itemLabel(entry.name)}을(를) 입었어요${entry.worn ? ` (${itemLabel(entry.worn.name)} 벗음)` : ''}`)
+      notify(`${itemLabel(entry.name)}을(를) 입었어요${entry.worn ? ` (${itemLabel(entry.worn.name)} 벗음)` : ''}`)
       setTimeout(checkArmor, 500) // maybe another piece to put on
     } else {
       log('warn', `방어구 입기 실패: ${itemLabel(entry.name)} (${why})`)
@@ -1915,7 +1930,7 @@ async function start () {
       const it = state.inventory[entry.slot]
       state.windows.offhand = [it ? { ...it, count: 1 } : null]
       state.inventory[entry.slot] = it && it.count > 1 ? { ...it, count: it.count - 1 } : null
-      log('info', '방패를 왼손에 들었어요'); say('방패를 왼손에 들었어요')
+      log('info', '방패를 왼손에 들었어요'); notify('방패를 왼손에 들었어요')
     } else { state.offhandFailAt = Date.now(); log('warn', `방패를 왼손에 들지 못했어요 (서버가 거절, ${r.status})`) }
     closeInvScreen()
   }
@@ -1982,7 +1997,7 @@ async function start () {
     const ranged = data.settings.combat?.style === 'ranged'
     // combat mode with nothing to fight with: ask for it now and then (what fits the preferred style)
     if (combat && !meleeOk && !bowOk) {
-      if (now - (state.combatAskAt || 0) > 5 * 60000) {
+      if (now - (state.combatAskAt || 0) > 30 * 60000) {
         state.combatAskAt = now
         say(ranged ? '전투 모드(원거리)예요. 활과 화살을 주세요 (다이아몬드 이상 검·도끼도 돼요)' : '전투 모드예요. 다이아몬드 이상 검이나 도끼를 주세요 (활과 화살도 돼요)')
       }
@@ -2137,14 +2152,14 @@ async function start () {
     const L = state.deathLoot
     state.deathLoot = null
     if (!L || data.settings.recover.enabled === false) return false
-    if (/lava|fire|onFire|inFire|outOfWorld|void/i.test(L.cause || '')) { say(`죽은 곳의 아이템은 ${/outOfWorld|void/i.test(L.cause) ? '세상 밖으로 떨어져서' : '불에 타서'} 못 찾아요: ${lootText(L.items)}`); return false }
+    if (/lava|fire|onFire|inFire|outOfWorld|void/i.test(L.cause || '')) { notify(`죽은 곳의 아이템은 ${/outOfWorld|void/i.test(L.cause) ? '세상 밖으로 떨어져서' : '불에 타서'} 못 찾아요: ${lootText(L.items)}`); return false }
     const missing = L.items.filter(i => countOf(i.name) < i.count)
     if (!missing.length) { log('info', '죽었는데 귀한 아이템이 그대로 있어요 (인벤토리 유지)'); return false }
     const leftMs = 5 * 60000 - (Date.now() - L.at)
-    if (leftMs < 30000) { say(`죽은 지 너무 오래돼서 아이템이 사라졌을 거예요: ${lootText(missing)}`); return false }
+    if (leftMs < 30000) { notify(`죽은 지 너무 오래돼서 아이템이 사라졌을 거예요: ${lootText(missing)}`); return false }
     const before = Object.fromEntries(missing.map(i => [i.name, countOf(i.name)]))
     state.recover = { pos: L.pos, items: missing, before, phase: 'walk', startedAt: Date.now(), until: Date.now() + leftMs, then }
-    say(`죽은 자리 (${fmt(L.pos)}) 로 먼저 가서 아이템을 찾아올게요: ${lootText(missing)} (${Math.floor(leftMs / 60000)}분 안에 가야 해요)`)
+    notify(`죽은 자리 (${fmt(L.pos)}) 로 먼저 가서 아이템을 찾아올게요: ${lootText(missing)} (${Math.floor(leftMs / 60000)}분 안에 가야 해요)`)
     log('info', `아이템 찾으러 죽은 자리로: ${fmt(L.pos)}, ${dist2d(L.pos, toFeet(state.me.pos)).toFixed(0)}블록`)
     startGoto({ x: L.pos.x, y: L.pos.y, z: L.pos.z }, { silent: true, task: true, timeoutSec: Math.ceil(leftMs / 1000), onDone: r => recoverWalked(r) })
     if (gotoTarget) gotoTarget.yTol = 3
@@ -2182,7 +2197,7 @@ async function start () {
     const got = R.items.filter(i => countOf(i.name) > (R.before[i.name] || 0))
     const lost = R.items.filter(i => countOf(i.name) <= (R.before[i.name] || 0))
     const text = why ? `${why}. 못 찾은 것: ${lootText(R.items)}` : got.length ? `죽은 자리에서 아이템을 되찾았어요: ${lootText(got)}${lost.length ? ` / 못 찾은 것: ${lootText(lost)}` : ''}` : `죽은 자리에 갔는데 아이템이 없어요 (누가 주웠거나 사라졌어요): ${lootText(R.items)}`
-    say(text); log('info', text)
+    notify(text); log('info', text)
     R.then?.()
   }
 
@@ -2526,7 +2541,7 @@ async function start () {
     // monsters about: pick up our own bed, move away from them and put it down there (a while, then give up)
     if (key === 'tile.bed.notSafe' && (t.placed || bedItemSlot() >= 0) && (t.moves || 0) < 3) {
       state.sleepTask = null; gotoTarget = null
-      say(`근처에 몬스터가 있어서 못 자요. ${t.placed ? '침대를 챙겨서 ' : ''}다른 곳으로 옮겨서 잘게요`)
+      notify(`근처에 몬스터가 있어서 못 자요. ${t.placed ? '침대를 챙겨서 ' : ''}다른 곳으로 옮겨서 잘게요`)
       relocateBed(t)
       return
     }
@@ -3622,7 +3637,7 @@ async function start () {
         const key = plain ? 'weakFleeSaidAt' : 'fleeSaidAt'
         if (Date.now() - (state[key] || 0) > (plain ? 120000 : 20000)) {
           state[key] = Date.now()
-          say(c.type === 'creeper' ? '크리퍼다! 잠깐 피할게요' : c.named ? `${withI(what)} 다가와요. 때릴 수 없어서 피할게요` : `${withI(what)} 다가와요. 싸울 무기가 없어서 피할게요`)
+          notify(c.type === 'creeper' ? '크리퍼다! 잠깐 피할게요' : c.named ? `${withI(what)} 다가와요. 때릴 수 없어서 피할게요` : `${withI(what)} 다가와요. 싸울 무기가 없어서 피할게요`)
         }
       }
     }
@@ -3685,7 +3700,7 @@ async function start () {
       setTimeout(() => { if (state.pf) state.pf.highWaterExit = true }, 5 * 60000)
     }
     state.nav = null
-    if (w.tries === 1 && gotoTarget && !gotoTarget.silent) say(`여기서 막혔어요 (${fmt(feet)}). 다른 길을 찾아볼게요`)
+    if (w.tries === 1 && gotoTarget && !gotoTarget.silent) notify(`여기서 막혔어요 (${fmt(feet)}). 다른 길을 찾아볼게요`)
     if (w.tries >= 4) {
       state.stuckWatch = null
       if (gotoTarget && escapeThenResume()) return
@@ -3720,7 +3735,7 @@ async function start () {
       if (!data.settings.biomeAlerts || now - seen.saidAt < 30000) continue
       if (!p.self && (isSibling(p.name) || !closestBotTo(p.pos))) continue // that bot says it / a closer bot of ours does
       seen.saidAt = now
-      say(p.self ? `저는 ${b.ko}에 들어왔어요` : `${p.name}님이 ${b.ko}에 들어왔어요`)
+      notify(p.self ? `저는 ${b.ko}에 들어왔어요` : `${p.name}님이 ${b.ko}에 들어왔어요`)
     }
   }
 
@@ -4280,7 +4295,7 @@ async function start () {
     const f = toFeet(state.me.pos)
     state.escape = { done, toward, startedAt: Date.now(), from: { ...f }, dug: 0, placed: 0, fails: 0 }
     log('move', `구덩이에 갇혔어요 (${fmt(f)}). 빠져나가 볼게요`)
-    say(`구덩이에 갇혔어요 (${fmt(f)}). 블록을 쌓거나 계단을 파서 나가 볼게요`)
+    notify(`구덩이에 갇혔어요 (${fmt(f)}). 블록을 쌓거나 계단을 파서 나가 볼게요`)
     escapeStep()
   }
   function endEscape (why) {
@@ -4290,7 +4305,7 @@ async function start () {
     const f = toFeet(state.me.pos)
     if (!why) {
       log('move', `구덩이에서 나왔어요 (${fmt(f)}, 캔 블록 ${e.dug}개, 쌓은 블록 ${e.placed}개)`)
-      say(`구덩이에서 나왔어요 (캔 블록 ${e.dug}개, 쌓은 블록 ${e.placed}개)`)
+      notify(`구덩이에서 나왔어요 (캔 블록 ${e.dug}개, 쌓은 블록 ${e.placed}개)`)
     } else {
       state.escapeFailed = { pos: { ...f }, at: Date.now() }
       log('warn', `구덩이 탈출 실패 (${fmt(f)}): ${why}`)
@@ -4329,7 +4344,7 @@ async function start () {
     const leak = liquidNear(c)
     if (leak) {
       if (placeableSlot() && (e.sealed || 0) < 12) {
-        if (!e.sealedSaid) { e.sealedSaid = true; say(`파다가 ${/lava/.test(leak.name) ? '용암' : '물'}이 나와서 블록으로 막을게요`) }
+        if (!e.sealedSaid) { e.sealedSaid = true; notify(`파다가 ${/lava/.test(leak.name) ? '용암' : '물'}이 나와서 블록으로 막을게요`) }
         log('move', `탈출: ${leak.name} (${leak.x}, ${leak.y}, ${leak.z}) 막기`)
         return placeAt(leak, after(() => { e.sealed = (e.sealed || 0) + 1; e.placed++ }))
       }
@@ -4924,7 +4939,7 @@ async function start () {
         reply(`상자: ${PREFIX}chest (목록), ${PREFIX}chest add <이름> [x y z], ${PREFIX}chest put <이름> <아이템...>, ${PREFIX}chest take <이름> <아이템> <개수>, ${PREFIX}chest go <이름> (가서 넣고 빼기), del/unput/untake/show`)
         reply(`죽었을 때: ${PREFIX}recover (상태·귀한 아이템 목록), ${PREFIX}recover on|off, ${PREFIX}recover add|remove <이름>, ${PREFIX}recover reset`)
         reply(`전투: ${PREFIX}combat (상태), ${PREFIX}combat on|off (다이아몬드 이상 검·도끼나 활로 적대적인 몹 사냥), ${PREFIX}combat style melee|ranged (근접/원거리 선호), ${PREFIX}combat shield on|off (방패), ${PREFIX}combat hunt on|off (돌 검 이상으로 야생 동물 사냥해서 음식 모으기, 기본 켜짐)`)
-        reply(`알림 설정: ${PREFIX}mobs [add|remove <몹>|all|none], ${PREFIX}range [블록], ${PREFIX}weather [thunder|rain on|off]`)
+        reply(`알림 설정: ${PREFIX}mobs [add|remove <몹>|all|none], ${PREFIX}range [블록], ${PREFIX}weather [thunder|rain on|off], ${PREFIX}chat [quiet|all] (게임 채팅엔 필요한 것만 / 전부)`)
         if (multiBotHelp()) reply(multiBotHelp())
         break
 
@@ -5102,6 +5117,13 @@ async function start () {
         const w = bestWeapon(); const sw = bestWeapon(['sword'])
         const h = state.hunt && state.mobs.get(state.hunt.id)
         reply(`전투 모드 ${c.enabled ? '켜짐' : '꺼짐'} (${c.style === 'ranged' ? '원거리' : '근접'} 선호) / 무기: ${w ? `${itemLabel(w.it.name)}${w.tier >= 4 ? '' : ' (근접 전투엔 다이아몬드 이상 필요)'}` : '없음'} / 활: ${bowSlot() >= 0 ? `있음, 화살 ${arrowCount()}개` : '없음'} / 방패: ${hasShieldOff() ? '왼손에 듦' : state.inventory.some(it => it?.name === 'shield') ? '있음' : '없음'}${c.shield === false ? ' (안 씀)' : ''} / 동물 사냥 ${c.hunt === false ? '꺼짐' : `켜짐 (음식 ${c.huntBelow ?? 8}개 이하일 때, ${sw && sw.tier >= 2 ? `${itemLabel(sw.it.name)}, 지금 음식 ${foodCount()}개` : '돌 검 이상 필요'})`}${h ? ` / 지금 상대: ${mobLabel(shortName(h.type))}` : ''}`)
+        break
+      }
+      case 'chat': case '채팅': { // !chat: what goes in the game chat; !chat quiet|all
+        const a = (args[0] || '').toLowerCase()
+        if (['quiet', '조용히', '필요한것만', 'off', '끔'].includes(a)) { data.settings.chat = 'quiet'; saveData(); reply('게임 채팅엔 명령어 답, 아이템 요청, 아침·밤 알림만 쓰고 나머지는 디스코드로 보낼게요'); break }
+        if (['all', '전부', 'on', '켬'].includes(a)) { data.settings.chat = 'all'; saveData(); reply('하는 일을 전부 게임 채팅에도 쓸게요'); break }
+        reply(`게임 채팅: ${data.settings.chat === 'all' ? '전부' : '필요한 것만 (명령어 답·아이템 요청·아침/밤 알림, 나머지는 디스코드)'} / 바꾸기: ${PREFIX}chat quiet|all`)
         break
       }
       case 'armor': { // !armor: what we wear and how good it is; !armor on|off: put on better armor by ourselves
@@ -5595,7 +5617,7 @@ async function start () {
         const key = `${id}:${person.name}`
         if (now - (state.mobAlerts.get(key) || 0) < 30000) continue
         state.mobAlerts.set(key, now)
-        say(`[주의] ${person.name}님 근처 ${d.toFixed(0)}블록에 ${mobLabel(shortName(mob.type))}!`)
+        notify(`[주의] ${person.name}님 근처 ${d.toFixed(0)}블록에 ${mobLabel(shortName(mob.type))}!`)
         log('alert', `${person.name} 근처 ${d.toFixed(0)}블록에 ${mobLabel(shortName(mob.type))}`)
       }
     }
@@ -6441,8 +6463,8 @@ if (config.webPort !== 0 || MANAGED) {
       req.on('data', c => { body += c; if (body.length > 20000) req.destroy() })
       req.on('end', () => {
         try {
-          const { alertMobs, alertRadius, weatherAlerts, autoEat, biomeAlerts, move, combat, autoArmor, recover } = JSON.parse(body)
-          updateSettings({ alertMobs, alertRadius, weatherAlerts, autoEat, biomeAlerts, move, combat, autoArmor, recover }, '웹')
+          const { alertMobs, alertRadius, weatherAlerts, autoEat, biomeAlerts, move, combat, autoArmor, recover, chat } = JSON.parse(body)
+          updateSettings({ alertMobs, alertRadius, weatherAlerts, autoEat, biomeAlerts, move, combat, autoArmor, recover, chat }, '웹')
           json(200, { ok: true, settings: data.settings })
         } catch (err) { json(400, { error: err.message }) }
       })

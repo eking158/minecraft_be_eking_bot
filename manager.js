@@ -29,7 +29,7 @@ const PREFIX = config.commandPrefix || '!'
 const LEGACY_DIR = path.resolve(process.env.MANAGER_LEGACY_DIR || ROOT) // where the single bot kept its files
 
 // names a bot can't have: they'd clash with commands ("!follow" must not mean a bot called follow)
-const RESERVED = new Set(('all 모두 bots 봇 use web 웹 webpass tunnel discord worlds connect disconnect help 상태 내리기 add air autoeat ' +
+const RESERVED = new Set(('all 모두 bots 봇 use web 웹 webpass tunnel discord worlds connect disconnect help 상태 내리기 add air autoeat chat 채팅 ' +
   'biome block boat del delplace drop eat explore find follow go goto health inv leave list mobs move none off on place places players ' +
   'pos range remind reminders remove rename ride route save sleep status stay stop take time timeout tp unstay wake weather where world say ' +
   'chest 상자 combat armor recover suicide').split(' '))

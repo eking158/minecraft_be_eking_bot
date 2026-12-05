@@ -50,6 +50,7 @@ const nameOf = it => Object.entries(IDS).find(([, id]) => id === it.network_id)?
 
 ;(async () => {
   await m.spawn()
+  await m.chatAll()
   m.client.emit('item_registry', { itemstates: Object.entries(IDS).map(([name, id]) => ({ runtime_id: id, name: `minecraft:${name}`, component_based: false, version: 0, nbt: { type: 'compound', name: '', value: {} } })) })
   await m.sendTerrain(-2, -2, 2, 2, () => [{ y: 63, name: 'grass_block' }])
   await m.wait(200)

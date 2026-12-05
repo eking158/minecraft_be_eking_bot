@@ -64,6 +64,7 @@ const waitSaid = (n, words, ms) => m.waitFor(() => saidSince(n).find(c => words.
 
 ;(async () => {
   await m.spawn()
+  await m.chatAll()
   m.client.emit('item_registry', { itemstates: [{ runtime_id: 502, name: 'minecraft:dirt', component_based: false, version: 0, nbt: { type: 'compound', name: '', value: {} } }] })
 
   { // 1. a 4-deep dirt pit, nothing in the hotbar: dig dirt out of the wall, pillar up with it, walk on

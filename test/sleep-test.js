@@ -60,6 +60,7 @@ const ask = async (cmd, words, ms = 15000) => { const n = m.chats().length; m.sa
 
 ;(async () => {
   await m.spawn()
+  await m.chatAll()
   m.client.emit('item_registry', { itemstates: [{ runtime_id: 901, name: 'minecraft:white_bed', component_based: false, version: 0, nbt: { type: 'compound', name: '', value: {} } }] })
   await m.sendTerrain(-3, -3, 3, 3, () => [{ y: 63, name: 'grass_block' }])
   m.client.emit('set_time', { time: 14000 }) // night

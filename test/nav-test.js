@@ -36,6 +36,7 @@ const B = (x, y, z, name, states, solid) => ({ x, y, z, name, states, solid })
 
 ;(async () => {
   await m.spawn()
+  await m.chatAll()
   m.world = () => m.botState().world
 
   { // wall with one gap

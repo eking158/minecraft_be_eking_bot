@@ -312,6 +312,7 @@
         <label>음식 <input type="number" id="cbHuntBelow" min="0" max="256" step="1" style="width:4em"> 개 이하일 때만</label>
         <label title="더 좋은 방어구(재질 → 인챈트 → 내구도)를 받으면 알아서 입어요"><input type="checkbox" id="armorOn"> 방어구 알아서 입기</label>
         <label title="귀한 아이템을 가진 채 죽으면 리스폰 뒤 죽은 자리로 먼저 가서 주워요"><input type="checkbox" id="recOn"> 죽으면 아이템 찾으러 가기</label>
+        <label title="필요한 것만: 명령어 답, 아이템 요청(무기·음식), 아침·밤 알림만 게임 채팅에 쓰고 나머지(도착·바이옴·방어구·피하기·죽음 등)는 디스코드로 보내요">게임 채팅 <select id="chatMode"><option value="quiet">필요한 것만</option><option value="all">전부</option></select></label>
       </div>
       <div class="row">
         <div style="flex:1"><span>귀한 아이템</span> <span class="sub">(목록에서 고르거나 검색 · '다이아몬드로 된 모든 것'처럼 묶음도 골라요)</span><div id="recPicker"></div></div>
@@ -744,10 +745,11 @@ function renderSettings (d, force) {
   $('cbHuntBelow').value = d.settings.combat?.huntBelow ?? 8
   $('armorOn').checked = d.settings.autoArmor !== false
   $('recOn').checked = d.settings.recover?.enabled !== false
+  $('chatMode').value = d.settings.chat === 'all' ? 'all' : 'quiet'
   recPick.set(d.settings.recover?.items || [])
   setDirty(false)
 }
-for (const id of ['radius', 'wThunder', 'wRain', 'bAlert', 'eatOn', 'eatBelow', 'mvTime', 'mvSprint', 'mvSwim', 'mvAvoid', 'mvBoat', 'mvEscape', 'cbOn', 'cbStyle', 'cbShield', 'cbHunt', 'cbHuntBelow', 'armorOn', 'recOn']) $(id).addEventListener('input', () => setDirty(true))
+for (const id of ['radius', 'wThunder', 'wRain', 'bAlert', 'eatOn', 'eatBelow', 'mvTime', 'mvSprint', 'mvSwim', 'mvAvoid', 'mvBoat', 'mvEscape', 'cbOn', 'cbStyle', 'cbShield', 'cbHunt', 'cbHuntBelow', 'armorOn', 'recOn', 'chatMode']) $(id).addEventListener('input', () => setDirty(true))
 $('selHostile').addEventListener('click', () => { allMobBoxes().forEach(x => { x.checked = !!x.dataset.hostile }); setDirty(true) })
 $('selAll').addEventListener('click', () => { allMobBoxes().forEach(x => { x.checked = true }); setDirty(true) })
 $('selNone').addEventListener('click', () => { allMobBoxes().forEach(x => { x.checked = false }); setDirty(true) })
@@ -767,7 +769,8 @@ $('save').addEventListener('click', async () => {
         move: { timeoutSec: Number($('mvTime').value), sprint: $('mvSprint').checked, swim: $('mvSwim').checked, avoidMobs: $('mvAvoid').checked, boat: $('mvBoat').checked, escape: $('mvEscape').checked },
         combat: { enabled: $('cbOn').checked, style: $('cbStyle').value, shield: $('cbShield').checked, hunt: $('cbHunt').checked, huntBelow: Number($('cbHuntBelow').value) },
         autoArmor: $('armorOn').checked,
-        recover: { enabled: $('recOn').checked, items: recPick.get() }
+        recover: { enabled: $('recOn').checked, items: recPick.get() },
+        chat: $('chatMode').value
       })
     })
     const res = await r.json()

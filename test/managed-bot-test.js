@@ -58,6 +58,7 @@ const api = (port, p, { body, key = process.env.BOT_WEB_KEY } = {}) => fetch(`ht
   m.client.emit('player_list', { records: [{ type: 'remove', uuid: 'u-other' }] }); await m.wait(100)
   check('!help, sibling left: this bot answers again', await answers('!help'))
 
+  await m.chatAll()
   // world-wide alerts: one of our bots says them; our other bots aren't greeted / warned about
   const saidWhile = async fn => { const k = m.chats().length; fn(); await m.wait(1300); return m.chats().slice(k) }
   let said = await saidWhile(() => m.client.emit('player_list', { records: [{ type: 'add', uuid: 'u-other', username: 'Other Bot' }] }))
@@ -82,6 +83,15 @@ const api = (port, p, { body, key = process.env.BOT_WEB_KEY } = {}) => fetch(`ht
   check('alerts: other bot gone → this bot speaks for the world again', said.some(x => x.includes('뇌우가 그쳤어요')), said.join(' | '))
   said = await saidWhile(() => m.client.emit('player_list', { records: [{ type: 'add', uuid: 'u-s3', username: 'Steve3' }] }))
   check('alerts: … and greets', said.some(x => x.includes('Steve3님 어서 오세요')), said.join(' | '))
+  // !chat quiet (the default): greetings / weather go to Discord (through the manager), not the game chat
+  m.say('Eking The God', '!chat quiet'); await m.wait(200)
+  n = ipcOut.length
+  said = await saidWhile(() => m.client.emit('level_event', { event: 'start_thunder', data: 30000 }))
+  check('!chat quiet: thunder not in the game chat', !said.some(x => x.includes('뇌우')), said.join(' | '))
+  check('… but sent to Discord', sentOf('discord', n).some(x => x.text.includes('뇌우')), JSON.stringify(sentOf('discord', n)))
+  said = await saidWhile(() => m.say('Eking The God', '!pos'))
+  check('… answers to commands still in the game chat', said.some(x => x.startsWith('봇 위치')), said.join(' | '))
+  m.client.emit('level_event', { event: 'stop_thunder', data: 0 }); m.say('Eking The God', '!chat all'); await m.wait(300)
   check('!remind with no name: only one bot takes it', await answers('!reminders') && (m.client.emit('player_list', { records: [{ type: 'add', uuid: 'u-other', username: 'Other Bot' }] }), !(await answers('!reminders'))))
   m.client.emit('player_list', { records: [{ type: 'remove', uuid: 'u-other' }] })
 
