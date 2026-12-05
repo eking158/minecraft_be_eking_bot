@@ -186,6 +186,9 @@ if (data.settings.combat.shield === undefined) data.settings.combat.shield = tru
 // going back for our things after dying: on/off and which items count as worth it (parts of item ids; '인챈트' = anything enchanted)
 const RECOVER_DEFAULT = ['diamond', 'netherite', 'emerald', 'elytra', 'totem_of_undying', 'enchanted_golden_apple', 'shulker_box', 'trident', 'nether_star', 'heart_of_the_sea', 'beacon', '인챈트']
 if (typeof data.settings.recover !== 'object' || !data.settings.recover) data.settings.recover = { enabled: true, items: [...RECOVER_DEFAULT] }
+const RECOVER_ALIAS = { 다이아: 'diamond', 다이아몬드: 'diamond', 네더라이트: 'netherite', 에메랄드: 'emerald', 겉날개: 'elytra', 엘리트라: 'elytra',
+  토템: 'totem_of_undying', 불사의토템: 'totem_of_undying', 셜커: 'shulker_box', 셜커상자: 'shulker_box', 삼지창: 'trident', 금: 'gold', 철: 'iron',
+  황금사과: 'golden_apple', 마법황금사과: 'enchanted_golden_apple', 인챈트북: 'enchanted_book', 네더별: 'nether_star', 신호기: 'beacon', 바다의심장: 'heart_of_the_sea', 인챈트: '인챈트' }
 if (typeof data.settings.biomeAlerts !== 'boolean') data.settings.biomeAlerts = true
 // movement: time limit for !goto/!go (0 = none), sprinting, swimming, keeping away from dangerous mobs
 data.settings.move = { timeoutSec: config.gotoTimeoutSec ?? 120, sprint: true, swim: true, avoidMobs: true, boat: true, escape: true, ...(data.settings.move || {}) }
@@ -797,6 +800,7 @@ async function start () {
   const itemText = it => (it ? `${itemLabel(it.name)} x${it.count}` : '빈칸')
   client.on('inventory_content', p => {
     const w = String(p.window_id)
+    noteValuables()
     const slots = (p.input || []).map(toSlot)
     state.windows[w] = slots
     if (w === 'inventory') { state.inventory = slots; onInventoryChanged() }
@@ -806,6 +810,7 @@ async function start () {
   })
   client.on('inventory_slot', p => {
     const w = String(p.window_id)
+    noteValuables()
     state.windows[w] = state.windows[w] || []
     state.windows[w][p.slot] = toSlot(p.item)
     if (w === 'inventory') { state.inventory[p.slot] = state.windows[w][p.slot]; onInventoryChanged(p.slot) }
@@ -2011,14 +2016,24 @@ async function start () {
   // the ground for 5 minutes), walk over everything lying around it, then say what we got back and carry on (an
   // exploration that died with us goes on afterwards). Not when the items are gone anyway (lava, fire, the void),
   // when the world keeps inventories, or when it's been too long. !recover on|off|add|remove|list|reset.
-  const RECOVER_ALIAS = { 다이아: 'diamond', 다이아몬드: 'diamond', 네더라이트: 'netherite', 에메랄드: 'emerald', 겉날개: 'elytra', 엘리트라: 'elytra',
-    토템: 'totem_of_undying', 불사의토템: 'totem_of_undying', 셜커: 'shulker_box', 셜커상자: 'shulker_box', 삼지창: 'trident', 금: 'gold', 철: 'iron',
-    황금사과: 'golden_apple', 마법황금사과: 'enchanted_golden_apple', 인챈트북: 'enchanted_book', 네더별: 'nether_star', 신호기: 'beacon', 바다의심장: 'heart_of_the_sea', 인챈트: '인챈트' }
   const isEnchanted = it => armorEnchants(it.raw).length > 0
   const valuableMatch = (it, list = data.settings.recover.items) => it && list.some(k => (k === '인챈트' ? isEnchanted(it) : it.name.includes(k)))
+  const valuablesNow = () => [...(state.inventory || []), ...(state.windows?.armor || []), ...(state.windows?.offhand || [])]
+    .filter(it => it && valuableMatch(it)).map(it => ({ name: it.name, count: it.count, ench: isEnchanted(it) }))
+  // the server empties our inventory (and drops it) just BEFORE it says we died: keep what we had over the last few
+  // seconds, before each inventory update, so the death can use the fullest one
+  function noteValuables () {
+    if (!state.spawned || state.dead || !data.settings?.recover) return
+    const now = Date.now()
+    state.valHist = [...(state.valHist || []).filter(h => now - h.at < 6000), { at: now, items: valuablesNow() }].slice(-40)
+  }
   function noteDeathLoot (cause) {
-    const all = [...(state.inventory || []), ...(state.windows?.armor || []), ...(state.windows?.offhand || [])].filter(Boolean)
-    const items = all.filter(it => valuableMatch(it)).map(it => ({ name: it.name, count: it.count, ench: isEnchanted(it) }))
+    let items = valuablesNow()
+    const total = l => l.reduce((n, i) => n + i.count, 0)
+    // everything already gone (the server emptied it first): use the fullest of the last few seconds
+    const empty = ![...(state.inventory || []), ...(state.windows?.armor || []), ...(state.windows?.offhand || [])].some(Boolean)
+    if (empty) for (const h of state.valHist || []) if (Date.now() - h.at < 4000 && total(h.items) > total(items)) items = h.items
+    state.valHist = []
     state.deathLoot = items.length ? { pos: toFeet(state.me.pos), items, at: Date.now(), cause: cause || null } : null
     if (items.length) log('info', `죽을 때 가진 귀한 아이템: ${items.map(i => `${itemLabel(i.name)} x${i.count}${i.ench ? '(인챈트)' : ''}`).join(', ')} / 위치 ${fmt(state.deathLoot.pos)}`)
   }

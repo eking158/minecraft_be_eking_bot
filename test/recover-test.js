@@ -27,12 +27,14 @@ m.hooks.push((name, p) => {
   }
 })
 // die at (x, z): everything drops there; the server respawns us at (0, 0)
-async function dieAt (x, z, cause = 'death.attack.mob') {
+async function dieAt (x, z, cause = 'death.attack.mob', clearFirst = false) {
   m.client.emit('move_player', { runtime_id: 1n, position: { x, y: 65.62, z }, mode: 'teleport' }); await m.wait(300)
+  const had = inv.filter(x => x.network_id)
+  if (clearFirst) { m.client.emit('inventory_content', { window_id: 'inventory', input: Array(36).fill(EMPTY) }); await m.wait(50) } // live order: emptied, then "you died"
   m.client.emit('set_health', { health: 0 })
   m.client.emit('death_info', { cause, messages: ['Yee 158', 'Zombie'] })
   await m.wait(100)
-  for (const it of inv.filter(x => x.network_id)) {
+  for (const it of had) {
     const id = nextId++
     const g = { id, x: x + (ground.length % 3) - 1, y: 64, z: z + 1, it }
     ground.push(g)
@@ -61,6 +63,13 @@ const nameOf = it => Object.entries(IDS).find(([, id]) => id === it.network_id)?
     check('… and gets it back', (r || '').includes('되찾았어요') && inv.some(x => nameOf(x) === 'diamond_sword'), r)
     check('… picking up the rest lying there too', inv.some(x => nameOf(x) === 'dirt') && !ground.length, JSON.stringify(ground.map(g => nameOf(g.it))))
   }
+  { // like the live server: our inventory is emptied just before we're told we died; still goes back for it
+    inv = Array(36).fill(EMPTY); inv[0] = item('diamond_sword'); send(); await m.wait(200)
+    const n = m.chats().length
+    await dieAt(-18.5, 4.5, 'death.attack.arrow', true)
+    const r = await m.waitFor(() => m.chats().slice(n).find(c => c.includes('되찾았어요') || c.includes('못 갔어요')), 30000)
+    check('inventory emptied before the death notice: still goes back for the sword', (r || '').includes('되찾았어요') && inv.some(x => nameOf(x) === 'diamond_sword'), m.chats().slice(n).join(' | '))
+  }
   { // only dirt (not valuable): stays at the spawn
     inv = Array(36).fill(EMPTY); inv[0] = item('dirt', 5); send(); await m.wait(200)
     await dieAt(15.5, -8.5)
@@ -74,7 +83,7 @@ const nameOf = it => Object.entries(IDS).find(([, id]) => id === it.network_id)?
     const n = m.chats().length
     await dieAt(-12.5, 3.5, 'death.attack.lava')
     await m.waitFor(() => m.chats().slice(n).some(c => c.includes('불에 타서')), 6000)
-    check('died in lava: the enchanted pickaxe burnt, doesn\'t go back', m.chats().slice(n).some(c => c.includes('불에 타서') && c.includes('iron_pickaxe')) && !m.botState().recover, m.chats().slice(n).join(' | '))
+    check('died in lava: the enchanted pickaxe burnt, doesn\'t go back', m.chats().slice(n).some(c => c.includes('불에 타서') && c.includes('철 곡괭이')) && !m.botState().recover, m.chats().slice(n).join(' | '))
     ground.length = 0
   }
   { // the list and on/off
