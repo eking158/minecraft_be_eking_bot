@@ -26,7 +26,7 @@ m.hooks.push((name, p) => {
     const onBed = bed && bed.cells.some(c => c.x === b.x && c.y === b.y && c.z === b.z)
     if (onBed) { // using the bed
       if (monsters) { notSafe++; setTimeout(() => m.client.emit('text', { type: 'translation', needs_translation: true, source_name: '', message: '%tile.bed.notSafe', parameters: [] }), 30) } else {
-        setTimeout(() => m.client.emit('set_entity_data', { runtime_entity_id: 1n, metadata: [{ key: 'flags_extended', type: 'long', value: { sleeping: true } }], tick: 0n }), 30)
+        setTimeout(() => m.client.emit('set_entity_data', { runtime_entity_id: 1n, metadata: [{ key: 'player_flags', type: 'byte', value: 2 }], tick: 0n }), 30)
       }
       return
     }
@@ -75,7 +75,7 @@ const ask = async (cmd, words, ms = 15000) => { const n = m.chats().length; m.sa
     check('own bed: puts it down and sleeps', r.includes('잘 자요') && placedAt.length === 1 && m.botState().sleeping, `${r} / placed ${placedAt.length}`)
     const f = m.botState().me.pos; const p0 = placedAt[0]
     check('… right next to us', Math.hypot(p0.x + 0.5 - f.x, p0.z + 0.5 - f.z) < 3.5)
-    m.client.emit('set_entity_data', { runtime_entity_id: 1n, metadata: [{ key: 'flags_extended', type: 'long', value: { sleeping: false } }], tick: 0n })
+    m.client.emit('set_entity_data', { runtime_entity_id: 1n, metadata: [{ key: 'player_flags', type: 'byte', value: 0 }], tick: 0n })
     await m.wait(300)
   }
   { // monsters near: breaks the bed, picks it up, moves ~20 blocks off, puts it down again and sleeps there
@@ -92,7 +92,15 @@ const ask = async (cmd, words, ms = 15000) => { const n = m.chats().length; m.sa
     check('monsters near: says it moves the bed', said.includes('다른 곳으로 옮겨서'), said)
     check('… broke the bed and picked it up', broken >= 1)
     check('… put it down again away from the first spot, and sleeps', m.botState().sleeping && last && first && Math.hypot(last.x - first.x, last.z - first.z) > 8, `${JSON.stringify(first)} → ${JSON.stringify(last)} / moved ${Math.hypot(m.botState().me.pos.x - start.x, m.botState().me.pos.z - start.z).toFixed(1)}`)
-    m.client.emit('set_entity_data', { runtime_entity_id: 1n, metadata: [{ key: 'flags_extended', type: 'long', value: { sleeping: false } }], tick: 0n })
+    m.client.emit('set_entity_data', { runtime_entity_id: 1n, metadata: [{ key: 'player_flags', type: 'byte', value: 0 }], tick: 0n })
+  }
+  { // awake: the server's sneaking flags (live: they flip while sneaking with a shield) never count as falling asleep
+    const n = m.chats().length
+    m.client.emit('set_entity_data', { runtime_entity_id: 1n, metadata: [{ key: 'flags_extended', type: 'long', value: { sleeping: true } }], tick: 0n })
+    m.client.emit('set_entity_data', { runtime_entity_id: 1n, metadata: [{ key: 'player_flags', type: 'byte', value: 2 }], tick: 0n })
+    await m.wait(300)
+    check('awake, no bed used: flag changes don\'t make it "fall asleep"', !m.botState().sleeping && !m.chats().slice(n).some(c => c.includes('잘 자요')))
+    m.client.emit('set_entity_data', { runtime_entity_id: 1n, metadata: [{ key: 'player_flags', type: 'byte', value: 0 }], tick: 0n })
   }
   { // daytime: doesn't put the bed down
     // pick the bed back up first: break it

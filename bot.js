@@ -626,7 +626,22 @@ async function start () {
       if (m.key === 'max_airdata_max_air' && Number(m.value) > 0) state.me.maxAir = Number(m.value)
     }
     const ext = (p.metadata || []).find(m => m.key === 'flags_extended')?.value
-    if (ext && typeof ext === 'object' && ext.sleeping !== undefined) onSleepingFlag(!!ext.sleeping)
+    // (flags_extended.sleeping is NOT used: live it flipped every few seconds while awake and sneaking with a shield)
+    void ext
+    // the player's own flags byte: bit 2 shows up while asleep in a bed — but it also flips while sneaking (live:
+    // "asleep / awake" every few seconds with the shield up), so only believe it right after we used a bed, and for waking up
+    const pf = (p.metadata || []).find(m => m.key === 'player_flags')
+    if (pf && Number.isFinite(Number(pf.value))) {
+      const v = Number(pf.value)
+      if (v !== state.playerFlags) { state.playerFlags = v; log('move', `player_flags=${v}`) }
+      const bedJustUsed = state.sleepTask?.clickedAt && Date.now() - state.sleepTask.clickedAt < 5000
+      if ((v & 2) && bedJustUsed) onSleepingFlag(true)
+      else if (!(v & 2) && state.sleeping) onSleepingFlag(false)
+    }
+    // right after using a bed: log what the server says about us (to see how it tells us we're asleep)
+    if (state.sleepTask?.clickedAt && Date.now() - state.sleepTask.clickedAt < 3000) {
+      log('info', `침대 사용 뒤 상태 값: ${(p.metadata || []).map(m => `${m.key}=${typeof m.value === 'object' ? JSON.stringify(m.value, (k, v) => (typeof v === 'bigint' ? String(v) : v)).slice(0, 80) : m.value}`).join(' ').slice(0, 400)}`)
+    }
     const flags = (p.metadata || []).find(m => m.key === 'flags')?.value
     if (!flags || typeof flags !== 'object') return
     // head under water: 'breathing' goes off (fast swimming watches this to come up for air)
@@ -1854,7 +1869,7 @@ async function start () {
   function useBed (bed, reply, extra = {}) {
     // a bed we put down earlier counts as ours (we may pick it up again)
     if (!extra.placed) {
-      const mine = (state.ownBeds || []).find(o => o.cells.some(c => c.x === bed.x && c.y === bed.y && c.z === bed.z))
+      const mine = (data.ownBeds || []).find(o => o.cells.some(c => c.x === bed.x && c.y === bed.y && c.z === bed.z))
       if (mine) extra = { ...extra, placed: mine }
     }
     followTarget = ''
@@ -1883,7 +1898,7 @@ async function start () {
       state.sleepTask = null
       gotoTarget = null
       log('info', '침대에서 잠들었어요')
-      ;(t?.reply || say)('잘 자요... (일어나려면 ' + PREFIX + 'wake)')
+      if (t) t.reply('잘 자요... (일어나려면 ' + PREFIX + 'wake)') // only when we went to bed ourselves
     } else {
       log('info', '잠에서 깼어요')
     }
@@ -1918,9 +1933,11 @@ async function start () {
   state.bedTask = null // { phase: 'place' | 'break' | 'pickup' | 'move', reply, moves, ... }
   // a spot for a bed next to us: foot cell A (beside us) and head cell B one further the same way; both open (2
   // high) on full solid ground. Returns { foot, head, dir: [dx, dz], yaw } or null
+  // blocks a bed can be put over (anything else not solid, like a bush or a flower, makes the server refuse it)
+  const BED_REPLACEABLE = /^(air|short_grass|tall_grass|grass|fern|large_fern|snow_layer|dead_bush|seagrass|vine)$/
   function bedSpot (avoid = new Set()) {
     const f = feetCell()
-    const open = (x, y, z) => { const b = blockInfo(x, y, z); return b && !b.solid && !/water|lava|fire/.test(b.name) }
+    const open = (x, y, z) => { const b = blockInfo(x, y, z); return b && (b.air || BED_REPLACEABLE.test(b.name)) }
     const out = []
     for (const [dx, dz] of DIRS4) {
       for (const k of [1, 2]) {
@@ -1961,7 +1978,7 @@ async function start () {
         T.phase = 'walk'; return
       }
       if (now - (T.clickedAt || 0) < 1500) return
-      if (T.tries >= 4) { state.bedTask = null; T.reply('침대를 놓지 못했어요 (서버가 받아주지 않았어요)'); return }
+      if (T.tries >= 6) { state.bedTask = null; T.reply('침대를 놓지 못했어요 (서버가 받아주지 않았어요)'); return }
       T.tries++; T.clickedAt = now; T.spot = spot
       const ground = { x: spot.foot.x, y: spot.foot.y - 1, z: spot.foot.z }
       state.me.yaw = spot.yaw; state.me.pitch = pitchTo(state.me.pos, { x: ground.x + 0.5, y: ground.y + 1, z: ground.z + 0.5 }); state.faceUntil = now + 1500
@@ -1979,11 +1996,15 @@ async function start () {
         const pos = { x: at.x, y: at.y, z: at.z }
         log('info', `침대를 놓았어요: (${pos.x}, ${pos.y}, ${pos.z})`)
         const own = { cells: [sp.foot, sp.head] }
-        state.ownBeds = [...(state.ownBeds || []), own].slice(-5)
+        data.ownBeds = [...(data.ownBeds || []), own].slice(-5); saveData() // remembered across restarts
         useBed(pos, T.reply, { placed: own, moves: T.moves, avoid: T.avoid })
         return
       }
-      if (now - T.clickedAt > 1500) T.phase = 'place'
+      if (now - T.clickedAt > 1500) { // not there: try another spot next time
+        T.avoid.add(`${sp.foot.x},${sp.foot.z}`)
+        log('info', `침대가 안 놓였어요 (${sp.foot.x}, ${sp.foot.y}, ${sp.foot.z}: ${blockInfo(sp.foot.x, sp.foot.y, sp.foot.z)?.name}), 다른 자리로 해요`)
+        T.phase = 'place'
+      }
       return
     }
     if (T.phase === 'break') { // dig our bed up (it drops as an item)
@@ -2022,7 +2043,7 @@ async function start () {
     const moves = (t.moves || 0) + 1
     const avoid = t.avoid || new Set()
     if (t.placed) {
-      state.ownBeds = (state.ownBeds || []).filter(o => o !== t.placed)
+      data.ownBeds = (data.ownBeds || []).filter(o => JSON.stringify(o.cells) !== JSON.stringify(t.placed.cells)); saveData()
       for (const c of t.placed.cells) avoid.add(`${c.x},${c.z}`)
       state.bedTask = { phase: 'break', cells: t.placed.cells, reply: t.reply, startedAt: Date.now(), moves, avoid }
     } else state.bedTask = { phase: 'move', reply: t.reply, startedAt: Date.now(), moves, avoid } // someone else's bed: leave it, use ours elsewhere
