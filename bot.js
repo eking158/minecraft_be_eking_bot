@@ -190,6 +190,8 @@ if (data.settings.combat.shield === undefined) data.settings.combat.shield = tru
 // going back for our things after dying: on/off and which items count as worth it (parts of item ids; '인챈트' = anything enchanted)
 const RECOVER_DEFAULT = ['diamond', 'netherite', 'emerald', 'elytra', 'totem_of_undying', 'enchanted_golden_apple', 'shulker_box', 'trident', 'nether_star', 'heart_of_the_sea', 'beacon', '인챈트']
 if (typeof data.settings.recover !== 'object' || !data.settings.recover) data.settings.recover = { enabled: true, items: [...RECOVER_DEFAULT] }
+// whole groups the recover list can name (parts of item ids), shown first in the web picker
+const RECOVER_GROUPS = [{ id: 'diamond', ko: '다이아몬드로 된 모든 것' }, { id: 'netherite', ko: '네더라이트로 된 모든 것' }, { id: 'iron', ko: '철로 된 모든 것' }, { id: 'gold', ko: '금으로 된 모든 것' }, { id: 'emerald', ko: '에메랄드로 된 모든 것' }, { id: 'shulker_box', ko: '모든 셜커 상자' }, { id: '인챈트', ko: '인챈트된 모든 것' }]
 const RECOVER_ALIAS = { 다이아: 'diamond', 다이아몬드: 'diamond', 네더라이트: 'netherite', 에메랄드: 'emerald', 겉날개: 'elytra', 엘리트라: 'elytra',
   토템: 'totem_of_undying', 불사의토템: 'totem_of_undying', 셜커: 'shulker_box', 셜커상자: 'shulker_box', 삼지창: 'trident', 금: 'gold', 철: 'iron',
   황금사과: 'golden_apple', 마법황금사과: 'enchanted_golden_apple', 인챈트북: 'enchanted_book', 네더별: 'nether_star', 신호기: 'beacon', 바다의심장: 'heart_of_the_sea', 인챈트: '인챈트' }
@@ -200,8 +202,32 @@ const TIMEOUT_MAX = 3600
 data.settings.version = data.settings.version || 1
 
 // Single place that validates and applies a settings change, whoever makes it.
-function updateSettings ({ alertMobs, alertRadius, weatherAlerts, autoEat, biomeAlerts, move }, by) {
+function updateSettings ({ alertMobs, alertRadius, weatherAlerts, autoEat, biomeAlerts, move, combat, autoArmor, recover }, by) {
   const s = data.settings
+  if (combat !== undefined) {
+    if (combat.enabled !== undefined) s.combat.enabled = !!combat.enabled
+    if (combat.hunt !== undefined) s.combat.hunt = !!combat.hunt
+    if (combat.style !== undefined) {
+      if (!['melee', 'ranged'].includes(combat.style)) throw new Error('전투 스타일은 melee(근접) 또는 ranged(원거리)예요')
+      s.combat.style = combat.style
+    }
+    if (combat.shield !== undefined) s.combat.shield = !!combat.shield
+    if (combat.huntBelow !== undefined) {
+      const n = Number(combat.huntBelow)
+      if (!Number.isFinite(n) || n < 0 || n > 256) throw new Error('사냥 기준 음식 개수는 0~256 이어야 해요')
+      s.combat.huntBelow = Math.round(n)
+    }
+  }
+  if (autoArmor !== undefined) s.autoArmor = !!autoArmor
+  if (recover !== undefined) {
+    if (recover.enabled !== undefined) s.recover.enabled = !!recover.enabled
+    if (recover.items !== undefined) {
+      const list = (Array.isArray(recover.items) ? recover.items : String(recover.items).split(','))
+        .map(x => String(x).trim().toLowerCase().replace(/^minecraft:/, '').replace(/\s+/g, '_')).filter(Boolean)
+      if (list.length > 60) throw new Error('귀한 아이템은 60개까지 적을 수 있어요')
+      s.recover.items = [...new Set(list.map(x => RECOVER_ALIAS[x.replace(/_/g, '')] || x))]
+    }
+  }
   if (alertMobs !== undefined) {
     if (!Array.isArray(alertMobs)) throw new Error('alertMobs 는 목록이어야 해요')
     s.alertMobs = [...new Set(alertMobs.map(resolveMob).filter(Boolean))]
@@ -233,7 +259,7 @@ function updateSettings ({ alertMobs, alertRadius, weatherAlerts, autoEat, biome
   }
   s.version++
   saveData()
-  log('info', `알림 설정 변경 (${by}): 몹 ${s.alertMobs.length}종, 범위 ${s.alertRadius}블록, 뇌우 ${s.weatherAlerts.thunder ? '켬' : '끔'}, 비 ${s.weatherAlerts.rain ? '켬' : '끔'}, 자동 먹기 ${s.autoEat.enabled ? s.autoEat.below + ' 이하' : '끔'}, ${moveSummary()}`)
+  log('info', `알림 설정 변경 (${by}): 몹 ${s.alertMobs.length}종, 범위 ${s.alertRadius}블록, 뇌우 ${s.weatherAlerts.thunder ? '켬' : '끔'}, 비 ${s.weatherAlerts.rain ? '켬' : '끔'}, 자동 먹기 ${s.autoEat.enabled ? s.autoEat.below + ' 이하' : '끔'}, 전투 ${s.combat?.enabled ? '켬' : '끔'}, 동물 사냥 ${s.combat?.hunt === false ? '끔' : '켬'}, 방어구 자동 ${s.autoArmor === false ? '끔' : '켬'}, 아이템 찾으러 가기 ${s.recover?.enabled === false ? '끔' : '켬'}, ${moveSummary()}`)
 }
 
 const fmtTimeout = t => (!t ? '제한 없음' : t % 60 ? `${t}초` : `${t / 60}분`)
@@ -354,6 +380,27 @@ const placesReady = () => { if (MANAGED && !shared.worldKey) throw new Error('�
 data.chests = data.chests || {}
 data.chestWorlds = data.chestWorlds || {}
 data.chestsVersion = data.chestsVersion || 1
+// every item the server knows (from its item registry, kept after a disconnect) for the web page's item pickers
+let knownItems = []
+function itemChoices () {
+  const names = new Set(knownItems.length ? knownItems : [...Object.keys(ITEM_KO), ...FOOD.keys()])
+  const held = new Set((current?.status()?.inventory || []).map(it => it.name))
+  for (const n of held) names.add(n)
+  return [...names].sort().map(id => ({ id, ko: itemLabel(id) !== id ? itemLabel(id) : '', en: itemEnglish(id), held: held.has(id) }))
+}
+// English display names (minecraft-data), so the web picker can be searched by them too
+let itemEnNames = null
+function itemEnglish (id) {
+  if (!itemEnNames) {
+    itemEnNames = {}
+    try {
+      const md = require('minecraft-data')
+      const v = md.versions.bedrock[0].minecraftVersion
+      for (const it of md(`bedrock_${v}`).itemsArray) itemEnNames[it.name] = it.displayName
+    } catch {}
+  }
+  return itemEnNames[id] || ''
+}
 // '철 삽' → '철 삽으로', '돌 곡괭이' → '돌 곡괭이로' (a final consonant other than ㄹ takes 으로)
 // '좀비' → '좀비가', '스켈레톤' → '스켈레톤이'
 const withI = w => { const c = String(w).charCodeAt(String(w).length - 1) - 0xac00; return `${w}${c >= 0 && c < 11172 && c % 28 ? '이' : '가'}` }
@@ -760,6 +807,7 @@ async function start () {
 
   client.on('item_registry', p => {
     for (const it of p.itemstates || []) state.items.set(it.runtime_id, shortName(it.name))
+    knownItems = [...new Set(state.items.values())].filter(n => n && !/^(element_\d|info_update|reserved|unknown|client_request|chemistry|compound|lab_table|material_reducer|element_constructor|camera$|.*_placeholder)/.test(n)).sort()
   })
 
   client.on('spawn', () => {
@@ -5869,6 +5917,7 @@ async function start () {
         hotbar: Array.from({ length: 9 }, (_, i) => slotView(state.inventory[i])),
         backpack: Array.from({ length: 27 }, (_, i) => slotView(state.inventory[i + 9])),
         armor: (state.windows.armor || []).map(slotView),
+        armorInfo: [0, 1, 2, 3].map(i => { const it = state.windows.armor?.[i]; return it ? { name: itemLabel(it.name), why: armorScore(it)?.why || '' } : null }),
         offhand: (state.windows.offhand || []).map(slotView),
         selected: state.selectedSlot ?? null
       },
@@ -5877,6 +5926,11 @@ async function start () {
       dead: !!state.dead,
       biome: biomeOf(state.me.pos),
       sleeping: !!state.sleeping,
+      combat: (() => { const w = bestWeapon(); const h = state.hunt && state.mobs.get(state.hunt.id); return { weapon: w ? itemLabel(w.it.name) : null, canFight: !!(w && w.tier >= 4) || hasBow(), bow: bowSlot() >= 0, arrows: arrowCount(), shield: hasShieldOff() ? 'offhand' : state.inventory.some(it => it?.name === 'shield') ? 'inventory' : null, shieldUp: !!state.shieldUp, drawing: !!state.bow, target: h ? { kind: state.hunt.kind, mob: mobLabel(shortName(h.type)), hits: state.hunt.hits } : null, food: foodCount() } })(),
+      recovering: state.recover ? { pos: state.recover.pos, items: lootText(state.recover.items), phase: state.recover.phase } : null,
+      riding: state.boat?.riding && state.boat.kind ? rideLabel(state.boat) : null,
+      bedTask: state.bedTask ? state.bedTask.phase : null,
+      chestTask: state.chestTask ? { name: state.chestTask.name, phase: state.chestTask.phase } : null,
       world: state.world.summary(),
       ground: state.me.pos ? (() => { const f = toFeet(state.me.pos); return state.world.groundBelow(f.x, f.y - 0.01, f.z) })() : null,
       food: state.inventory.slice(0, 9).filter(it => it && FOOD.has(it.name) && !FOOD.get(it.name).risky).map(it => `${FOOD.get(it.name).ko} x${it.count}`),
@@ -6257,6 +6311,7 @@ if (config.webPort !== 0 || MANAGED) {
         return { ok: true, message: '터널을 껐어요' + (WebGuard.viaTunnel(req) ? ' (이 페이지도 곧 끊겨요)' : '') }
       })
     }
+    if (req.url === '/api/items') { res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); return res.end(JSON.stringify({ items: itemChoices(), groups: RECOVER_GROUPS })) }
     if (req.url === '/api/status') {
       const body = {
         connected: shared.connected,
@@ -6374,8 +6429,8 @@ if (config.webPort !== 0 || MANAGED) {
       req.on('data', c => { body += c; if (body.length > 20000) req.destroy() })
       req.on('end', () => {
         try {
-          const { alertMobs, alertRadius, weatherAlerts, autoEat, biomeAlerts, move } = JSON.parse(body)
-          updateSettings({ alertMobs, alertRadius, weatherAlerts, autoEat, biomeAlerts, move }, '웹')
+          const { alertMobs, alertRadius, weatherAlerts, autoEat, biomeAlerts, move, combat, autoArmor, recover } = JSON.parse(body)
+          updateSettings({ alertMobs, alertRadius, weatherAlerts, autoEat, biomeAlerts, move, combat, autoArmor, recover }, '웹')
           json(200, { ok: true, settings: data.settings })
         } catch (err) { json(400, { error: err.message }) }
       })

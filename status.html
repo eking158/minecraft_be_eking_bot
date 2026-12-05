@@ -66,6 +66,15 @@
   .slot { border: 1px solid var(--line); border-radius: 6px; min-height: 48px; padding: 3px 4px; font-size: 11px; line-height: 1.25;
           display: flex; flex-direction: column; justify-content: space-between; background: var(--bg); min-width: 0; }
   .slot .n { color: var(--muted); font-size: 10px; }
+  .slots.armorSlots { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .picker { display: grid; gap: 6px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); font-size: 13px; }
+  .chip button { border: 0; background: none; color: var(--muted, inherit); padding: 0 4px; font-size: 14px; line-height: 1; cursor: pointer; }
+  .chip input.cnt, .pickadd input.cnt { width: 4.2em; padding: 1px 4px; }
+  .pickadd { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+  .pickadd input[list] { flex: 1; min-width: 140px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; }
+  .chestRow { display: grid; gap: 4px; padding: 8px 0; border-bottom: 1px solid var(--line); }
   .slot .i { overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; word-break: keep-all; }
   .slot .c { font-variant-numeric: tabular-nums; text-align: right; font-weight: 600; }
   .slot.empty { opacity: .45; }
@@ -140,6 +149,7 @@
       <div class="bar air"><span id="air" style="width:0"></span></div>
       <div class="sub" id="time"></div>
       <div class="sub" id="biome"></div>
+      <div class="sub" id="combatLine"></div>
     </section>
 
     <section class="card">
@@ -216,6 +226,21 @@
       </form>
     </section>
 
+    <section class="card wide">
+      <h2>상자 <span class="sub">(월드마다 따로 · 같은 월드의 봇끼리 같이 써요 · 게임에서 !chest 로도 관리)</span></h2>
+      <div id="chestList"></div>
+      <form class="addplace" id="chestForm" autocomplete="off">
+        <input id="chestName" placeholder="상자 이름" maxlength="30" required>
+        <input id="chestX" type="number" step="1" placeholder="x">
+        <input id="chestY" type="number" step="1" placeholder="y">
+        <input id="chestZ" type="number" step="1" placeholder="z">
+        <button type="submit" class="primary">좌표로 추가</button>
+        <button type="button" id="chestNear">봇 근처 상자로 추가</button>
+        <span id="chestMsg"></span>
+      </form>
+      <div class="sub" style="margin-top:6px">넣을 것: 가지고 있으면 전부 넣어요 · 뺄 것: 봇이 그 개수만큼 갖도록 꺼내요 · 아이템은 id 일부(cobblestone, diamond)나 한국어(흙, 다이아)로 적어요</div>
+    </section>
+
     <section class="card">
       <h2>예약된 알림</h2>
       <ul id="reminders"></ul>
@@ -248,6 +273,8 @@
       <div class="slots" id="hotbar"></div>
       <div class="group">가방</div>
       <div class="slots" id="backpack"></div>
+      <div class="group">갑옷 <span class="sub">· 더 좋은 방어구를 받으면 알아서 입어요 (설정에서 끌 수 있어요)</span></div>
+      <div class="slots armorSlots" id="armorSlots"></div>
       <div class="sub" id="gear" style="margin-top:6px"></div>
       <details style="margin-top:10px">
         <summary class="sub">최근 인벤토리 기록 (서버가 보낸 인벤토리 정보 · 근처에 떨어진 아이템 · 주운 아이템)</summary>
@@ -278,6 +305,18 @@
         <label title="걸어 나갈 수 없는 구덩이에 갇히면 흙을 캐서 쌓거나 계단을 파서 빠져나와요 (자연 블록만 캐요)"><input type="checkbox" id="mvEscape"> 구덩이에 갇히면 파서 나오기</label>
       </div>
       <div class="row">
+        <label title="다이아몬드 이상 검·도끼가 있으면 적대적인 몹을 잡아요 (가만히 있을 땐 주변을 돌며 사냥, 이동 중엔 가까이 온 몹만). 없으면 달라고 해요"><input type="checkbox" id="cbOn"> 전투 모드</label>
+        <label title="원거리: 활과 화살이 있으면 떨어져서 쏘고, 바짝 붙으면 검으로 · 근접: 검·도끼로 싸우고 근접 무기가 없을 때만 활">선호 <select id="cbStyle"><option value="melee">근접</option><option value="ranged">원거리 (활)</option></select></label>
+        <label title="방패가 있으면 왼손에 들고, 적대적인 몹이 가까이 오거나 스켈레톤이 노리면 웅크려서 막아요"><input type="checkbox" id="cbShield"> 방패 쓰기</label>
+        <label title="전투 모드가 아니어도, 돌 검 이상이 있고 음식이 정한 개수 이하일 때 야생 동물(소·돼지·양·닭·토끼)을 잡아 음식을 모아요. 길들인·끈 묶은·번식시킨·이름 붙인 동물, 새끼와 그 근처, 사람 16블록 안, 울타리 안, 저장된 장소 100블록 안 동물은 건드리지 않아요"><input type="checkbox" id="cbHunt"> 동물 사냥</label>
+        <label>음식 <input type="number" id="cbHuntBelow" min="0" max="256" step="1" style="width:4em"> 개 이하일 때만</label>
+        <label title="더 좋은 방어구(재질 → 인챈트 → 내구도)를 받으면 알아서 입어요"><input type="checkbox" id="armorOn"> 방어구 알아서 입기</label>
+        <label title="귀한 아이템을 가진 채 죽으면 리스폰 뒤 죽은 자리로 먼저 가서 주워요"><input type="checkbox" id="recOn"> 죽으면 아이템 찾으러 가기</label>
+      </div>
+      <div class="row">
+        <div style="flex:1"><span>귀한 아이템</span> <span class="sub">(목록에서 고르거나 검색 · '다이아몬드로 된 모든 것'처럼 묶음도 골라요)</span><div id="recPicker"></div></div>
+      </div>
+      <div class="row">
         <span class="sub" id="mobSummary"></span>
         <button type="button" id="selHostile">적대적인 몹 모두</button>
         <button type="button" id="selAll">전체 선택</button>
@@ -303,6 +342,7 @@
     </section>
   </div>
 </main>
+<datalist id="itemList"></datalist><datalist id="recList"></datalist>
 <script>
 const $ = id => document.getElementById(id)
 const fmt = p => p ? `${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}` : '–'
@@ -332,6 +372,7 @@ async function refresh () {
       return
     }
     last = await r.json()
+    if (Date.now() - itemsLoadedAt > (itemOpts.length < 50 ? 10000 : 300000)) loadItems()
   } catch {
     $('conn').textContent = '봇 프로그램에 연결할 수 없어요'; $('conn').className = 'status off'
     return
@@ -346,7 +387,7 @@ async function refresh () {
   $('since').textContent = d.connected && d.since ? `${dur(Date.now() - d.since)} 동안 접속` : ''
 
   $('pos').textContent = fmt(b?.pos)
-  $('moving').textContent = b?.dead ? '죽음 · 리스폰 기다리는 중' : b?.sleeping ? '침대에서 자는 중' : b?.eating ? `${b.eating} 먹는 중` : b?.fleeing ? '크리퍼를 피하는 중!' : b?.boat?.trip ? (b.boat.riding ? '보트로 물을 건너는 중' : '보트 꺼내는/줍는 중') : b?.boat?.riding ? (b.boat.target ? `보트로 (${b.boat.target.x}, ${b.boat.target.z}) 가는 중` : '보트에 타 있어요') : b?.boat ? '보트 타는 중…' : b?.escaping && !b?.explore ? '구덩이에서 빠져나가는 중' : b?.explore ? `탐험 중 (${b.explore.chunks}개 청크${b.explore.radius ? ', 반경 ' + b.explore.radius : ''}${b.explore.waiting ? ', 갇혀서 기다리는 중' : b.escaping ? ', 구덩이에서 빠져나가는 중' : b.explore.backtracking ? ', 막혀서 되돌아가는 중' : ''})` : b?.route ? `경로 이동 중 ${b.route.i + 1}/${b.route.stops.length}: ${b.route.stops[b.route.i]}${b.route.loop ? ' (반복)' : ''}` : b?.follow ? `${b.follow} 님 따라가는 중` : b?.goto ? `(${Math.round(b.goto.x)}, ${Math.round(b.goto.z)}) 로 이동 중` : '대기 중'
+  $('moving').textContent = b?.dead ? '죽음 · 리스폰 기다리는 중' : b?.recovering ? `죽은 자리로 아이템 찾으러 가는 중 (${b.recovering.items})` : b?.riding ? `${b.riding} 타는 중${b.goto ? ` → (${Math.round(b.goto.x)}, ${Math.round(b.goto.z)})` : ''}` : b?.bedTask ? '침대 놓는/옮기는 중' : b?.chestTask ? `'${b.chestTask.name}' 상자 정리하는 중 (${({ walk: '가는 중', opening: '여는 중', loading: '여는 중', moving: '옮기는 중' })[b.chestTask.phase] || b.chestTask.phase})` : b?.sleeping ? '침대에서 자는 중' : b?.eating ? `${b.eating} 먹는 중` : b?.fleeing ? '크리퍼를 피하는 중!' : b?.boat?.trip ? (b.boat.riding ? '보트로 물을 건너는 중' : '보트 꺼내는/줍는 중') : b?.boat?.riding ? (b.boat.target ? `보트로 (${b.boat.target.x}, ${b.boat.target.z}) 가는 중` : '보트에 타 있어요') : b?.boat ? '보트 타는 중…' : b?.escaping && !b?.explore ? '구덩이에서 빠져나가는 중' : b?.explore ? `탐험 중 (${b.explore.chunks}개 청크${b.explore.radius ? ', 반경 ' + b.explore.radius : ''}${b.explore.waiting ? ', 갇혀서 기다리는 중' : b.escaping ? ', 구덩이에서 빠져나가는 중' : b.explore.backtracking ? ', 막혀서 되돌아가는 중' : ''})` : b?.route ? `경로 이동 중 ${b.route.i + 1}/${b.route.stops.length}: ${b.route.stops[b.route.i]}${b.route.loop ? ' (반복)' : ''}` : b?.follow ? `${b.follow} 님 따라가는 중` : b?.goto ? `(${Math.round(b.goto.x)}, ${Math.round(b.goto.z)}) 로 이동 중` : '대기 중'
   const hp = b?.health, max = b?.maxHealth || 20, food = b?.hunger
   $('hpText').textContent = hp == null ? '?' : `${Math.round(hp)} / ${Math.round(max)}`
   $('hp').style.width = hp == null ? '0' : `${Math.max(0, Math.min(100, hp / max * 100))}%`
@@ -364,9 +405,12 @@ async function refresh () {
   $('online').replaceChildren(...(b?.online?.length ? b.online.map(n => el('span', 'chip', n)) : [el('span', 'empty', '없음')]))
   list($('nearby'), (b?.nearby || []).sort((x, y) => x.distance - y.distance).map(p => [p.name, `${p.biome ? p.biome + ' · ' : ''}${p.distance}m`]), '근처에 아무도 없어요')
   $('biome').textContent = b?.biome ? `바이옴: ${b.biome.ko}` : ''
+  const cb = b?.combat, st = d.settings || {}
+  $('combatLine').textContent = !b ? '' : `전투 ${st.combat?.enabled ? '켜짐' : '꺼짐'} (${st.combat?.style === 'ranged' ? '원거리' : '근접'}) · 무기 ${cb?.weapon || '없음'}${st.combat?.enabled && cb && !cb.canFight ? ' (다이아몬드 이상 검·도끼나 활 필요)' : ''} · 활 ${cb?.bow ? `화살 ${cb.arrows}개` : '없음'} · 방패 ${cb?.shield === 'offhand' ? (cb.shieldUp ? '막는 중' : '왼손') : cb?.shield ? '가방에 있음' : '없음'}${cb?.drawing ? ' · 활 당기는 중' : ''}${cb?.target ? ` · 지금 ${cb.target.kind === 'food' ? '사냥' : '싸우는'} 상대: ${cb.target.mob} (${cb.target.hits}번 때림)` : ''} · 음식 ${cb?.food ?? '?'}개`
   list($('mobs'), (b?.alertMobs || []).sort((x, y) => x.distance - y.distance).map(m => [m.type, `${m.distance}m`, m.distance < 12 ? 'alert' : '']), '없어요')
   $('mobCount').textContent = b ? `보이는 엔티티 ${b.mobCount}개` : ''
   renderPlaces(d)
+  renderChests(d)
   $('stay').textContent = d.stay ? `자리 지키는 중: ${fmt(d.stay)}` : ''
   list($('reminders'), (d.reminders || []).sort((x, y) => x.inMs - y.inMs).map(r => [r.text, `${dur(r.inMs)} 뒤`]), '예약된 알림이 없어요')
   renderInventory(b)
@@ -412,8 +456,15 @@ function renderInventory (b) {
   $('invNote').textContent = !b ? '' : !s?.received ? '(서버에서 인벤토리 정보를 아직 못 받았어요)' : `(먹을 음식: ${b.food?.length ? b.food.join(', ') : '단축바에 없음'})`
   $('hotbar').replaceChildren(...(s?.hotbar || Array(9).fill(null)).map((it, i) => slotCell(it, i + 1, s?.selected === i)))
   $('backpack').replaceChildren(...(s?.backpack || Array(27).fill(null)).map((it, i) => slotCell(it, i + 10)))
+  const armorNames = ['머리', '몸통', '다리', '발']
+  $('armorSlots').replaceChildren(...armorNames.map((label, i) => {
+    const a = s?.armorInfo?.[i]
+    const c = el('div', 'slot' + (a ? '' : ' empty'))
+    c.title = a ? `${label}: ${a.name}${a.why ? ' · ' + a.why : ''}` : `${label}: 없음`
+    c.append(el('span', 'n', label), el('span', 'i', a ? a.name : ''), el('span', 'c', a?.why ? a.why.replace(/^.*?방어 /, '방어 ').slice(0, 24) : ''))
+    return c
+  }))
   const gear = []
-  if (s?.armor?.some(Boolean)) gear.push('갑옷: ' + s.armor.filter(Boolean).map(x => x.name).join(', '))
   if (s?.offhand?.some(Boolean)) gear.push('왼손: ' + s.offhand.filter(Boolean).map(x => x.name).join(', '))
   $('gear').textContent = gear.join(' · ')
   const ev = b?.invEvents || []
@@ -516,6 +567,142 @@ $('addBot').addEventListener('click', async () => {
   if (await placeApi({ action: 'savebot', name: $('addName').value })) $('addForm').reset()
 })
 
+// ---- item picker: chosen items as chips, plus a search box with a dropdown of every item the server knows ----
+let itemOpts = [], itemGroups = [], itemsLoadedAt = 0
+async function loadItems () {
+  itemsLoadedAt = Date.now()
+  try {
+    const r = await fetch('api/items', { cache: 'no-store' }); if (!r.ok) return
+    const d = await r.json(); itemOpts = d.items || []; itemGroups = d.groups || []
+    const opt = o => { const x = el('option'); x.value = o.id; x.label = [o.ko, o.en, o.held ? '가지고 있음' : ''].filter(Boolean).join(' · ') || o.id; return x }
+    const held = itemOpts.filter(o => o.held); const rest = itemOpts.filter(o => !o.held)
+    $('itemList').replaceChildren(...[...held, ...rest].map(opt))
+    $('recList').replaceChildren(...[...itemGroups, ...held, ...rest].map(opt))
+    for (const p of pickers) p.redraw()
+  } catch {}
+}
+const itemText = id => { const o = itemGroups.find(x => x.id === id) || itemOpts.find(x => x.id === id); const name = o?.ko || o?.en; return name ? `${name} (${id})` : id }
+// typed text → an item id: an exact id / Korean / English name, else the one item whose name contains it; an English id
+// fragment matching several (e.g. 'log') stays as it is (the bot matches parts of ids). { id } or { error }
+function resolveItem (text) {
+  const t = text.trim(); if (!t) return {}
+  const m = /\(([^()]+)\)\s*$/.exec(t); if (m) return { id: m[1].trim() }
+  const norm = x => String(x || '').toLowerCase().replace(/[\s_]+/g, '')
+  const q = norm(t.replace(/^minecraft:/i, ''))
+  const all = [...itemGroups, ...itemOpts]
+  const exact = all.find(o => norm(o.id) === q || norm(o.ko) === q || norm(o.en) === q)
+  if (exact) return { id: exact.id }
+  const hits = all.filter(o => norm(o.id).includes(q) || norm(o.ko).includes(q) || norm(o.en).includes(q))
+  if (hits.length === 1) return { id: hits[0].id }
+  if (/^[a-z0-9_ ]+$/i.test(t) && hits.length) return { id: t.toLowerCase().replace(/\s+/g, '_') }
+  if (!hits.length) return itemOpts.length ? { error: `'${t}' 이름의 아이템이 없어요` } : { id: t }
+  return { error: `'${t}' 에 맞는 게 ${hits.length}개예요: ${hits.slice(0, 5).map(o => o.ko || o.en || o.id).join(', ')}${hits.length > 5 ? ' …' : ''} — 목록에서 골라 주세요` }
+}
+const pickers = new Set()
+// initial: an array of items, or { item: count } for a picker with counts
+function itemPicker (initial, { list = 'itemList', onChange, onTouch } = {}) {
+  let withCount = !Array.isArray(initial); let items = []
+  const wrap = el('div', 'picker'); const chips = el('div', 'chips'); const addRow = el('div', 'pickadd')
+  const input = el('input'); input.setAttribute('list', list); input.placeholder = '아이템 검색 · 목록에서 고르기'; input.autocomplete = 'off'
+  const cnt = el('input'); cnt.type = 'number'; cnt.min = '1'; cnt.max = '2304'; cnt.value = '16'; cnt.className = 'cnt'; cnt.title = '개수'
+  const add = el('button', null, '추가'); add.type = 'button'
+  const changed = () => { draw(); onChange?.() }
+  function draw () {
+    chips.replaceChildren()
+    if (!items.length) chips.append(el('span', 'sub', '(없음)'))
+    items.forEach((e, i) => {
+      const c = el('span', 'chip'); c.append(itemText(e[0]))
+      if (withCount) {
+        const n = el('input'); n.type = 'number'; n.min = '1'; n.max = '2304'; n.value = e[1]; n.className = 'cnt'; n.title = '개수'
+        n.addEventListener('input', () => { e[1] = Math.max(1, Math.round(Number(n.value)) || 1); onChange?.() })
+        c.append('×', n)
+      }
+      const x = el('button', null, '✕'); x.type = 'button'; x.title = '빼기'; x.onclick = () => { items.splice(i, 1); changed() }
+      c.append(x); chips.append(c)
+    })
+  }
+  const note = el('span', 'sub')
+  function doAdd () {
+    const r = resolveItem(input.value); note.textContent = r.error || ''; note.className = r.error ? 'err' : 'sub'
+    const id = r.id; if (!id) return
+    const n = Math.max(1, Math.round(Number(cnt.value)) || 1)
+    const k = items.findIndex(e => e[0] === id)
+    if (k >= 0) items[k][1] = n; else items.push([id, n])
+    input.value = ''; changed()
+  }
+  add.onclick = doAdd
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); doAdd() } })
+  // picked from the dropdown (not typed): add it right away (with counts: wait for the count and 추가)
+  input.addEventListener('input', e => {
+    if (withCount || (e.inputType && e.inputType !== 'insertReplacementText')) return
+    if ([...$(list).options].some(o => o.value === input.value)) doAdd()
+  })
+  wrap.addEventListener('focusin', () => onTouch?.())
+  addRow.append(input); if (withCount) addRow.append('×', cnt); addRow.append(add)
+  addRow.append(note)
+  wrap.append(chips, addRow)
+  const api = {
+    el: wrap,
+    set (v) { withCount = !Array.isArray(v); items = withCount ? Object.entries(v || {}) : (v || []).map(x => [x, null]); draw() },
+    get: () => withCount ? Object.fromEntries(items) : items.map(e => e[0]),
+    redraw: draw
+  }
+  api.set(initial); pickers.add(api)
+  return api
+}
+const recPick = itemPicker([], { list: 'recList', onChange: () => setDirty(true) })
+$('recPicker').append(recPick.el)
+
+// ---- chests ----
+let chestsShown = null, chestEditing = false
+async function chestApi (body) {
+  const msg = $('chestMsg'); msg.className = ''; msg.textContent = '…'
+  try {
+    const r = await fetch('api/chests', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    const res = await r.json()
+    if (!r.ok) throw new Error(res.error || '실패')
+    msg.className = 'ok'; msg.textContent = res.message || '완료'
+    chestsShown = null; chestEditing = false
+    await refresh()
+    return true
+  } catch (err) { msg.className = 'err'; msg.textContent = err.message; return false }
+}
+function renderChests (d, force) {
+  if (!force && (chestEditing || chestsShown === d.chestsVersion)) return
+  chestsShown = d.chestsVersion
+  for (const p of pickers) if (p.chest) pickers.delete(p)
+  const box = $('chestList'); box.replaceChildren()
+  const entries = Object.entries(d.chests || {}).sort((a, b) => a[0].localeCompare(b[0], 'ko'))
+  if (!entries.length) { box.append(el('div', 'empty', '정해진 상자가 없어요')); return }
+  for (const [name, c] of entries) {
+    const row = el('div', 'chestRow')
+    const head = el('div', 'pname', `${name} · ${c.x}, ${c.y}, ${c.z}`)
+    const touch = () => { chestEditing = true }
+    const put = itemPicker(c.put || [], { onTouch: touch, onChange: touch }); put.chest = true
+    const take = itemPicker({ ...(c.take || {}) }, { onTouch: touch, onChange: touch }); take.chest = true
+    const act = el('div', 'pact')
+    const b = (label, fn, cls) => { const x = el('button', cls, label); x.type = 'button'; x.onclick = fn; act.append(x) }
+    b('규칙 저장', async () => {
+      await chestApi({ action: 'rules', name, put: put.get(), take: take.get() })
+    }, 'primary')
+    b('지금 정리', () => chestApi({ action: 'go', name }))
+    b('삭제', () => { if (confirm(`'${name}' 상자를 지울까요?`)) chestApi({ action: 'remove', name }) }, 'danger')
+    const l1 = el('label', 'sub', '넣을 것 (전부 넣어요)'); const l2 = el('label', 'sub', '뺄 것 (봇이 이만큼 갖도록 꺼내요)')
+    row.append(head, l1, put.el, l2, take.el, act)
+    box.append(row)
+  }
+}
+$('chestForm').addEventListener('submit', async e => {
+  e.preventDefault()
+  const pos = { x: $('chestX').value, y: $('chestY').value, z: $('chestZ').value }
+  if ([pos.x, pos.y, pos.z].some(v => v === '')) { $('chestMsg').className = 'err'; $('chestMsg').textContent = '좌표 x, y, z 를 모두 적어주세요'; return }
+  if (await chestApi({ action: 'save', name: $('chestName').value, pos })) $('chestForm').reset()
+})
+$('chestNear').addEventListener('click', async () => {
+  if (!$('chestName').value.trim()) { $('chestMsg').className = 'err'; $('chestMsg').textContent = '상자 이름을 적어주세요'; return }
+  if (await chestApi({ action: 'savenear', name: $('chestName').value })) $('chestForm').reset()
+})
+
 // ---- settings form ----
 let shownVersion = null, dirty = false
 const allMobBoxes = () => [...document.querySelectorAll('.mobgrid input')]
@@ -550,9 +737,17 @@ function renderSettings (d, force) {
   $('mvAvoid').checked = mv.avoidMobs !== false
   $('mvBoat').checked = mv.boat !== false
   $('mvEscape').checked = mv.escape !== false
+  $('cbOn').checked = !!d.settings.combat?.enabled
+  $('cbStyle').value = d.settings.combat?.style === 'ranged' ? 'ranged' : 'melee'
+  $('cbShield').checked = d.settings.combat?.shield !== false
+  $('cbHunt').checked = d.settings.combat?.hunt !== false
+  $('cbHuntBelow').value = d.settings.combat?.huntBelow ?? 8
+  $('armorOn').checked = d.settings.autoArmor !== false
+  $('recOn').checked = d.settings.recover?.enabled !== false
+  recPick.set(d.settings.recover?.items || [])
   setDirty(false)
 }
-for (const id of ['radius', 'wThunder', 'wRain', 'bAlert', 'eatOn', 'eatBelow', 'mvTime', 'mvSprint', 'mvSwim', 'mvAvoid', 'mvBoat', 'mvEscape']) $(id).addEventListener('input', () => setDirty(true))
+for (const id of ['radius', 'wThunder', 'wRain', 'bAlert', 'eatOn', 'eatBelow', 'mvTime', 'mvSprint', 'mvSwim', 'mvAvoid', 'mvBoat', 'mvEscape', 'cbOn', 'cbStyle', 'cbShield', 'cbHunt', 'cbHuntBelow', 'armorOn', 'recOn']) $(id).addEventListener('input', () => setDirty(true))
 $('selHostile').addEventListener('click', () => { allMobBoxes().forEach(x => { x.checked = !!x.dataset.hostile }); setDirty(true) })
 $('selAll').addEventListener('click', () => { allMobBoxes().forEach(x => { x.checked = true }); setDirty(true) })
 $('selNone').addEventListener('click', () => { allMobBoxes().forEach(x => { x.checked = false }); setDirty(true) })
@@ -569,7 +764,10 @@ $('save').addEventListener('click', async () => {
         weatherAlerts: { thunder: $('wThunder').checked, rain: $('wRain').checked },
         biomeAlerts: $('bAlert').checked,
         autoEat: { enabled: $('eatOn').checked, below: Number($('eatBelow').value) },
-        move: { timeoutSec: Number($('mvTime').value), sprint: $('mvSprint').checked, swim: $('mvSwim').checked, avoidMobs: $('mvAvoid').checked, boat: $('mvBoat').checked, escape: $('mvEscape').checked }
+        move: { timeoutSec: Number($('mvTime').value), sprint: $('mvSprint').checked, swim: $('mvSwim').checked, avoidMobs: $('mvAvoid').checked, boat: $('mvBoat').checked, escape: $('mvEscape').checked },
+        combat: { enabled: $('cbOn').checked, style: $('cbStyle').value, shield: $('cbShield').checked, hunt: $('cbHunt').checked, huntBelow: Number($('cbHuntBelow').value) },
+        autoArmor: $('armorOn').checked,
+        recover: { enabled: $('recOn').checked, items: recPick.get() }
       })
     })
     const res = await r.json()
