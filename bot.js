@@ -800,6 +800,7 @@ async function start () {
     const slots = (p.input || []).map(toSlot)
     state.windows[w] = slots
     if (w === 'inventory') { state.inventory = slots; onInventoryChanged() }
+    if (w === 'armor') onArmorChanged()
     const filled = slots.map((it, i) => it && `${i + 1}:${itemText(it)}`).filter(Boolean)
     invEvent(`인벤토리 전체 수신 [${w}${p.container ? '/' + p.container.container_id : ''}] ${slots.length}칸, 찬 칸: ${filled.join(', ') || '없음'}`)
   })
@@ -808,6 +809,7 @@ async function start () {
     state.windows[w] = state.windows[w] || []
     state.windows[w][p.slot] = toSlot(p.item)
     if (w === 'inventory') { state.inventory[p.slot] = state.windows[w][p.slot]; onInventoryChanged(p.slot) }
+    if (w === 'armor') onArmorChanged()
     invEvent(`칸 변경 [${w}${p.container ? '/' + p.container.container_id : ''}] ${p.slot + 1}번 칸 → ${itemText(toSlot(p.item))}`)
   })
   client.on('player_hotbar', p => {
@@ -864,7 +866,9 @@ async function start () {
     }
     for (let i = 0; i < 36; i++) if (state.inventory[i] === undefined) state.inventory[i] = null
     if (changed.length) invEvent(`주운 아이템을 인벤토리에 넣었어요 (서버 확인 전): ${changed.map(i => `${i + 1}번 칸`).join(', ')}`)
+    if (changed.length) askInventory()
     for (const i of changed) onInventoryChanged(i)
+    if (armorSlotOf(it.name) >= 0 || it.name === 'shield') setTimeout(() => { checkArmor(); shieldTick() }, 300) // new armor / shield: put it on now
   }
 
   client.on('set_time', p => { state.time = p.time })
@@ -1528,7 +1532,9 @@ async function start () {
       if (worn && armorScore(worn)?.why === '귀속 저주') continue // can't take that one off
       let best = null
       state.inventory.forEach((it, i) => {
-        if (!it || it.guessed) return // picked up but not confirmed by the server yet: wait for the real slot
+        // picked up but not confirmed by the server yet (this server often never confirms): fine in the hotbar (we hold it and
+        // use it; a wrong guess makes the server resend the inventory), the backpack waits for the real slot
+        if (!it || (it.guessed && i >= 9)) return
         const sc = armorScore(it)
         if (!sc || sc.slot !== slot || !(sc.score > cur + 0.01)) return
         if (!best || sc.score > best.sc.score) best = { i, it, sc }
@@ -1545,6 +1551,25 @@ async function start () {
     return { request_id: id, actions: [action], custom_names: [], cause: 'chat_public' }
   }
   function equipArmor (invSlot, armorSlot, sc, worn) {
+    // in the hotbar: hold it and "use" it, like a player right-clicking armor (live: the server refused moving it
+    // into the armor slot with an inventory request, status 50); in the backpack: the inventory request
+    if (invSlot < 9 && !state.armorUseFailed?.[state.inventory[invSlot]?.name]) {
+      const it = state.inventory[invSlot]
+      const entry = { equip: true, use: true, invSlot, armorSlot, name: it.name, worn, at: Date.now() }
+      state.armorPending = entry
+      selectSlot(invSlot)
+      log('info', `방어구 입기 (사용): ${itemLabel(it.name)} → ${ARMOR_SLOTS[armorSlot]} (${sc.why})${worn ? `, 벗는 것: ${itemLabel(worn.name)}` : ''}`)
+      setTimeout(() => {
+        if (state.armorPending !== entry) return
+        client.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0 }, transaction_type: 'item_use', actions: [], transaction_data: useItemData(invSlot, it.raw, true) } })
+      }, 150) // the server needs to see us holding it first
+      setTimeout(() => {
+        if (state.armorPending !== entry) return
+        state.armorUseFailed = { ...(state.armorUseFailed || {}), [it.name]: true } // next time: the inventory request
+        finishEquip(entry, false, '사용해도 안 입혀져요')
+      }, 3000)
+      return
+    }
     const method = data.dropMethod === 'auth' ? 'auth' : 'packet'
     const request = equipRequest(invSlot, armorSlot)
     const it = state.inventory[invSlot]
@@ -1558,6 +1583,18 @@ async function start () {
       state.pendingStacks.delete(request.request_id)
       finishEquip(entry, false, '서버 응답 없음')
     }, 4000)
+  }
+  // the server put something in an armor slot: did our "use" work?
+  function onArmorChanged () {
+    const e = state.armorPending
+    if (!e?.use) return
+    if (state.windows.armor?.[e.armorSlot]?.name === e.name) {
+      state.armorPending = null
+      const sayWorn = e.worn ? ` (${itemLabel(e.worn.name)} 벗음)` : ''
+      log('info', `방어구 입었어요 (사용): ${itemLabel(e.name)}`)
+      say(`${itemLabel(e.name)}을(를) 입었어요${sayWorn}`)
+      setTimeout(checkArmor, 800)
+    }
   }
   function finishEquip (entry, ok, why) {
     if (state.armorPending === entry) state.armorPending = null

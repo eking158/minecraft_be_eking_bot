@@ -20,6 +20,17 @@ const send = () => {
   m.client.emit('inventory_content', { window_id: 'armor', input: armor })
 }
 let requests = []
+let uses = 0
+// like the real server: holding armor and "using" it puts it on (swapping with what's worn there)
+const slotOf = n => [/_helmet$/, /_chestplate$/, /_leggings$/, /_boots$/].findIndex(re => re.test(n))
+m.hooks.push((name, p) => {
+  if (name !== 'inventory_transaction' || p.transaction.transaction_type !== 'item_use' || p.transaction.transaction_data.action_type !== 'click_air') return
+  const i = p.transaction.transaction_data.hotbar_slot; const n = nameOf(inv[i]); const k = n ? slotOf(n) : -1
+  if (k < 0) return
+  uses++; requests.push({ actions: [{ type_id: armor[k].network_id ? 'swap' : 'place' }] })
+  const old = armor[k]; armor[k] = inv[i]; inv[i] = old.network_id ? old : EMPTY
+  setTimeout(send, 50)
+})
 m.hooks.push((name, p) => {
   if (name !== 'item_stack_request') return
   for (const r of p.requests) {
