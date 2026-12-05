@@ -89,6 +89,34 @@ const nameAt = (x, y, z) => m.botState().world.blockAt(x, y, z)?.name
   await m.wait(300)
   check('place: server refuses → refused, lands back where it was', r === 'refused' && Math.abs(m.botState().me.pos.y - (y1 + 1)) < 0.01, r + ` y ${m.botState().me.pos.y}`)
 
+  // the right tool: a stone pickaxe in the backpack is brought to the hotbar and held for stone (1.5 × 1.5 ÷ 4 ≈ 0.56s
+  // instead of 2.25s by hand); a shovel for dirt; a pickaxe isn't used on dirt
+  m.client.emit('item_registry', { itemstates: [{ runtime_id: 502, name: 'minecraft:dirt', component_based: false, version: 0, nbt: { type: 'compound', name: '', value: {} } },
+    { runtime_id: 503, name: 'minecraft:stone_pickaxe', component_based: false, version: 0, nbt: { type: 'compound', name: '', value: {} } },
+    { runtime_id: 504, name: 'minecraft:iron_shovel', component_based: false, version: 0, nbt: { type: 'compound', name: '', value: {} } }] })
+  const tool = (id, sid) => ({ network_id: id, count: 1, metadata: 0, has_stack_id: true, stack_id: sid, block_runtime_id: 0, extra: { has_nbt: false, can_place_on: [], can_destroy: [] } })
+  let inv = Array(36).fill(EMPTY); inv[0] = dirtItem(4); inv[20] = tool(503, 31); inv[2] = tool(504, 32)
+  m.hooks.push((name, p) => { // the hotbar move for the pickaxe
+    if (name !== 'item_stack_request') return
+    for (const r of p.requests) {
+      const a = r.actions[0]
+      if (a.destination.slot_type.container_id !== 'hotbar') continue
+      const t = inv[a.destination.slot]; inv[a.destination.slot] = inv[a.source.slot]; inv[a.source.slot] = a.type_id === 'swap' ? t : EMPTY
+      setTimeout(() => { m.client.emit('item_stack_response', { responses: [{ status: 'ok', request_id: r.request_id, containers: [] }] }); m.client.emit('inventory_content', { window_id: 'inventory', input: inv }) }, 30)
+    }
+  })
+  m.client.emit('inventory_content', { window_id: 'inventory', input: inv }); await m.wait(100)
+  m.put(1, 64, 0, 'stone'); m.put(0, 64, 1, 'dirt'); await m.wait(100)
+  actions = []
+  const L = m.logs.length
+  r = await run(cb => B().digBlock({ x: 1, y: 64, z: 0 }, cb))
+  const held1 = m.botState().inventory[m.botState().selectedSlot]?.name
+  const ticks = actions.filter(a => a.action === 'continue_break').length
+  check('tool: stone is dug holding the stone pickaxe (brought into the hotbar)', r === 'ok' && held1 === 'stone_pickaxe' && m.logs.slice(L).some(l => l.includes('돌 곡괭이')), `${r} held ${held1}`)
+  check('tool: … and faster (~0.56s, not 2.25s by hand)', ticks >= 8 && ticks <= 16, String(ticks))
+  r = await run(cb => B().digBlock({ x: 0, y: 64, z: 1 }, cb))
+  check('tool: dirt with the iron shovel', r === 'ok' && m.botState().inventory[m.botState().selectedSlot]?.name === 'iron_shovel', m.botState().inventory[m.botState().selectedSlot]?.name)
+
   // no test commands left in the chat interface
   const k = m.chats().length
   m.say('Eking The God', '!dig'); m.say('Eking The God', '!placeblock'); await m.wait(300)

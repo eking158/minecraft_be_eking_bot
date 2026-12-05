@@ -289,13 +289,13 @@ const FOODS = [
 const FOOD = new Map(FOODS.map(([id, ko, points, ticks, risky]) => [id, { id, ko, points, ticks, risky: !!risky }]))
 // armor in Korean: '<material> <piece>' (iron_helmet → 철 투구)
 const ARMOR_KO_MAT = { leather: '가죽', chainmail: '사슬', iron: '철', golden: '금', diamond: '다이아몬드', netherite: '네더라이트', copper: '구리', wooden: '나무', stone: '돌' }
-const ARMOR_KO_PIECE = { helmet: '투구', chestplate: '흉갑', leggings: '레깅스', boots: '부츠', sword: '검', axe: '도끼' }
+const ARMOR_KO_PIECE = { helmet: '투구', chestplate: '흉갑', leggings: '레깅스', boots: '부츠', sword: '검', axe: '도끼', pickaxe: '곡괭이', shovel: '삽', hoe: '괭이' }
 function armorLabel (id) {
   if (id === 'turtle_helmet') return '거북 등딱지'
-  const m = /^([a-z]+)_(helmet|chestplate|leggings|boots|sword|axe)$/.exec(id || '')
+  const m = /^([a-z]+)_(helmet|chestplate|leggings|boots|sword|axe|pickaxe|shovel|hoe)$/.exec(id || '')
   return m && ARMOR_KO_MAT[m[1]] ? `${ARMOR_KO_MAT[m[1]]} ${ARMOR_KO_PIECE[m[2]]}` : null
 }
-const ITEM_KO = { carrot_on_a_stick: '당근 낚싯대', warped_fungus_on_a_stick: '뒤틀린 균 낚싯대', saddle: '안장' }
+const ITEM_KO = { shears: '가위', bow: '활', arrow: '화살', shield: '방패', crossbow: '쇠뇌', carrot_on_a_stick: '당근 낚싯대', warped_fungus_on_a_stick: '뒤틀린 균 낚싯대', saddle: '안장', leather: '가죽', feather: '깃털', wool: '양털', white_wool: '흰색 양털', rabbit_hide: '토끼 가죽', rotten_flesh: '썩은 살점', bone: '뼈', arrow: '화살', gunpowder: '화약', string: '실', spider_eye: '거미 눈', diamond: '다이아몬드', emerald: '에메랄드', iron_ingot: '철 주괴', gold_ingot: '금 주괴', dirt: '흙', cobblestone: '조약돌', egg: '달걀', wheat_seeds: '밀 씨앗', torch: '횃불', stick: '막대기', coal: '석탄', oak_planks: '참나무 판자', oak_log: '참나무 원목' }
 const itemLabel = id => FOOD.get(id)?.ko || armorLabel(id) || ITEM_KO[id] || (/(^|_)bed$/.test(id || '') ? '침대' : id)
 // Korean words for common blocks → search term for World.matchNames (which matches every id containing it)
 const BLOCK_ALIASES = {
@@ -337,6 +337,10 @@ function findPlaceName (text) {
   return Object.keys(data.bookmarks).find(n => n.toLowerCase() === t) || null
 }
 const placesReady = () => { if (MANAGED && !shared.worldKey) throw new Error('월드에 들어간 뒤에 장소를 바꿀 수 있어요 (장소는 월드마다 따로예요)') }
+// '철 삽' → '철 삽으로', '돌 곡괭이' → '돌 곡괭이로' (a final consonant other than ㄹ takes 으로)
+// '좀비' → '좀비가', '스켈레톤' → '스켈레톤이'
+const withI = w => { const c = String(w).charCodeAt(String(w).length - 1) - 0xac00; return `${w}${c >= 0 && c < 11172 && c % 28 ? '이' : '가'}` }
+const withRo = w => { const c = String(w).charCodeAt(String(w).length - 1) - 0xac00; return `${w}${c >= 0 && c < 11172 && c % 28 && c % 28 !== 8 ? '으로' : '로'}` }
 const places = {
   save (name, pos, by) {
     placesReady()
@@ -3279,6 +3283,34 @@ async function start () {
   }
   // bare-hand break time (vanilla: hardness × 1.5, × 5 for blocks that need a tool to drop anything)
   const handBreakSec = info => info.hardness * (info.needsTool ? 5 : 1.5)
+  // ---- tools ----
+  // A block's data says which tool kind mines it (material "mineable/pickaxe", "leaves;mineable/hoe"...) and, for
+  // blocks that drop nothing by hand, which tools do. We dig with the fastest fitting tool we have.
+  const TOOL_SPEED = { wooden: 2, stone: 4, copper: 5, iron: 6, diamond: 8, netherite: 9, golden: 12 }
+  function bestToolFor (blockName) {
+    const def = state.world?.registry?.blocksByName?.[blockName]
+    if (!def) return null
+    const kinds = String(def.material || '').split(';').map(m => (/^mineable\/(\w+)$/.exec(m) || [])[1]).filter(Boolean)
+    const shears = /leaves|wool|cobweb|vine/.test(blockName)
+    const reg = state.world.registry
+    const harvest = def.harvestTools ? new Set(Object.keys(def.harvestTools).map(id => reg.items[id]?.name).filter(Boolean)) : null
+    let best = null
+    state.inventory.forEach((it, i) => {
+      if (!it) return
+      let speed = 0
+      const m = /^([a-z]+)_(pickaxe|axe|shovel|hoe|sword)$/.exec(it.name)
+      if (m && kinds.includes(m[2])) speed = TOOL_SPEED[m[1]] || 1
+      else if (it.name === 'shears' && shears) speed = 5
+      if (!speed) return
+      const canHarvest = !harvest || harvest.has(it.name)
+      const rank = (canHarvest ? 100 : 0) + speed
+      if (!best || rank > best.rank) best = { slot: i, it, speed, canHarvest, rank }
+    })
+    return best
+  }
+  // seconds to break `info` holding `tool` (vanilla: hardness × 1.5 ÷ speed with a tool that harvests it, × 5 without)
+  const breakSec = (info, tool) => (tool ? info.hardness * ((info.needsTool && !tool.canHarvest) ? 5 : 1.5) / tool.speed : handBreakSec(info))
+  const digSec = info => breakSec(info, bestToolFor(info.name))
   // which face of block b the bot's eyes look at
   function digFace (b) {
     const e = state.me.pos; const d = { x: e.x - (b.x + 0.5), y: e.y - (b.y + 0.5), z: e.z - (b.z + 0.5) }
@@ -3297,7 +3329,7 @@ async function start () {
   }
 
   // break the block at pos with bare hands; done('ok' | 'refused' | reason text)
-  function digBlock (pos, done = () => {}) {
+  function digBlock (pos, done = () => {}, waited = 0) {
     if (!state.me.pos) return done('아직 위치를 몰라요')
     const info = blockInfo(pos.x, pos.y, pos.z)
     if (!info) return done('그 블록 정보를 아직 몰라요')
@@ -3305,10 +3337,19 @@ async function start () {
     if (!info.diggable || !(info.hardness >= 0)) return done(`${info.name} 은(는) 캘 수 없어요`)
     const reach = dist3d(state.me.pos, { x: pos.x + 0.5, y: pos.y + 0.5, z: pos.z + 0.5 })
     if (reach > 5.5) return done(`너무 멀어요 (${reach.toFixed(1)}블록)`)
-    const sec = handBreakSec(info)
+    // the fitting tool in hand first (it may have to come into the hotbar: try again in a moment)
+    const tool = bestToolFor(info.name)
+    if (tool && !holdWeapon(tool)) {
+      if (waited < 5) { setTimeout(() => digBlock(pos, done, waited + 1), 300); return }
+    }
+    const usable = tool && state.selectedSlot === tool.slot
+    const sec = breakSec(info, usable ? tool : null)
+    if (usable) {
+      log('dig', `${withRo(itemLabel(tool.it.name))} 캐요`)
+    }
     state.place = null
     state.dig = { pos: { ...pos }, face: digFace(pos), name: info.name, needTicks: Math.max(1, Math.ceil(sec * 20 * 1.1)), ticks: 0, phase: 'start', done }
-    log('dig', `캐기 시작: ${info.name} (${pos.x}, ${pos.y}, ${pos.z}), 맨손 ${sec.toFixed(2)}초`)
+    log('dig', `캐기 시작: ${info.name} (${pos.x}, ${pos.y}, ${pos.z}), ${usable ? itemLabel(tool.it.name) : '맨손'} ${sec.toFixed(2)}초`)
   }
   // one tick of digging; returns the block_action list for this player_auth_input (or undefined)
   function digTick (d) {
@@ -3485,7 +3526,7 @@ async function start () {
     if (!info) return '모름'
     if (info.air) return 'air'
     if (!NATURAL.test(info.name)) return `${info.name}(자연 블록 아님)`
-    if (!info.diggable || !(info.hardness >= 0) || handBreakSec(info) > maxSec) return `${info.name}(맨손으로 ${handBreakSec(info).toFixed(0)}초)`
+    if (!info.diggable || !(info.hardness >= 0) || digSec(info) > maxSec) return `${info.name}(${bestToolFor(info.name) ? '도구로' : '맨손으로'} ${digSec(info).toFixed(0)}초)`
     if (y < feetCell().y && !below) return `${info.name}(발밑)`
     // getting out is moving, and for moving the map is known: never open a block onto water or lava behind it
     for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) {
