@@ -162,7 +162,11 @@ const MOB_CATALOG = [
 ]
 const MOB_KO = new Map(MOB_CATALOG.map(([id, ko]) => [id, ko]))
 const HOSTILE_IDS = MOB_CATALOG.filter(m => m[2]).map(m => m[0])
-const mobLabel = id => MOB_KO.get(id) || id
+// animals and other mobs not in the alert list (for logs and chat)
+const OTHER_MOB_KO = { cow: '소', pig: '돼지', sheep: '양', chicken: '닭', rabbit: '토끼', mooshroom: '무시룸', horse: '말', donkey: '당나귀', mule: '노새',
+  camel: '낙타', strider: '스트라이더', villager_v2: '주민', villager: '주민', cat: '고양이', parrot: '앵무새', fox: '여우', squid: '오징어', glow_squid: '발광 오징어',
+  cod: '대구', salmon: '연어', tropicalfish: '열대어', pufferfish: '복어', turtle: '거북', axolotl: '아홀로틀', frog: '개구리', armadillo: '아르마딜로', sniffer: '스니퍼' }
+const mobLabel = id => MOB_KO.get(id) || OTHER_MOB_KO[id] || id
 // accepts "크리퍼", "creeper", "minecraft:creeper", "좀비 주민"
 function resolveMob (text) {
   const t = String(text || '').trim().toLowerCase().replace(/^minecraft:/, '').replace(/\s+/g, ' ')
@@ -1628,7 +1632,7 @@ async function start () {
   // Creepers, flying/water/boss mobs are left alone (creepers we keep running from).
   // Without combat mode, a stone-or-better sword is used to hunt farm animals for food while we're standing about,
   // when we're short of food — only wild ones: no babies, named, tamed, leashed, saddled or bred-in-love animals,
-  // none near fences/walls (a pen) and none near the world's saved places (someone's home/farm).
+  // none near fences/walls (a pen) and none within 100 blocks of the world's saved places (someone's home/farm).
   const MELEE_TARGETS = new Set(['zombie', 'zombie_villager_v2', 'zombie_villager', 'husk', 'drowned', 'skeleton', 'stray', 'bogged', 'parched',
     'wither_skeleton', 'spider', 'cave_spider', 'witch', 'slime', 'magma_cube', 'silverfish', 'endermite', 'vindicator', 'pillager',
     'evocation_illager', 'vex', 'hoglin', 'zoglin', 'piglin_brute', 'zombie_pigman'])
@@ -1660,12 +1664,27 @@ async function start () {
       if (m.key === 'nametag') mob.named = !!String(m.value || '').trim()
       if (m.key === 'owner_eid') mob.owned = m.value !== undefined && String(m.value) !== '-1' && String(m.value) !== '0'
     }
+    // seen once as someone's (tamed, leashed, named, bred / fed into love mode, born as a baby, saddled...): it stays
+    // someone's for good, even after the leash comes off or the baby grows up (remembered across restarts)
+    if (mob.uid && !HOSTILE_IDS.includes(shortName(mob.type)) && (mob.baby || mob.tamed || mob.leashed || mob.saddled || mob.chested || mob.inlove || mob.named || mob.owned || mob.sitting) && !keptMob(mob)) {
+      data.keptMobs = [...(data.keptMobs || []), mob.uid].slice(-5000)
+      state.keptDirty = true
+    }
   }
+  const keptMob = mob => !!mob.uid && (data.keptMobs || []).includes(mob.uid)
   // an animal nobody keeps: see the list above
   function wildAnimal (mob) {
     if (mob.baby || mob.tamed || mob.leashed || mob.saddled || mob.chested || mob.inlove || mob.named || mob.owned || mob.no_ai) return false
+    if (keptMob(mob)) return false // was someone's at some point (see noteMobData)
     const p = mob.pos
-    for (const pl of Object.values(data.bookmarks || {})) if (pl && Number.isFinite(pl.x) && dist2d(pl, p) < 32) return false // near a saved place
+    const t = shortName(mob.type)
+    for (const o of state.mobs.values()) { // a baby of its kind close by: these were bred here (a farm)
+      if (o !== mob && o.baby && shortName(o.type) === t && dist2d(o.pos, p) < 10) return false
+    }
+    for (const [, e] of state.entities) { // a player close by (not one of our bots): could be theirs, leave it
+      if (e.name && e.name !== myName() && !isSibling(e.name) && e.pos && dist2d(e.pos, p) < 16) return false
+    }
+    for (const pl of Object.values(data.bookmarks || {})) if (pl && Number.isFinite(pl.x) && dist2d(pl, p) < 100) return false // near a saved place (someone's home / farm)
     const bx = Math.floor(p.x); const by = Math.floor(p.y); const bz = Math.floor(p.z)
     for (let dx = -5; dx <= 5; dx++) for (let dz = -5; dz <= 5; dz++) for (let dy = -1; dy <= 2; dy++) {
       if (/fence|_wall$|fence_gate/.test(blockInfo(bx + dx, by + dy, bz + dz)?.name || '')) return false // a pen
@@ -1873,6 +1892,7 @@ async function start () {
       const t = shortName(mob.type)
       const kind = MELEE_TARGETS.has(t) ? 'combat' : FOOD_ANIMALS.has(t) ? 'food' : null
       if (!kind || !kinds.includes(kind)) continue
+      if (mob.named) continue // a name tag: someone's, never attacked (hostile or not)
       if (Math.abs(mob.pos.y - feet.y) > 4) continue
       const d = dist3d(mob.pos, feet)
       if (d > maxDist || !canSeeMob(mob)) continue
@@ -1894,6 +1914,7 @@ async function start () {
   }
   // every 5 ticks
   function huntTick () {
+    if (state.keptDirty && Date.now() - (state.keptSavedAt || 0) > 10000) { state.keptDirty = false; state.keptSavedAt = Date.now(); saveData() }
     if (!state.me.pos || !state.spawned || busyOtherwise()) return
     const now = Date.now()
     const combat = combatOn()
@@ -1951,12 +1972,25 @@ async function start () {
       log('info', `${t.kind === 'combat' ? '싸울' : '사냥할'} 상대: ${mobLabel(shortName(t.mob.type))} (${t.d.toFixed(1)}블록)`)
     }
     const mob = state.mobs.get(h.id)
-    const w = h.kind === 'combat' ? strong : sword
+    if (mob.named) { log('info', `${mobLabel(shortName(mob.type))}에 이름표가 있어서 그만둬요`); state.hunt = null; if (gotoTarget?.hunt) { gotoTarget = null; state.nav = null }; return }
+    const w = h.kind === 'combat' ? strong : (sword || bestWeapon())
     const center = { x: mob.pos.x, y: mob.pos.y + 0.8, z: mob.pos.z }
     const reach = dist3d(state.me.pos, center)
+    // the bow: preferred (ranged style) and the mob isn't right on us with a sword in hand, or the only weapon we have
+    const useBow = h.kind === 'combat' && bowOk && !moving && ((ranged && !(reach <= REACH && meleeOk)) || !meleeOk)
+    if (useBow && reach <= 22 && canSeeMob(mob)) {
+      if (gotoTarget?.hunt) { gotoTarget = null; state.nav = null }
+      if (bowStep(h.id, mob)) return
+    }
+    if (state.bow) cancelBow()
+    if (useBow && reach > 22) { // too far for a good shot: walk closer
+      if (!gotoTarget) { startGoto({ x: mob.pos.x, z: mob.pos.z }, { silent: true, task: true, timeoutSec: 30 }); if (gotoTarget) gotoTarget.hunt = true }
+      return
+    }
+    if (h.kind === 'combat' && !meleeOk) return // bow only, and no shot right now
     if (reach <= REACH) {
       if (gotoTarget?.hunt) { gotoTarget = null; state.nav = null }
-      if (!holdWeapon(w)) return
+      if (w && !holdWeapon(w)) return
       if (now - h.lastHit >= HIT_EVERY_MS) { h.lastHit = now; h.hits++; hitEntity(h.id, center) }
       return
     }
