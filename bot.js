@@ -180,6 +180,9 @@ if (!Number.isFinite(data.settings.alertRadius)) data.settings.alertRadius = con
 if (typeof data.settings.weatherAlerts !== 'object' || !data.settings.weatherAlerts) data.settings.weatherAlerts = { thunder: true, rain: false }
 if (typeof data.settings.autoEat !== 'object' || !data.settings.autoEat) data.settings.autoEat = { enabled: true, below: 14 }
 if (typeof data.settings.combat !== 'object' || !data.settings.combat) data.settings.combat = { enabled: false, hunt: true }
+if (!Number.isFinite(data.settings.combat.huntBelow)) data.settings.combat.huntBelow = 8
+if (!['melee', 'ranged'].includes(data.settings.combat.style)) data.settings.combat.style = 'melee' // preferred fighting style
+if (data.settings.combat.shield === undefined) data.settings.combat.shield = true // hold a shield in the left hand and block // hunt animals only with this much food or less
 // going back for our things after dying: on/off and which items count as worth it (parts of item ids; '인챈트' = anything enchanted)
 const RECOVER_DEFAULT = ['diamond', 'netherite', 'emerald', 'elytra', 'totem_of_undying', 'enchanted_golden_apple', 'shulker_box', 'trident', 'nether_star', 'heart_of_the_sea', 'beacon', '인챈트']
 if (typeof data.settings.recover !== 'object' || !data.settings.recover) data.settings.recover = { enabled: true, items: [...RECOVER_DEFAULT] }
@@ -832,6 +835,16 @@ async function start () {
   // This server doesn't always send the slot update when we pick something up (seen: none for 2+ minutes), so
   // put it in ourselves the way the game does: onto a matching stack first, else the first empty slot (hotbar
   // first). The next full inventory from the server replaces our guess.
+  // tell the server our inventory doesn't match (what a client does when it's unsure): it answers with the whole
+  // inventory, real slots and stack ids — this server doesn't send them after a pickup by itself
+  function askInventory () {
+    if (state.invAskTimer) return
+    state.invAskTimer = setTimeout(() => {
+      state.invAskTimer = null
+      client.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0 }, transaction_type: 'inventory_mismatch', actions: [] } })
+      log('inv', '인벤토리를 다시 보내 달라고 했어요 (주운 아이템 확인)')
+    }, 400)
+  }
   function addPickedUp (it) {
     const max = state.world?.registry?.itemsByName?.[it.name]?.stackSize ?? 64
     let left = it.count
@@ -1428,6 +1441,7 @@ async function start () {
       state.pendingStacks.delete(r.request_id)
       if (entry.weapon) { finishWeaponMove(entry, r.status === 'ok'); continue }
       if (entry.chest) { finishChestMove(entry, r); continue }
+      if (entry.offhand) { finishOffhand(entry, r); continue }
       if (entry.equip) {
         if (r.status === 'ok') { if (data.dropMethod !== entry.method) { data.dropMethod = entry.method; saveData() } finishEquip(entry, true) } else if (entry.method === 'packet' && !entry.retried) {
           entry.retried = true; entry.method = 'auth'; entry.request = equipRequest(entry.invSlot, entry.armorSlot)
@@ -1579,6 +1593,7 @@ async function start () {
   const FOOD_ANIMALS = new Set(['cow', 'pig', 'sheep', 'chicken', 'rabbit', 'mooshroom'])
   const WEAPON_TIER = { wooden: 1, golden: 1, stone: 2, copper: 2, iron: 3, diamond: 4, netherite: 5 }
   const REACH = 3.0 // eyes to the mob's middle
+  const COMBAT_MIN_HEALTH = 2 // at or below this (1 heart) no chasing / hunting, only hitting back what is right on us
   const HIT_EVERY_MS = 550 // a mob can't be hurt again for ~0.5s after a hit
   function weaponTier (name) {
     const m = /^([a-z]+)_(sword|axe)$/.exec(name || '')
@@ -1624,6 +1639,167 @@ async function start () {
   state.loot = null // { pos, until }: pick up what dropped where something we killed died
   state.roam = null // { anchor, nextAt }
   function combatOn () { return !!data.settings.combat?.enabled }
+  // ---- bow ----
+  // Hold the bow and "use" it (the way eating works on this server: click_air + start_using_item), keep aiming at
+  // the target for a full draw (1s), then let go (item_release 'release'). The arrow's drop is aimed for.
+  const ARROW_SPEED = 3 // blocks per tick at a full draw
+  const ARROW_GRAVITY = 0.05
+  const bowSlot = () => state.inventory.findIndex(it => it?.name === 'bow')
+  const arrowCount = () => state.inventory.reduce((n, it) => n + (it && /^arrow$|_arrow$/.test(it.name) ? it.count : 0), 0)
+  const hasBow = () => bowSlot() >= 0 && arrowCount() > 0
+  // pitch (Bedrock: negative = up) to hit a point dx away horizontally and dy higher, or null when out of range
+  function arrowPitch (dx, dy) {
+    const v = ARROW_SPEED; const g = ARROW_GRAVITY
+    const root = v ** 4 - g * (g * dx * dx + 2 * dy * v * v)
+    if (root < 0) return null
+    return -Math.atan((v * v - Math.sqrt(root)) / (g * dx)) * 180 / Math.PI
+  }
+  state.bow = null // { slot, startedAt, flagSent, targetId }
+  // one step of shooting at mob `id` (call every few ticks while it's the target); true while busy with the bow
+  // a player (or one of our bots) near the line from us to the target, closer than it: don't shoot
+  function someoneInTheWay (target) {
+    const a = state.me.pos; const d = dist3d(a, target)
+    for (const [, e] of state.entities) {
+      if (!e.pos || !e.name || e.name === myName()) continue
+      const p = { x: e.pos.x, y: e.pos.y - 0.8, z: e.pos.z } // their middle (entity pos is at the eyes for players)
+      const t = ((p.x - a.x) * (target.x - a.x) + (p.y - a.y) * (target.y - a.y) + (p.z - a.z) * (target.z - a.z)) / (d * d)
+      if (t < -0.05 || t > 1.05) continue
+      const q = { x: a.x + (target.x - a.x) * t, y: a.y + (target.y - a.y) * t, z: a.z + (target.z - a.z) * t }
+      if (dist3d(p, q) < 1.5) return e.name
+    }
+    return null
+  }
+  function bowStep (id, mob) {
+    const now = Date.now()
+    const center = { x: mob.pos.x, y: mob.pos.y + 1.0, z: mob.pos.z }
+    const blocker = someoneInTheWay(center)
+    if (blocker) { // hold the shot (keep drawing if we are) until they're out of the way
+      if (now - (state.bowBlockedSaidAt || 0) > 5000) { state.bowBlockedSaidAt = now; log('info', `${blocker} 님이 앞에 있어서 활을 안 쏴요`) }
+      if (!state.bow) return true
+      state.bow.startedAt = Math.min(state.bow.startedAt, now - 1100) // fully drawn: shoot as soon as it's clear
+      return true
+    }
+    const dx = dist2d(state.me.pos, center); const dy = center.y - state.me.pos.y
+    const pitch = arrowPitch(Math.max(0.5, dx), dy)
+    if (pitch == null) { cancelBow(); return false }
+    state.me.yaw = yawTo(state.me.pos, center); state.me.pitch = pitch; state.faceUntil = now + 800
+    const B = state.bow
+    if (!B) {
+      if (now - (state.bowLastAt || 0) < 400) return true
+      const slot = bowSlot()
+      if (slot < 0 || !arrowCount()) return false
+      if (!holdWeapon({ slot, it: state.inventory[slot] })) return true // into the hotbar first
+      state.bow = { slot: state.selectedSlot, startedAt: now, flagSent: false, targetId: id }
+      client.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0 }, transaction_type: 'item_use', actions: [], transaction_data: useItemData(state.selectedSlot, state.inventory[state.selectedSlot].raw, false) } })
+      return true
+    }
+    if (now - B.startedAt < 1100) return true // still drawing
+    client.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0 }, transaction_type: 'item_release', actions: [], transaction_data: { action_type: 'release', hotbar_slot: B.slot, held_item: state.inventory[B.slot]?.raw || { network_id: 0 }, head_pos: state.me.pos, hand: 'main_hand' } } })
+    log('info', `활을 쐈어요: ${mobLabel(shortName(mob.type))} (${dx.toFixed(1)}블록, 각도 ${(-pitch).toFixed(1)}°)`)
+    state.bow = null; state.bowLastAt = now
+    if (state.hunt) state.hunt.shots = (state.hunt.shots || 0) + 1
+    return true
+  }
+  function cancelBow () {
+    const B = state.bow
+    if (!B) return
+    state.bow = null
+    client.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0 }, transaction_type: 'item_release', actions: [], transaction_data: { action_type: 'release', hotbar_slot: B.slot, held_item: state.inventory[B.slot]?.raw || { network_id: 0 }, head_pos: state.me.pos, hand: 'main_hand' } } })
+  }
+  // ---- shield ----
+  // A shield goes in the left hand (offhand). Like a player we open our inventory screen first and move it there with
+  // an inventory request (the server refused moving armor without the screen open). It's raised by sneaking when a
+  // hostile mob is close (and between our own hits) or a skeleton-type mob has us in sight.
+  const hasShieldOff = () => state.windows?.offhand?.[0]?.name === 'shield'
+  function shieldTick () {
+    if (data.settings.combat?.shield === false || state.dead || !state.spawned) { state.shieldUp = false; return }
+    if (!hasShieldOff()) {
+      state.shieldUp = false
+      const i = state.inventory.findIndex(it => it?.name === 'shield')
+      if (i >= 0 && !state.offhandMove && Date.now() - (state.offhandFailAt || 0) > 60000) moveToOffhand(i)
+      return
+    }
+    // only when standing about: not while using something (sneaking + a chest / bed doesn't open it), and not while
+    // walking anywhere (sneaking slows us to a crawl) — the shield never holds up anything else we're doing
+    const busy = state.bow || state.dig || state.place || state.eat || state.boat || state.sleeping || state.sleepTask || state.bedTask ||
+      state.chestTask || state.escape || state.recover || state.suicide || state.flee || followTarget || state.route || state.explore ||
+      (gotoTarget && !gotoTarget.hunt)
+    if (busy) { state.shieldUp = false; return }
+    const feet = toFeet(state.me.pos)
+    let threat = null
+    for (const mob of state.mobs.values()) {
+      const t = shortName(mob.type)
+      if (!HOSTILE_IDS.includes(t) || !canSeeMob(mob)) continue
+      const d = dist3d(mob.pos, feet)
+      if ((d < 4 || (/skeleton|stray|bogged|parched|pillager/.test(t) && d < 16)) && (!threat || d < threat.d)) threat = { mob, d }
+    }
+    let up = !!threat
+    // attacking comes first: something to hit within reach (or being walked up to) → shield down, hit it
+    const h = state.hunt
+    if (up && h) {
+      const tm = state.mobs.get(h.id)
+      if (tm && (gotoTarget?.hunt || dist3d(state.me.pos, { x: tm.pos.x, y: tm.pos.y + 0.8, z: tm.pos.z }) <= REACH + 0.5)) up = false
+    }
+    // a shield only stops what comes from the front: face the closest threat while it's up
+    if (up && !gotoTarget && !followTarget) { state.me.yaw = yawTo(state.me.pos, threat.mob.pos); state.me.pitch = 0; state.faceUntil = Date.now() + 500 }
+    state.shieldUp = up
+  }
+  // ways to name our own slots in an inventory request; which one this server takes is learned (data.invSlotStyle)
+  // live (1.26.65): 'combined' → 49 (bad source slot), 'split' with offhand slot 0 → 50 (bad destination slot)
+  const INV_STYLES = ['split1', 'split1_screen', 'split', 'split_screen']
+  function invSlotRef (slot, stackId, style) {
+    const cid = style.startsWith('split') ? (slot < 9 ? 'hotbar' : 'inventory') : 'hotbar_and_inventory'
+    return { slot_type: { container_id: cid, dynamic_container_id: undefined }, slot, stack_id: stackId ?? 0 }
+  }
+  function moveToOffhand (slot, tryNo = 0) {
+    const it = state.inventory[slot]
+    if (!it) { state.offhandMove = null; return }
+    // just picked up (the server didn't tell us the slot / stack id): ask for the real inventory first
+    if (it.guessed) {
+      askInventory()
+      state.offhandFailAt = Date.now() - 59000 // look again in ~1s (the inventory comes right back)
+      log('inv', '방패를 방금 주워서 서버 확인을 기다려요')
+      return
+    }
+    const styles = data.invSlotStyle ? [data.invSlotStyle, ...INV_STYLES.filter(x => x !== data.invSlotStyle)] : INV_STYLES
+    const style = styles[tryNo]
+    if (!style) { state.offhandMove = null; state.offhandFailAt = Date.now(); log('warn', '방패를 왼손에 들지 못했어요 (어떤 방식도 서버가 받아주지 않았어요)'); closeInvScreen(); return }
+    state.offhandMove = { slot, at: Date.now(), tryNo }
+    if (tryNo === 0) log('info', `방패를 왼손에 들게요 (${slot + 1}번 칸)`)
+    const go = () => {
+      const id = state.nextRequestId; state.nextRequestId -= 2
+      const source = invSlotRef(slot, it.raw.stack_id, style)
+      const destination = { slot_type: { container_id: 'offhand', dynamic_container_id: undefined }, slot: style.startsWith('split1') ? 1 : 0, stack_id: 0 }
+      const request = { request_id: id, actions: [{ type_id: 'place', legacy_type_id: 1, count: 1, source, destination }], custom_names: [], cause: 'chat_public' }
+      const entry = { offhand: true, slot, style, tryNo, method: data.dropMethod === 'auth' ? 'auth' : 'packet', request }
+      state.pendingStacks.set(id, entry)
+      log('inv', `왼손 옮기기 시도 ${tryNo + 1}: 방식 ${style}`)
+      sendStackRequest(entry)
+    }
+    // some styles with our inventory screen open (like a player does it)
+    if (style.endsWith('_screen') && state.invScreen == null) {
+      client.queue('interact', { action_id: 'open_inventory', target_entity_id: BigInt(state.me.runtimeId), has_position: false })
+      setTimeout(go, 300)
+    } else go()
+    setTimeout(() => { if (state.offhandMove?.tryNo === tryNo && state.offhandMove?.slot === slot) moveToOffhand(slot, tryNo + 1) }, 3000)
+  }
+  function closeInvScreen () {
+    if (state.invScreen == null) return
+    client.queue('container_close', { window_id: state.invScreen, window_type: 'inventory', server: false })
+    state.invScreen = null
+  }
+  function finishOffhand (entry, r) {
+    if (r.status !== 'ok') { log('inv', `왼손 옮기기 거절 (${entry.style}, ${r.status})`); state.offhandMove = null; moveToOffhand(entry.slot, entry.tryNo + 1); return }
+    state.offhandMove = null
+    if (data.invSlotStyle !== entry.style) { data.invSlotStyle = entry.style; saveData(); log('info', `인벤토리 요청 방식: ${entry.style} (서버가 받아줬어요)`) }
+    if (r.status === 'ok') {
+      const it = state.inventory[entry.slot]
+      state.windows.offhand = [it ? { ...it, count: 1 } : null]
+      state.inventory[entry.slot] = it && it.count > 1 ? { ...it, count: it.count - 1 } : null
+      log('info', '방패를 왼손에 들었어요'); say('방패를 왼손에 들었어요')
+    } else { state.offhandFailAt = Date.now(); log('warn', `방패를 왼손에 들지 못했어요 (서버가 거절, ${r.status})`) }
+    closeInvScreen()
+  }
   // move the weapon into the hotbar (it may be in the backpack) and hold it; true when it's in hand
   function holdWeapon (w) {
     if (w.slot < 9) { selectSlot(w.slot); return true }
@@ -1667,8 +1843,8 @@ async function start () {
   function onMobGone (id, mob) {
     const h = state.hunt
     if (!h || h.id !== id) return
-    if (h.hits > 0) {
-      log('info', `${mobLabel(shortName(mob.type))}을(를) 잡았어요 (${h.hits}번 때림)`)
+    if (h.hits > 0 || h.shots > 0) {
+      log('info', `${mobLabel(shortName(mob.type))}을(를) 잡았어요 (${h.hits}번 때림${h.shots ? `, 화살 ${h.shots}발` : ''})`)
       state.loot = { pos: { ...mob.pos }, until: Date.now() + 8000 }
     }
     state.hunt = null
@@ -1680,19 +1856,37 @@ async function start () {
     const now = Date.now()
     const combat = combatOn()
     const strong = bestWeapon()
-    // combat mode without a diamond/netherite sword or axe: ask for one now and then
-    if (combat && !(strong && strong.tier >= 4)) {
+    const meleeOk = !!(strong && strong.tier >= 4)
+    const bowOk = hasBow()
+    const ranged = data.settings.combat?.style === 'ranged'
+    // combat mode with nothing to fight with: ask for it now and then (what fits the preferred style)
+    if (combat && !meleeOk && !bowOk) {
       if (now - (state.combatAskAt || 0) > 5 * 60000) {
         state.combatAskAt = now
-        say(`전투 모드예요. 다이아몬드 이상 검이나 도끼를 주세요 (봇 근처에 던져 주세요)`)
+        say(ranged ? '전투 모드(원거리)예요. 활과 화살을 주세요 (다이아몬드 이상 검·도끼도 돼요)' : '전투 모드예요. 다이아몬드 이상 검이나 도끼를 주세요 (활과 화살도 돼요)')
       }
     }
-    const canFight = combat && strong && strong.tier >= 4
+    const canFight = combat && (meleeOk || bowOk)
+    if (state.bow && (!state.hunt || state.hunt.id !== state.bow.targetId)) cancelBow()
     const sword = bestWeapon(['sword'])
-    const canHunt = data.settings.combat?.hunt !== false && sword && sword.tier >= 2 && foodCount() < 16
-    if (state.me.health != null && state.me.health <= 8) { // hurt: stop fighting until we heal
-      if (state.hunt) { log('info', '체력이 낮아서 싸움을 멈춰요'); state.hunt = null; if (gotoTarget?.hunt) { gotoTarget = null; state.nav = null } }
-      return
+    // starving with nothing to eat: hunt even without a stone sword (by hand, or whatever we hold) — live: walked a long
+    // way hungry with no food and starved
+    const starving = state.me.hunger != null && state.me.hunger <= 6 && foodCount() === 0
+    const canHunt = data.settings.combat?.hunt !== false && ((sword && sword.tier >= 2 && foodCount() <= (data.settings.combat?.huntBelow ?? 8)) || starving)
+    if (starving && canHunt && !state.huntStarvingSaid) { state.huntStarvingSaid = true; log('info', '배고픈데 먹을 게 없어서 근처 동물을 잡아 볼게요') }
+    if (!starving) state.huntStarvingSaid = false
+    // hurt: no chasing or hunting until we heal — but a hostile mob right on us still gets hit back (just blocking
+    // it with the shield would go on forever)
+    const hurt = state.me.health != null && state.me.health <= COMBAT_MIN_HEALTH
+    if (hurt) {
+      if (state.hunt && !state.hunt.defend) { log('info', '체력이 낮아서 쫓아가며 싸우는 건 멈춰요 (가까이 온 몹에게는 반격해요)'); state.hunt = null; if (gotoTarget?.hunt) { gotoTarget = null; state.nav = null } }
+      if (!state.hunt && (meleeOk || bowOk)) {
+        const t = pickTarget(REACH, ['combat'])
+        if (t) { state.hunt = { id: t.id, kind: 'combat', since: now, hits: 0, lastHit: 0, defend: true }; log('info', `체력이 낮지만 바로 옆의 ${mobLabel(shortName(t.mob.type))}에게 반격해요`) }
+      }
+      if (!state.hunt) return
+      const dm = state.mobs.get(state.hunt.id)
+      if (!dm || dist3d(state.me.pos, { x: dm.pos.x, y: dm.pos.y + 0.8, z: dm.pos.z }) > REACH + 1) { state.hunt = null; return } // backed off: let it go
     }
     const moving = onTheMove()
     // the current target: still there and worth it?
@@ -1726,6 +1920,18 @@ async function start () {
     }
     // out of reach: on the move we don't chase (it was in reach a moment ago); else walk up to it
     if (moving) { state.hunt = null; return }
+    if (h.defend) { if (gotoTarget?.hunt) { gotoTarget = null; state.nav = null }; return } // hurt: hit back what's in reach, never walk after it (live: followed a knocked-back husk into another one and died)
+    // right next to it (above or below: in deep water, down a hole) and still out of reach: give up on it for now
+    if (dist2d(state.me.pos, mob.pos) < 1.8) {
+      h.closeSince = h.closeSince || now
+      if (now - h.closeSince > 3000) {
+        state.huntGaveUp = state.huntGaveUp || new Map(); state.huntGaveUp.set(h.id, now + 120000)
+        log('info', `${mobLabel(shortName(mob.type))}이(가) 손에 안 닿아요 (높이 차이 ${(mob.pos.y - toFeet(state.me.pos).y).toFixed(1)}블록). 그만둬요`)
+        state.hunt = null; if (gotoTarget?.hunt) { gotoTarget = null; state.nav = null }
+      }
+      return
+    }
+    h.closeSince = 0
     if (!gotoTarget || gotoTarget.hunt) {
       if (!gotoTarget) startGoto({ x: mob.pos.x, z: mob.pos.z }, { silent: true, task: true, timeoutSec: 30 })
       if (gotoTarget) { gotoTarget.hunt = true; gotoTarget.x = mob.pos.x; gotoTarget.z = mob.pos.z }
@@ -1752,7 +1958,8 @@ async function start () {
   function idleRoam (canFight, moving) {
     if (!canFight || moving || gotoTarget) { if (!canFight || moving) state.roam = null; return }
     const now = Date.now()
-    if (!state.roam) state.roam = { anchor: toFeet(state.me.pos), nextAt: now + 3000 }
+    // (re)start around where we are: first time, or after being moved far off (teleported, carried along by a walk)
+    if (!state.roam || dist2d(state.roam.anchor, state.me.pos) > 32) state.roam = { anchor: toFeet(state.me.pos), nextAt: now + 3000 }
     if (now < state.roam.nextAt) return
     state.roam.nextAt = now + 15000 + Math.random() * 10000
     const a = state.roam.anchor; const ang = Math.random() * Math.PI * 2; const r = 6 + Math.random() * 10
@@ -4535,7 +4742,7 @@ async function start () {
         reply(`방어구: ${PREFIX}armor (입은 것 보기), ${PREFIX}armor on|off (더 좋은 방어구를 받으면 알아서 입기, 기본 켜짐)`)
         reply(`상자: ${PREFIX}chest (목록), ${PREFIX}chest add <이름> [x y z], ${PREFIX}chest put <이름> <아이템...>, ${PREFIX}chest take <이름> <아이템> <개수>, ${PREFIX}chest go <이름> (가서 넣고 빼기), del/unput/untake/show`)
         reply(`죽었을 때: ${PREFIX}recover (상태·귀한 아이템 목록), ${PREFIX}recover on|off, ${PREFIX}recover add|remove <이름>, ${PREFIX}recover reset`)
-        reply(`전투: ${PREFIX}combat (상태), ${PREFIX}combat on|off (다이아몬드 이상 검·도끼로 적대적인 몹 사냥), ${PREFIX}combat hunt on|off (돌 검 이상으로 야생 동물 사냥해서 음식 모으기, 기본 켜짐)`)
+        reply(`전투: ${PREFIX}combat (상태), ${PREFIX}combat on|off (다이아몬드 이상 검·도끼나 활로 적대적인 몹 사냥), ${PREFIX}combat style melee|ranged (근접/원거리 선호), ${PREFIX}combat shield on|off (방패), ${PREFIX}combat hunt on|off (돌 검 이상으로 야생 동물 사냥해서 음식 모으기, 기본 켜짐)`)
         reply(`알림 설정: ${PREFIX}mobs [add|remove <몹>|all|none], ${PREFIX}range [블록], ${PREFIX}weather [thunder|rain on|off]`)
         if (multiBotHelp()) reply(multiBotHelp())
         break
@@ -4683,11 +4890,27 @@ async function start () {
         const a = (args[0] || '').toLowerCase(); const b = (args[1] || '').toLowerCase()
         const c = data.settings.combat
         const on = x => ['on', '켬', '켜기'].includes(x); const off = x => ['off', '끔', '끄기'].includes(x)
+        if (a === 'style' || a === '스타일') {
+          const st = /^(ranged|원거리|활|bow)$/.test(b) ? 'ranged' : /^(melee|근접|칼|sword)$/.test(b) ? 'melee' : null
+          if (!st) { reply(`사용법: ${PREFIX}combat style melee|ranged (근접/원거리) · 지금: ${c.style === 'ranged' ? '원거리' : '근접'}`); break }
+          c.style = st; saveData(); reply(st === 'ranged' ? '원거리를 선호할게요: 활과 화살이 있으면 떨어져서 쏘고, 바짝 붙으면 검으로 싸워요' : '근접을 선호할게요: 검·도끼로 싸우고, 근접 무기가 없을 때만 활을 써요'); break
+        }
+        if (a === 'shield' || a === '방패') {
+          if (!on(b) && !off(b)) { reply(`사용법: ${PREFIX}combat shield on|off · 지금: ${c.shield === false ? '꺼짐' : '켜짐'}`); break }
+          c.shield = on(b); saveData(); if (!c.shield) state.shieldUp = false
+          reply(c.shield ? '방패가 있으면 왼손에 들고, 몹이 가까이 오면 막을게요' : '방패를 쓰지 않을게요'); break
+        }
+        if (a === 'hunt' && Number.isFinite(Number(b)) && b !== '') {
+          const n = Math.round(Number(b)); if (n < 0 || n > 256) { reply('음식 개수는 0~256 사이로 적어주세요'); break }
+          c.huntBelow = n; c.hunt = true; saveData(); reply(`음식이 ${n}개 이하일 때만 야생 동물을 사냥할게요`); break
+        }
         if (a === 'hunt' && (on(b) || off(b))) { c.hunt = on(b); saveData(); reply(c.hunt ? '돌 검 이상이 있으면 야생 동물을 사냥해서 먹을 걸 모을게요' : '동물 사냥을 하지 않을게요'); break }
         if (on(a)) {
           c.enabled = true; saveData(); state.roam = null; state.combatAskAt = 0
           const w = bestWeapon()
-          reply(w && w.tier >= 4 ? `전투 모드 켰어요. ${itemLabel(w.it.name)}로 적대적인 몹을 잡을게요 (가만히 있을 땐 주변을 돌아다니며 사냥, 이동 중엔 가까이 온 몹만)` : '전투 모드 켰어요. 다이아몬드 이상 검이나 도끼가 있어야 싸울 수 있어요. 봇 근처에 던져 주세요')
+          const withBow = hasBow()
+          const arms = [w && w.tier >= 4 ? itemLabel(w.it.name) : null, withBow ? `활(화살 ${arrowCount()}개)` : null].filter(Boolean)
+          reply(arms.length ? `전투 모드 켰어요 (${c.style === 'ranged' ? '원거리' : '근접'} 선호). ${withRo(arms.join(', '))} 적대적인 몹을 잡을게요 (가만히 있을 땐 주변을 돌아다니며 사냥, 이동 중엔 가까이 온 몹만)` : '전투 모드 켰어요. 다이아몬드 이상 검·도끼나 활과 화살이 있어야 싸울 수 있어요. 봇 근처에 던져 주세요')
           break
         }
         if (off(a)) {
@@ -4697,7 +4920,7 @@ async function start () {
         }
         const w = bestWeapon(); const sw = bestWeapon(['sword'])
         const h = state.hunt && state.mobs.get(state.hunt.id)
-        reply(`전투 모드 ${c.enabled ? '켜짐' : '꺼짐'} / 무기: ${w ? `${itemLabel(w.it.name)}${w.tier >= 4 ? '' : ' (전투엔 다이아몬드 이상 필요)'}` : '없음'} / 동물 사냥 ${c.hunt === false ? '꺼짐' : `켜짐 (${sw && sw.tier >= 2 ? `${itemLabel(sw.it.name)}, 음식 ${foodCount()}개` : '돌 검 이상 필요'})`}${h ? ` / 지금 상대: ${mobLabel(shortName(h.type))}` : ''}`)
+        reply(`전투 모드 ${c.enabled ? '켜짐' : '꺼짐'} (${c.style === 'ranged' ? '원거리' : '근접'} 선호) / 무기: ${w ? `${itemLabel(w.it.name)}${w.tier >= 4 ? '' : ' (근접 전투엔 다이아몬드 이상 필요)'}` : '없음'} / 활: ${bowSlot() >= 0 ? `있음, 화살 ${arrowCount()}개` : '없음'} / 방패: ${hasShieldOff() ? '왼손에 듦' : state.inventory.some(it => it?.name === 'shield') ? '있음' : '없음'}${c.shield === false ? ' (안 씀)' : ''} / 동물 사냥 ${c.hunt === false ? '꺼짐' : `켜짐 (음식 ${c.huntBelow ?? 8}개 이하일 때, ${sw && sw.tier >= 2 ? `${itemLabel(sw.it.name)}, 지금 음식 ${foodCount()}개` : '돌 검 이상 필요'})`}${h ? ` / 지금 상대: ${mobLabel(shortName(h.type))}` : ''}`)
         break
       }
       case 'armor': { // !armor: what we wear and how good it is; !armor on|off: put on better armor by ourselves
@@ -5274,6 +5497,13 @@ async function start () {
     const stackReq = state.authStackQueue.shift() // queued inventory request ('auth' drop method)
     if (stackReq) inputs.push('item_stack_request')
     if (state.dead) target = null
+    if (state.bow) { // drawing the bow: stand still, keep aiming, tell the server we're using the item
+      target = null
+      if (!state.bow.flagSent) { inputs.push('start_using_item'); state.bow.flagSent = true }
+    }
+    // shield up = sneaking (Bedrock raises a shield while sneaking)
+    if (state.shieldUp !== !!state.sneaking) { inputs.push(state.shieldUp ? 'start_sneaking' : 'stop_sneaking', state.shieldUp ? 'sneak_pressed_raw' : 'sneak_released_raw'); state.sneaking = state.shieldUp }
+    if (state.sneaking) inputs.push('sneak_down', 'sneaking', 'sneak_current_raw')
     if (state.eat) {
       target = null // stand still while eating
       if (!state.eat.flagSent) { inputs.push('start_using_item'); state.eat.flagSent = true }
@@ -5427,6 +5657,7 @@ async function start () {
     if (state.tick % 10n === 4n) recoverTick()
     if (state.tick % 5n === 2n) bedTick()
     if (state.tick % 5n === 1n) chestTick()
+    if (state.tick % 4n === 0n) shieldTick()
     if (state.tick % 20n === 5n) checkStuck(!!(target && (aim || climb || navInfo)) && !state.eat)
     if (!aim) {
       if (state.sprinting) { inputs.push('stop_sprinting'); state.sprinting = false }
