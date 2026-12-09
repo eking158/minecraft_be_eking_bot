@@ -131,7 +131,7 @@ const newBrain = () => { logs.length = 0; return new Brain({ log: s => logs.push
   }
   const b = new Brain(); const j = new ChestJob()
   b.start(j); b.tick({})
-  check('Job + Phases: status shows the step', b.describe().startsWith('상자 · opening'), b.describe())
+  check('Job + Phases: status shows the step (in the same chain as tracked tasks)', b.describe().startsWith('opening ('), b.describe())
   b.tick({})
   check('… ends when the steps are done', !b.isRunning(j))
 }

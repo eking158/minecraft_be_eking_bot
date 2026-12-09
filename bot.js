@@ -13,7 +13,7 @@ const bedrockAuth = require('bedrock-protocol/src/client/auth')
 const { title: xboxTitle } = require('bedrock-protocol/src/client/xboxSession')
 const { XboxClient } = require('prismarine-xbox-services')
 const { World, isAirLike } = require('./world')
-const { Brain, Tracked } = require('./brain')
+const { Brain, Tracked, Job, Phases } = require('./brain')
 const { Pathfinder } = require('./pathfinder')
 const { WebGuard, Tunnel, LOGIN_PAGE } = require('./webguard')
 const { XboxAccount } = require('./xboxaccount')
@@ -1910,6 +1910,7 @@ async function start () {
     ['아이템 찾으러 가기', { order: 3, text: () => `죽은 자리로 아이템 찾으러 가는 중 (${lootText(state.recover.items || [])})`, active: () => state.recover, cancel: () => { log('info', '아이템 찾으러 가기 중지'); state.recover = null }, tags: ['holdsHunt', 'holdsShield', 'roadWaits', 'work'] }],
     ['침대 놓기', { order: 7, text: () => '침대 놓는/옮기는 중', active: () => state.bedTask, cancel: () => { log('info', '침대 놓기 중지'); state.bedTask = null }, tags: ['holdsHunt', 'holdsShield'] }],
     ['상자 정리', {
+      show: 'hidden', // (shown by the ChestJob itself)
       order: 4,
       text: () => { const T = state.chestTask; return `'${T.name}' 상자 정리하는 중 (${({ walk: '가는 중', opening: '여는 중', loading: '여는 중', moving: '옮기는 중' })[T.phase] || T.phase})` },
       active: () => state.chestTask,
@@ -2451,7 +2452,7 @@ async function start () {
     if (p.window_type === 'inventory') { state.invScreen = p.window_id; log('inv', `인벤토리 화면 열림 (창 ${p.window_id})`); return }
     const T = state.chestTask
     log('inv', `창 열림: ${p.window_type} 창 ${p.window_id} (${p.coordinates?.x}, ${p.coordinates?.y}, ${p.coordinates?.z})`)
-    if (T && T.phase === 'opening') { T.windowId = p.window_id; T.windowType = p.window_type; T.phase = 'loading'; T.at = Date.now() }
+    if (T && T.phase === 'opening') { T.windowId = p.window_id; T.windowType = p.window_type; T.job.ph.go('loading') }
   })
   client.on('container_close', p => {
     const T = state.chestTask
@@ -2469,7 +2470,7 @@ async function start () {
     if (!c.put.length && !Object.keys(c.take).length) { reply(`'${real}' 상자에 넣을 것도 뺄 것도 정해져 있지 않아요 (${PREFIX}chest put / take)`); return }
     if (state.chestTask) { reply('이미 상자를 정리하는 중이에요'); return }
     gotoTarget = null; followTarget = ''; cancelTasks(); state.nav = null
-    state.chestTask = { name: real, pos: { x: c.x, y: c.y, z: c.z }, c, phase: 'walk', reply, startedAt: Date.now(), at: Date.now(), walks: 0, opens: 0, fails: 0, put: {}, took: {}, skip: new Set() }
+    startChestJob({ name: real, pos: { x: c.x, y: c.y, z: c.z }, c, reply })
     reply(`'${real}' 상자 (${c.x}, ${c.y}, ${c.z}) 로 가서 정리할게요`)
   }
   // a cell next to the chest we can stand in (feet), nearest to us
@@ -2486,44 +2487,80 @@ async function start () {
     return out.sort((a, b) => dist3d(a, me) - dist3d(b, me))[0] || null
   }
   const chestCenter = T => ({ x: T.pos.x + 0.5, y: T.pos.y + 0.5, z: T.pos.z + 0.5 })
-  // every 5 ticks
-  function chestTick () {
-    const T = state.chestTask
-    if (!T || state.dead) return
+  // ---- the chest job: the first task the Brain runs itself (docs/statemachine-plan.md, step 5) ----
+  // Steps: walk (to a cell next to it) → opening (use it, up to 3 tries) → loading (the server opened it — the
+  // container_open event moves us here — waiting for its slots) → moving (one stack at a time) → finishChest().
+  // state.chestTask stays the job's data (T): the task table, the web page and the road read it.
+  function startChestJob (t) {
+    const T = { ...t, phase: 'walk', startedAt: Date.now(), at: Date.now(), walks: 0, opens: 0, fails: 0, put: {}, took: {}, skip: new Set() }
+    state.chestTask = T
+    brain.start(new ChestJob(T))
+    return T
+  }
+  const CHEST_PHASE_KO = { walk: '가는 중', opening: '여는 중', loading: '여는 중', moving: '옮기는 중' }
+  class ChestJob extends Job {
+    constructor (T) {
+      super('상자 정리', { everyTicks: 5, offset: 1 }) // (the old chestTick's cadence)
+      this.T = T; T.job = this
+      this.order = 4 // (in "지금 하는 일": after the road, the portal, getting our things back)
+      this.ph = new Phases({
+        walk: { enter: () => { T.phase = 'walk' }, tick: () => chestWalk(T) },
+        opening: { enter: () => { T.phase = 'opening'; T.at = 0 }, tick: () => chestOpening(T) },
+        loading: { enter: () => { T.phase = 'loading'; T.at = Date.now() }, tick: () => chestLoading(T) },
+        moving: { enter: () => { T.phase = 'moving' }, tick: () => chestMoving(T) }
+      }, 'walk', { log: msg => log('brain', `상자 정리 단계: ${msg}`) })
+    }
+
+    tick () {
+      const T = this.T
+      if (state.chestTask !== T) return T.result || 'done' // finished (finishChest)
+      if (state.dead) return 'running'
+      if (Date.now() - T.startedAt > 120000) finishChest('시간이 너무 걸려요')
+      else this.ph.tick()
+      return state.chestTask === T ? 'running' : T.result
+    }
+
+    // !stop / a new order: close the window if it's open
+    exit (result) {
+      const T = this.T
+      if (result !== 'cancelled' || state.chestTask !== T) return
+      state.chestTask = null
+      if (T.windowId !== undefined) client.queue('container_close', { window_id: T.windowId, window_type: T.windowType ?? 'container', server: false })
+      log('info', '상자 정리 중지')
+    }
+
+    status () { return `'${this.T.name}' 상자 정리하는 중 (${CHEST_PHASE_KO[this.T.phase] || this.T.phase})` }
+  }
+  // the steps: each returns the next step's name, or nothing to stay (finishChest ends the job)
+  function chestWalk (T) {
+    const fe = toFeet(state.me.pos); const onShulker = /shulker_box$/.test(blockInfo(Math.floor(fe.x), Math.floor(fe.y + 0.05) - 1, Math.floor(fe.z))?.name || '')
+    if (dist3d(state.me.pos, chestCenter(T)) <= CHEST_REACH && !onShulker) { if (gotoTarget) { gotoTarget = null; state.nav = null } return 'opening' }
+    if (gotoTarget) return
+    if (T.walks++ >= 4) return finishChest('상자까지 가지 못했어요')
+    const cell = chestStandCell(T.pos)
+    startGoto(cell ? { x: cell.x, y: cell.y, z: cell.z } : { x: T.pos.x + 0.5, z: T.pos.z + 0.5 }, { silent: true, task: true, timeoutSec: 60 })
+  }
+  function chestOpening (T) {
+    const b = blockInfo(T.pos.x, T.pos.y, T.pos.z)
+    if (b && !isChestBlock(b.name)) return finishChest(`그 자리에 상자가 없어요 (${b.name})`)
+    aimAt(chestCenter(T))
     const now = Date.now()
-    if (now - T.startedAt > 120000) return finishChest('시간이 너무 걸려요')
-    if (T.phase === 'walk') {
-      const fe = toFeet(state.me.pos); const onShulker = /shulker_box$/.test(blockInfo(Math.floor(fe.x), Math.floor(fe.y + 0.05) - 1, Math.floor(fe.z))?.name || '')
-      if (dist3d(state.me.pos, chestCenter(T)) <= CHEST_REACH && !onShulker) { if (gotoTarget) { gotoTarget = null; state.nav = null } T.phase = 'opening'; T.at = 0; return }
-      if (gotoTarget) return
-      if (T.walks++ >= 4) return finishChest('상자까지 가지 못했어요')
-      const cell = chestStandCell(T.pos)
-      startGoto(cell ? { x: cell.x, y: cell.y, z: cell.z } : { x: T.pos.x + 0.5, z: T.pos.z + 0.5 }, { silent: true, task: true, timeoutSec: 60 })
-      return
-    }
-    if (T.phase === 'opening') {
-      const b = blockInfo(T.pos.x, T.pos.y, T.pos.z)
-      if (b && !isChestBlock(b.name)) return finishChest(`그 자리에 상자가 없어요 (${b.name})`)
-      aimAt(chestCenter(T))
-      if (now - T.at < 2500) return
-      if (T.opens++ >= 3) return finishChest('상자가 안 열려요 (서버가 반응하지 않아요)')
-      T.at = now
-      clickBlock(T.pos, digFace(T.pos), { x: 0.5, y: 0.5, z: 0.5 })
-      log('inv', `상자 열기 시도 ${T.opens}: (${T.pos.x}, ${T.pos.y}, ${T.pos.z})`)
-      return
-    }
-    if (T.phase === 'loading') {
-      if (Array.isArray(state.windows[String(T.windowId)])) { T.phase = 'moving'; return }
-      if (now - T.at > 3000) return finishChest('상자 안 내용을 받지 못했어요')
-      return
-    }
-    if (T.phase === 'moving') {
-      if (T.pending) { if (now - T.pending.at > 4000) { state.pendingStacks.delete(T.pending.id); T.pending = null; T.fails++ } return }
-      if (T.fails >= 3) return finishChest('서버가 옮기기를 계속 거절해요')
-      const mv = nextChestMove(T)
-      if (!mv) return finishChest()
-      sendChestMove(T, mv)
-    }
+    if (now - T.at < 2500) return
+    if (T.opens++ >= 3) return finishChest('상자가 안 열려요 (서버가 반응하지 않아요)')
+    T.at = now
+    clickBlock(T.pos, digFace(T.pos), { x: 0.5, y: 0.5, z: 0.5 })
+    log('inv', `상자 열기 시도 ${T.opens}: (${T.pos.x}, ${T.pos.y}, ${T.pos.z})`)
+  }
+  function chestLoading (T) {
+    if (Array.isArray(state.windows[String(T.windowId)])) return 'moving'
+    if (Date.now() - T.at > 3000) return finishChest('상자 안 내용을 받지 못했어요')
+  }
+  function chestMoving (T) {
+    if (T.pending) { if (Date.now() - T.pending.at > 4000) { state.pendingStacks.delete(T.pending.id); T.pending = null; T.fails++ } return }
+    if (T.fails >= 3) return finishChest('서버가 옮기기를 계속 거절해요')
+    const mv = nextChestMove(T)
+    if (!mv) return finishChest()
+    sendChestMove(T, mv)
   }
   const stackMax = name => state.world?.registry?.itemsByName?.[name]?.stackSize ?? 64
   const sameItem = (a, b) => a && b && a.name === b.name && (a.raw?.metadata ?? 0) === (b.raw?.metadata ?? 0) && !a.raw?.extra?.has_nbt && !b.raw?.extra?.has_nbt
@@ -2617,6 +2654,7 @@ async function start () {
     const T = state.chestTask
     if (!T) return
     state.chestTask = null
+    T.result = why ? 'failed' : 'done' // (the job ends with this)
     if (gotoTarget) { gotoTarget = null; state.nav = null }
     if (T.windowId !== undefined) {
       T.phase = 'closing'
@@ -5412,7 +5450,7 @@ async function start () {
       const take = roadTakeList()
       const putSlots = [] // nearly broken pickaxes/swords go into the chest
       state.inventory.forEach((it, i) => { if (i < 36 && it && /_(pickaxe|sword|axe|shovel)$/.test(it.name) && toolLeft(it) <= WORN_SWAP) putSlots.push(i) })
-      const open = () => { state.chestTask = { name, pos: { x: c.x, y: c.y, z: c.z }, c: { ...c, put: [], putSlots, take }, phase: 'walk', reply: msg => { if (state.road === R) done('ok', msg) }, startedAt: Date.now(), at: Date.now(), walks: 0, opens: 0, fails: 0, put: {}, took: {}, skip: new Set() }
+      const open = () => { startChestJob({ name, pos: { x: c.x, y: c.y, z: c.z }, c: { ...c, put: [], putSlots, take }, reply: msg => { if (state.road === R) done('ok', msg) } })
       log('info', `[지옥 도로] '${name}' 상자에서 보급: ${Object.entries(take).map(([k, v]) => `${k} ${v}`).join(', ')}`) }
       if (dist3d(state.me.pos, { x: c.x + 0.5, y: c.y + 0.5, z: c.z + 0.5 }) < 5) return open()
       // a path if there is one, else our own stairs up/down (live: from deep in the stairs the walk to the chest
@@ -7042,7 +7080,7 @@ async function start () {
     [5n, 3n, () => huntTick()],
     [10n, 4n, () => recoverTick()],
     [5n, 2n, () => bedTick()],
-    [5n, 1n, () => chestTick()],
+    [1n, 0n, () => brain.tick({}, state.tick)], // the Brain's own jobs (the chest job: every 5 ticks at 1, like chestTick)
     [10n, 6n, () => portalTick()],
     [5n, 4n, () => roadTick()],
     [4n, 1n, () => noteTrail()],

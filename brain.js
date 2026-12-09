@@ -20,7 +20,11 @@ class Job {
     this.offset = offset
     this.startedAt = 0
     this.brain = null
+    this.show = 'job' // how describe() shows it (see Tracked)
+    this.order = 50 // where in the ' > ' chain
   }
+
+  text () { return this.status() || this.name } // the words describe() uses
 
   wants (ctx) { return false } // registered jobs: start now?
   enter (ctx) {} // starting
@@ -66,15 +70,17 @@ class Brain {
     }
   }
 
-  // what the tracked tasks add up to: "먹는 중 · 지옥 도로 12/100블록 > '지옥보급' 상자 여는 중 (8초) · [블록 캐기]", or ''
+  // what the jobs and tracked tasks add up to: "먹는 중 · 지옥 도로 12/100블록 > '지옥보급' 상자 여는 중 (8초) · [블록 캐기]",
+  // or ''. The Brain's own jobs (started / registered and running) sit in the same chain, by their order.
   describeTracked (now = Date.now()) {
-    const on = this.tracked.filter(j => j.show !== 'hidden' && this._isActive(j))
+    const on = [...this.tracked.filter(j => j.show !== 'hidden' && this._isActive(j)), ...this.stack, ...this.active]
     const reflex = on.filter(j => j.show === 'reflex').map(j => j.text())
     let jobs = on.filter(j => j.show === 'job').sort((a, b) => a.order - b.order)
     if (jobs.some(j => !j.alone)) jobs = jobs.filter(j => !j.alone)
     const actions = on.filter(j => j.show === 'action').map(j => j.text())
     const last = jobs.at(-1)
-    const chain = jobs.map(j => j.text()).join(' > ') + (last?.activeSince ? ` (${secs(now - last.activeSince)})` : '')
+    const since = last && ('activeSince' in last ? last.activeSince : last.startedAt)
+    const chain = jobs.map(j => { try { return j.text() } catch { return j.name } }).join(' > ') + (since ? ` (${secs(now - since)})` : '')
     return [reflex.join(', '), jobs.length ? chain : '', actions.length ? `[${actions.join(', ')}]` : ''].filter(Boolean).join(' · ')
   }
 
@@ -186,15 +192,8 @@ class Brain {
 
   // "지옥 도로 > 보급 > 상자 열기 (12초)"
   path (job) { const names = []; for (let j = job; j; j = j.parent) names.unshift(j.name); return names.join(' > ') }
-  // one line for !status / the web page / Discord: the Brain's own jobs, then the tracked tasks; '쉬는 중' when idle
-  describe () {
-    const job = this.current && this._alive(this.current) ? this.current : this.stack.at(-1)
-    const parts = []
-    if (job) { const st = job.status(); parts.push(`${this.path(job)}${st ? ` · ${st}` : ''} (${secs(job.elapsed())})`) }
-    const t = this.describeTracked()
-    if (t) parts.push(t)
-    return parts.join(' · ') || '쉬는 중'
-  }
+  // one line for !status / the web page / Discord; '쉬는 중' when idle
+  describe () { return this.describeTracked() || '쉬는 중' }
 }
 
 // A task bot.js still runs itself (its own state field and tick function), watched by the Brain until it is turned

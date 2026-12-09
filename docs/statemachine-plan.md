@@ -171,6 +171,17 @@ bot.js 는 아직 쓰지 않는다. 정한 규칙:
 - 실서버(bot_test, bot_1): 나뭇잎으로 가둔 뒤 `!goto` → 나뭇잎 두 칸을 부수고(블록 캐기 = BODY) 걸어 나가 도착.
   구덩이 탈출은 확인 못 함: 세 봇 모두 bot_test 에 멈춘 지옥 도로 작업(`data.road`, 33/200)이 남아 있어 그 월드에선 탈출을 안 한다.
 
+**5단계 – 1번 상자 결과 (2026-12-10)**: 상자 정리가 Brain 이 직접 돌리는 첫 Job (`ChestJob`).
+- 단계는 `Phases`: walk → opening → loading → moving. 서버가 창을 열면(`container_open`) opening → loading 으로 넘어감.
+  `finishChest()` 가 끝을 정하고(`T.result`), `!stop`/새 지시는 Job 의 `exit('cancelled')` 가 창을 닫는다.
+- Brain 은 `TASK_TICKS` 에서 매 틱 `brain.tick()`, 상자 Job 은 `everyTicks: 5, offset: 1` (예전 chestTick 그대로).
+- `state.chestTask` 는 Job 의 데이터로 남김 → 작업 표 꼬리표(사냥·방패·도로)와 웹은 그대로. 표의 상자 줄은 표시만 숨김.
+- 시작하는 곳 두 군데(`!chest go`, 지옥 도로 보급) 모두 `startChestJob()`.
+- "지금 하는 일"은 Brain 의 Job 도 같은 사슬에 넣는다 (`Job.show/order/text`).
+- **파일 분리(tasks/chest.js)는 보류**: 상자 Job 이 `gotoTarget`(bot.js 안의 변수)을 직접 바꾼다. 이동을 함수 뒤로 숨긴 뒤에 옮긴다.
+- 실서버(bot_test): bot_1 정리 끝까지(단계 로그 확인), bot_2 옮기는 중 `!stop` → "작업 취소: 상자 정리" + 창 닫힘, 다시 열기 정상.
+  (bot_2 가 한 번 끊긴 건 Xbox 신호 서버 종료 – 무관)
+
 5단계 순서 (괄호는 지금 bot.js 대략 줄 수):
 
 1. **상자** `chestTask` (~240) – 단계가 이미 분명(walk → opening → …)해서 시범으로 좋음

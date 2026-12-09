@@ -139,6 +139,8 @@ const angleOff = (a, b) => { const d = Math.abs(((a - b) % 360 + 540) % 360 - 18
     const cow = addMob('cow', 6.5, 5.5)
     r = await m.waitFor(() => m.chats().slice(n).find(c => c.includes('정리 끝') || c.includes('정리 실패')), 30000) || '(답 없음)'
     check('chest job: done', r.includes('정리 끝') && count(box, 'cobblestone') === 30, r)
+    const brainLog = m.logs.filter(l => l.includes('[brain]'))
+    check('… run by the Brain: started, its steps, ended', brainLog.some(l => l.includes('작업 시작: 상자 정리')) && brainLog.some(l => l.includes('walk → opening')) && brainLog.some(l => l.includes('작업 끝: 상자 정리')), brainLog.slice(-6).join(' | '))
     check('… no hunting while the chest job runs', attacks.every(a => !a.chest), JSON.stringify(attacks.filter(a => a.chest)))
     const standing = inputs.slice(from).filter(i => i.chest && i.chest !== 'walk' && !i.walking)
     const facing = standing.filter(i => angleOff(i.yaw, yawTo(i.pos, { x: CHEST.x + 0.5, z: CHEST.z + 0.5 })) < 60)
