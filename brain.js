@@ -91,6 +91,7 @@ class Brain {
     if (parent) {
       if (!this.stack.includes(parent)) throw new Error(`${parent.name} isn't running`)
       while (this.stack.at(-1) !== parent) this._end(this.stack.at(-1), 'cancelled', `${job.name} 시작`)
+      if (!parent.startedAt) parent.startedAt = Date.now() // (it may hand over before it ever ran a tick)
     } else {
       while (this.stack.length) this._end(this.stack.at(-1), 'cancelled', `${job.name} 시작`)
     }
