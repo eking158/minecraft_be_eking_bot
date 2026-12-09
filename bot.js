@@ -13,6 +13,7 @@ const bedrockAuth = require('bedrock-protocol/src/client/auth')
 const { title: xboxTitle } = require('bedrock-protocol/src/client/xboxSession')
 const { XboxClient } = require('prismarine-xbox-services')
 const { World, isAirLike } = require('./world')
+const { Brain, Tracked } = require('./brain')
 const { Pathfinder } = require('./pathfinder')
 const { WebGuard, Tunnel, LOGIN_PAGE } = require('./webguard')
 const { XboxAccount } = require('./xboxaccount')
@@ -1885,7 +1886,49 @@ async function start () {
   const foodCount = () => state.inventory.reduce((n, it) => n + (it && FOOD.has(it.name) && !FOOD.get(it.name).risky ? it.count : 0), 0)
   // what we're doing that counts as "on the move" (combat then only hits what's in reach)
   const onTheMove = () => !!((gotoTarget && !gotoTarget.hunt && !state.road) || followTarget || state.route || state.explore || state.boat)
-  const busyOtherwise = () => !!(state.chestTask || state.bedTask || state.recover || state.escape || state.suicide || state.sleeping || state.sleepTask || state.eat || state.dig || state.place || state.dead || state.flee || (data.stay && !state.road))
+  // ---- what the bot is doing: one table instead of lists of flags (docs/statemachine-plan.md, step 2) ----
+  // Each task bot.js runs is tracked here with the questions it counts for (tags):
+  //   holdsHunt    – no hunting / fighting on our own meanwhile (huntTick)
+  //   holdsShield  – the shield stays down (shieldTick)
+  //   roadStallOk  – the road isn't stuck, it's waiting on this (the 20s "stuck step" check)
+  //   roadWaits    – the road work loop waits until this is over
+  //   work         – on a job: no looking at players / glancing about when standing still
+  // A new task gets one row here. cancel: what !stop / a new order does to it (rows in the old cancelTasks order).
+  // (The tags copy the old lists exactly — e.g. a portal trip doesn't hold hunting — so nothing changes in step 2.)
+  const brain = new Brain({ log: msg => log('brain', msg) })
+  const roadHereActive = () => !!(state.road || (data.road?.active && data.road.worldKey === shared.worldKey))
+  for (const [name, o] of [
+    ['탐험', { active: () => state.explore, cancel: () => { log('info', '탐험 중지'); state.explore = null }, tags: ['holdsShield', 'work'] }],
+    ['경로 이동', { active: () => state.route, cancel: () => { log('info', '경로 이동 중지'); state.route = null }, tags: ['holdsShield', 'work'] }],
+    ['아이템 찾으러 가기', { active: () => state.recover, cancel: () => { log('info', '아이템 찾으러 가기 중지'); state.recover = null }, tags: ['holdsHunt', 'holdsShield', 'roadWaits', 'work'] }],
+    ['침대 놓기', { active: () => state.bedTask, cancel: () => { log('info', '침대 놓기 중지'); state.bedTask = null }, tags: ['holdsHunt', 'holdsShield'] }],
+    ['상자 정리', {
+      active: () => state.chestTask,
+      cancel: () => { const T = state.chestTask; state.chestTask = null; if (T.windowId !== undefined) client.queue('container_close', { window_id: T.windowId, window_type: T.windowType ?? 'container', server: false }); log('info', '상자 정리 중지') },
+      tags: ['holdsHunt', 'holdsShield', 'roadStallOk', 'roadWaits', 'work']
+    }],
+    ['구덩이 탈출', { active: () => state.escape, cancel: () => { log('move', '구덩이 탈출 중지'); state.escape = null; state.dig = null; state.place = null }, tags: ['holdsHunt', 'holdsShield', 'roadWaits', 'work'] }],
+    ['스스로 죽기', { active: () => state.suicide, cancel: () => { log('info', '스스로 죽기 중지'); state.suicide = null; state.place = null }, tags: ['holdsHunt', 'holdsShield'] }],
+    ['지옥문 이동', { active: () => state.portalTrip, cancel: () => { log('info', '지옥문 이동 중지'); state.portalTrip = null; state.stepIn = null }, tags: ['roadStallOk', 'roadWaits', 'work'] }],
+    ['지옥 도로', { active: roadHereActive, cancel: () => { if (state.road) { log('info', '지옥 도로 작업 멈춤'); stopRoad(true) } }, tags: ['work'] }],
+    ['좌표로 이동', { active: () => gotoTarget, tags: ['roadStallOk', 'roadWaits', 'work'] }],
+    ['걸어서 이동', { active: () => gotoTarget && !gotoTarget.hunt, tags: ['holdsShield'] }], // (walking after a mob doesn't lower the shield)
+    ['따라가기', { active: () => followTarget, tags: ['holdsShield'] }],
+    ['죽음', { active: () => state.dead, tags: ['holdsHunt'], priority: 100 }],
+    ['자는 중', { active: () => state.sleeping, tags: ['holdsHunt', 'holdsShield'] }],
+    ['침대로 가기', { active: () => state.sleepTask, tags: ['holdsHunt', 'holdsShield'] }],
+    ['먹기', { active: () => state.eat, tags: ['holdsHunt', 'holdsShield', 'roadStallOk', 'roadWaits'], priority: 90 }],
+    ['블록 캐기', { active: () => state.dig, tags: ['holdsHunt', 'holdsShield', 'roadStallOk', 'roadWaits'] }],
+    ['블록 놓기', { active: () => state.place, tags: ['holdsHunt', 'holdsShield', 'roadStallOk', 'roadWaits'] }],
+    ['크리퍼 피하기', { active: () => state.flee, tags: ['holdsHunt', 'holdsShield', 'roadWaits'], priority: 90 }],
+    ['들어가기', { active: () => state.stepIn, tags: ['roadStallOk', 'roadWaits'] }],
+    ['사냥', { active: () => state.hunt, tags: ['roadStallOk', 'roadWaits'], priority: 10 }],
+    ['무기 옮기기', { active: () => state.weaponMove, tags: ['roadWaits'] }],
+    ['활 쏘기', { active: () => state.bow, tags: ['holdsShield'] }],
+    ['보트', { active: () => state.boat, tags: ['holdsShield'] }],
+    ['자리 지키기', { active: () => data.stay && !state.road, tags: ['holdsHunt'], priority: 10 }]
+  ]) brain.track(new Tracked(name, o))
+  const busyOtherwise = () => brain.any('holdsHunt')
 
   state.hunt = null // { id, kind: 'combat' | 'food', since, hits, lastHit }
   state.loot = null // { pos, until }: pick up what dropped where something we killed died
@@ -1973,10 +2016,7 @@ async function start () {
     }
     // only when standing about: not while using something (sneaking + a chest / bed doesn't open it), and not while
     // walking anywhere (sneaking slows us to a crawl) — the shield never holds up anything else we're doing
-    const busy = state.bow || state.dig || state.place || state.eat || state.boat || state.sleeping || state.sleepTask || state.bedTask ||
-      state.chestTask || state.escape || state.recover || state.suicide || state.flee || followTarget || state.route || state.explore ||
-      (gotoTarget && !gotoTarget.hunt)
-    if (busy) { state.shieldUp = false; return }
+    if (brain.any('holdsShield')) { state.shieldUp = false; return }
     const feet = toFeet(state.me.pos)
     let threat = null
     for (const mob of state.mobs.values()) {
@@ -5503,7 +5543,7 @@ async function start () {
       // comes — free it after 20s of standing still with nothing going on (live: stood there 20 minutes)
       const fk = `${Math.floor(state.me.pos.x)},${Math.floor(state.me.pos.y)},${Math.floor(state.me.pos.z)}`
       if (fk !== R.lastPosKey) { R.lastPosKey = fk; R.lastMoveAt = now }
-      if (R.why !== 'supply' && !gotoTarget && !state.stepIn && !state.dig && !state.place && !state.eat && !state.hunt && !state.chestTask && !state.portalTrip && now - (R.lastMoveAt || now) > 20000 && now - R.busySince > 20000) {
+      if (R.why !== 'supply' && !brain.any('roadStallOk') && now - (R.lastMoveAt || now) > 20000 && now - R.busySince > 20000) {
         log('warn', `[지옥 도로] '${R.why}' 단계가 멈춰 있어서 다시 시작해요`); roadFree(R); return
       }
       if (now - R.busySince > (R.why === 'supply' || R.why === 'travel' ? 30 * 60000 : 90000)) { log('warn', `[지옥 도로] '${R.why}' 단계가 너무 오래 걸려서 다시 시작해요`); roadFree(R); state.dig = null; state.place = null; state.stepIn = null; gotoTarget = null; state.nav = null }
@@ -5517,7 +5557,7 @@ async function start () {
       state.recoverAfterSupply = false
       if (startRecover(() => {})) return
     }
-    if (state.hunt || state.eat || state.flee || state.chestTask || state.recover || state.portalTrip || state.escape || gotoTarget || state.stepIn || state.dig || state.place || state.weaponMove) return
+    if (brain.any('roadWaits')) return
     if (combatOn() && (bestWeapon()?.tier >= 4 || hasBow()) && hostileClose(10)) return // a mob close by: the fight comes first (huntTick), then we carry on
     // the end: the last slices checked again a few seconds later (live: the server took back a floor block right
     // after the last one was placed), then the report
@@ -5973,17 +6013,10 @@ async function start () {
     if (s.phase === 'wait' && Date.now() - s.since > 5000) s.fail('떨어졌는데 안 죽었어요')
   }
 
+  // a new order / !stop: what each task does is in its row of the task table (brain.track, near busyOtherwise)
   function cancelTasks () {
-    if (state.explore) log('info', '탐험 중지')
-    if (state.route) log('info', '경로 이동 중지')
-    state.route = null; state.explore = null; state.exploreAfterRespawn = null; state.lowHpExplore = null
-    if (state.recover) { log('info', '아이템 찾으러 가기 중지'); state.recover = null }
-    if (state.bedTask) { log('info', '침대 놓기 중지'); state.bedTask = null }
-    if (state.chestTask) { const T = state.chestTask; state.chestTask = null; if (T.windowId !== undefined) client.queue('container_close', { window_id: T.windowId, window_type: T.windowType ?? 'container', server: false }); log('info', '상자 정리 중지') }
-    if (state.escape) { log('move', '구덩이 탈출 중지'); state.escape = null; state.dig = null; state.place = null }
-    if (state.suicide) { log('info', '스스로 죽기 중지'); state.suicide = null; state.place = null }
-    if (state.portalTrip) { log('info', '지옥문 이동 중지'); state.portalTrip = null; state.stepIn = null }
-    if (state.road) { log('info', '지옥 도로 작업 멈춤'); stopRoad(true) }
+    brain.cancelAll()
+    state.exploreAfterRespawn = null; state.lowHpExplore = null
   }
 
   // ---- routes: several places / coordinates one after another ----
@@ -7181,7 +7214,7 @@ async function start () {
     } else {
       // idle: look at the nearest player, otherwise glance around every 30s
       // (not while on a job — going somewhere, exploring, the road, chests, getting our things back: asked for)
-      const onJob = !!(gotoTarget || state.route || state.explore || state.road || (data.road?.active && data.road.worldKey === shared.worldKey) || state.chestTask || state.recover || state.portalTrip || state.escape)
+      const onJob = brain.any('work')
       const near = config.lookAtPlayers !== false && !onJob && !state.sleepTask && !(state.faceUntil > Date.now()) && nearestPlayer(config.lookRange || 12)
       if (near) {
         me.yaw = yawTo(me.pos, near.pos)

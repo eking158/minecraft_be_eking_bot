@@ -43,10 +43,21 @@ class Brain {
     this.active = new Set() // registered jobs currently running or paused
     this.current = null // the job that ran last tick
     this.paused = new Set()
+    this.tracked = [] // tasks bot.js still runs itself (see Tracked)
     this.tickNo = 0
   }
 
   register (job) { job.brain = this; this.registered.push(job); return job }
+
+  track (job) { job.brain = this; this.tracked.push(job); return job }
+  _isActive (job) {
+    try { return !!job.active() } catch (err) { this.log(`${job.name}.active 오류: ${err.message}`); return false }
+  }
+
+  // tracked tasks going on now (optionally only those with a tag), in the order they were tracked
+  activeTracked (tag) { return this.tracked.filter(j => (!tag || j.tags.has(tag)) && this._isActive(j)) }
+  // is any tracked task with this tag going on?
+  any (tag) { return this.tracked.some(j => j.tags.has(tag) && this._isActive(j)) }
 
   // start a job on request. Without a parent, whatever was asked before is cancelled (a new order replaces it);
   // with a parent, it goes on top of the parent.
@@ -128,10 +139,15 @@ class Brain {
     if (job.parent && this.stack.at(-1) === job.parent) { job.parent._childResult = { job, result, why }; this.paused.add(job.parent) }
   }
 
-  // stop everything asked for (and any self-started job that is running), e.g. !stop
+  // stop everything asked for (and any self-started job that is running), e.g. !stop; then the tracked tasks that
+  // can be stopped, in the order they were tracked
   cancelAll (why = '멈춤') {
     while (this.stack.length) this._end(this.stack.at(-1), 'cancelled', why)
     for (const job of [...this.active]) this._end(job, 'cancelled', why)
+    for (const job of this.activeTracked()) {
+      if (!job.cancelFn) continue
+      try { job.cancelFn(why) } catch (err) { this.log(`${job.name} 멈추기 오류: ${err.message}`) }
+    }
   }
 
   cancel (job, why = '취소') { if (this._alive(job)) this._end(job, 'cancelled', why) }
@@ -146,7 +162,7 @@ class Brain {
 
   isRunning (nameOrJob) {
     const match = j => (typeof nameOrJob === 'string' ? j.name === nameOrJob : j === nameOrJob)
-    return this.stack.some(match) || [...this.active].some(match)
+    return this.stack.some(match) || [...this.active].some(match) || this.activeTracked().some(match)
   }
 
   // "지옥 도로 > 보급 > 상자 열기 (12초)"
@@ -157,6 +173,21 @@ class Brain {
     const st = job.status()
     return `${this.path(job)}${st ? ` · ${st}` : ''} (${Math.round(job.elapsed() / 1000)}초)`
   }
+}
+
+// A task bot.js still runs itself (its own state field and tick function), watched by the Brain until it is turned
+// into a real Job (docs/statemachine-plan.md, step 2). active() says whether it is going on; cancel() stops it
+// (optional); tags say which questions it counts for ('holdsHunt', 'work', …).
+class Tracked extends Job {
+  constructor (name, { active, cancel = null, tags = [], status = null, priority = 50 } = {}) {
+    super(name, { priority })
+    this.active = active
+    this.cancelFn = cancel
+    this.tags = new Set(tags)
+    this.statusFn = status
+  }
+
+  status () { return this.statusFn ? this.statusFn() : '' }
 }
 
 // The steps inside a job. states: { name: { enter(ctx), tick(ctx) → next step name | 'done' | 'failed' | undefined,
@@ -201,4 +232,4 @@ class Phases {
   in () { return Date.now() - this.since } // ms in this step
 }
 
-module.exports = { Job, Brain, Phases, URGENT }
+module.exports = { Job, Brain, Phases, Tracked, URGENT }

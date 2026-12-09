@@ -136,4 +136,23 @@ const newBrain = () => { logs.length = 0; return new Brain({ log: s => logs.push
   check('… ends when the steps are done', !b.isRunning(j))
 }
 
+{ // tasks bot.js still runs itself, watched through Tracked
+  const { Tracked } = require('../brain')
+  const s = { chest: null, eat: false, route: null }
+  const b = newBrain(); const stopped = []
+  b.track(new Tracked('상자 정리', { active: () => !!s.chest, cancel: () => { stopped.push('chest'); s.chest = null }, tags: ['holdsHunt', 'work'] }))
+  b.track(new Tracked('먹기', { active: () => s.eat, tags: ['holdsHunt'] }))
+  b.track(new Tracked('경로', { active: () => !!s.route, cancel: () => { stopped.push('route'); s.route = null }, tags: ['work'] }))
+  b.track(new Tracked('고장', { active: () => { throw new Error('bad flag') }, tags: ['holdsHunt'] }))
+  check('tracked: nothing going on', !b.any('holdsHunt') && !b.any('work') && b.activeTracked().length === 0)
+  s.eat = true
+  check('… a tag of an active task counts', b.any('holdsHunt') && !b.any('work') && b.isRunning('먹기'))
+  check('… a throwing active() counts as not going on, and is logged', logs.some(l => l.includes('bad flag')))
+  s.chest = {}; s.route = {}
+  check('… activeTracked(tag) in order', b.activeTracked('work').map(j => j.name).join() === '상자 정리,경로')
+  b.cancelAll('!stop')
+  check('… cancelAll stops the ones that can be stopped, in order', stopped.join() === 'chest,route' && !b.any('work'), stopped.join())
+  check('… and leaves the rest (eating has no cancel)', s.eat === true && b.any('holdsHunt'))
+}
+
 process.exit(done() ? 1 : 0)
