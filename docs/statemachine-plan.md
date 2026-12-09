@@ -1,0 +1,158 @@
+# 작업 구조를 상태 기계(state machine)로 나누는 계획
+
+mineflayer-statemachine 의 생각(행동 = 상태, 넘어가는 조건 = 전이, 상태 안에 또 상태 = 중첩)을 빌리되,
+라이브러리 자체는 mineflayer 의 `Bot` 객체에 묶여 있어서 쓰지 않고 150줄 정도의 작은 코어를 직접 만든다.
+
+## 1. 지금 구조 (2026-12-09, bot.js 7,865줄)
+
+`start()` 안의 `tick()` 하나가 매 게임 틱마다 모든 걸 정한다 (bot.js `tick()`, 6971행 부근).
+
+1. **반사 행동** – 리스폰 요청, 차원 이동 대기, 먹기, 잠, 보트 확인, 몹 확인
+2. **몸을 쓰는 동작 하나 고르기** – `if/else` 사슬: `state.dig` > `state.escape.move` > `state.suicide` > `state.place` > `state.stepIn`,
+   그다음 크리퍼 도망(`checkFlee`)이 목표를 덮어쓰고, 없으면 `gotoTarget` / `followTarget` 으로 걷기
+3. **작업별 tick** – 정해진 간격으로 `huntTick`(5틱), `recoverTick`(10), `bedTick`(5), `chestTick`(5), `portalTick`(10), `roadTick`(5), `shieldTick`(4), `armorTick`(60)
+4. `player_auth_input` 하나 보내기
+
+작업의 "상태"는 `state.*` 필드 20여 개에 흩어져 있다.
+
+| 필드 | bot.js 안 등장 횟수 |
+|---|---|
+| `gotoTarget` | 175 |
+| `state.boat` | 74 |
+| `followTarget` | 45 |
+| `state.road` | 44 |
+| `state.hunt` | 40 |
+| `state.dig` / `state.place` | 33 / 29 |
+| `state.eat` | 29 |
+| `state.explore` | 27 |
+| `state.suicide`, `chestTask`, `recover`, `route`, `escape`, `sleepTask` | 각 20 안팎 |
+
+### 이 구조에서 생기는 문제
+
+- **"다른 일 하는 중인가?"를 목록으로 직접 적는다.** 같은 뜻의 목록이 여러 군데에 따로 있다.
+  - `busyOtherwise()` – 15개 필드 (사냥을 할지 정할 때)
+  - `tick()` 의 `onJob` – 10개 필드 (멈춰 있을 때 사람 쳐다볼지)
+  - 지옥 도로 멈춤 감지 – 9개 필드
+  - `cancelTasks()` – 9개 작업을 하나씩 끔
+  - `roadTick` 의 후퇴 – `state.hunt/dig/place/stepIn/gotoTarget` 을 직접 null 로
+
+  새 작업을 넣을 때 이 목록 중 하나라도 빠뜨리면 버그가 된다. 실제로 도로 멈춤 감지 목록에는 상자 작업·지옥문 이동이
+  빠져 있었다가 최근 커밋(4db4059)에서야 `!state.chestTask && !state.portalTrip` 가 추가됐다.
+- **끼어들기·이어가기가 작업마다 제각각이다.** 도로 → 보급(상자) → 지옥문 이동 → 다시 도로가 콜백과 `R.why` 문자열로 이어져 있다.
+  크리퍼 도망은 `target` 을 덮어쓰는 식, 구덩이 탈출은 `escapeThenResume()`, 탐험은 `resumeExplore(prev)` 로 각자 처리한다.
+- **지금 뭘 하는지 한눈에 안 보인다.** 그래서 `!road debug` 가 필드 15개를 한 줄로 찍는다.
+- **파일 하나가 너무 크다.** 작업마다 따로 시험하거나 고치기 어렵다.
+
+## 2. 새 구조
+
+세 층으로 나눈다.
+
+```
+Brain (우선순위로 지금 할 일을 고름, 끼어들기/이어가기 담당)
+ ├─ 생존 반사   : Respawn, DimensionChange, Flee(크리퍼), Surface(숨), Eat
+ ├─ 시킨 일     : Road ─┬─ Travel / Dig / Place / Retreat
+ │                      └─ Supply ─ ChestJob ─ (PortalTrip)
+ │                ChestJob, PortalTrip, Recover(죽은 자리 아이템), Goto, Follow, Route, Explore, Sleep, Escape, Suicide
+ └─ 배경 일     : Hunt/Combat, Armor, Stay, Idle(쳐다보기·anti-AFK)
+        │
+        ▼ 매 틱 "몸" 하나를 요청
+Body (한 틱에 몸을 쓰는 동작 하나 + 겹칠 수 있는 동작)
+   주 동작 : Walk(nav) | Dig | Place | StepIn | Ride/Boat | Still
+   겹침    : Shield(웅크리기), UseItem(먹기·활), Look
+        │
+        ▼
+ player_auth_input 1개
+```
+
+### 2-1. Job (작업) 인터페이스
+
+```js
+class Job {
+  name = 'chest'           // 로그·웹에 보이는 이름
+  priority = 50            // 생존 90+, 시킨 일 50, 배경 10
+  interruptible = true     // 더 급한 일이 오면 잠시 멈출 수 있나
+  everyTicks = 5           // 지금 chestTick 이 5틱마다 도는 것 그대로
+  wants (ctx) {}           // 지금 하고 싶은가 (배경·반사 작업용: 배고프다, 크리퍼가 있다…)
+  enter (ctx) {}           // 시작 / 이어서 시작
+  tick (ctx) {}            // 'running' | 'done' | 'failed'
+  pause (reason) {}        // 더 급한 일에 자리를 내줌 (걷던 길·연 상자 정리)
+  resume () {}             // 다시 이어감
+  exit (result) {}         // 끝 (성공/실패/취소)
+  status () {}             // "상자 열기 (2번째 시도, 4초째)"
+}
+```
+
+- 작업 안의 단계(`T.phase = 'walk' | 'opening' | …`, 도로의 `R.why`)는 그 작업의 **하위 상태 기계**로 옮긴다.
+  단계 사이 전이를 한곳에 모아 적어서, 어떤 조건에서 어디로 넘어가는지 코드에서 바로 보이게 한다.
+- 작업이 다른 작업을 부를 수 있다 (도로 → 보급 상자 → 지옥문). Brain 이 **스택**으로 들고 있다가
+  아래 작업이 끝나면 위 작업의 `resume()` 을 부른다. 지금의 콜백 연결을 대신한다.
+
+### 2-2. Brain
+
+- 매 틱: 원하는 작업(`wants`)과 시킨 작업 중 우선순위가 가장 높은 것을 고른다.
+  지금 작업보다 높고, 지금 작업이 `interruptible` 이면 지금 작업을 `pause` 하고 바꾼다. 급한 일이 끝나면 `resume`.
+- `busyOtherwise()`, `onJob`, 도로 멈춤 감지의 필드 목록, `cancelTasks()` 는 전부 Brain 질문 하나로 바뀐다.
+  - "다른 일 하는 중?" → `brain.current().priority > this.priority`
+  - "모두 멈춰" (`!stop`) → `brain.cancelAll()`
+  - "지금 뭐 해?" → `brain.describe()` → `지옥 도로 > 보급 > 상자 열기 (12초)`
+- 작업마다 "멈춰 있음" 감지를 따로 두지 않고, Brain 이 공통으로 "이 작업이 N초째 같은 하위 상태에서 진전이 없다"를 본다.
+
+### 2-3. Body
+
+- 지금 `tick()` 의 `if/else` 사슬과 `target` 덮어쓰기를, 작업이 "이번 틱 몸 요청"을 내고 Body 가 하나를 고르는 방식으로 바꾼다.
+- 겹칠 수 있는 동작(방패, 먹기, 활, 시선)은 지금처럼 같은 입력 패킷에 같이 싣는다.
+- 걷기·수영·사다리·문·달리기 계산(지금 7080~7214행)은 Walk 동작으로 그대로 옮긴다. 이 부분은 실서버에서 맞춘 값이 많아 **내용은 바꾸지 않는다**.
+
+## 3. 옮기는 순서 (한 번에 다 바꾸지 않는다)
+
+각 단계는 따로 커밋하고, 매 단계 `npm test` 통과 + bot_test 월드에서 실서버 확인(`bot-live-test` 스킬)을 한 뒤 다음으로 넘어간다.
+
+| 단계 | 할 일 | 크기 | 동작 변화 |
+|---|---|---|---|
+| 0 | **안전망 테스트**: 작업끼리 얽히는 경우를 mock 테스트로 고정. 도로 중 보급 상자·지옥문, 상자 작업 중 사냥 안 함, 크리퍼 도망 후 원래 일 이어가기, `!stop` 이 전부 끄기 | 테스트 4~6개 | 없음 |
+| 1 | `brain.js` 코어(Job, Brain, 하위 상태 기계, 150줄 정도) + 단위 테스트 | 새 파일 | 없음 |
+| 2 | 기존 작업을 **어댑터로 감싸기**: `ChestJob.tick = chestTick`, `wants = () => !!state.chestTask` 같은 식. `busyOtherwise`·`onJob`·`cancelTasks`·도로 멈춤 감지 목록을 Brain 질문으로 바꾸기 | bot.js 수십 줄 | 거의 없음 (목록이 한곳으로) |
+| 3 | `!status`·웹 페이지·디스코드에 `brain.describe()` 표시, `!road debug` 대체 | 작음 | 보기만 바뀜 |
+| 4 | Body 분리: `tick()` 의 동작 선택 사슬을 Body 로 | 중간 (tick 270줄) | 없음이 목표 |
+| 5 | 작업을 하나씩 진짜 Job 으로 바꾸고 `tasks/*.js` 로 옮기기. 작은 것부터 | 작업당 한 커밋 | 작업별 |
+| 6 | 콜백 연결(도로 → 보급 → 지옥문, `escapeThenResume`, `resumeExplore`)을 Brain 스택으로 | 중간 | 이어가기 방식 통일 |
+
+**0단계 결과 (2026-12-09)**: `test/interplay-test.js` 추가, `npm test` 에 등록.
+- 고정한 것: 걷다가 배고파지면 멈춰서 먹고 이어서 도착 / `!stop` 이 걷기·경로를 끔 / 상자 작업 중에는 사냥 안 함,
+  상자 앞에서는 상자를 봄(옆 사람 쳐다보기 안 함), 끝난 뒤엔 사냥함 / 상자 창이 열린 채 `!stop` → 작업 삭제 + 창 닫기
+- 이미 다른 테스트에 있는 것: 크리퍼 피했다가 목표로 이어가기, 탐험 `!stop`·죽은 뒤 이어서 탐험 (`nav-test`)
+- **아직 없는 것: 지옥 도로가 보급(상자)·지옥문과 얽히는 경우.** 도로 시험 환경(지옥 지형, 캐기·놓기 응답)이
+  없어서 빠졌다. 8번(도로)을 옮기기 전에 `road-test.js` 를 먼저 만든다.
+- 참고: 플레이어가 16블록 안에 있으면 그 근처 동물은 "그 사람 것일 수 있어서" 사냥하지 않는다 (테스트 만들다 확인).
+
+5단계 순서 (괄호는 지금 bot.js 대략 줄 수):
+
+1. **상자** `chestTask` (~240) – 단계가 이미 분명(walk → opening → …)해서 시범으로 좋음
+2. 지옥문 이동 `portalTrip` (~150)
+3. 죽은 자리 아이템 `recover` (~100)
+4. 잠·침대 `sleepTask`/`bedTask` (~280)
+5. 탐험·경로 `explore`/`route` (~220)
+6. 구덩이 탈출 `escape`, 스스로 죽기 `suicide` (~370, ~200)
+7. 사냥·전투·활·방패 `hunt` (~470) – 배경 작업, 우선순위 규칙이 많아 중간에
+8. **지옥 도로** `road` (~900) – 가장 크고 얽힌 곳이라 마지막. 이때까지 만든 Brain 스택·공통 멈춤 감지를 그대로 쓴다
+9. 보트·탈것 (~760) – Body 의 Ride 동작과 함께. 실서버 특이점이 많아 맨 마지막
+
+## 4. 지켜야 할 것
+
+- **실서버에서 맞춘 동작은 그대로 옮긴다.** 슬롯 이름, 오프핸드 1번 칸, 보트 조종, `dimension_change_ack`, 줍기 후 칸 정보 없음 등 (메모리 `bedrock-server-quirks`). 구조만 바꾸고 숫자·순서는 손대지 않는다.
+- **틱 간격 유지**: 지금 `chestTick` 5틱, `portalTick` 10틱 같은 간격을 `everyTicks` 로 그대로 둔다. 간격이 바뀌면 서버 반응 타이밍이 달라진다.
+- **한 단계에 한 가지만**: 구조 변경 커밋과 동작 수정 커밋을 섞지 않는다. 실서버에서 이상하면 바로 그 커밋만 되돌릴 수 있게.
+- **저장 형식 유지**: `data.json` 의 `data.road`, 상자 목록 등은 그대로. 작업 중에 재시작해도 이어가야 한다.
+- bot_1·bot_2 는 치트 없이 확인한다.
+
+## 5. 기대 효과
+
+- 새 작업(예: 자동 건축, 아이템 운반 경로)을 넣을 때 `Job` 하나만 만들면 됨. 다른 작업 목록을 고칠 일이 없음
+- "지금 뭐 하는지"가 웹·디스코드에 항상 보임 → 멈춤 원인 찾기가 쉬워짐
+- 끼어들기(먹기, 크리퍼, 체력 낮음)와 이어가기가 모든 작업에 같은 규칙으로 적용됨
+- 작업별 파일과 테스트로 나뉘어 bot.js 가 줄어듦
+
+## 6. 정하지 않은 것
+
+- 우선순위 숫자의 세부값 (특히 사냥 vs 시킨 일: 지금은 시킨 일 중엔 사냥 안 함, 단 몹이 바로 붙으면 반격)
+- 여러 봇이 함께 하는 일(같은 상자 쓰기, 역할 나누기)을 Brain 위에 둘지 – 이번 계획 범위 밖

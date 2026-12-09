@@ -363,6 +363,7 @@ node test/eat-test.js    # 배고픔 찰 때까지 먹기
 node test/discord-test.js # 가짜 디스코드로 알림·채팅·명령어·접속
 node test/managed-bot-test.js # 봇 여러 개: 봇 쪽 (명령 대상, 봇끼리 무시, 월드 장소, 관리자 연결)
 node test/manager-test.js # 봇 여러 개: 관리자 쪽 (웹 하나, 디스코드 라우팅·중복 없음, 장소 공유, 추가/삭제, 옮겨오기)
+node test/interplay-test.js # 작업끼리: 걷다가 먹기, !stop, 상자 작업 중 사냥 안 함·시선 유지, 상자 연 채 멈추기
 ```
 
 ## 로그
