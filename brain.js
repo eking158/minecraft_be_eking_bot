@@ -147,7 +147,12 @@ class Brain {
     try { job[fn](...args) } catch (err) { this.log(`${job.name}.${fn} 오류: ${err.message}`) }
   }
 
+  // end a job now (it finished from an event or callback, not from its own tick), so whatever its done-callback starts
+  // next doesn't find it still running and cancel it
+  end (job, result = 'done', why) { this._end(job, result, why) }
+
   _end (job, result, why) {
+    if (!this._alive(job)) return // ended already (e.g. by end() inside its own tick)
     // jobs it started end with it
     const i = this.stack.indexOf(job)
     if (i >= 0) {

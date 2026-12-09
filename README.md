@@ -369,6 +369,7 @@ node test/discord-test.js # 가짜 디스코드로 알림·채팅·명령어·�
 node test/managed-bot-test.js # 봇 여러 개: 봇 쪽 (명령 대상, 봇끼리 무시, 월드 장소, 관리자 연결)
 node test/manager-test.js # 봇 여러 개: 관리자 쪽 (웹 하나, 디스코드 라우팅·중복 없음, 장소 공유, 추가/삭제, 옮겨오기)
 node test/brain-test.js  # 작업 고르기(brain.js): 우선순위, 잠시 멈췄다 이어가기, 작업이 부른 작업, 단계
+node test/portal-test.js # 지옥문 오가기(!portal): 걸어가서 들어가기, 차원 이동 신호, 반대편에서 나오기, !stop
 node test/map-test.js    # 웹 지도(api/map): 블록·높이, 몹·플레이어·상자, 경로
 node test/stay-test.js   # 자리 지키기: 월드마다 따로, 예전 한 자리 옮기기
 node test/interplay-test.js # 작업끼리: 걷다가 먹기, !stop, 상자 작업 중 사냥 안 함·시선 유지, 상자 연 채 멈추기

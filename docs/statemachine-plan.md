@@ -182,6 +182,15 @@ bot.js 는 아직 쓰지 않는다. 정한 규칙:
 - 실서버(bot_test): bot_1 정리 끝까지(단계 로그 확인), bot_2 옮기는 중 `!stop` → "작업 취소: 상자 정리" + 창 닫힘, 다시 열기 정상.
   (bot_2 가 한 번 끊긴 건 Xbox 신호 서버 종료 – 무관)
 
+**5단계 – 2번 지옥문 결과 (2026-12-10)**: `PortalJob` (walk → in → out).
+- 이벤트로 넘어감: 지옥문 앞 도착(goto onDone) → in, 차원 이동 도착(onDimensionArrived) → out, 밖으로 나옴 → 끝.
+  in 에서 12초 안 넘어가면 다시 walk (3번까지) – 예전 portalTick 을 단계 안으로. 간격 10틱/6 그대로.
+- `brain.end(job)`: 이벤트·콜백으로 끝난 작업을 바로 끝냄 → done() 콜백이 다음 작업(도로 보급의 상자)을 시작해도 "취소"로 안 남음.
+  상자 Job 의 `finishChest` 도 같이 씀. Brain 은 이미 끝난 작업을 두 번 끝내지 않는다.
+- `test/portal-test.js` 새로 (가짜 서버: 지옥문 1초 서 있으면 change_dimension, 지옥 쪽 지옥문에서 걸어 나오기, !stop).
+- 실서버(bot_test, bot_1·bot_2): 지상→지옥→지상 둘 다 성공. 12/05 의 지상 지옥문(94~97, -105)이 없어져 있어서
+  bot_main 으로 같은 자리에 다시 만듦 (흑요석 틀 62~66, 지옥문 `portal ["portal_axis"="x"]` 63~65 – 바닥 높이와 맞아야 봇이 들어감).
+
 5단계 순서 (괄호는 지금 bot.js 대략 줄 수):
 
 1. **상자** `chestTask` (~240) – 단계가 이미 분명(walk → opening → …)해서 시범으로 좋음

@@ -155,6 +155,14 @@ const newBrain = () => { logs.length = 0; return new Brain({ log: s => logs.push
   check('… and leaves the rest (eating has no cancel)', s.eat === true && b.any('holdsHunt'))
 }
 
+{ // end(): a job finished by an event / callback ends right away, once; what its callback starts isn't hurt
+  const b = newBrain(); const a = new Rec('지옥문'); const next = new Rec('상자')
+  b.start(a); run(b, 1)
+  a.tick = () => { b.end(a, 'done'); b.start(next); return 'done' } // ends itself and starts the next one, in its tick
+  run(b, 1)
+  check('end(): ended once as done (not cancelled by the next start)', a.events.filter(e => e.startsWith('exit')).join() === 'exit:done', a.events.join())
+  check('… the next job is running', b.isRunning(next) && next.events[0] !== 'exit:cancelled', next.events.join())
+}
 { // describing what the tracked tasks add up to (step 3)
   const { Tracked } = require('../brain')
   const s = { road: false, chest: null, eat: false, dig: false, flag: false }

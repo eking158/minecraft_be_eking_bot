@@ -1919,7 +1919,7 @@ async function start () {
     }],
     ['구덩이 탈출', { order: 5, text: () => '구덩이에서 빠져나가는 중', active: () => state.escape, cancel: () => { log('move', '구덩이 탈출 중지'); state.escape = null; state.dig = null; state.place = null }, tags: ['holdsHunt', 'holdsShield', 'roadWaits', 'work'] }],
     ['스스로 죽기', { order: 6, text: () => `스스로 죽기 중 (${state.suicide.text})`, active: () => state.suicide, cancel: () => { log('info', '스스로 죽기 중지'); state.suicide = null; state.place = null }, tags: ['holdsHunt', 'holdsShield'] }],
-    ['지옥문 이동', { order: 2, text: () => `지옥문으로 ${state.portalTrip.want === 'nether' ? '지옥에' : '지상으로'} 가는 중`, active: () => state.portalTrip, cancel: () => { log('info', '지옥문 이동 중지'); state.portalTrip = null; state.stepIn = null }, tags: ['roadStallOk', 'roadWaits', 'work'] }],
+    ['지옥문 이동', { show: 'hidden', order: 2, text: () => `지옥문으로 ${state.portalTrip.want === 'nether' ? '지옥에' : '지상으로'} 가는 중`, active: () => state.portalTrip, cancel: () => { log('info', '지옥문 이동 중지'); state.portalTrip = null; state.stepIn = null }, tags: ['roadStallOk', 'roadWaits', 'work'] }],
     ['지옥 도로', { order: 1, text: () => { const D = data.road; const R = state.road; return `지옥 도로 ${D.done}/${D.len}블록 (조약돌 ${cobbleCount()}개${D.stats?.debrisPicked ? `, 고대의 잔해 ${D.stats.debrisPicked}개` : ''}${R?.waitUntil > Date.now() ? ', 보급 기다리는 중' : R?.why === 'supply' ? ', 보급 중' : R?.retreat ? ', 물러나서 회복 중' : ''})` }, active: roadHereActive, cancel: () => { if (state.road) { log('info', '지옥 도로 작업 멈춤'); stopRoad(true) } }, tags: ['work'] }],
     ['좌표로 이동', { order: 13, text: () => (gotoTarget.hunt ? '몹에게 가는 중' : `(${Math.round(gotoTarget.x)}, ${Math.round(gotoTarget.z)}) 로 이동 중`), active: () => gotoTarget, tags: ['roadStallOk', 'roadWaits', 'work'] }],
     ['걸어서 이동', { show: 'hidden', active: () => gotoTarget && !gotoTarget.hunt, tags: ['holdsShield'] }], // (walking after a mob doesn't lower the shield)
@@ -2654,7 +2654,8 @@ async function start () {
     const T = state.chestTask
     if (!T) return
     state.chestTask = null
-    T.result = why ? 'failed' : 'done' // (the job ends with this)
+    T.result = why ? 'failed' : 'done'
+    if (T.job) brain.end(T.job, T.result, why) // now: its reply may start the next job (the road's supply)
     if (gotoTarget) { gotoTarget = null; state.nav = null }
     if (T.windowId !== undefined) {
       T.phase = 'closing'
@@ -4842,13 +4843,56 @@ async function start () {
     if (!task) cancelTasks()
     const list = portalEntries()
     if (!list.length) return done('근처(48블록)에 들어갈 수 있는 지옥문이 없어요')
-    state.portalTrip = { want, ...list[0], phase: 'walk', since: Date.now(), startedAt: Date.now(), tries: 0, done }
+    const t = state.portalTrip = { want, ...list[0], phase: 'walk', since: Date.now(), startedAt: Date.now(), tries: 0, done }
     log('move', `지옥문으로 가요: (${list[0].cell.x}, ${list[0].cell.y}, ${list[0].cell.z}) → ${DIM_KO[want]}`)
-    portalWalk()
+    brain.start(new PortalJob(t))
+    t.job.ph.start() // walk now (as before), not on the Brain's next tick
   }
-  function portalWalk () {
-    const t = state.portalTrip
-    if (!t) return
+  // the portal trip as a Brain job (docs/statemachine-plan.md, step 5): walk (to the cell in front) → in (step into
+  // the portal, wait to be sent; 12s without → walk again, 3 times) → out (arrived: step out of the portal there).
+  // Moving on comes from events: arriving in front (goto's onDone) → in; changing dimension → out; stepped out → done.
+  class PortalJob extends Job {
+    constructor (t) {
+      super('지옥문 이동', { everyTicks: 10, offset: 6 }) // (the old portalTick's cadence)
+      this.t = t; t.job = this
+      this.order = 2
+      this.ph = new Phases({
+        walk: { enter: () => portalWalk(t) },
+        in: {
+          enter: () => {
+            t.phase = 'in'; t.since = Date.now()
+            state.stepIn = { to: { ...t.cell }, since: Date.now() }
+            log('move', `지옥문 안으로 들어가요 (${t.cell.x}, ${t.cell.y}, ${t.cell.z})`)
+          },
+          tick: () => {
+            if (Date.now() - t.since <= 12000) return
+            t.tries++
+            if (t.tries >= 3) return endPortalTrip('지옥문 안에 서 있어도 넘어가지지 않아요')
+            log('move', `지옥문에서 12초 기다려도 안 넘어가서 다시 들어가요 (${t.tries}번째)`)
+            state.stepIn = null
+            return 'walk'
+          }
+        },
+        out: { enter: () => { t.phase = 'out' } }
+      }, 'walk', { log: msg => log('brain', `지옥문 이동 단계: ${msg}`) })
+    }
+
+    tick () {
+      const t = this.t
+      if (state.portalTrip !== t) return t.result || 'done'
+      if (state.dimChange) return 'running'
+      this.ph.tick()
+      return state.portalTrip === t ? 'running' : t.result
+    }
+
+    exit (result) { // !stop / a new order
+      if (result !== 'cancelled' || state.portalTrip !== this.t) return
+      log('info', '지옥문 이동 중지'); state.portalTrip = null; state.stepIn = null
+    }
+
+    status () { return `지옥문으로 ${this.t.want === 'nether' ? '지옥에' : '지상으로'} 가는 중` }
+  }
+  function portalWalk (t) {
     t.phase = 'walk'
     startGoto({ x: t.entry.x + 0.5, y: t.entry.y, z: t.entry.z + 0.5 }, {
       silent: true,
@@ -4857,9 +4901,7 @@ async function start () {
       onDone: r => {
         if (state.portalTrip !== t) return
         if (r !== 'arrived') return endPortalTrip(`지옥문 앞까지 못 갔어요 (${r})`)
-        t.phase = 'in'; t.since = Date.now()
-        state.stepIn = { to: { ...t.cell }, since: Date.now() }
-        log('move', `지옥문 안으로 들어가요 (${t.cell.x}, ${t.cell.y}, ${t.cell.z})`)
+        t.job.ph.go('in')
       }
     })
   }
@@ -4867,26 +4909,17 @@ async function start () {
     const t = state.portalTrip
     if (!t) return
     state.portalTrip = null; state.stepIn = null
+    t.result = result === 'ok' ? 'done' : 'failed'
     log('move', `지옥문 이동 ${result === 'ok' ? '성공' : '실패: ' + result}`)
+    if (t.job) brain.end(t.job, t.result, result === 'ok' ? undefined : result) // now: done() may start the next job
     t.done(result)
-  }
-  // every few ticks: standing in the portal too long without being sent anywhere → step out and try again
-  function portalTick () {
-    const t = state.portalTrip
-    if (!t || state.dimChange) return
-    if (t.phase === 'in' && Date.now() - t.since > 12000) {
-      t.tries++
-      if (t.tries >= 3) return endPortalTrip('지옥문 안에 서 있어도 넘어가지지 않아요')
-      log('move', `지옥문에서 12초 기다려도 안 넘어가서 다시 들어가요 (${t.tries}번째)`)
-      state.stepIn = null; portalWalk()
-    }
   }
   // arrived in another dimension (portal or respawn). Standing in a portal there (always after a portal trip;
   // also after reconnecting where we left off in one): step out of it, or it sends us back
   function onDimensionArrived (c) {
     const t = state.portalTrip && c.at >= state.portalTrip.startedAt ? state.portalTrip : null
     if (t && c.dim !== t.want) return endPortalTrip(`엉뚱한 곳(${DIM_KO[c.dim] || c.dim})에 왔어요`)
-    if (t) { t.phase = 'out'; if (c.from) notePortal(c.from, t.cell) }
+    if (t) { t.job.ph.go('out'); if (c.from) notePortal(c.from, t.cell) }
     setTimeout(() => {
       if (t && state.portalTrip !== t) return
       const finish = () => { if (t && state.portalTrip === t) endPortalTrip('ok') }
@@ -7081,7 +7114,6 @@ async function start () {
     [10n, 4n, () => recoverTick()],
     [5n, 2n, () => bedTick()],
     [1n, 0n, () => brain.tick({}, state.tick)], // the Brain's own jobs (the chest job: every 5 ticks at 1, like chestTick)
-    [10n, 6n, () => portalTick()],
     [5n, 4n, () => roadTick()],
     [4n, 1n, () => noteTrail()],
     [4n, 0n, () => shieldTick()]
