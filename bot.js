@@ -5,6 +5,8 @@ const http = require('http')
 const readline = require('readline')
 const { randomUUID } = require('crypto')
 const path = require('path')
+// Bedrock 1.26.70 support until the libraries ship it — must load before bedrock-protocol / minecraft-data
+const proto12670 = require('./proto-1.26.70')
 const bedrock = require('bedrock-protocol')
 const { Authflow, Titles } = require('prismarine-auth')
 const bedrockAuth = require('bedrock-protocol/src/client/auth')
@@ -624,7 +626,8 @@ async function start () {
   account.learnProfile(authflow, accountKey)
   if (shared.offline || shuttingDown) { shared.status = 'offline'; return } // "disconnect" pressed while logging in
 
-  const client = bedrock.createClient({
+  proto12670.onUnreadablePacket((name, err) => log('warn', `서버가 보낸 '${name}' 패킷을 읽지 못해 건너뛰었어요 (1.26.70 임시 지원): ${err.message}`))
+  const clientOptions = {
     username: accountKey,
     profilesFolder: PROFILES,
     authflow,
@@ -634,12 +637,18 @@ async function start () {
         const chosen = pickSession(sessions)
         shared.world = chosen.customProperties?.worldName || null
         shared.host = chosen.customProperties?.hostName || null
+        // skipPing leaves the library on its default version: speak the world's own version when we know it
+        const version = proto12670.pickVersion(chosen.customProperties?.version)
+        if (version) clientOptions.version = version
+        else delete clientOptions.version
+        log('info', `프로토콜 버전: ${version || `${chosen.customProperties?.version || '?'} 모름 → 기본값`}`)
         joinedWorld()
         return chosen
       }
     },
     skipPing: true
-  })
+  }
+  const client = bedrock.createClient(clientOptions)
   shared.client = client
 
   const state = {
@@ -1273,7 +1282,10 @@ async function start () {
   })
 
   // ---- chat ----
-  client.on('text', p => {
+  // 1.26.70 added a separate signed 'chat' packet; treat it like a chat-type text packet
+  client.on('chat', p => onText({ type: 'chat', source_name: p.author_name || '', message: p.redacted_text || p.scan_text || '' }))
+  client.on('text', p => onText(p))
+  function onText (p) {
     const from = (p.source_name || '').replace(/§./g, '') // strip color codes like §r
     const msg = p.message || ''
     onDeathMessage(p, msg)
@@ -1292,7 +1304,7 @@ async function start () {
     if (line == null) return
     if (line === whole && ONE_BOT_COMMANDS.test(line.split(/\s+/)[0]) && !worldVoice()) return // "!help" / "!remind" with no name: one bot answers
     handleCommand(from, line, say)
-  })
+  }
 
   // ---- someone died: say something sad + something encouraging ----
   state.deathSaidAt = new Map() // victim -> time (the same death is often announced twice)
@@ -5491,7 +5503,7 @@ async function start () {
       // comes — free it after 20s of standing still with nothing going on (live: stood there 20 minutes)
       const fk = `${Math.floor(state.me.pos.x)},${Math.floor(state.me.pos.y)},${Math.floor(state.me.pos.z)}`
       if (fk !== R.lastPosKey) { R.lastPosKey = fk; R.lastMoveAt = now }
-      if ((R.why === 'travel' || R.why === 'retreat' || R.why === 'advance' || R.why === 'collect') && !gotoTarget && !state.stepIn && !state.dig && !state.place && !state.eat && !state.hunt && now - (R.lastMoveAt || now) > 20000 && now - R.busySince > 20000) {
+      if (R.why !== 'supply' && !gotoTarget && !state.stepIn && !state.dig && !state.place && !state.eat && !state.hunt && !state.chestTask && !state.portalTrip && now - (R.lastMoveAt || now) > 20000 && now - R.busySince > 20000) {
         log('warn', `[지옥 도로] '${R.why}' 단계가 멈춰 있어서 다시 시작해요`); roadFree(R); return
       }
       if (now - R.busySince > (R.why === 'supply' || R.why === 'travel' ? 30 * 60000 : 90000)) { log('warn', `[지옥 도로] '${R.why}' 단계가 너무 오래 걸려서 다시 시작해요`); roadFree(R); state.dig = null; state.place = null; state.stepIn = null; gotoTarget = null; state.nav = null }
@@ -5535,7 +5547,9 @@ async function start () {
     const s = phase === 'dig' ? D.dug : D.done
     const stand = roadStand(D, s)
     const f = state.me.pos; const fy = Math.floor(f.y - EYE_HEIGHT + 0.05)
-    const atStand = Math.floor(f.x) === stand.x && Math.floor(f.z) === stand.z && fy === stand.y && dist2d(f, { x: stand.x + 0.5, z: stand.z + 0.5 }) < 0.35
+    // within a block of the middle of the work spot, at its height: close enough to reach the whole slice (live: the
+    // server kept putting us back 0.8 short of the middle, and the bot walked there again and again for minutes)
+    const atStand = fy === stand.y && dist2d(f, { x: stand.x + 0.5, z: stand.z + 0.5 }) < 1.0
     // supplies (checked where we stand between slices, and after coming back)
     const need = roadNeeds()
     if (need.length) { if (!R.toldNeed) { R.toldNeed = true; roadSay(`${withI(need.map(n => NEED_KO[n]).join(', '))} 모자라서 보급하러 가요`) } return roadResupply(R, D) }
@@ -6406,6 +6420,11 @@ async function start () {
         }
         if (['stop', '멈춰', '정지', 'pause'].includes(sub)) { if (!data.road?.active) { reply('하고 있는 지옥 도로 작업이 없어요'); break } stopRoad(true); reply(`지옥 도로 작업을 멈췄어요 (${data.road.done}/${data.road.len}블록). ${PREFIX}road 로 이어서 해요`); break }
         if (['status', '상태'].includes(sub)) { reply(roadStatus()); break }
+        if (sub === 'debug') { // what the road loop is waiting on (to find out why it stands still)
+          const R = state.road; const now = Date.now()
+          reply(`runtime ${R ? 'O' : 'X'} / busy ${R?.busy ? `${R.why} ${Math.round((now - R.busySince) / 1000)}초` : '-'} / 멈춘 지 ${R?.lastMoveAt ? Math.round((now - R.lastMoveAt) / 1000) + '초' : '-'} / wait ${R?.waitUntil > now ? Math.round((R.waitUntil - now) / 1000) + '초 ' + (R.waitWhy || '') : '-'} / retreat ${R?.retreat ? 'O' : '-'} / goto ${gotoTarget ? 'O' : '-'} stepIn ${state.stepIn ? 'O' : '-'} dig ${state.dig ? state.dig.phase : '-'} place ${state.place ? state.place.phase : '-'} hunt ${state.hunt ? 'O' : '-'} eat ${state.eat ? 'O' : '-'} weaponMove ${state.weaponMove ? 'O' : '-'} chest ${state.chestTask ? state.chestTask.phase : '-'} recover ${state.recover ? 'O' : '-'} deathLoot ${state.deathLoot ? 'O' : '-'} dimChange ${state.dimChange ? 'O' : '-'}`)
+          break
+        }
         if (['cancel', '취소', '삭제'].includes(sub)) { if (state.road) stopRoad(true); data.road = null; saveData(); reply('지옥 도로 작업을 지웠어요'); break }
         if (['chest', '상자'].includes(sub)) {
           const list = words.slice(1).join(' ').split(/\s*,\s*|\s+/).filter(Boolean)
