@@ -138,7 +138,8 @@ npm start
 - `!stay` (지금 자리) / `!stay 장소`: 그 자리를 지켜요. 밀려나거나, 죽거나, 재접속해도 돌아와요.
   항상 걸어서 돌아가요 (기본 `stayUseTp: false`). `config.json` 에서 `stayUseTp: true` 로 바꾸면
   `stayTpDistance`(32블록)보다 멀 때만 `/tp` 로 돌아가요.
-- `!unstay`: 끄기
+  자리는 **월드마다 따로** 기억해요. 다른 월드에 들어가면 그 월드의 자리만 지키고, 원래 월드로 돌아오면 원래 자리로 가요.
+- `!unstay`: 끄기 (지금 월드의 자리만)
 
 **잠자기**
 - `!sleep [반경]`: 봇 주변(기본 24블록)에서 가장 가까운 침대로 가서 잠들어요. 잠들면 "잘 자요" 라고 말해요.
@@ -364,6 +365,7 @@ node test/discord-test.js # 가짜 디스코드로 알림·채팅·명령어·�
 node test/managed-bot-test.js # 봇 여러 개: 봇 쪽 (명령 대상, 봇끼리 무시, 월드 장소, 관리자 연결)
 node test/manager-test.js # 봇 여러 개: 관리자 쪽 (웹 하나, 디스코드 라우팅·중복 없음, 장소 공유, 추가/삭제, 옮겨오기)
 node test/brain-test.js  # 작업 고르기(brain.js): 우선순위, 잠시 멈췄다 이어가기, 작업이 부른 작업, 단계
+node test/stay-test.js   # 자리 지키기: 월드마다 따로, 예전 한 자리 옮기기
 node test/interplay-test.js # 작업끼리: 걷다가 먹기, !stop, 상자 작업 중 사냥 안 함·시선 유지, 상자 연 채 멈추기
 ```
 

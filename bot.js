@@ -139,8 +139,14 @@ const isNight = t => { const d = timeOfDay(t); return d >= 13000 && d < 23000 }
 
 // ---------- saved data (bookmarks, stay spot, reminders) ----------
 const DATA_FILE = path.join(HOME, 'data.json')
-let data = { bookmarks: {}, stay: null, reminders: [] }
+let data = { bookmarks: {}, stays: {}, reminders: [] }
 try { data = { ...data, ...JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')) } } catch {}
+if (!data.stays || typeof data.stays !== 'object') data.stays = {}
+// the spot to keep (!stay) in the world we're in: one per world (data.stays[worldKey] = { x, y, z, dim }), so a bot
+// moved to another world doesn't head for the old world's spot (live 2026-12-10: walked 500 blocks in the test world).
+// An old single data.stay (from before) becomes the spot of the first world joined (joinedWorld).
+const stayKey = () => shared.worldKey || '?' // ('?': not in a world yet — offline tests)
+const stayHere = () => data.stays[stayKey()] || null
 function saveData () {
   try { fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2)) } catch (err) { log('error', `data.json 저장 실패: ${err.message}`) }
 }
@@ -1063,7 +1069,7 @@ async function start () {
     if (state.spawned && state.me.pos) {
       const doing = state.suicide ? `스스로 죽기 중 (${state.suicide.text})` : state.road ? `지옥 도로 파는 중 (${data.road?.done}/${data.road?.len})` : state.escape ? '구덩이에서 빠져나가는 중' : state.explore ? '탐험 중'
         : state.route ? '경로 이동 중' : state.boatTrip ? '보트로 물 건너는 중' : followTarget ? `${followTarget} 님 따라가는 중`
-          : gotoTarget ? `(${Math.round(gotoTarget.x)}, ${Math.round(gotoTarget.z)}) 로 이동 중` : data.stay ? '자리 지키는 중' : null
+          : gotoTarget ? `(${Math.round(gotoTarget.x)}, ${Math.round(gotoTarget.z)}) 로 이동 중` : stayHere() ? '자리 지키는 중' : null
       const r = state.deathReport = { key: /^death\./.test(cause || '') ? cause : null, killer: (messages || [])[1], pos: toFeet(state.me.pos), doing, hunger: state.me.hunger, air: state.me.air }
       setTimeout(() => sendDeathReport(r), 1500)
     }
@@ -1926,7 +1932,7 @@ async function start () {
     ['무기 옮기기', { active: () => state.weaponMove, tags: ['roadWaits'] }],
     ['활 쏘기', { active: () => state.bow, tags: ['holdsShield'] }],
     ['보트', { active: () => state.boat, tags: ['holdsShield'] }],
-    ['자리 지키기', { active: () => data.stay && !state.road, tags: ['holdsHunt'], priority: 10 }]
+    ['자리 지키기', { active: () => stayHere() && !state.road, tags: ['holdsHunt'], priority: 10 }]
   ]) brain.track(new Tracked(name, o))
   const busyOtherwise = () => brain.any('holdsHunt')
 
@@ -6696,7 +6702,7 @@ async function start () {
         state.sleepTask = null // also cancels walking to a bed
         state.nav = null
         state.dig = null; state.place = null
-        reply(data.stay ? `이동을 멈췄어요 (자리 지키기는 계속돼요. 끄려면 ${PREFIX}unstay)` : '이동을 멈췄어요')
+        reply(stayHere() ? `이동을 멈췄어요 (자리 지키기는 계속돼요. 끄려면 ${PREFIX}unstay)` : '이동을 멈췄어요')
         log('info', '이동 중지')
         break
 
@@ -6854,15 +6860,16 @@ async function start () {
         } else if (state.me.pos) {
           pos = toFeet(state.me.pos)
         } else { reply('아직 봇 위치를 몰라요'); break }
-        data.stay = { ...pos, dim: state.world.dimension }; saveData()
+        data.stays[stayKey()] = { ...pos, dim: state.world.dimension }; saveData()
         followTarget = ''; gotoTarget = null; cancelTasks()
         reply(`이 자리(${fmt(pos)})를 지킬게요. 죽거나 재접속해도 돌아와요. 끄려면 ${PREFIX}unstay`)
         log('info', `자리 지키기: ${fmt(pos)}`)
         break
       }
       case 'unstay':
-        data.stay = null; saveData()
-        reply('자리 지키기를 껐어요')
+        delete data.stays[stayKey()]
+        saveData()
+        reply('자리 지키기를 껐어요 (이 월드)')
         log('info', '자리 지키기 해제')
         break
 
@@ -6987,17 +6994,18 @@ async function start () {
   }
 
   function checkStay () {
-    if (!data.stay || followTarget || gotoTarget || Date.now() < state.stayCooldownUntil) return
-    if ((data.stay.dim || 'overworld') !== state.world.dimension || state.portalTrip || state.road) return // the spot is in the other dimension / busy
-    const d = dist2d(state.me.pos, data.stay)
+    const spot = stayHere()
+    if (!spot || followTarget || gotoTarget || Date.now() < state.stayCooldownUntil) return
+    if ((spot.dim || 'overworld') !== state.world.dimension || state.portalTrip || state.road) return // the spot is in the other dimension / busy
+    const d = dist2d(state.me.pos, spot)
     if (d <= 2) return
     state.stayCooldownUntil = Date.now() + 30000
     if (d > (config.stayTpDistance || 32) && config.stayUseTp !== false) {
       log('info', `지킬 자리에서 ${d.toFixed(0)}블록 떨어져서 텔레포트로 돌아갑니다`)
-      teleportTo(data.stay, msg => log('warn', msg))
+      teleportTo(spot, msg => log('warn', msg))
     } else {
       log('info', `지킬 자리로 걸어서 돌아갑니다 (${d.toFixed(0)}블록)`)
-      startGoto(data.stay, { silent: true })
+      startGoto(spot, { silent: true })
     }
   }
 
@@ -7588,6 +7596,13 @@ function multiBotHelp () {
 }
 function joinedWorld () {
   shared.worldKey = worldKeyOf(shared.host, shared.world)
+  if ('stay' in data) { // the old single stay spot: it was meant for this world (most likely the one we keep joining)
+    if (data.stay && !data.stays[shared.worldKey]) {
+      data.stays[shared.worldKey] = data.stay
+      log('info', `예전 자리 지키기 위치 ${fmt(data.stay)} 를 이 월드(${shared.host} / ${shared.world})의 자리로 옮겼어요 (자리는 이제 월드마다 따로예요)`)
+    }
+    delete data.stay; saveData()
+  }
   // this world's chests (the manager sends its list in a moment when managed)
   data.chests = data.chestWorlds[shared.worldKey] || {}; data.chestsVersion++
   if (!MANAGED) return
@@ -7750,7 +7765,7 @@ if (config.webPort !== 0 || MANAGED) {
         placesVersion: data.placesVersion,
         chests: data.chests,
         chestsVersion: data.chestsVersion,
-        stay: data.stay,
+        stay: stayHere(),
         reminders: data.reminders.map(r => ({ text: r.text, who: r.who, inMs: r.due - Date.now() })),
         settings: data.settings,
         mobCatalog: MOB_CATALOG.map(([id, ko, hostile]) => ({ id, ko, hostile })),
