@@ -7014,6 +7014,42 @@ async function start () {
   }
 
   // ---- movement (sent every tick, server simulates physics from our inputs) ----
+  // ---- the body: one thing uses it per tick (docs/statemachine-plan.md, step 4) ----
+  // The first row that wants the body gets it this tick (and walking stops); its step adds to the inputs and may set
+  // out.forward (move forward by hand), out.blockActions (digging), out.placeJump. Order = who comes first.
+  const BODY = [
+    { name: '블록 캐기', wants: () => state.dig, step: (inputs, out) => { out.blockActions = digTick(state.dig); if (out.blockActions) inputs.push('block_action'); checkDig() } },
+    { name: '구덩이 탈출', wants: () => state.escape?.move, step: (inputs, out) => { if (escapeMoveTick(state.escape, inputs)) out.forward = true } },
+    { name: '스스로 죽기', wants: () => state.suicide && ['drown', 'fall', 'wait'].includes(state.suicide.phase), step: (inputs, out) => { if (suicideTick(state.suicide, inputs)) out.forward = true } },
+    { name: '블록 놓기', wants: () => state.place && !state.eat, step: (inputs, out) => { out.placeJump = placeTick(state.place); checkPlace() } },
+    { name: '들어가기', wants: () => state.stepIn, step: (inputs, out) => { if (stepInTick(inputs)) out.forward = true } }
+  ]
+  // checks run while alive, before moving, in this order: [every n ticks, at tick % n === offset, what]
+  const WHILE_ALIVE = [
+    [20n, 0n, () => { checkMobs(); if (!state.sleeping && !state.sleepTask) checkStay() }],
+    [1n, 0n, () => noteDoorsWeAreIn()],
+    [10n, 0n, () => closeDoorsBehind()],
+    [20n, 10n, () => { checkBiomes(); exploreTick() }],
+    [1n, 0n, () => { if (!state.sleeping) checkEat() }],
+    [1n, 0n, () => checkSleep()],
+    [1n, 0n, () => checkBoat()],
+    [1n, 0n, () => checkBoatTrip()]
+  ]
+  // the tasks' own ticks, after walking is worked out, in this order (the old cadences: they time server answers)
+  const TASK_TICKS = [
+    [20n, 5n, () => watchAir()],
+    [60n, 7n, () => { if (state.spawned) armorTick() }],
+    [5n, 3n, () => huntTick()],
+    [10n, 4n, () => recoverTick()],
+    [5n, 2n, () => bedTick()],
+    [5n, 1n, () => chestTick()],
+    [10n, 6n, () => portalTick()],
+    [5n, 4n, () => roadTick()],
+    [4n, 1n, () => noteTrail()],
+    [4n, 0n, () => shieldTick()]
+  ]
+  const runEvery = list => { for (const [n, at, fn] of list) if (state.tick % n === at) fn() }
+
   function tick () {
     if (!state.spawned || !state.me.pos) return
     state.tick++
@@ -7024,16 +7060,7 @@ async function start () {
     if (state.dead) {
       // still dead: ask again if the server hasn't respawned us after 5s (also covers a missed "ready" packet)
       if (Date.now() - (state.respawnRequestedAt || state.deadSince) > 5000 && Date.now() - state.deadSince > 1500) requestRespawn()
-    } else {
-      if (state.tick % 20n === 0n) { checkMobs(); if (!state.sleeping && !state.sleepTask) checkStay() }
-      noteDoorsWeAreIn()
-      if (state.tick % 10n === 0n) closeDoorsBehind()
-      if (state.tick % 20n === 10n) { checkBiomes(); exploreTick() }
-      if (!state.sleeping) checkEat()
-      checkSleep()
-      checkBoat()
-      checkBoatTrip()
-    }
+    } else runEvery(WHILE_ALIVE)
 
     if (state.boat?.riding) {
       // on something we can steer and asked to go somewhere: ride there
@@ -7091,29 +7118,13 @@ async function start () {
       if (!state.eat.flagSent) { inputs.push('start_using_item'); state.eat.flagSent = true }
       if (state.eat.authUse) { useTx = state.eat.authUse; state.eat.authUse = null; inputs.push('item_interact') }
     }
-    let forward = false // escape / suicide moving us by hand: send the forward input with it
-    let blockActions // block_action entries for this tick (digging)
-    let placeJump = false
     if (state.dead) { state.dig = null; state.place = null }
-    if (state.dig) {
-      target = null
-      blockActions = digTick(state.dig)
-      if (blockActions) inputs.push('block_action')
-      checkDig()
-    } else if (state.escape?.move) {
-      target = null
-      if (escapeMoveTick(state.escape, inputs)) { forward = true }
-    } else if (state.suicide && ['drown', 'fall', 'wait'].includes(state.suicide.phase)) {
-      target = null
-      if (suicideTick(state.suicide, inputs)) { forward = true }
-    } else if (state.place && !state.eat) {
-      target = null
-      placeJump = placeTick(state.place)
-      checkPlace()
-    } else if (state.stepIn) {
-      target = null
-      if (stepInTick(inputs)) forward = true
-    }
+    // the body: the first BODY row that wants it (digging, getting out of a pit, …) — walking waits
+    const out = { forward: false, blockActions: undefined, placeJump: false }
+    const owner = BODY.find(b => b.wants())
+    if (owner) { target = null; owner.step(inputs, out) }
+    state.bodyOwner = owner?.name || null
+    const { forward, blockActions, placeJump } = out
     if (state.holdUntil > Date.now()) target = null // just corrected by the server: re-plan before walking on
     // a creeper close by: run away from it first (whatever we were doing carries on afterwards)
     const flee = !state.dead && !state.sleeping ? checkFlee() : null
@@ -7238,16 +7249,7 @@ async function start () {
       }
     }
 
-    if (state.tick % 20n === 5n) watchAir()
-    if (state.tick % 60n === 7n && state.spawned) armorTick()
-    if (state.tick % 5n === 3n) huntTick()
-    if (state.tick % 10n === 4n) recoverTick()
-    if (state.tick % 5n === 2n) bedTick()
-    if (state.tick % 5n === 1n) chestTick()
-    if (state.tick % 10n === 6n) portalTick()
-    if (state.tick % 5n === 4n) roadTick()
-    if (state.tick % 4n === 1n) noteTrail()
-    if (state.tick % 4n === 0n) shieldTick()
+    runEvery(TASK_TICKS)
     if (state.tick % 20n === 5n) checkStuck(!!(target && (aim || climb || navInfo)) && !state.eat)
     if (!aim) {
       if (state.sprinting && !(state.stepIn?.quick && forward)) { inputs.push('stop_sprinting'); state.sprinting = false }
