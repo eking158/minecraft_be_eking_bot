@@ -58,6 +58,14 @@
   .ptable .coords input { width: 33%; }
   .ptable button, .addplace button { font-size: 12px; padding: 3px 8px; }
   button.danger { color: var(--bad); }
+  .maphead { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-bottom: 8px; font-size: 13px; color: var(--muted); }
+  .maphead h2 { margin: 0; }
+  .maphead select { font: inherit; padding: 2px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); }
+  .mapwrap { position: relative; width: 100%; max-width: 640px; }
+  #map { display: block; width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--line); background: var(--line); image-rendering: pixelated; cursor: crosshair; touch-action: manipulation; }
+  #mapTip { min-height: 1.5em; font-size: 13px; font-variant-numeric: tabular-nums; margin-top: 6px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
   .addplace { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 12px; }
   .addplace input { padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; width: 80px; }
   .addplace #addName { width: 150px; }
@@ -152,6 +160,29 @@
       <div class="sub" id="time"></div>
       <div class="sub" id="biome"></div>
       <div class="sub" id="combatLine"></div>
+    </section>
+
+    <section class="card wide" id="mapCard">
+      <div class="maphead">
+        <h2>지도 (봇 주변을 위에서 본 모습)</h2>
+        <label>반경 <select id="mapR"><option>16</option><option selected>32</option><option>48</option><option>64</option></select> 블록</label>
+        <label><input type="checkbox" id="mapOn" checked> 2초마다 새로 그리기</label>
+        <span id="mapInfo"></span>
+      </div>
+      <div class="mapwrap"><canvas id="map" width="640" height="640" aria-label="봇 주변 지도"></canvas></div>
+      <div id="mapTip" class="sub">지도 위에 마우스를 올리면 그 자리의 블록이 보여요 (위가 북쪽)</div>
+      <div class="legend">
+        <span><i style="background:#ffffff;border:2px solid #111"></i>봇</span>
+        <span><i style="background:#3b82f6"></i>플레이어</span>
+        <span><i style="background:#ef4444"></i>적대 몹</span>
+        <span><i style="background:#f59e0b"></i>중립 몹</span>
+        <span><i style="background:#facc15"></i>동물</span>
+        <span><i style="background:#e5e7eb;border-radius:0"></i>아이템</span>
+        <span><i style="background:#22d3ee;border-radius:0;height:3px"></i>걷는 경로</span>
+        <span><i style="background:#16a34a;border-radius:0"></i>지킬 자리</span>
+        <span><i style="background:#a0522d;border-radius:0"></i>상자</span>
+        <span><i style="background:#a855f7;border-radius:0"></i>장소</span>
+      </div>
     </section>
 
     <section class="card">
@@ -959,6 +990,113 @@ setInterval(loadBots, 3000)
 const noBotPage = () => !currentBot && !$('botbar').hidden // several bots but none chosen: no bot to ask
 refresh()
 setInterval(() => { if (!noBotPage()) refresh() }, 2000)
+
+// ---- map: what's around the bot, seen from above (api/map) ----
+const BLOCK_COLORS = [
+  [/^water|bubble_column|kelp|seagrass/, '#3f76e4'], [/lava/, '#e8601c'], [/^ice$|packed_ice|blue_ice|frosted_ice/, '#9cc8f0'],
+  [/snow/, '#f2f5f8'], [/diamond/, '#4ee6e6'], [/emerald/, '#3bd16f'], [/gold/, '#f3d34a'], [/iron_ore|raw_iron|iron_block/, '#d8af93'],
+  [/redstone/, '#c81e1e'], [/lapis/, '#2a52be'], [/coal/, '#2b2b2b'], [/copper/, '#c06a3c'], [/ancient_debris/, '#6b3e2e'],
+  [/leaves/, '#3d7a2b'], [/(_log|_wood|_stem|hyphae)$|^bamboo/, '#6b4f2a'], [/grass_block|moss|azalea|lily_pad/, '#6aa84f'],
+  [/short_grass|tall_grass|fern|flower|tulip|dandelion|poppy|orchid|allium|bluet|daisy|bush|sapling|vine/, '#5f9a46'],
+  [/planks|door|fence|trapdoor|crafting|bookshelf|ladder|sign|stairs|slab/, '#a07a45'], [/chest|barrel/, '#a0522d'],
+  [/sandstone|^sand$|suspicious_sand/, '#dccf8f'], [/red_sand/, '#c0703a'], [/gravel/, '#8b8680'], [/clay|terracotta/, '#b0705a'],
+  [/dirt|farmland|path|mud|podzol|mycelium|rooted/, '#7a5536'], [/netherrack|nether_wart|crimson_nylium/, '#6e2b2b'],
+  [/crimson/, '#8a2433'], [/warped/, '#167e86'], [/nether_brick/, '#3b1b1f'], [/basalt|blackstone/, '#3c3c44'],
+  [/soul_sand|soul_soil/, '#5a4636'], [/magma/, '#b04a10'], [/glowstone|shroomlight|lantern|torch|lamp|froglight/, '#f7d774'],
+  [/obsidian/, '#1b1330'], [/bedrock/, '#333333'], [/end_stone/, '#dbde9e'], [/glass/, '#c4e3ea'],
+  [/stone|cobble|andesite|diorite|granite|deepslate|tuff|calcite|ore|brick/, '#808080']
+]
+const blockColorCache = new Map()
+function blockColor (name) {
+  let c = blockColorCache.get(name)
+  if (c) return c
+  const hit = BLOCK_COLORS.find(([re]) => re.test(name))
+  if (hit) c = hit[1]
+  else { let h = 0; for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) % 360; c = `hsl(${h} 35% 55%)` } // something else: a muted colour of its own
+  blockColorCache.set(name, c)
+  return c
+}
+const shade = (hex, h) => { // higher than us: lighter, lower: darker
+  const f = 1 + Math.max(-16, Math.min(12, h)) * 0.03
+  if (!hex.startsWith('#')) return hex
+  const n = parseInt(hex.slice(1), 16)
+  const ch = s => Math.max(0, Math.min(255, Math.round(((n >> s) & 255) * f)))
+  return `rgb(${ch(16)},${ch(8)},${ch(0)})`
+}
+let mapData = null
+function drawMap () {
+  const m = mapData; const cv = $('map'); const ctx = cv.getContext('2d')
+  const dpr = window.devicePixelRatio || 1; const css = cv.clientWidth || 640
+  if (cv.width !== Math.round(css * dpr)) { cv.width = Math.round(css * dpr); cv.height = cv.width }
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height)
+  if (!m) return
+  const size = 2 * m.r + 1; const cell = cv.width / size
+  const X = x => (x - (m.center.x - m.r)) * cell; const Z = z => (z - (m.center.z - m.r)) * cell
+  const unknown = getComputedStyle(document.body).getPropertyValue('--line') || '#ddd'
+  for (let i = 0; i < m.cells.length; i++) {
+    const pi = m.cells[i]
+    ctx.fillStyle = pi < 0 ? unknown : shade(blockColor(m.palette[pi]), m.heights[i])
+    const x0 = Math.round((i % size) * cell); const z0 = Math.round(Math.floor(i / size) * cell) // whole pixels: no seams
+    ctx.fillRect(x0, z0, Math.round((i % size + 1) * cell) - x0, Math.round((Math.floor(i / size) + 1) * cell) - z0)
+  }
+  const dot = (x, z, r, fill, stroke) => { ctx.beginPath(); ctx.arc(X(x), Z(z), r, 0, Math.PI * 2); ctx.fillStyle = fill; ctx.fill(); if (stroke) { ctx.lineWidth = 2 * dpr; ctx.strokeStyle = stroke; ctx.stroke() } }
+  const box = (x, z, s, fill, stroke) => { ctx.fillStyle = fill; ctx.fillRect(X(x) - s / 2, Z(z) - s / 2, s, s); if (stroke) { ctx.lineWidth = 2 * dpr; ctx.strokeStyle = stroke; ctx.strokeRect(X(x) - s / 2, Z(z) - s / 2, s, s) } }
+  const label = (x, z, text, color) => { ctx.font = `${11 * dpr}px system-ui, sans-serif`; ctx.lineWidth = 3 * dpr; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.strokeText(text, X(x) + 6 * dpr, Z(z) - 6 * dpr); ctx.fillStyle = color; ctx.fillText(text, X(x) + 6 * dpr, Z(z) - 6 * dpr) }
+  const unit = Math.max(4 * dpr, cell * 0.9)
+  if (m.road) { // the nether road: 5 wide along its axis; dug part lighter, finished part solid
+    const R = m.road; const band = (from, to, color) => {
+      if (to <= from) return
+      ctx.fillStyle = color
+      if (R.axis === 'x') { const a = R.sx + R.dir * from; const b = R.sx + R.dir * to; ctx.fillRect(X(Math.min(a, b)), Z(R.lat - 2), Math.abs(b - a) * cell, 5 * cell) } else { const a = R.sz + R.dir * from; const b = R.sz + R.dir * to; ctx.fillRect(X(R.lat - 2), Z(Math.min(a, b)), 5 * cell, Math.abs(b - a) * cell) }
+    }
+    band(0, R.len, 'rgba(255,255,255,.12)'); band(0, R.dug, 'rgba(250,204,21,.25)'); band(0, R.done, 'rgba(34,197,94,.35)')
+  }
+  if (m.path.length) {
+    ctx.beginPath(); ctx.moveTo(X(m.me.x), Z(m.me.z)); for (const p of m.path) ctx.lineTo(X(p.x), Z(p.z))
+    ctx.lineWidth = Math.max(2 * dpr, cell * 0.25); ctx.strokeStyle = '#22d3ee'; ctx.stroke()
+  }
+  if (m.goto) { const s = unit; ctx.lineWidth = 3 * dpr; ctx.strokeStyle = '#ef4444'; ctx.beginPath(); ctx.moveTo(X(m.goto.x) - s, Z(m.goto.z) - s); ctx.lineTo(X(m.goto.x) + s, Z(m.goto.z) + s); ctx.moveTo(X(m.goto.x) + s, Z(m.goto.z) - s); ctx.lineTo(X(m.goto.x) - s, Z(m.goto.z) + s); ctx.stroke() }
+  if (m.stay) box(m.stay.x, m.stay.z, unit * 1.6, 'rgba(22,163,74,.25)', '#16a34a')
+  for (const c of m.chests) { box(c.x, c.z, unit, '#a0522d', '#fff'); label(c.x, c.z, c.name, '#fcd9b6') }
+  for (const p of m.places) { box(p.x, p.z, unit, '#a855f7'); label(p.x, p.z, p.name, '#e9d5ff') }
+  for (const it of m.items) box(it.x, it.z, Math.max(3 * dpr, cell * 0.5), '#e5e7eb', '#111')
+  for (const mob of m.mobs) dot(mob.x, mob.z, unit * 0.6, { hostile: '#ef4444', neutral: '#f59e0b' }[mob.kind] || '#facc15', mob.named ? '#fff' : '#111')
+  for (const p of m.players) { dot(p.x, p.z, unit * 0.7, '#3b82f6', '#fff'); label(p.x, p.z, p.name, '#bfdbfe') }
+  // us: an arrow the way we face (yaw 0 = south, 90 = west)
+  const a = m.me.yaw * Math.PI / 180; const fx = -Math.sin(a); const fz = Math.cos(a); const L = Math.max(9 * dpr, cell * 1.4)
+  ctx.beginPath(); ctx.moveTo(X(m.me.x) + fx * L, Z(m.me.z) + fz * L); ctx.lineTo(X(m.me.x) - fz * L * 0.55 - fx * L * 0.5, Z(m.me.z) + fx * L * 0.55 - fz * L * 0.5); ctx.lineTo(X(m.me.x) + fz * L * 0.55 - fx * L * 0.5, Z(m.me.z) - fx * L * 0.55 - fz * L * 0.5); ctx.closePath()
+  ctx.fillStyle = '#fff'; ctx.fill(); ctx.lineWidth = 2 * dpr; ctx.strokeStyle = '#111'; ctx.stroke()
+}
+async function loadMap () {
+  if (!$('mapOn').checked || document.hidden || noBotPage()) return
+  try {
+    const r = await fetch(`api/map?r=${encodeURIComponent($('mapR').value)}`, { cache: 'no-store' })
+    const d = await r.json()
+    if (!r.ok) { mapData = null; $('mapInfo').textContent = d.error || '지도를 못 가져왔어요'; drawMap(); return }
+    mapData = d
+    const dimKo = { overworld: '지상', nether: '지옥', the_end: '엔드' }[d.dimension] || d.dimension
+    $('mapInfo').textContent = `${dimKo} · 중심 (${d.center.x}, ${d.center.z}) · 높이 ${d.me.y} · 플레이어 ${d.players.length} · 몹 ${d.mobs.length}${d.doing.length ? ' · 지금: ' + d.doing.join(', ') : ''}`
+    drawMap()
+  } catch (err) { $('mapInfo').textContent = `지도를 못 가져왔어요: ${err.message}` }
+}
+$('map').addEventListener('mousemove', e => {
+  const m = mapData; if (!m) return
+  const rect = e.currentTarget.getBoundingClientRect(); const size = 2 * m.r + 1
+  const cx = Math.floor((e.clientX - rect.left) / rect.width * size); const cz = Math.floor((e.clientY - rect.top) / rect.height * size)
+  if (cx < 0 || cz < 0 || cx >= size || cz >= size) return
+  const x = m.center.x - m.r + cx; const z = m.center.z - m.r + cz; const i = cz * size + cx
+  const pi = m.cells[i]
+  const near = (list, f) => list.filter(o => Math.floor(o.x) === x && Math.floor(o.z) === z).map(f)
+  const extra = [...near(m.players, p => p.name), ...near(m.mobs, mb => mb.ko + (mb.named ? ' (이름표)' : '')), ...near(m.items, it => `${it.name} x${it.count}`), ...near(m.chests, c => `상자 '${c.name}'`), ...near(m.places, p => `장소 '${p.name}'`)]
+  $('mapTip').textContent = `(${x}, ${z}) ${pi < 0 ? '아직 모르는 땅' : `${m.palette[pi]} · 높이 ${m.me.y + m.heights[i]} (봇보다 ${m.heights[i] >= 0 ? '+' : ''}${m.heights[i]})`}${extra.length ? ' · ' + extra.join(', ') : ''}`
+})
+$('mapR').addEventListener('change', loadMap)
+$('mapOn').addEventListener('change', loadMap)
+window.addEventListener('resize', drawMap)
+try { const v = localStorage.getItem('mapR'); if (v) $('mapR').value = v } catch {}
+$('mapR').addEventListener('change', () => { try { localStorage.setItem('mapR', $('mapR').value) } catch {} })
+loadMap()
+setInterval(loadMap, 2000)
 </script>
 </body>
 </html>

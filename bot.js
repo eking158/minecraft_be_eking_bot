@@ -171,6 +171,8 @@ const MOB_CATALOG = [
 ]
 const MOB_KO = new Map(MOB_CATALOG.map(([id, ko]) => [id, ko]))
 const HOSTILE_IDS = MOB_CATALOG.filter(m => m[2]).map(m => m[0])
+// entities that aren't creatures (left off the web map's mob markers)
+const NOT_A_MOB = /arrow|trident|snowball|egg$|fireball|xp_orb|experience|potion|pearl|firework|wind_charge|^item|tnt|falling_block|boat|minecart|armor_stand|painting|lightning|area_effect|fishing_hook|leash_knot|shulker_bullet|dragon_fireball|eye_of_ender/
 // animals and other mobs not in the alert list (for logs and chat)
 const OTHER_MOB_KO = { cow: '소', pig: '돼지', sheep: '양', chicken: '닭', rabbit: '토끼', mooshroom: '무시룸', horse: '말', donkey: '당나귀', mule: '노새',
   camel: '낙타', strider: '스트라이더', villager_v2: '주민', villager: '주민', cat: '고양이', parrot: '앵무새', fox: '여우', squid: '오징어', glow_squid: '발광 오징어',
@@ -7302,6 +7304,57 @@ async function start () {
     handleCommand,
     name: () => myName(),
     blockAt: (x, y, z) => state.world.blockAt(x, y, z),
+    // a top-down map around the bot for the web page (asked for: a way to see what the bots see). Each cell: the first
+    // block looking down from a little above us (12 up; in the nether 3, under the roof) and its height relative to our
+    // feet; -1 = terrain we don't have. Plus who and what is around, the way we're walking, places, chests, the road.
+    mapView: (radius = 32) => {
+      const me = state.me.pos; const w = state.world
+      if (!me || !w || !state.spawned) return null
+      const r = Math.max(8, Math.min(64, Math.round(Number(radius)) || 32))
+      const fy = Math.floor(toFeet(me).y + 0.05)
+      const dim = w.dimension || 'overworld'
+      const top = fy + (dim === 'nether' ? 3 : 12); const bottom = fy - 24
+      const bx = Math.floor(me.x); const bz = Math.floor(me.z); const size = 2 * r + 1
+      const palette = []; const byName = new Map(); const bySid = new Map() // state id → palette index (-2: air)
+      const cells = new Array(size * size).fill(-1); const heights = new Array(size * size).fill(0)
+      for (let dz = -r; dz <= r; dz++) {
+        for (let dx = -r; dx <= r; dx++) {
+          const x = bx + dx; const z = bz + dz; const i = (dz + r) * size + (dx + r)
+          for (let y = top; y >= bottom; y--) {
+            const sid = w.stateIdAt(x, y, z)
+            if (sid === null) break // not loaded
+            let pi = bySid.get(sid)
+            if (pi === undefined) {
+              const name = shortName(w.registry.blockStates[sid]?.name || 'unknown')
+              if (isAirLike(name)) pi = -2
+              else { pi = byName.get(name); if (pi === undefined) { pi = palette.length; palette.push(name); byName.set(name, pi) } }
+              bySid.set(sid, pi)
+            }
+            if (pi === -2) continue
+            cells[i] = pi; heights[i] = y - fy
+            break
+          }
+        }
+      }
+      const near = p => p && Math.abs(p.x - bx) <= r + 1 && Math.abs(p.z - bz) <= r + 1
+      const at = p => ({ x: +p.x.toFixed(1), z: +p.z.toFixed(1) })
+      const sameDim = p => (p?.dim || 'overworld') === dim
+      const D = data.road
+      return {
+        r, center: { x: bx, z: bz }, dimension: dim, palette, cells, heights,
+        me: { ...at(me), y: fy, yaw: state.me.yaw || 0 },
+        players: [...state.entities.values()].filter(e => near(e.pos)).map(e => ({ name: e.name, ...at(e.pos) })),
+        mobs: [...state.mobs.values()].filter(m => near(m.pos) && !NOT_A_MOB.test(shortName(m.type))).map(m => { const t = shortName(m.type); return { type: t, ko: MOB_KO.get(t) || OTHER_MOB_KO[t] || t, kind: HOSTILE_IDS.includes(t) ? 'hostile' : MOB_KO.has(t) ? 'neutral' : 'animal', named: !!m.named, ...at(m.pos) } }),
+        items: [...state.droppedItems.values()].filter(it => near(it.pos)).slice(0, 100).map(it => ({ name: itemLabel(it.name), count: it.count, ...at(it.pos) })),
+        path: state.nav?.path ? state.nav.path.slice(state.nav.i || 0, (state.nav.i || 0) + 300).map(p => ({ x: p.x + 0.5, z: p.z + 0.5 })) : [],
+        goto: gotoTarget ? { x: gotoTarget.x, z: gotoTarget.z } : null,
+        stay: sameDim(stayHere()) ? stayHere() : null,
+        chests: Object.entries(data.chests || {}).filter(([, c]) => sameDim(c) && near(c)).map(([name, c]) => ({ name, x: c.x + 0.5, z: c.z + 0.5 })),
+        places: Object.entries(data.bookmarks || {}).filter(([, p]) => p && Number.isFinite(p.x) && sameDim(p) && near(p)).map(([name, p]) => ({ name, ...at(p) })),
+        road: D && roadHere() && dim === 'nether' ? { axis: D.axis, dir: D.dir, sx: D.sx, sz: D.sz, lat: D.lat, len: D.len, done: D.done, dug: D.dug ?? D.done } : null,
+        doing: brain.activeTracked().map(j => j.name)
+      }
+    },
     dimension: () => state.world.dimension,
     dropSlot: (slot, count) => new Promise(resolve => {
       const it = state.inventory[slot]
@@ -7774,6 +7827,11 @@ if (config.webPort !== 0 || MANAGED) {
       }
       res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
       res.end(JSON.stringify(body))
+    } else if (req.url === '/api/map' || req.url.startsWith('/api/map?')) {
+      const q = new URL(req.url, 'http://x').searchParams
+      const m = current ? current.mapView(Number(q.get('r')) || 32) : null
+      res.writeHead(m ? 200 : 503, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+      res.end(JSON.stringify(m || { error: '봇이 월드에 없어요' }))
     } else if (req.url.startsWith('/api/block?') || req.url.startsWith('/api/find?')) {
       const q = new URL(req.url, 'http://x').searchParams
       const json = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(obj)) }
