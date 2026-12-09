@@ -103,6 +103,9 @@ const angleOff = (a, b) => { const d = Math.abs(((a - b) % 360 + 540) % 360 - 18
     await tp(0.5, 0.5)
     m.say('Eking The God', '!goto 40 64 0')
     await m.waitFor(() => inputs.at(-1)?.walking, 3000)
+    await m.wait(1200)
+    const st = await ask('!status', ['위치'])
+    check('!status while walking: where to and for how long', /\(40, 0\) 로 이동 중 \(\d+초\)/.test(st), st)
     const r = await ask('!stop', ['멈췄어요'])
     await m.wait(300); const from = inputs.length; await m.wait(800)
     check('!stop while walking: stops walking', r.includes('멈췄어요') && inputs.slice(from).every(i => !i.walking), r)
@@ -115,6 +118,8 @@ const angleOff = (a, b) => { const d = Math.abs(((a - b) % 360 + 540) % 360 - 18
     const had = !!m.botState().route
     await ask('!stop', ['멈췄어요'])
     check('!stop during a route: route cleared', had && !m.botState().route)
+    const st = await ask('!status', ['위치'])
+    check('… !status: nothing going on', st.includes('대기 중'), st)
   }
 
   { // chest job + hunting: no hunting while the chest job runs; afterwards the cow is hunted
@@ -127,6 +132,10 @@ const angleOff = (a, b) => { const d = Math.abs(((a - b) % 360 + 540) % 360 - 18
     const n = m.chats().length
     m.say('Eking The God', '!chest go 창고')
     await m.waitFor(() => m.botState().chestTask, 3000)
+    const st = await ask('!status', ['위치'], 2000)
+    const web = await (await fetch('http://127.0.0.1:18111/api/status')).json()
+    check('!status during the chest job: says so', st.includes("'창고' 상자 정리하는 중"), st)
+    check('… and the web page gets the same', web.bot?.doing?.includes("'창고' 상자 정리하는 중"), web.bot?.doing)
     const cow = addMob('cow', 6.5, 5.5)
     r = await m.waitFor(() => m.chats().slice(n).find(c => c.includes('정리 끝') || c.includes('정리 실패')), 30000) || '(답 없음)'
     check('chest job: done', r.includes('정리 끝') && count(box, 'cobblestone') === 30, r)

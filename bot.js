@@ -1069,9 +1069,7 @@ async function start () {
     if (state.dead) { if (cause && state.deathLoot && !state.deathLoot.cause) state.deathLoot.cause = cause; return } // the reason came after the health hit 0
     // what happened, for Discord (a moment later: the chat death message may still bring the killer's name)
     if (state.spawned && state.me.pos) {
-      const doing = state.suicide ? `스스로 죽기 중 (${state.suicide.text})` : state.road ? `지옥 도로 파는 중 (${data.road?.done}/${data.road?.len})` : state.escape ? '구덩이에서 빠져나가는 중' : state.explore ? '탐험 중'
-        : state.route ? '경로 이동 중' : state.boatTrip ? '보트로 물 건너는 중' : followTarget ? `${followTarget} 님 따라가는 중`
-          : gotoTarget ? `(${Math.round(gotoTarget.x)}, ${Math.round(gotoTarget.z)}) 로 이동 중` : stayHere() ? '자리 지키는 중' : null
+      const doing = (d => (d === '쉬는 중' ? null : d))(brain.describe())
       const r = state.deathReport = { key: /^death\./.test(cause || '') ? cause : null, killer: (messages || [])[1], pos: toFeet(state.me.pos), doing, hunger: state.me.hunger, air: state.me.air }
       setTimeout(() => sendDeathReport(r), 1500)
     }
@@ -1904,37 +1902,41 @@ async function start () {
   // A new task gets one row here. cancel: what !stop / a new order does to it (rows in the old cancelTasks order).
   // (The tags copy the old lists exactly — e.g. a portal trip doesn't hold hunting — so nothing changes in step 2.)
   const brain = new Brain({ log: msg => log('brain', msg) })
+  const idleText = d => (d === '쉬는 중' ? '대기 중' : d) // (nothing going on)
   const roadHereActive = () => !!(state.road || (data.road?.active && data.road.worldKey === shared.worldKey))
   for (const [name, o] of [
-    ['탐험', { active: () => state.explore, cancel: () => { log('info', '탐험 중지'); state.explore = null }, tags: ['holdsShield', 'work'] }],
-    ['경로 이동', { active: () => state.route, cancel: () => { log('info', '경로 이동 중지'); state.route = null }, tags: ['holdsShield', 'work'] }],
-    ['아이템 찾으러 가기', { active: () => state.recover, cancel: () => { log('info', '아이템 찾으러 가기 중지'); state.recover = null }, tags: ['holdsHunt', 'holdsShield', 'roadWaits', 'work'] }],
-    ['침대 놓기', { active: () => state.bedTask, cancel: () => { log('info', '침대 놓기 중지'); state.bedTask = null }, tags: ['holdsHunt', 'holdsShield'] }],
+    ['탐험', { order: 9, text: () => { const e = state.explore; return `탐험 중 (${e.visited.size}개 청크${e.radius ? ', 반경 ' + e.radius : ''}${e.waiting ? ', 갇혀서 기다리는 중' : e.backtracking ? ', 막혀서 되돌아가는 중' : ''})` }, active: () => state.explore, cancel: () => { log('info', '탐험 중지'); state.explore = null }, tags: ['holdsShield', 'work'] }],
+    ['경로 이동', { order: 10, text: () => { const r = state.route; return `경로 이동 중 ${r.i + 1}/${r.stops.length}: ${r.stops[r.i]?.name ?? ''}${r.loop ? ' (반복)' : ''}` }, active: () => state.route, cancel: () => { log('info', '경로 이동 중지'); state.route = null }, tags: ['holdsShield', 'work'] }],
+    ['아이템 찾으러 가기', { order: 3, text: () => `죽은 자리로 아이템 찾으러 가는 중 (${lootText(state.recover.items || [])})`, active: () => state.recover, cancel: () => { log('info', '아이템 찾으러 가기 중지'); state.recover = null }, tags: ['holdsHunt', 'holdsShield', 'roadWaits', 'work'] }],
+    ['침대 놓기', { order: 7, text: () => '침대 놓는/옮기는 중', active: () => state.bedTask, cancel: () => { log('info', '침대 놓기 중지'); state.bedTask = null }, tags: ['holdsHunt', 'holdsShield'] }],
     ['상자 정리', {
+      order: 4,
+      text: () => { const T = state.chestTask; return `'${T.name}' 상자 정리하는 중 (${({ walk: '가는 중', opening: '여는 중', loading: '여는 중', moving: '옮기는 중' })[T.phase] || T.phase})` },
       active: () => state.chestTask,
       cancel: () => { const T = state.chestTask; state.chestTask = null; if (T.windowId !== undefined) client.queue('container_close', { window_id: T.windowId, window_type: T.windowType ?? 'container', server: false }); log('info', '상자 정리 중지') },
       tags: ['holdsHunt', 'holdsShield', 'roadStallOk', 'roadWaits', 'work']
     }],
-    ['구덩이 탈출', { active: () => state.escape, cancel: () => { log('move', '구덩이 탈출 중지'); state.escape = null; state.dig = null; state.place = null }, tags: ['holdsHunt', 'holdsShield', 'roadWaits', 'work'] }],
-    ['스스로 죽기', { active: () => state.suicide, cancel: () => { log('info', '스스로 죽기 중지'); state.suicide = null; state.place = null }, tags: ['holdsHunt', 'holdsShield'] }],
-    ['지옥문 이동', { active: () => state.portalTrip, cancel: () => { log('info', '지옥문 이동 중지'); state.portalTrip = null; state.stepIn = null }, tags: ['roadStallOk', 'roadWaits', 'work'] }],
-    ['지옥 도로', { active: roadHereActive, cancel: () => { if (state.road) { log('info', '지옥 도로 작업 멈춤'); stopRoad(true) } }, tags: ['work'] }],
-    ['좌표로 이동', { active: () => gotoTarget, tags: ['roadStallOk', 'roadWaits', 'work'] }],
-    ['걸어서 이동', { active: () => gotoTarget && !gotoTarget.hunt, tags: ['holdsShield'] }], // (walking after a mob doesn't lower the shield)
-    ['따라가기', { active: () => followTarget, tags: ['holdsShield'] }],
-    ['죽음', { active: () => state.dead, tags: ['holdsHunt'], priority: 100 }],
-    ['자는 중', { active: () => state.sleeping, tags: ['holdsHunt', 'holdsShield'] }],
-    ['침대로 가기', { active: () => state.sleepTask, tags: ['holdsHunt', 'holdsShield'] }],
-    ['먹기', { active: () => state.eat, tags: ['holdsHunt', 'holdsShield', 'roadStallOk', 'roadWaits'], priority: 90 }],
-    ['블록 캐기', { active: () => state.dig, tags: ['holdsHunt', 'holdsShield', 'roadStallOk', 'roadWaits'] }],
-    ['블록 놓기', { active: () => state.place, tags: ['holdsHunt', 'holdsShield', 'roadStallOk', 'roadWaits'] }],
-    ['크리퍼 피하기', { active: () => state.flee, tags: ['holdsHunt', 'holdsShield', 'roadWaits'], priority: 90 }],
-    ['들어가기', { active: () => state.stepIn, tags: ['roadStallOk', 'roadWaits'] }],
-    ['사냥', { active: () => state.hunt, tags: ['roadStallOk', 'roadWaits'], priority: 10 }],
-    ['무기 옮기기', { active: () => state.weaponMove, tags: ['roadWaits'] }],
-    ['활 쏘기', { active: () => state.bow, tags: ['holdsShield'] }],
-    ['보트', { active: () => state.boat, tags: ['holdsShield'] }],
-    ['자리 지키기', { active: () => stayHere() && !state.road, tags: ['holdsHunt'], priority: 10 }]
+    ['구덩이 탈출', { order: 5, text: () => '구덩이에서 빠져나가는 중', active: () => state.escape, cancel: () => { log('move', '구덩이 탈출 중지'); state.escape = null; state.dig = null; state.place = null }, tags: ['holdsHunt', 'holdsShield', 'roadWaits', 'work'] }],
+    ['스스로 죽기', { order: 6, text: () => `스스로 죽기 중 (${state.suicide.text})`, active: () => state.suicide, cancel: () => { log('info', '스스로 죽기 중지'); state.suicide = null; state.place = null }, tags: ['holdsHunt', 'holdsShield'] }],
+    ['지옥문 이동', { order: 2, text: () => `지옥문으로 ${state.portalTrip.want === 'nether' ? '지옥에' : '지상으로'} 가는 중`, active: () => state.portalTrip, cancel: () => { log('info', '지옥문 이동 중지'); state.portalTrip = null; state.stepIn = null }, tags: ['roadStallOk', 'roadWaits', 'work'] }],
+    ['지옥 도로', { order: 1, text: () => { const D = data.road; const R = state.road; return `지옥 도로 ${D.done}/${D.len}블록 (조약돌 ${cobbleCount()}개${D.stats?.debrisPicked ? `, 고대의 잔해 ${D.stats.debrisPicked}개` : ''}${R?.waitUntil > Date.now() ? ', 보급 기다리는 중' : R?.why === 'supply' ? ', 보급 중' : R?.retreat ? ', 물러나서 회복 중' : ''})` }, active: roadHereActive, cancel: () => { if (state.road) { log('info', '지옥 도로 작업 멈춤'); stopRoad(true) } }, tags: ['work'] }],
+    ['좌표로 이동', { order: 13, text: () => (gotoTarget.hunt ? '몹에게 가는 중' : `(${Math.round(gotoTarget.x)}, ${Math.round(gotoTarget.z)}) 로 이동 중`), active: () => gotoTarget, tags: ['roadStallOk', 'roadWaits', 'work'] }],
+    ['걸어서 이동', { show: 'hidden', active: () => gotoTarget && !gotoTarget.hunt, tags: ['holdsShield'] }], // (walking after a mob doesn't lower the shield)
+    ['따라가기', { order: 11, text: () => `${followTarget} 님 따라가는 중`, active: () => followTarget, tags: ['holdsShield'] }],
+    ['죽음', { show: 'reflex', text: () => '죽음 · 리스폰 기다리는 중', active: () => state.dead, tags: ['holdsHunt'], priority: 100 }],
+    ['자는 중', { show: 'reflex', text: () => '침대에서 자는 중', active: () => state.sleeping, tags: ['holdsHunt', 'holdsShield'] }],
+    ['침대로 가기', { order: 8, text: () => '자러 침대로 가는 중', active: () => state.sleepTask, tags: ['holdsHunt', 'holdsShield'] }],
+    ['먹기', { show: 'reflex', text: () => `${state.eat.food?.ko || '음식'} 먹는 중`, active: () => state.eat, tags: ['holdsHunt', 'holdsShield', 'roadStallOk', 'roadWaits'], priority: 90 }],
+    ['블록 캐기', { show: 'action', active: () => state.dig, tags: ['holdsHunt', 'holdsShield', 'roadStallOk', 'roadWaits'] }],
+    ['블록 놓기', { show: 'action', active: () => state.place, tags: ['holdsHunt', 'holdsShield', 'roadStallOk', 'roadWaits'] }],
+    ['크리퍼 피하기', { show: 'reflex', text: () => '위험한 몹을 피하는 중!', active: () => state.flee, tags: ['holdsHunt', 'holdsShield', 'roadWaits'], priority: 90 }],
+    ['들어가기', { show: 'action', text: () => '한 칸 들어가기', active: () => state.stepIn, tags: ['roadStallOk', 'roadWaits'] }],
+    ['사냥', { order: 14, text: () => { const h = state.hunt; const m = state.mobs.get(h.id); const who = m ? mobLabel(shortName(m.type)) : '몹'; return h.kind === 'food' ? `${who} 사냥하는 중` : h.kind === 'assist' ? `같이 싸우는 중: ${who}` : `싸우는 중: ${who}` }, active: () => state.hunt, tags: ['roadStallOk', 'roadWaits'], priority: 10 }],
+    ['무기 옮기기', { show: 'action', active: () => state.weaponMove, tags: ['roadWaits'] }],
+    ['활 쏘기', { show: 'action', active: () => state.bow, tags: ['holdsShield'] }],
+    ['보트', { order: 12, text: () => { const b = state.boat; return b.riding && b.kind ? `${rideLabel(b)} 타는 중` : b.riding ? (b.target ? `보트로 (${Math.round(b.target.x)}, ${Math.round(b.target.z)}) 가는 중` : '보트에 타 있어요') : '보트 타는 중…' }, active: () => state.boat, tags: ['holdsShield'] }],
+    ['보트로 물 건너기', { order: 12, active: () => state.boatTrip, text: () => (state.boat?.riding ? '보트로 물 건너는 중' : '보트 꺼내는/줍는 중') }], // (shown only: no tags)
+    ['자리 지키기', { order: 99, alone: true, text: () => '자리 지키는 중', active: () => stayHere() && !state.road, tags: ['holdsHunt'], priority: 10 }]
   ]) brain.track(new Tracked(name, o))
   const busyOtherwise = () => brain.any('holdsHunt')
 
@@ -6277,7 +6279,7 @@ async function start () {
       // ----- info -----
       case 'status': case '상태': {
         const me = state.me
-        const doing = state.dead ? '죽음 (리스폰 기다리는 중)' : state.sleeping ? '자는 중' : state.eat ? '먹는 중' : state.flee ? '크리퍼 피하는 중' : state.boatTrip ? '보트로 물 건너는 중' : state.explore ? `탐험 중 (${state.explore.visited.size}개 청크)` : state.route ? `경로 이동 중 (${state.route.i + 1}/${state.route.stops.length})` : followTarget ? `${followTarget} 님 따라가는 중` : gotoTarget ? `(${Math.round(gotoTarget.x)}, ${Math.round(gotoTarget.z)}) 로 이동 중` : '대기 중'
+        const doing = idleText(brain.describe())
         const others = [...state.online.values()].filter(n => n !== myName())
         reply(`${shared.host ? shared.host + ' 님 월드' : '월드'} / 위치 ${me.pos ? fmt(toFeet(me.pos)) : '?'}${biomeOf(me.pos) ? ` (${biomeOf(me.pos).ko})` : ''} / 체력 ${me.health == null ? '?' : Math.round(me.health)}/${Math.round(me.maxHealth)}, 배고픔 ${me.hunger == null ? '?' : Math.round(me.hunger)}/20, 공기 ${airText()} / ${doing} / 접속자: ${others.join(', ') || '없음'}`)
         break
@@ -7015,6 +7017,7 @@ async function start () {
   function tick () {
     if (!state.spawned || !state.me.pos) return
     state.tick++
+    brain.observe() // (for how long each task has been going on: brain.describe)
     fireballTick()
     if (state.dimChange) { checkDimChange(); if (state.dimChange) { sendStillInput(); return } }
     checkTime()
@@ -7352,7 +7355,7 @@ async function start () {
         chests: Object.entries(data.chests || {}).filter(([, c]) => sameDim(c) && near(c)).map(([name, c]) => ({ name, x: c.x + 0.5, z: c.z + 0.5 })),
         places: Object.entries(data.bookmarks || {}).filter(([, p]) => p && Number.isFinite(p.x) && sameDim(p) && near(p)).map(([name, p]) => ({ name, ...at(p) })),
         road: D && roadHere() && dim === 'nether' ? { axis: D.axis, dir: D.dir, sx: D.sx, sz: D.sz, lat: D.lat, len: D.len, done: D.done, dug: D.dug ?? D.done } : null,
-        doing: brain.activeTracked().map(j => j.name)
+        doing: idleText(brain.describe())
       }
     },
     dimension: () => state.world.dimension,
@@ -7371,6 +7374,7 @@ async function start () {
     },
     status: () => ({
       name: myName(),
+      doing: idleText(brain.describe()),
       pos: state.me.pos && toFeet(state.me.pos),
       health: state.me.health,
       maxHealth: state.me.maxHealth,

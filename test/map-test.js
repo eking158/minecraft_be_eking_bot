@@ -37,7 +37,7 @@ const cellAt = (d, x, z) => { const size = 2 * d.r + 1; const i = (z - d.center.
   m.say('Eking The God', '!goto 12 64 0')
   await m.waitFor(() => m.botState().nav?.path?.length, 3000)
   ;({ d } = await map(16))
-  check('walking: the goal and the way there', d.goto?.x === 12 && d.path.length > 3 && d.doing.includes('좌표로 이동'), `goto ${JSON.stringify(d.goto)} path ${d.path.length} doing ${d.doing}`)
+  check('walking: the goal and the way there', d.goto?.x === 12 && d.path.length > 3 && d.doing.includes('(12, 0) 로 이동 중'), `goto ${JSON.stringify(d.goto)} path ${d.path.length} doing ${d.doing}`)
   m.say('Eking The God', '!stop'); await m.wait(300)
 
   ;({ d } = await map(999))

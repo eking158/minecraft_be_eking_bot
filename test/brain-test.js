@@ -155,4 +155,28 @@ const newBrain = () => { logs.length = 0; return new Brain({ log: s => logs.push
   check('… and leaves the rest (eating has no cancel)', s.eat === true && b.any('holdsHunt'))
 }
 
+{ // describing what the tracked tasks add up to (step 3)
+  const { Tracked } = require('../brain')
+  const s = { road: false, chest: null, eat: false, dig: false, flag: false }
+  const b = newBrain()
+  b.track(new Tracked('지옥 도로', { active: () => s.road, text: () => '지옥 도로 12/100블록', order: 1 }))
+  b.track(new Tracked('상자 정리', { active: () => !!s.chest, text: () => `'${s.chest}' 상자 여는 중`, order: 4 }))
+  b.track(new Tracked('먹기', { active: () => s.eat, text: () => '빵 먹는 중', show: 'reflex' }))
+  b.track(new Tracked('블록 캐기', { active: () => s.dig, show: 'action' }))
+  b.track(new Tracked('걸어서 이동', { active: () => s.flag, show: 'hidden' }))
+  b.track(new Tracked('고장', { active: () => s.road, text: () => { throw new Error('x') }, order: 9 }))
+  check('describe: idle', b.describe() === '쉬는 중', b.describe())
+  s.flag = true
+  check('… hidden rows don\'t show', b.describe() === '쉬는 중', b.describe())
+  const t0 = 1_000_000
+  s.chest = '지옥보급'; b.observe(t0)
+  s.road = true; b.observe(t0 + 5000) // the road was seen later, but comes first in the chain (order)
+  s.eat = true; s.dig = true
+  const d = b.describeTracked(t0 + 8000)
+  check('… reflex first, jobs chained in order, the last one\'s time, actions in brackets', d === "빵 먹는 중 · 지옥 도로 12/100블록 > '지옥보급' 상자 여는 중 > 고장 (3초) · [블록 캐기]", d)
+  s.road = false; b.observe(t0 + 9000)
+  check('… a task that stopped forgets its start', b.tracked[0].activeSince === 0 && b.tracked[1].activeSince === t0)
+  check('… longer times in minutes', b.describeTracked(t0 + 125000).includes("상자 여는 중 (2분 5초)"), b.describeTracked(t0 + 125000))
+}
+
 process.exit(done() ? 1 : 0)

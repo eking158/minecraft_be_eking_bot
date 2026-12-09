@@ -59,6 +59,25 @@ class Brain {
   // is any tracked task with this tag going on?
   any (tag) { return this.tracked.some(j => j.tags.has(tag) && this._isActive(j)) }
 
+  // note when each tracked task started (call every tick)
+  observe (now = Date.now()) {
+    for (const j of this.tracked) {
+      if (this._isActive(j)) { if (!j.activeSince) j.activeSince = now } else j.activeSince = 0
+    }
+  }
+
+  // what the tracked tasks add up to: "먹는 중 · 지옥 도로 12/100블록 > '지옥보급' 상자 여는 중 (8초) · [블록 캐기]", or ''
+  describeTracked (now = Date.now()) {
+    const on = this.tracked.filter(j => j.show !== 'hidden' && this._isActive(j))
+    const reflex = on.filter(j => j.show === 'reflex').map(j => j.text())
+    let jobs = on.filter(j => j.show === 'job').sort((a, b) => a.order - b.order)
+    if (jobs.some(j => !j.alone)) jobs = jobs.filter(j => !j.alone)
+    const actions = on.filter(j => j.show === 'action').map(j => j.text())
+    const last = jobs.at(-1)
+    const chain = jobs.map(j => j.text()).join(' > ') + (last?.activeSince ? ` (${secs(now - last.activeSince)})` : '')
+    return [reflex.join(', '), jobs.length ? chain : '', actions.length ? `[${actions.join(', ')}]` : ''].filter(Boolean).join(' · ')
+  }
+
   // start a job on request. Without a parent, whatever was asked before is cancelled (a new order replaces it);
   // with a parent, it goes on top of the parent.
   start (job, { parent = null } = {}) {
@@ -167,28 +186,44 @@ class Brain {
 
   // "지옥 도로 > 보급 > 상자 열기 (12초)"
   path (job) { const names = []; for (let j = job; j; j = j.parent) names.unshift(j.name); return names.join(' > ') }
+  // one line for !status / the web page / Discord: the Brain's own jobs, then the tracked tasks; '쉬는 중' when idle
   describe () {
     const job = this.current && this._alive(this.current) ? this.current : this.stack.at(-1)
-    if (!job) return '쉬는 중'
-    const st = job.status()
-    return `${this.path(job)}${st ? ` · ${st}` : ''} (${Math.round(job.elapsed() / 1000)}초)`
+    const parts = []
+    if (job) { const st = job.status(); parts.push(`${this.path(job)}${st ? ` · ${st}` : ''} (${secs(job.elapsed())})`) }
+    const t = this.describeTracked()
+    if (t) parts.push(t)
+    return parts.join(' · ') || '쉬는 중'
   }
 }
 
 // A task bot.js still runs itself (its own state field and tick function), watched by the Brain until it is turned
 // into a real Job (docs/statemachine-plan.md, step 2). active() says whether it is going on; cancel() stops it
 // (optional); tags say which questions it counts for ('holdsHunt', 'work', …).
+//   show: how describe() shows it — 'reflex' (eating, dodging, dead: first), 'job' (what it is doing: chained with
+//   ' > ' in `order`), 'action' (digging, placing: in [brackets]) or 'hidden' (only there for the questions).
+//   text(): the words for it (default: its name).
 class Tracked extends Job {
-  constructor (name, { active, cancel = null, tags = [], status = null, priority = 50 } = {}) {
+  constructor (name, { active, cancel = null, tags = [], text = null, show = 'job', order = 50, alone = false, priority = 50 } = {}) {
     super(name, { priority })
     this.active = active
     this.cancelFn = cancel
     this.tags = new Set(tags)
-    this.statusFn = status
+    this.textFn = text
+    this.show = show
+    this.order = order
+    this.alone = alone // a 'job' shown only when no other job is (e.g. keeping a spot: "자리 지키는 중" instead of idle)
+    this.activeSince = 0 // when it was first seen going on (observe)
   }
 
-  status () { return this.statusFn ? this.statusFn() : '' }
+  text () {
+    try { return (this.textFn && this.textFn()) || this.name } catch { return this.name }
+  }
+
+  status () { return this.text() }
 }
+
+const secs = ms => { const s = Math.round(ms / 1000); return s < 60 ? `${s}초` : s < 3600 ? `${Math.floor(s / 60)}분 ${s % 60}초` : `${Math.floor(s / 3600)}시간 ${Math.floor(s % 3600 / 60)}분` }
 
 // The steps inside a job. states: { name: { enter(ctx), tick(ctx) → next step name | 'done' | 'failed' | undefined,
 // exit(ctx) } }; transitions: [{ from: name | '*', to, when(ctx) }] are checked before each tick.

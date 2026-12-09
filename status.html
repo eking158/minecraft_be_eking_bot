@@ -421,7 +421,7 @@ async function refresh () {
   $('since').textContent = d.connected && d.since ? `${dur(Date.now() - d.since)} 동안 접속` : ''
 
   $('pos').textContent = fmt(b?.pos)
-  $('moving').textContent = b?.dead ? '죽음 · 리스폰 기다리는 중' : b?.recovering ? `죽은 자리로 아이템 찾으러 가는 중 (${b.recovering.items})` : b?.riding ? `${b.riding} 타는 중${b.goto ? ` → (${Math.round(b.goto.x)}, ${Math.round(b.goto.z)})` : ''}` : b?.bedTask ? '침대 놓는/옮기는 중' : b?.road?.active && !b?.chestTask ? `지옥 도로 파는 중 ${b.road.done}/${b.road.len}블록 (조약돌 ${b.road.cobble}개${b.road.debris ? `, 고대의 잔해 ${b.road.debris}개` : ''}${b.road.waiting ? ', 보급 기다리는 중' : b.road.doing === 'supply' ? ', 보급 중' : ''})` : b?.chestTask ? `'${b.chestTask.name}' 상자 정리하는 중 (${({ walk: '가는 중', opening: '여는 중', loading: '여는 중', moving: '옮기는 중' })[b.chestTask.phase] || b.chestTask.phase})` : b?.sleeping ? '침대에서 자는 중' : b?.eating ? `${b.eating} 먹는 중` : b?.fleeing ? '크리퍼를 피하는 중!' : b?.boat?.trip ? (b.boat.riding ? '보트로 물을 건너는 중' : '보트 꺼내는/줍는 중') : b?.boat?.riding ? (b.boat.target ? `보트로 (${b.boat.target.x}, ${b.boat.target.z}) 가는 중` : '보트에 타 있어요') : b?.boat ? '보트 타는 중…' : b?.escaping && !b?.explore ? '구덩이에서 빠져나가는 중' : b?.explore ? `탐험 중 (${b.explore.chunks}개 청크${b.explore.radius ? ', 반경 ' + b.explore.radius : ''}${b.explore.waiting ? ', 갇혀서 기다리는 중' : b.escaping ? ', 구덩이에서 빠져나가는 중' : b.explore.backtracking ? ', 막혀서 되돌아가는 중' : ''})` : b?.route ? `경로 이동 중 ${b.route.i + 1}/${b.route.stops.length}: ${b.route.stops[b.route.i]}${b.route.loop ? ' (반복)' : ''}` : b?.follow ? `${b.follow} 님 따라가는 중` : b?.goto ? `(${Math.round(b.goto.x)}, ${Math.round(b.goto.z)}) 로 이동 중` : '대기 중'
+  $('moving').textContent = b?.doing || '대기 중' // what the bot is doing (bot.js: brain.describe, the task table)
   const hp = b?.health, max = b?.maxHealth || 20, food = b?.hunger
   $('hpText').textContent = hp == null ? '?' : `${Math.round(hp)} / ${Math.round(max)}`
   $('hp').style.width = hp == null ? '0' : `${Math.max(0, Math.min(100, hp / max * 100))}%`
@@ -1075,7 +1075,7 @@ async function loadMap () {
     if (!r.ok) { mapData = null; $('mapInfo').textContent = d.error || '지도를 못 가져왔어요'; drawMap(); return }
     mapData = d
     const dimKo = { overworld: '지상', nether: '지옥', the_end: '엔드' }[d.dimension] || d.dimension
-    $('mapInfo').textContent = `${dimKo} · 중심 (${d.center.x}, ${d.center.z}) · 높이 ${d.me.y} · 플레이어 ${d.players.length} · 몹 ${d.mobs.length}${d.doing.length ? ' · 지금: ' + d.doing.join(', ') : ''}`
+    $('mapInfo').textContent = `${dimKo} · 중심 (${d.center.x}, ${d.center.z}) · 높이 ${d.me.y} · 플레이어 ${d.players.length} · 몹 ${d.mobs.length}${d.doing && d.doing !== '대기 중' ? ' · 지금: ' + d.doing : ''}`
     drawMap()
   } catch (err) { $('mapInfo').textContent = `지도를 못 가져왔어요: ${err.message}` }
 }
