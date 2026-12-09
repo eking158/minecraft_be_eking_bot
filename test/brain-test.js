@@ -1,0 +1,139 @@
+// brain.js on its own (no game): picking jobs by priority, pausing and resuming, jobs started by jobs, steps.
+// Run: node test/brain-test.js
+const { Job, Brain, Phases, URGENT } = require('../brain')
+const { tester } = require('./mock')
+const { check, done } = tester(console.log)
+
+// a job that records what happened to it and ends after `ticks` ticks (or never: ticks = Infinity)
+class Rec extends Job {
+  constructor (name, opts = {}, ticks = Infinity) { super(name, opts); this.left = ticks; this.events = []; this.want = false; this.ticks = 0 }
+  wants () { return this.want }
+  enter () { this.events.push('enter') }
+  tick () { this.ticks++; return --this.left <= 0 ? 'done' : 'running' }
+  pause (why) { this.events.push('pause') }
+  resume (ctx, child) { this.events.push(child ? `resume:${child.job.name}:${child.result}` : 'resume') }
+  exit (result) { this.events.push(`exit:${result}`) }
+}
+const run = (brain, n) => { for (let i = 0; i < n; i++) brain.tick({}) }
+const logs = []
+const newBrain = () => { logs.length = 0; return new Brain({ log: s => logs.push(s) }) }
+
+{ // a job asked for runs until it is done
+  const b = newBrain(); const j = new Rec('상자', {}, 3)
+  b.start(j); run(b, 5)
+  check('asked-for job: enter, runs 3 ticks, exit done', j.events.join() === 'enter,exit:done' && j.ticks === 3, j.events.join())
+  check('… then nothing to do', b.describe() === '쉬는 중' && !b.isRunning(j), b.describe())
+}
+{ // a new order replaces the old one
+  const b = newBrain(); const a = new Rec('이동'); const c = new Rec('상자')
+  b.start(a); run(b, 2); b.start(c); run(b, 1)
+  check('new order: the old one is cancelled', a.events.at(-1) === 'exit:cancelled' && c.events[0] === 'enter', `${a.events} / ${c.events}`)
+}
+{ // a reflex (eating) takes over from an asked-for job and gives it back
+  const b = newBrain(); const walk = new Rec('이동'); const eat = b.register(new Rec('먹기', { priority: 90 }, 2))
+  b.start(walk); run(b, 2)
+  eat.want = true; run(b, 1); eat.want = false
+  check('reflex takes over: the job is paused', walk.events.join() === 'enter,pause' && b.current === eat, walk.events.join())
+  check('… busierThan(asked-for) while eating', b.busierThan(50) && !b.busierThan(90))
+  run(b, 3)
+  check('… reflex done → the job resumes', eat.events.join() === 'enter,exit:done' && walk.events.join() === 'enter,pause,resume' && b.current === walk, `${eat.events} / ${walk.events}`)
+}
+{ // background work (hunting) waits while something more important runs, then runs
+  const b = newBrain(); const hunt = b.register(new Rec('사냥', { priority: 10 })); const chest = new Rec('상자', {}, 3)
+  hunt.want = true
+  b.start(chest); run(b, 2)
+  check('background waits while an asked-for job runs', hunt.ticks === 0 && !b.isRunning(hunt) && b.busierThan(10))
+  run(b, 3)
+  check('… and runs after it', hunt.ticks > 0 && b.isRunning('사냥') && hunt.events[0] === 'enter', hunt.events.join())
+}
+{ // not interruptible: only an emergency comes first
+  const b = newBrain(); const box = new Rec('상자', { interruptible: false }); const eat = b.register(new Rec('먹기', { priority: 90 }, 1)); const respawn = b.register(new Rec('리스폰', { priority: URGENT }, 1))
+  b.start(box); run(b, 1)
+  eat.want = true; run(b, 2)
+  check('not interruptible: a reflex waits', b.current === box && eat.ticks === 0 && !box.events.includes('pause'), box.events.join())
+  respawn.want = true; run(b, 1); respawn.want = false
+  check('… an emergency still comes first', respawn.ticks === 1 && box.events.includes('pause'), box.events.join())
+  box.interruptible = true; run(b, 1); eat.want = false
+  check('… the waiting reflex runs once it may', eat.ticks === 1, `eat ticks ${eat.ticks}`)
+  run(b, 1)
+  check('… then the job carries on', b.current === box && box.events.at(-1) === 'resume', box.events.join())
+}
+{ // a job starting a job: road → chest → portal; each hears how the one above ended
+  const b = newBrain(); const road = new Rec('지옥 도로'); const chest = new Rec('보급'); const portal = new Rec('지옥문', {}, 2)
+  b.start(road); run(b, 1)
+  road.startChild(chest); run(b, 1)
+  chest.startChild(portal); run(b, 1)
+  check('child jobs: path road > supply > portal', b.describe().startsWith('지옥 도로 > 보급 > 지옥문'), b.describe())
+  check('… the ones below are paused', road.events.join() === 'enter,pause' && chest.events.join() === 'enter,pause', `${road.events} / ${chest.events}`)
+  run(b, 2)
+  check('… child done → parent resumes and hears it', chest.events.at(-1) === 'resume:지옥문:done' && b.current === chest, chest.events.join())
+  chest.left = 1; run(b, 2)
+  check('… and the next one down', road.events.at(-1) === 'resume:보급:done' && b.current === road, road.events.join())
+}
+{ // cancelling: everything goes, the top first
+  const b = newBrain(); const road = new Rec('지옥 도로'); const chest = new Rec('보급'); const hunt = b.register(new Rec('사냥', { priority: 60 }))
+  b.start(road); run(b, 1); road.startChild(chest); run(b, 1); hunt.want = true; run(b, 1)
+  const order = []; for (const j of [road, chest, hunt]) { const ex = j.exit.bind(j); j.exit = r => { order.push(j.name); ex(r) } }
+  b.cancelAll('!stop')
+  check('cancelAll: all three cancelled', [road, chest, hunt].every(j => j.events.at(-1) === 'exit:cancelled'))
+  check('… the child before its parent', order.indexOf('보급') < order.indexOf('지옥 도로'), order.join())
+  check('… nothing left', b.describe() === '쉬는 중' && !b.busierThan(0))
+  hunt.want = false
+}
+{ // cancelling a parent ends its children first
+  const b = newBrain(); const road = new Rec('지옥 도로'); const chest = new Rec('보급')
+  b.start(road); run(b, 1); road.startChild(chest); run(b, 1)
+  b.cancel(road)
+  check('cancel(parent): child cancelled too, parent not resumed', chest.events.at(-1) === 'exit:cancelled' && road.events.at(-1) === 'exit:cancelled' && !road.events.some(e => e.startsWith('resume')), `${chest.events} / ${road.events}`)
+}
+{ // cadence: tick() only every N ticks (the bot's old chestTick every 5, portalTick every 10…)
+  const b = new Brain(); const j = new Rec('상자', { everyTicks: 5, offset: 1 })
+  b.start(j); for (let t = 0; t < 20; t++) b.tick({}, BigInt(t))
+  check('everyTicks 5 offset 1: runs on ticks 1, 6, 11, 16', j.ticks === 4, `ran ${j.ticks}`)
+}
+{ // a job that throws fails, the brain carries on
+  const b = newBrain(); const bad = new Rec('고장'); bad.tick = () => { throw new Error('boom') }; const next = b.register(new Rec('사냥', { priority: 10 }))
+  next.want = true
+  b.start(bad); run(b, 2)
+  check('a throwing job fails and is logged', bad.events.at(-1) === 'exit:failed' && logs.some(l => l.includes('boom')))
+  check('… the brain moves on', next.ticks > 0)
+}
+{ // steps inside a job
+  const seen = []
+  let opened = false; let tries = 0
+  const ph = new Phases({
+    walk: { tick: () => 'open' },
+    open: { enter: () => { tries++ }, tick: () => (opened ? 'move' : tries >= 3 ? 'failed' : undefined), exit: () => seen.push('left open') },
+    move: { tick: () => 'done' }
+  }, 'walk', { log: s => seen.push(s) })
+  check('phases: start → walk → open', ph.tick({}) === 'running' && ph.name === 'open', ph.name)
+  opened = true; ph.tick({})
+  check('… open → move (exit hook ran)', ph.name === 'move' && seen.includes('left open'), seen.join(' / '))
+  check('… move → done', ph.tick({}) === 'done' && ph.tick({}) === 'done')
+  // a transition from anywhere (the window closed on us) wins over the step's own tick
+  let closed = false
+  const p2 = new Phases({ a: { tick: () => 'b' }, b: { tick: () => undefined }, reopen: { tick: () => 'failed' } }, 'a', { transitions: [{ from: '*', to: 'reopen', when: () => closed }] })
+  p2.tick({}); closed = true; p2.tick({})
+  check('… "from anywhere" transition first', p2.name === 'reopen', p2.name)
+  check('… a failed step ends it', p2.tick({}) === 'failed')
+  let bad = null; try { new Phases({ a: { tick: () => 'nope' } }, 'a').tick({}) } catch (e) { bad = e.message }
+  check('… an unknown step is an error', bad === "no step 'nope'", bad)
+}
+{ // a Phases-driven Job inside the Brain
+  class ChestJob extends Job {
+    constructor () {
+      super('상자', { everyTicks: 1 })
+      this.ph = new Phases({ walk: { tick: () => 'opening' }, opening: { tick: () => 'done' } }, 'walk')
+    }
+
+    tick (ctx) { return this.ph.tick(ctx) }
+    status () { return this.ph.name }
+  }
+  const b = new Brain(); const j = new ChestJob()
+  b.start(j); b.tick({})
+  check('Job + Phases: status shows the step', b.describe().startsWith('상자 · opening'), b.describe())
+  b.tick({})
+  check('… ends when the steps are done', !b.isRunning(j))
+}
+
+process.exit(done() ? 1 : 0)

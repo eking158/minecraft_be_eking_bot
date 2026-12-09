@@ -125,6 +125,18 @@ class Job {
   없어서 빠졌다. 8번(도로)을 옮기기 전에 `road-test.js` 를 먼저 만든다.
 - 참고: 플레이어가 16블록 안에 있으면 그 근처 동물은 "그 사람 것일 수 있어서" 사냥하지 않는다 (테스트 만들다 확인).
 
+**1단계 결과 (2026-12-09)**: `brain.js` (Job, Brain, Phases) + `test/brain-test.js` (31개 확인, 게임 없이 0.02초).
+bot.js 는 아직 쓰지 않는다. 정한 규칙:
+- 시킨 작업은 `brain.start(job)` – 새 지시는 이전 지시를 취소한다. 작업이 부른 작업은 `job.startChild(child)` – 부른 작업 위에 쌓이고,
+  끝나면 부른 작업이 `resume(ctx, { job, result, why })` 로 결과를 듣는다. 부른 작업은 그동안 `pause` 를 받는다.
+- 스스로 시작하는 작업(먹기·사냥·도망)은 `brain.register(job)` + `wants(ctx)`. **실제로 뽑혔을 때만** 실행 중으로 친다.
+- 우선순위가 높은 작업이 끼어들면 지금 작업은 `pause`, 끝나면 `resume`. `interruptible: false` 인 작업은 긴급(`URGENT` = 100 이상,
+  리스폰·차원 이동)에만 양보한다.
+- 작업 하나를 취소하면 그 위에 쌓인 작업이 먼저 취소된다. `cancelAll` 도 위에서부터.
+- `tick()` 이 예외를 던지면 그 작업은 `failed` 로 끝나고 로그에 남는다. Brain 은 계속 돈다.
+- `everyTicks`/`offset` 으로 지금의 틱 간격(상자 5틱 등)을 그대로 쓴다. 고르는 건 매 틱, 실행은 그 간격마다.
+- Phases: 단계가 다음 단계를 고르든 transition 으로 넘어가든, **새 단계는 다음 틱부터** 실행된다.
+
 5단계 순서 (괄호는 지금 bot.js 대략 줄 수):
 
 1. **상자** `chestTask` (~240) – 단계가 이미 분명(walk → opening → …)해서 시범으로 좋음
