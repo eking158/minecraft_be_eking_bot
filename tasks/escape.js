@@ -18,10 +18,8 @@ module.exports = function install (bot) {
   const ESCAPE_MAX_PLACE = 64
   const ESCAPE_MAX_MS = 30 * 60000
   const ESCAPE_MAX_MOVES = 100
-  const TRAP_AREA = 1500 // a walkable area closed all round, up to this many cells, is a pit (bigger: probably fine)
-  const NATURAL = /^(\w*leaves\d?|\w+_ore|\w+_log|\w+_stem|soul_sand|gravel|sand|red_sand|dirt|grass_block|coarse_dirt|podzol|rooted_dirt|dirt_with_roots|mud|clay|mycelium|moss_block|stone|andesite|diorite|granite|tuff|calcite|deepslate|cobbled_deepslate|sandstone|red_sandstone|netherrack|soul_soil|dripstone_block|snow_block|(\w+_)?terracotta)$/
+  const TRAP_AREA = 1500
   const FALLING = /(^|_)sand$|gravel|concrete_powder|anvil|pointed_dripstone|scaffolding/
-  const DIRS4 = [[1, 0], [-1, 0], [0, 1], [0, -1]]
   bot.state.escape = null
   bot.state.escapeFailed = null // { pos, at }: gave up here; don't keep trying (and announcing) at the same spot
 
@@ -46,7 +44,7 @@ module.exports = function install (bot) {
     const info = bot.blockInfo(x, y, z)
     if (!info) return '모름'
     if (info.air) return 'air'
-    if (!NATURAL.test(info.name)) return `${info.name}(자연 블록 아님)`
+    if (!bot.NATURAL.test(info.name)) return `${info.name}(자연 블록 아님)`
     if (!info.diggable || !(info.hardness >= 0) || bot.digSec(info) > maxSec) return `${info.name}(${bot.bestToolFor(info.name) ? '도구로' : '맨손으로'} ${bot.digSec(info).toFixed(0)}초)`
     if (y < bot.feetCell().y && !below) return `${info.name}(발밑)`
     // getting out is moving, and for moving the map is known: never open a block onto water or lava behind it
@@ -66,7 +64,7 @@ module.exports = function install (bot) {
   }
   // why no stair step works from c (for the log)
   function stairWhyNot (c, maxSec) {
-    return DIRS4.map(([dx, dz]) => {
+    return bot.DIRS4.map(([dx, dz]) => {
       const n = { x: c.x + dx, z: c.z + dz }
       const step = bot.blockInfo(n.x, c.y, n.z)
       const where = `${dx > 0 ? '동' : dx < 0 ? '서' : dz > 0 ? '남' : '북'}`
@@ -118,7 +116,7 @@ module.exports = function install (bot) {
   // been in during this escape: { dig } or { go }, or null
   function sideStep (c, e) {
     e.sideSeen = e.sideSeen || new Set([`${c.x},${c.z}`])
-    const dirs = [...DIRS4]
+    const dirs = [...bot.DIRS4]
     if (e.toward) dirs.sort(([ax, az], [bx, bz]) => bot.dist2d({ x: c.x + ax, z: c.z + az }, e.toward) - bot.dist2d({ x: c.x + bx, z: c.z + bz }, e.toward))
     for (const [dx, dz] of dirs) {
       const n = { x: c.x + dx, z: c.z + dz }
@@ -147,7 +145,7 @@ module.exports = function install (bot) {
     return null
   }
   function stairStep (c, toward, maxSec) {
-    const dirs = [...DIRS4]
+    const dirs = [...bot.DIRS4]
     if (toward) dirs.sort(([ax, az], [bx, bz]) => bot.dist2d({ x: c.x + ax, z: c.z + az }, toward) - bot.dist2d({ x: c.x + bx, z: c.z + bz }, toward)) // toward where we were going first
     for (const [dx, dz] of dirs) {
       const n = { x: c.x + dx, z: c.z + dz }
@@ -253,15 +251,15 @@ module.exports = function install (bot) {
     const headNow = bot.blockInfo(c.x, c.y + 1, c.z)
     if (headNow?.solid && FALLING.test(headNow.name)) return bot.digBlock({ x: c.x, y: c.y + 1, z: c.z }, after(dug, 1000))
     // climbing down our own column (nothing to stand on beside it): don't build it straight back up
-    const aloneHere = DIRS4.every(([dx, dz]) => !bot.blockInfo(c.x + dx, c.y - 1, c.z + dz)?.solid)
+    const aloneHere = bot.DIRS4.every(([dx, dz]) => !bot.blockInfo(c.x + dx, c.y - 1, c.z + dz)?.solid)
     if (e.descending && !aloneHere) e.descending = false
     const item = e.descending ? null : bot.placeableSlot()
     // a pillar only gets us out next to a wall we can step off onto: never build a tower in the open (that just
     // strands us up in the air). No wall beside us: first step over to a spot next to one
-    const wallAt = (x, z) => DIRS4.some(([dx, dz]) => bot.blockInfo(x + dx, c.y, z + dz)?.solid)
+    const wallAt = (x, z) => bot.DIRS4.some(([dx, dz]) => bot.blockInfo(x + dx, c.y, z + dz)?.solid)
     const wallBeside = wallAt(c.x, c.z)
     if (item && !wallBeside) {
-      for (const [dx, dz] of DIRS4) {
+      for (const [dx, dz] of bot.DIRS4) {
         const n = { x: c.x + dx, y: c.y, z: c.z + dz }
         const open = y => { const b = bot.blockInfo(n.x, y, n.z); return b && !b.solid && !/water|lava/.test(b.name) }
         if (bot.blockInfo(n.x, c.y - 1, n.z)?.solid && open(c.y) && open(c.y + 1) && wallAt(n.x, n.z) && !(e.wallSteps || new Set()).has(`${n.x},${n.z}`)) {
@@ -305,7 +303,7 @@ module.exports = function install (bot) {
     if (!s) {
       const under = { x: c.x, y: c.y - 1, z: c.z }
       const floor2 = bot.blockInfo(c.x, c.y - 2, c.z)
-      const alone = DIRS4.every(([dx, dz]) => !bot.blockInfo(c.x + dx, c.y - 1, c.z + dz)?.solid) // a column on its own, not a pit floor
+      const alone = bot.DIRS4.every(([dx, dz]) => !bot.blockInfo(c.x + dx, c.y - 1, c.z + dz)?.solid) // a column on its own, not a pit floor
       if (alone && (e.downs || 0) < 40 && floor2?.solid && !/water|lava/.test(floor2.name) && digVerdict(under.x, under.y, under.z, 40, true) === true) {
         e.downs = (e.downs || 0) + 1; e.descending = true
         bot.log('move', `탈출: 디딜 곳이 없어서 발밑을 파고 한 칸 내려가요 (${under.x}, ${under.y}, ${under.z})`)
@@ -392,5 +390,5 @@ module.exports = function install (bot) {
   }
   if (process.env.BOT_TEST) global.__botBlocks.trappedHere = trappedHere
 
-  return { DIRS4, NATURAL, escapeMoveTick, escapeThenResume, trappedHere }
+  return { escapeMoveTick, escapeThenResume, trappedHere }
 }

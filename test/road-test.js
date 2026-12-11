@@ -152,7 +152,7 @@ function sliceOk (s) {
     check('… fetched cobblestone from the supply chest on the way (a chest job)', opens >= 1 && logs.some(l => l.includes("'보급' 상자에서 보급")) && logs.some(l => /작업 시작: .*상자 정리/.test(l)) && logs.some(l => l.includes('작업 끝: 상자 정리')), `opens ${opens} / ${logs.filter(l => /상자/.test(l)).map(l => l.split('] ').pop()).join(' | ')}`)
     check('… took cobblestone out of it', count(box, 'cobblestone') < 192, `box ${count(box, 'cobblestone')}`)
     // (step 6: the supply trip is a job, the chest job sits on top of it and hands back)
-    check('… as a supply job with the chest job on top of it', ['작업 시작: 보급', '작업 시작: 보급 > 상자 정리', '작업 이어서: 보급 (상자 정리 done)', '작업 끝: 보급'].every(w => logs.some(l => l.includes(w))), logs.filter(l => l.includes('[brain]') && /보급|상자 정리/.test(l) && !l.includes('단계')).map(l => l.split('] ').pop()).join(' | '))
+    check('… as a supply job started by the road, the chest job on top of it, the road told at the end', ['작업 시작: 지옥 도로 > 보급', '작업 시작: 지옥 도로 > 보급 > 상자 정리', '작업 이어서: 보급 (상자 정리 done)', '작업 끝: 보급', '작업 이어서: 지옥 도로 (보급 done)'].every(w => logs.some(l => l.includes(w))), logs.filter(l => l.includes('[brain]') && /보급|상자 정리/.test(l) && !l.includes('단계')).map(l => l.split('] ').pop()).join(' | '))
     check('… nothing left running', !m.botState().road && !m.botState().chestTask)
     const st = await ask('!road status', ['지옥 도로'])
     check('!road status: finished', st.includes('완성'), st)

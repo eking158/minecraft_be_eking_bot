@@ -50,7 +50,7 @@ module.exports = function install (bot) {
     const R = bot.state.recover = { pos: L.pos, dim: L.dim, items: missing, before, phase: 'walk', startedAt: Date.now(), until: Date.now() + leftMs }
     bot.notify(`죽은 자리 (${bot.fmt(L.pos)}) 로 먼저 가서 아이템을 찾아올게요: ${lootText(missing)} (${Math.floor(leftMs / 60000)}분 안에 가야 해요)`)
     bot.log('info', `아이템 찾으러 죽은 자리로: ${bot.fmt(L.pos)}, ${bot.dist2d(L.pos, bot.toFeet(bot.state.me.pos)).toFixed(0)}블록`)
-    bot.brain.start(new RecoverJob(R), { parent: parent && bot.brain.isRunning(parent) ? parent : null })
+    bot.brain.start(new RecoverJob(R), { parent: bot.brain.canParent(parent) ? parent : null })
     // died in the other dimension (e.g. the nether, respawned in the overworld): back through the portal first
     R.job.ph.start()
     return true

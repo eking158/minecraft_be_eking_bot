@@ -239,4 +239,27 @@ const newBrain = () => { logs.length = 0; return new Brain({ log: s => logs.push
   check('… and without keep everything goes', !b.stack.length && explore.events.includes('exit:cancelled'))
 }
 
+{ // a job running alongside (the road) starts one: it replaces what was asked before, and the alongside job hears
+  // how it went in resume() before its next tick
+  const b = newBrain()
+  class Road extends Job {
+    constructor () { super('지옥 도로', { everyTicks: 5, offset: 0 }); this.heard = []; this.ticks = 0 }
+    tick () { this.ticks++ }
+    resume (ctx, child) { this.heard.push(`${child.job.name} ${child.result} ${child.why || ''}`.trim()) }
+  }
+  const road = b.alongside(new Road())
+  const asked = new Rec('경로 이동'); b.start(asked)
+  const trip = new Rec('다른 차원으로 가기'); trip.tick = () => ({ result: 'failed', why: '지옥문이 없어요' })
+  b.start(trip, { parent: road })
+  check('alongside parent: what it starts replaces what was asked before', asked.events.includes('exit:cancelled') && b.stack[0] === trip && b.path(trip) === '지옥 도로 > 다른 차원으로 가기', b.path(trip))
+  check('… canParent: on the stack or alongside', b.canParent(road) && b.canParent(trip) && !b.canParent(asked))
+  b.tick({}, 1) // (the trip fails on this tick)
+  check('… not told yet within the same tick', road.heard.length === 0)
+  b.tick({}, 2)
+  check('… told in resume() before its next tick', road.heard[0] === '다른 차원으로 가기 failed 지옥문이 없어요' && logs.some(l => l.includes('작업 이어서: 지옥 도로 (다른 차원으로 가기 failed)')), road.heard.join(' / '))
+  const sup = new Rec('보급'); b.start(sup, { parent: road }); b.cancelAll()
+  b.tick({}, 3)
+  check('… also when it was cancelled (!stop)', road.heard[1] === '보급 cancelled 멈춤', road.heard.join(' / '))
+}
+
 process.exit(done() ? 1 : 0)

@@ -69,7 +69,14 @@ class Brain {
   _on (job) { try { return !!job.on() } catch (err) { this.log(`${job.name}.on 오류: ${err.message}`); return false } }
   _runAlongside (ctx, after) {
     for (const job of this.background) {
-      if (!!job.after !== after || this.tickNo % job.everyTicks !== job.offset) continue
+      if (!!job.after !== after) continue
+      // a job it started has ended: it hears how it went first (resume), like a parent on the stack
+      if (job._childResult) {
+        const child = job._childResult; job._childResult = undefined
+        this.log(`작업 이어서: ${job.name} (${child.job.name} ${child.result})`)
+        this._call(job, 'resume', ctx, child)
+      }
+      if (this.tickNo % job.everyTicks !== job.offset) continue
       try { job.tick(ctx) } catch (err) { this.log(`${job.name} 오류: ${err.stack || err.message}`) }
     }
   }
@@ -114,10 +121,14 @@ class Brain {
   // with a parent, it goes on top of the parent (which hears how it went in resume()). onEnd({ job, result, why }):
   // for whoever started it from outside the stack (a command's reply, the road running alongside) — called once,
   // however it ends (done, failed, cancelled), after exit()
+  // A job running alongside (the road) can be a parent too: what it starts replaces what was asked before (as without
+  // a parent), and when that ends the alongside job hears it in resume() before its next tick.
   start (job, { parent = null, onEnd = null } = {}) {
     job.brain = this
     job.onEnd = onEnd
-    if (parent) {
+    if (parent && this.background.includes(parent)) {
+      while (this.stack.length) this._end(this.stack.at(-1), 'cancelled', `${job.name} 시작`)
+    } else if (parent) {
       if (!this.stack.includes(parent)) throw new Error(`${parent.name} isn't running`)
       while (this.stack.at(-1) !== parent) this._end(this.stack.at(-1), 'cancelled', `${job.name} 시작`)
       if (!parent.startedAt) parent.startedAt = Date.now() // (it may hand over before it ever ran a tick)
@@ -204,6 +215,7 @@ class Brain {
     job.startedAt = 0
     // the parent carries on next tick and hears how it went
     if (job.parent && this.stack.at(-1) === job.parent) { job.parent._childResult = { job, result, why }; this.paused.add(job.parent) }
+    if (job.parent && this.background.includes(job.parent)) job.parent._childResult = { job, result, why }
     const onEnd = job.onEnd; job.onEnd = null
     if (onEnd) { try { onEnd({ job, result, why }) } catch (err) { this.log(`${job.name} 끝난 뒤 오류: ${err.stack || err.message}`) } }
   }
@@ -227,6 +239,9 @@ class Brain {
   }
 
   cancel (job, why = '취소') { if (this._alive(job)) this._end(job, 'cancelled', why) }
+
+  // can `job` have a job started on top of it now? (on the stack, or running alongside)
+  canParent (job) { return !!job && (this.stack.includes(job) || this.background.includes(job)) }
 
   // is anything running that outranks `priority`? (replaces the lists of "busy" flags)
   busierThan (priority) {

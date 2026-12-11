@@ -303,6 +303,31 @@ bot.js 는 아직 쓰지 않는다. 정한 규칙:
 - 실서버 중 한 번: 다시 켠 뒤 월드가 Xbox 친구 월드 목록에서 사라져 봇들이 못 들어감 (bot_main 은 예전 연결로 남아 있었음).
   호스트가 월드를 다시 여니 바로 들어감.
 
+**파일 나누기 2차 + 도로 콜백 (2026-12-12)**: `bot.js` 약 4,100줄 → 2,749줄.
+- **지옥 도로의 남은 콜백**: Brain 에서 같이 도는 작업도 부모가 될 수 있다 (`start(job, { parent: 같이 도는 작업 })`: 이전 지시는
+  취소되고, 끝나면 그 작업이 다음 tick 전에 `resume` 으로 듣는다. `canParent(job)`). 도로가 시작하는 일 셋 — 지옥으로 가기,
+  도구가 닳아 지상으로 돌아가기, 보급을 기다리며 상자 쪽 차원으로 가기 — 과 보급 Job 이 모두 도로의 자식이고
+  `RoadJob.resume` 이 결과를 받는다 (`roadTrip` / `roadTripDone`). 보급이 중간에 멈췄을 때 도로를 푸는 것도 resume 으로.
+  로그: `작업 시작: 지옥 도로 > 보급 > 상자 정리`, `작업 이어서: 지옥 도로 (보급 done)`.
+  (도로가 직접 하는 걷기 `digWalkTo`·`walkOnto`·`startGoto` 의 onDone 은 걷기 자체라 그대로.)
+- **큰 덩어리**: `core/commands.js`(명령어 722줄), `core/movement.js`(길찾기·위험한 몹·갇힘·바이옴·문·이동 도우미),
+  `core/blocks.js`(블록 캐기·놓기·보이는 것·도구). 작업이 아니라 봇의 바탕이라 `core/` 에. `bot.js` 에는 접속·패킷·죽음/리스폰·
+  작업 표·BODY/tick·웹/디스코드가 남음.
+- **공통 함수 제자리로** (`tools/move-decl.js` 새로): `aimAt` → core/movement, `hitEntity`·`fireballTick` → combat,
+  `clickBlock`·`toolLeft`·`DIRS4`·`NATURAL` → core/blocks, `portalsHere`·`notePortal` → portal, `sendStackRequest` → bot.js.
+  move-decl 은 옮긴 뒤 파일마다 돌려주는 이름(`return { … }` 와 bot.js 의 require 줄)과 kit 을 다시 계산한다.
+- `tools/check-names.js` 는 이제 kit 에 없는 `bot.<이름>` 도 잡는다 (TypeScript 는 속성 접근이라 못 봄).
+- 테스트: brain-test(같이 도는 부모: 이전 지시 취소, 다음 tick 전에 resume, 취소도 알림), road-test(보급이 도로의 자식).
+  전체 23개 파일 통과, ReferenceError/TypeError 0건.
+- 실서버(bot-test, 2026-12-12 1:15~1:22, bot_1):
+  - 지상에서 `!road` → `작업 시작: 지옥 도로 > 다른 차원으로 가기 > 지옥문 이동` → `작업 이어서: 지옥 도로 (다른 차원으로 가기 done)`
+    → 지옥에서 도로 완성.
+  - 지옥에서 조약돌 10개로 `!road` → `지옥 도로 > 보급 > 상자 정리` → `작업 이어서: 지옥 도로 (보급 done)` → 완성.
+  - 명령어(core/commands)·걷기(core/movement)·캐기/놓기(core/blocks)는 위 과정에서 계속 쓰임. 코드 오류 로그 0건.
+  - 처음엔 밤이라 지상 지옥문 앞에서 스켈레톤에게 죽음 (시험 환경 문제). 또 도로를 끝낸 뒤 좀비화 피글린을 쫓다가, cheat 로
+    막아 둔 시험 공간 안이라 "갇혔다"고 보고 완성된 도로 안에 조약돌 4개를 쌓음 – 진짜 도로는 열린 지옥과 이어져 있어서
+    생기지 않는 상황이고 예전부터 같은 동작 (지운 뒤 계속).
+
 5단계 순서 (괄호는 지금 bot.js 대략 줄 수):
 
 1. **상자** `chestTask` (~240) – 단계가 이미 분명(walk → opening → …)해서 시범으로 좋음

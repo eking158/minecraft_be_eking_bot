@@ -335,7 +335,7 @@ module.exports = function install (bot) {
     if (reach <= bot.REACH) {
       if (bot.gotoTarget?.hunt) { bot.gotoTarget = null; bot.state.nav = null }
       if (w && !holdWeapon(w)) return
-      if (now - h.lastHit >= bot.HIT_EVERY_MS) { h.lastHit = now; h.hits++; bot.hitEntity(h.id, center) }
+      if (now - h.lastHit >= bot.HIT_EVERY_MS) { h.lastHit = now; h.hits++; hitEntity(h.id, center) }
       return
     }
     // out of reach: on the move we don't chase (it was in reach a moment ago); else walk up to it
@@ -413,5 +413,34 @@ module.exports = function install (bot) {
     if (bot.gotoTarget) bot.gotoTarget.hunt = true
   }
 
-  return { arrowCount, bowSlot, closeInvScreen, finishOffhand, finishWeaponMove, hasBow, hasShieldOff, holdWeapon, onMobGone, onMobHurt, shieldTick }
+  // a ghast's fireball coming at us: hit it back (bare hands do; it flies back at the ghast) — before anything else,
+  // weapon or not (asked for: the bots kept dying to ghasts). Checked every tick; each fireball hit every 250ms.
+  function fireballTick () {
+    if (bot.state.dead || !bot.state.me.pos) return
+    const now = Date.now()
+    for (const [id, m] of bot.state.mobs) {
+      if (!/^(minecraft:)?fireball$/.test(m.type || '')) continue
+      const d = bot.dist3d(bot.state.me.pos, m.pos)
+      if (d > 4.2 || now - (m.hitAt || 0) < 250) continue
+      m.hitAt = now
+      if (!m.toldHit) { m.toldHit = true; bot.log('info', `가스트 화염구를 쳐서 돌려보내요 (${d.toFixed(1)}블록)`) }
+      bot.state.faceUntil = now + 500
+      hitEntity(id, m.pos)
+    }
+  }
+  function hitEntity (runtimeId, pos) {
+    bot.aimAt(pos)
+    bot.client.queue('animate', { action_id: 'swing_arm', runtime_entity_id: BigInt(bot.state.me.runtimeId), data: 0, has_swing_source: false, hand: 'main_hand' })
+    const slot = bot.state.selectedSlot ?? 0
+    bot.client.queue('inventory_transaction', {
+      transaction: {
+        legacy: { legacy_request_id: 0 },
+        transaction_type: 'item_use_on_entity',
+        actions: [],
+        transaction_data: { entity_runtime_id: BigInt(runtimeId), action_type: 'attack', hotbar_slot: slot, hand: 'main_hand', held_item: bot.state.inventory[slot]?.raw || { network_id: 0 }, player_pos: bot.state.me.pos, click_pos: { x: 0, y: 0, z: 0 } }
+      }
+    })
+  }
+
+  return { arrowCount, bowSlot, closeInvScreen, finishOffhand, finishWeaponMove, fireballTick, hasBow, hasShieldOff, hitEntity, holdWeapon, onMobGone, onMobHurt, shieldTick }
 }

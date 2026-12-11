@@ -34,8 +34,8 @@ module.exports = function install (bot) {
   // a diamond/netherite pickaxe with more than 10% left: below that the road swaps it for a fresh one at the
   // supply chest (the worn one goes into the chest) before the 5% stop rule would end the work
   const WORN_SWAP = 0.10
-  const goodPick = () => bot.state.inventory.some(it => it && /^(diamond|netherite)_pickaxe$/.test(it.name) && !(toolLeft(it) <= WORN_SWAP))
-  const swordWorn = () => { const w = bot.bestWeapon(); return !!w && toolLeft(w.it) <= WORN_SWAP }
+  const goodPick = () => bot.state.inventory.some(it => it && /^(diamond|netherite)_pickaxe$/.test(it.name) && !(bot.toolLeft(it) <= WORN_SWAP))
+  const swordWorn = () => { const w = bot.bestWeapon(); return !!w && bot.toolLeft(w.it) <= WORN_SWAP }
   const roadHere = () => bot.data.road && bot.data.road.worldKey === bot.shared.worldKey
   // world cell of slice s, lateral l, height h
   const roadCell = (D, s, l, h) => (D.axis === 'x' ? { x: D.sx + s * D.dir, y: h, z: D.lat + l } : { x: D.lat + l, y: h, z: D.sz + s * D.dir })
@@ -225,12 +225,6 @@ module.exports = function install (bot) {
   }
   // a tool (pickaxe, sword, shield...) we carry with 5% or less durability left: { it, pct } or null
   const TOOL_RE = /_(pickaxe|axe|shovel|hoe|sword)$|^(shears|bow|crossbow|flint_and_steel|fishing_rod|trident|shield)$/
-  // durability left (0..1) of a tool/weapon/armor piece, or null for things that don't wear
-  function toolLeft (it) {
-    const max = it && bot.state.world.registry.itemsByName[it.name]?.maxDurability
-    if (!max) return null
-    return (max - (Number(bot.nbtVal(bot.itemNbt(it.raw).Damage)) || 0)) / max
-  }
   function wornOutTool (limit = 0.05) {
     for (const it of [...bot.state.inventory, ...(bot.state.windows.offhand || [])]) {
       if (!it || !TOOL_RE.test(it.name)) continue
@@ -534,7 +528,7 @@ module.exports = function install (bot) {
       const c = this.c; const name = this.cur
       const take = roadTakeList()
       const putSlots = [] // nearly broken pickaxes/swords go into the chest
-      bot.state.inventory.forEach((it, i) => { if (i < 36 && it && /_(pickaxe|sword|axe|shovel)$/.test(it.name) && toolLeft(it) <= WORN_SWAP) putSlots.push(i) })
+      bot.state.inventory.forEach((it, i) => { if (i < 36 && it && /_(pickaxe|sword|axe|shovel)$/.test(it.name) && bot.toolLeft(it) <= WORN_SWAP) putSlots.push(i) })
       bot.log('info', `[지옥 도로] '${name}' 상자에서 보급: ${Object.entries(take).map(([k, v]) => `${k} ${v}`).join(', ')}`)
       bot.startChestJob({ name, pos: { x: c.x, y: c.y, z: c.z }, c: { ...c, put: [], putSlots, take }, reply: msg => bot.log('info', `[지옥 도로] ${msg}`) }, { parent: this })
     }
@@ -549,7 +543,6 @@ module.exports = function install (bot) {
       roadFree(R)
     }
 
-    exit (result) { if (result !== 'done' && bot.state.road === this.R && this.R.why === 'supply') roadFree(this.R) } // (stopped half way: the road tries again)
     status () { return this.cur ? `'${this.cur}' 상자로 보급하러 가는 중 (${this.i}/${this.names.length})` : '보급하러 가는 중' }
   }
   function roadResupply (R, D) {
@@ -583,7 +576,7 @@ module.exports = function install (bot) {
       return bot.startGoto({ x: spot.x + 0.5, y: spot.y, z: spot.z + 0.5 }, { silent: true, task: true, yTol: 2, timeoutSec: 20, onDone: () => { if (bot.state.road === R) drop() } })
     }
     R.supplyDropped = false
-    bot.brain.start(new SupplyJob(R, names))
+    bot.brain.start(new SupplyJob(R, names), { parent: roadJob })
   }
   // missing everywhere: ask (game chat too: it's an item request) now and every 15 minutes, look again then
   // missing everywhere: ask (game chat too: it's an item request) now and every 15 minutes. Meanwhile we wait right
@@ -604,12 +597,26 @@ module.exports = function install (bot) {
     const near = (c.dim || 'overworld') === bot.state.world.dimension && bot.dist3d(bot.state.me.pos, { x: c.x + 0.5, y: c.y + 0.5, z: c.z + 0.5 }) < 6
     if (near) return
     roadBusy(R, 'travel')
-    bot.travelDim(c.dim || 'overworld', r => {
-      if (bot.state.road !== R) return
-      if (r !== 'ok') return roadFree(R)
-      const cell = bot.chestStandCell({ x: c.x, y: c.y, z: c.z })
-      bot.startGoto(cell ? { x: cell.x, y: cell.y, z: cell.z } : { x: c.x + 0.5, z: c.z + 0.5 }, { silent: true, task: true, yTol: 2, timeoutSec: 1800, onDone: () => { if (bot.state.road === R) { roadFree(R); bot.log('info', '[지옥 도로] 보급 상자 앞에서 기다려요') } } })
-    })
+    roadTrip(R, c.dim || 'overworld', 'toChest', { c })
+  }
+  // at the chest's side (its dimension reached): wait right in front of it
+  function waitAtChest (R, c) {
+    const cell = bot.chestStandCell({ x: c.x, y: c.y, z: c.z })
+    bot.startGoto(cell ? { x: cell.x, y: cell.y, z: cell.z } : { x: c.x + 0.5, z: c.z + 0.5 }, { silent: true, task: true, yTol: 2, timeoutSec: 1800, onDone: () => { if (bot.state.road === R) { roadFree(R); bot.log('info', '[지옥 도로] 보급 상자 앞에서 기다려요') } } })
+  }
+  // a trip to another dimension for the road, as a job on top of it (docs/statemachine-plan.md: the road hears
+  // how it went in RoadJob.resume, like any job that starts another): kind 'toNether' | 'home' | 'toChest'
+  function roadTrip (R, dim, kind, extra = {}) {
+    const r = bot.travelDim(dim, null, { parent: roadJob })
+    if (r !== null) return roadTripDone(R, kind, r, extra) // (nothing to do / no way: right away)
+    roadJob.trip = { kind, R, ...extra }
+  }
+  function roadTripDone (R, kind, r, extra) {
+    if (kind === 'home') return bot.notify(r === 'ok' ? `오버월드로 돌아왔어요: ${bot.fmt(bot.toFeet(bot.state.me.pos))}` : `오버월드로 못 돌아갔어요: ${r}`)
+    if (bot.state.road !== R) return
+    if (kind === 'toChest') return r === 'ok' ? waitAtChest(R, extra.c) : roadFree(R)
+    roadFree(R) // toNether
+    if (r !== 'ok') { roadSay(`지옥으로 못 가요: ${r}. 5분 뒤에 다시 해볼게요`); R.waitUntil = Date.now() + 5 * 60000 }
   }
 
   // ---- the work loop ----
@@ -708,14 +715,14 @@ module.exports = function install (bot) {
     if (worn) {
       roadSay(`${bot.itemLabel(worn.it.name)} 내구도가 ${worn.pct}%밖에 안 남아서 작업을 멈추고 오버월드로 돌아가요 (${D.done}/${D.len}블록, ${bot.PREFIX}road 로 이어서 해요)`)
       stopRoad(true)
-      if (bot.state.world.dimension !== 'overworld') bot.travelDim('overworld', r => bot.notify(r === 'ok' ? `오버월드로 돌아왔어요: ${bot.fmt(bot.toFeet(bot.state.me.pos))}` : `오버월드로 못 돌아갔어요: ${r}`))
+      if (bot.state.world.dimension !== 'overworld') roadTrip(R, 'overworld', 'home')
       return
     } // (else: the last slices' fix-ups below first)
     // in the overworld (died, or just started there): to the nether
     if (bot.state.world.dimension !== 'nether') {
       if (roadNeeds().length) return roadResupply(R, D)
       roadBusy(R, 'travel')
-      return bot.travelDim('nether', r => { if (bot.state.road !== R) return; roadFree(R); if (r !== 'ok') { roadSay(`지옥으로 못 가요: ${r}. 5분 뒤에 다시 해볼게요`); R.waitUntil = Date.now() + 5 * 60000 } })
+      return roadTrip(R, 'nether', 'toNether')
     }
     if (D.dug == null) D.dug = D.done // (roads started before the two passes: carry on from there)
     const phase = roadPhase(D)
@@ -910,10 +917,23 @@ module.exports = function install (bot) {
 
     on () { return bot.roadHereActive() }
     tick () { roadTick() }
+    // a job the road started ended: its supply trip, or a trip to another dimension (roadTrip)
+    resume (ctx, child) {
+      const R = bot.state.road
+      if (child.job instanceof SupplyJob) { // (it reports and frees the road itself when it gets to the end)
+        if (child.result !== 'done' && R && R === child.job.R && R.why === 'supply') roadFree(R) // stopped half way: try again
+        return
+      }
+      const t = this.trip
+      if (!(child.job instanceof bot.TravelJob) || !t) return
+      this.trip = null
+      if (child.result === 'cancelled') { if (t.kind !== 'home' && R === t.R && R.why === 'travel') roadFree(R); return }
+      roadTripDone(t.R, t.kind, child.result === 'done' ? 'ok' : child.why || child.result, t)
+    }
     cancel () { if (bot.state.road) { bot.log('info', '지옥 도로 작업 멈춤'); stopRoad(true) } }
     text () { const D = bot.data.road; const R = bot.state.road; return `지옥 도로 ${D.done}/${D.len}블록 (조약돌 ${cobbleCount()}개${D.stats?.debrisPicked ? `, 고대의 잔해 ${D.stats.debrisPicked}개` : ''}${R?.waitUntil > Date.now() ? ', 보급 기다리는 중' : R?.why === 'supply' ? ', 보급 중' : R?.retreat ? ', 물러나서 회복 중' : ''})` }
   }
-  bot.brain.alongside(new RoadJob(), { after: true })
+  const roadJob = bot.brain.alongside(new RoadJob(), { after: true })
   function startRoadRuntime () {
     bot.state.road = { busy: false, startedAt: Date.now() }
     const D = bot.data.road
@@ -966,15 +986,6 @@ module.exports = function install (bot) {
     const st = D.stats || {}
     return `지옥 도로 (${a.x}, ${a.y}, ${a.z}) → (${b.x}, ${b.y}, ${b.z}): 굴 ${D.dug ?? D.done}/${D.len}, 벽 ${D.done}/${D.len}블록 ${D.finishedAt ? '완성' : D.active ? (R?.waitUntil > Date.now() ? '(보급 기다리는 중)' : '(작업 중)') : '(멈춤)'} / 조약돌 ${cobbleCount()}개, 고대의 잔해 ${st.debrisPicked || 0}개 / 보급 상자: ${(bot.data.roadChests || []).join(', ') || '없음'}`
   }
-  // the portals we've been through, per world (to find our way back from far away)
-  function portalsHere () { bot.data.portalWorlds = bot.data.portalWorlds || {}; return bot.data.portalWorlds[bot.shared.worldKey || '?'] || [] }
-  function notePortal (dim, pos) {
-    const list = portalsHere()
-    const p = { dim, x: Math.floor(pos.x), y: Math.floor(pos.y), z: Math.floor(pos.z) }
-    if (list.some(q => q.dim === dim && bot.dist3d(q, p) < 6)) return
-    list.push(p); while (list.length > 20) list.shift()
-    bot.data.portalWorlds[bot.shared.worldKey || '?'] = list; bot.saveData()
-  }
 
-  return { ROAD_JUNK, cobbleCount, digWalkTo, notePortal, noteTrail, portalsHere, roadCell, roadHere, roadNeeds, roadStatus, setupRoad, stopRoad, toolLeft }
+  return { ROAD_JUNK, cobbleCount, digWalkTo, noteTrail, roadCell, roadHere, roadNeeds, roadStatus, setupRoad, stopRoad }
 }

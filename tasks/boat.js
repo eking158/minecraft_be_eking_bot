@@ -320,40 +320,6 @@ module.exports = function install (bot) {
       if (bot.state.boat === b) { bot.state.boat = null; boatReply(`내렸어요 (서버 확인 없음): ${bot.fmt(bot.toFeet(bot.state.me.pos))}`) }
     }, 3000)
   }
-  // look at it first (the server checks the hit against where we look); keep looking for a moment so the
-  // idle "look at players" doesn't turn us away
-  function aimAt (pos, ms = 1500) {
-    bot.state.me.yaw = bot.yawTo(bot.state.me.pos, pos); bot.state.me.pitch = bot.pitchTo(bot.state.me.pos, pos)
-    bot.state.faceUntil = Date.now() + ms
-  }
-  // a ghast's fireball coming at us: hit it back (bare hands do; it flies back at the ghast) — before anything else,
-  // weapon or not (asked for: the bots kept dying to ghasts). Checked every tick; each fireball hit every 250ms.
-  function fireballTick () {
-    if (bot.state.dead || !bot.state.me.pos) return
-    const now = Date.now()
-    for (const [id, m] of bot.state.mobs) {
-      if (!/^(minecraft:)?fireball$/.test(m.type || '')) continue
-      const d = bot.dist3d(bot.state.me.pos, m.pos)
-      if (d > 4.2 || now - (m.hitAt || 0) < 250) continue
-      m.hitAt = now
-      if (!m.toldHit) { m.toldHit = true; bot.log('info', `가스트 화염구를 쳐서 돌려보내요 (${d.toFixed(1)}블록)`) }
-      bot.state.faceUntil = now + 500
-      hitEntity(id, m.pos)
-    }
-  }
-  function hitEntity (runtimeId, pos) {
-    aimAt(pos)
-    bot.client.queue('animate', { action_id: 'swing_arm', runtime_entity_id: BigInt(bot.state.me.runtimeId), data: 0, has_swing_source: false, hand: 'main_hand' })
-    const slot = bot.state.selectedSlot ?? 0
-    bot.client.queue('inventory_transaction', {
-      transaction: {
-        legacy: { legacy_request_id: 0 },
-        transaction_type: 'item_use_on_entity',
-        actions: [],
-        transaction_data: { entity_runtime_id: BigInt(runtimeId), action_type: 'attack', hotbar_slot: slot, hand: 'main_hand', held_item: bot.state.inventory[slot]?.raw || { network_id: 0 }, player_pos: bot.state.me.pos, click_pos: { x: 0, y: 0, z: 0 } }
-      }
-    })
-  }
   function takeBoat (reply) {
     if (bot.state.boat?.riding) { reply(`먼저 내려야 해요 (${bot.PREFIX}boat leave)`); return }
     const near = nearestBoat(4.5)
@@ -362,7 +328,7 @@ module.exports = function install (bot) {
     let n = 0
     const hit = () => {
       if (!bot.state.mobs.has(near.id) || n++ >= 24) { bot.log('boat', `보트 부수기: ${bot.state.mobs.has(near.id) ? '안 부서져요' : '부서졌어요'}`); return }
-      hitEntity(near.id, { ...near.m.pos, y: near.m.pos.y + 0.3 })
+      bot.hitEntity(near.id, { ...near.m.pos, y: near.m.pos.y + 0.3 })
       setTimeout(hit, n === 1 ? 300 : 150) // fast, like clicking (a boat heals between slow hits)
     }
     hit()
@@ -776,14 +742,14 @@ module.exports = function install (bot) {
       if (now - t.settledAt < 1000) return
       const dist = bot.dist3d({ ...boat.pos, y: boat.pos.y + 0.3 }, bot.state.me.pos)
       if (dist > 2.8) { if (!bot.gotoTarget) bot.startGoto({ x: boat.pos.x, z: boat.pos.z }, { silent: true, task: true, timeoutSec: 6 }); return }
-      aimAt({ ...boat.pos, y: boat.pos.y + 0.3 }) // face it every tick, hit only after we've sent that look to the server
+      bot.aimAt({ ...boat.pos, y: boat.pos.y + 0.3 }) // face it every tick, hit only after we've sent that look to the server
       if (!t.aimedAt) { t.aimedAt = now; return }
       // fast hits like a player clicking: a boat heals 1 damage per tick and needs 40+ (10 per hit) to break,
       // so hits half a second apart never add up
       if (now - t.aimedAt < 250 || now - t.at < 150) return
       if (bot.gotoTarget) { bot.gotoTarget = null; bot.state.nav = null }
       t.at = now; t.hits++
-      hitEntity(t.boatId, { ...boat.pos, y: boat.pos.y + 0.3 })
+      bot.hitEntity(t.boatId, { ...boat.pos, y: boat.pos.y + 0.3 })
       if (t.hits === 1 || t.hits % 8 === 0) bot.log('boat', `보트 때리기 ${t.hits}번째 (눈에서 거리 ${dist.toFixed(1)}블록, 내 위치 ${bot.fmt(bot.toFeet(bot.state.me.pos))}, 보트 ${bot.fmt(boat.pos)})`)
       return
     }
@@ -818,5 +784,5 @@ module.exports = function install (bot) {
     return true
   }
 
-  return { aimAt, boatSlot, boatTick, cantSteer, checkBoatTrip, fireballTick, hitEntity, isBoatType, leaveBoat, maybeBoatTrip, mountTick, onBoatAdded, onEntityLink, rideLabel, rideTick, startBoatRide, startRide, takeBoat }
+  return { boatSlot, boatTick, cantSteer, checkBoatTrip, isBoatType, leaveBoat, maybeBoatTrip, mountTick, onBoatAdded, onEntityLink, rideLabel, rideTick, startBoatRide, startRide, takeBoat }
 }

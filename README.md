@@ -377,14 +377,18 @@ node test/road-test.js   # 지옥 도로: 굴 파기 → 조약돌 벽, 용암 �
 ```
 
 ## 코드 구조
-- `bot.js`: 접속·패킷·명령어·몸 동작 표(BODY)·웹/디스코드. `start()` 안의 **kit**(`const bot = { get state () … }`)으로
-  작업 파일들에 봇의 값과 함수를 넘겨요.
+- `bot.js`: 접속·패킷·죽음/리스폰·작업 표·몸 동작 표(BODY)·tick·웹/디스코드. `start()` 안의 **kit**(`const bot = { get state () … }`)으로
+  다른 파일들에 봇의 값과 함수를 넘겨요.
+- `core/*.js`: 작업이 아니라 봇의 바탕 — `commands`(채팅·터미널 명령어), `movement`(길찾기·이동·문·위험한 몹 피하기·갇힘·바이옴·
+  공기), `blocks`(블록 캐기·놓기·보이는 것만 보기·도구).
 - `brain.js`: 지금 무슨 작업을 할지 고르기 (Job, Brain, Phases). `pathfinder.js` 길찾기, `world.js` 블록 지도.
 - `tasks/*.js`: 작업마다 한 파일 — `chest`, `portal`(지옥문·다른 차원으로 가기), `road`(지옥 도로·보급), `recover`(죽은 자리
   아이템), `sleep`(잠·침대), `explore`(경로·탐험), `escape`(구덩이 탈출), `suicide`, `combat`(활·방패·사냥), `boat`(보트·탈것),
   `eat`, `armor`, `items`(버리기). 각 파일은 `module.exports = function install (bot) { … return { 밖에서 쓰는 것 } }`.
-- `tools/split-task.js`: `start()` 의 한 부분을 `tasks/<이름>.js` 로 옮기는 도구 (TypeScript 파서로 쓰는 이름을 찾아
-  `bot.<이름>` 으로 바꾸고 kit 을 고침). `node tools/check-names.js`: 모든 파일에 없는 이름을 쓰는 곳이 없는지 확인.
+- `tools/split-task.js`: `start()` 의 한 부분을 `tasks/<이름>.js`(또는 `core/<이름>.js`)로 옮기는 도구 (TypeScript 파서로 쓰는
+  이름을 찾아 `bot.<이름>` 으로 바꾸고 kit 을 고침). `tools/move-decl.js`: 함수·상수를 파일 사이(또는 `bot.js` 와)에서 옮기고
+  파일마다 돌려주는 이름과 kit 을 다시 맞춤 (`--fix` 만 따로도). `node tools/check-names.js`: 없는 이름을 쓰는 곳, kit 에 없는
+  `bot.<이름>` 이 없는지 확인.
 
 ## 로그
 `logs/날짜.log` 에 접속/퇴장/채팅/서버 메시지가 저장돼요.

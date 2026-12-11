@@ -22,32 +22,6 @@ module.exports = function install (bot) {
 
   function bedCenter (b) { return { x: b.x + 0.5, y: b.y + 0.5, z: b.z + 0.5 } }
 
-  function clickBlock (b, face = 1, clickPos = { x: 0.5, y: 0.5625, z: 0.5 }) {
-    const slot = bot.state.selectedSlot ?? 0
-    const held = bot.state.inventory[slot]?.raw || { network_id: 0 }
-    bot.client.queue('inventory_transaction', {
-      transaction: {
-        legacy: { legacy_request_id: 0 },
-        transaction_type: 'item_use',
-        actions: [],
-        transaction_data: {
-          action_type: 'click_block',
-          trigger_type: 'player_input',
-          block_position: { x: b.x, y: b.y, z: b.z },
-          face, // 0 down, 1 up, 2 north(-z), 3 south(+z), 4 west(-x), 5 east(+x)
-          hotbar_slot: slot,
-          hand: 'main_hand',
-          held_item: held,
-          player_pos: bot.state.me.pos,
-          click_pos: clickPos, // where on the block, relative to its corner
-          block_runtime_id: bot.state.world.runtimeIdAt(b.x, b.y, b.z) ?? 0,
-          client_prediction: 'success',
-          client_cooldown_state: 'off'
-        }
-      }
-    })
-  }
-
   // No x-ray: we only go for things next to ground we can actually walk to from here (not a lake inside the rock, a bed
   // behind a wall). The walkable cells around us (worked out when asked: it's only for one-off choices).
   function walkableArea (maxNodes = 8000) {
@@ -225,7 +199,7 @@ module.exports = function install (bot) {
       T.tries++; T.clickedAt = now; T.spot = spot
       const ground = { x: spot.foot.x, y: spot.foot.y - 1, z: spot.foot.z }
       bot.state.me.yaw = spot.yaw; bot.state.me.pitch = bot.pitchTo(bot.state.me.pos, { x: ground.x + 0.5, y: ground.y + 1, z: ground.z + 0.5 }); bot.state.faceUntil = now + 1500
-      clickBlock(ground, 1, { x: 0.5, y: 1, z: 0.5 })
+      bot.clickBlock(ground, 1, { x: 0.5, y: 1, z: 0.5 })
       bot.log('info', `침대 놓기 시도 ${T.tries}: (${spot.foot.x}, ${spot.foot.y}, ${spot.foot.z}) → (${spot.head.x}, ${spot.head.z}) 쪽`)
       T.phase = 'placing'
       return
@@ -314,9 +288,9 @@ module.exports = function install (bot) {
     if (!t.arrivedAt) { t.arrivedAt = now; return }
     if (now - t.arrivedAt < 600) return
     t.clickedAt = now
-    clickBlock(t.bed)
+    bot.clickBlock(t.bed)
     bot.log('info', `침대 사용 (${t.bed.x}, ${t.bed.y}, ${t.bed.z}), 거리 ${bot.dist2d(c, bot.state.me.pos).toFixed(1)}블록`)
   }
 
-  return { clickBlock, nextToWalkable, onBedMessage, onSleepingFlag, startSleep, wake, walkableArea }
+  return { nextToWalkable, onBedMessage, onSleepingFlag, startSleep, wake, walkableArea }
 }

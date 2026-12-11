@@ -17,5 +17,18 @@ for (const f of files) {
     console.log(`${path.relative(ROOT, f)}:${line + 1}: ${msg}`); n++
   }
 }
+// every bot.<name> a task file uses must be in the kit (a getter in start()'s KIT block): TypeScript can't see that
+const botText = fs.readFileSync(path.join(ROOT, 'bot.js'), 'utf8')
+const kit = new Set([...botText.matchAll(/^ {4}get (\w+) \(\)/gm)].map(m => m[1]))
+for (const f of files.slice(1)) {
+  const sf = program.getSourceFile(f)
+  ;(function walk (node) {
+    if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'bot' && !kit.has(node.name.text)) {
+      const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf))
+      console.log(`${path.relative(ROOT, f)}:${line + 1}: bot.${node.name.text} is not in the kit`); n++
+    }
+    ts.forEachChild(node, walk)
+  })(sf)
+}
 console.log(n ? `${n} unknown names` : 'all names found')
 process.exit(n ? 1 : 0)

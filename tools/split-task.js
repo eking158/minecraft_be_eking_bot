@@ -1,6 +1,7 @@
 // Moves one part of bot.js's start() into tasks/<name>.js (docs/statemachine-plan.md, file split).
 //
 //   node tools/split-task.js <name> <first line> <last line> [--dry]
+//   (<name>: tasks/<name>.js; with a folder, e.g. core/commands: core/commands.js)
 //
 // The lines must be whole statements directly inside start(). The TypeScript parser (already in node_modules)
 // finds every name the moved code uses that lives elsewhere in bot.js — in start() or at the top of the file — and
@@ -146,7 +147,8 @@ ${code}
   return { ${exported.join(', ')} }
 }
 `
-const installLine = `  const { ${exported.join(', ')} } = require('./tasks/${name}')(bot)\n`
+const rel = name.includes('/') ? name : `tasks/${name}`
+const installLine = `  const { ${exported.join(', ')} } = require('./${rel}')(bot)\n`
 
 console.log(`moved: lines ${lineOf(moved[0].getStart(sf))}-${lineOf(mEnd)} (${moved.length} statements)`)
 console.log(`kit names used (${kitNames.size}): ${[...kitNames.keys()].sort().join(', ')}`)
@@ -173,8 +175,8 @@ else {
   const at = out.indexOf(head) + head.length
   out = out.slice(0, at) + kitText + out.slice(at)
 }
-fs.mkdirSync(path.join(ROOT, 'tasks'), { recursive: true })
+fs.mkdirSync(path.dirname(path.join(ROOT, rel + '.js')), { recursive: true })
 fs.writeFileSync(path.join(require('os').tmpdir(), 'bot.js.before-split'), text) // (undo: copy it back, delete the task file)
-fs.writeFileSync(path.join(ROOT, 'tasks', `${name}.js`), file)
+fs.writeFileSync(path.join(ROOT, rel + '.js'), file)
 fs.writeFileSync(BOT, out)
-console.log(`wrote tasks/${name}.js, bot.js updated`)
+console.log(`wrote ${rel}.js, bot.js updated`)

@@ -40,7 +40,7 @@ module.exports = function install (bot) {
     if (!list.length) return now('근처(48블록)에 들어갈 수 있는 지옥문이 없어요')
     const t = bot.state.portalTrip = { want, ...list[0], phase: 'walk', since: Date.now(), startedAt: Date.now(), tries: 0 }
     bot.log('move', `지옥문으로 가요: (${list[0].cell.x}, ${list[0].cell.y}, ${list[0].cell.z}) → ${bot.DIM_KO[want]}`)
-    bot.brain.start(new PortalJob(t), { parent: parent && bot.brain.isRunning(parent) ? parent : null, onEnd: doneOnEnd(done) }) // (on top of the job that wants it)
+    bot.brain.start(new PortalJob(t), { parent: bot.brain.canParent(parent) ? parent : null, onEnd: doneOnEnd(done) }) // (on top of the job that wants it)
     t.job.ph.start() // walk now (as before), not on the Brain's next tick
     return null
   }
@@ -114,7 +114,7 @@ module.exports = function install (bot) {
   function onDimensionArrived (c) {
     const t = bot.state.portalTrip && c.at >= bot.state.portalTrip.startedAt ? bot.state.portalTrip : null
     if (t && c.dim !== t.want) return endPortalTrip(`엉뚱한 곳(${bot.DIM_KO[c.dim] || c.dim})에 왔어요`)
-    if (t) { t.job.ph.go('out'); if (c.from) bot.notePortal(c.from, t.cell) }
+    if (t) { t.job.ph.go('out'); if (c.from) notePortal(c.from, t.cell) }
     setTimeout(() => {
       if (t && bot.state.portalTrip !== t) return
       const finish = () => { if (t && bot.state.portalTrip === t) endPortalTrip('ok') }
@@ -122,7 +122,7 @@ module.exports = function install (bot) {
       const here = { x: Math.floor(f.x), y: Math.floor(f.y + 0.05), z: Math.floor(f.z) }
       const inPortal = [0, 1].some(dy => bot.shortName(bot.state.world.blockAt(here.x, here.y + dy, here.z)?.name || '') === 'portal')
       if (!inPortal) return finish()
-      bot.notePortal(bot.state.world.dimension, here)
+      notePortal(bot.state.world.dimension, here)
       const pf = bot.state.pf = bot.state.pf || Object.assign(new Pathfinder(bot.state.world), { breakLeaves: true })
       let best = null
       for (let dx = -2; dx <= 2; dx++) {
@@ -192,14 +192,14 @@ module.exports = function install (bot) {
   // A job (docs/statemachine-plan.md, step 6): on top of `parent` (it hears how it went in resume()), or done('ok' |
   // why) when it ends. Returns the outcome right away when there's nothing to do or no way ('ok' / why, also passed to
   // done), else null (on its way)
-  const knownPortal = () => bot.portalsHere().filter(p => p.dim === bot.state.world.dimension).sort((a, b) => bot.dist3d(a, bot.toFeet(bot.state.me.pos)) - bot.dist3d(b, bot.toFeet(bot.state.me.pos)))[0]
+  const knownPortal = () => portalsHere().filter(p => p.dim === bot.state.world.dimension).sort((a, b) => bot.dist3d(a, bot.toFeet(bot.state.me.pos)) - bot.dist3d(b, bot.toFeet(bot.state.me.pos)))[0]
   function travelDim (dim, done = null, { parent = null } = {}) {
     const now = r => { if (done) done(r); return r }
     if (bot.state.world.dimension === dim && !bot.state.dimChange) return now('ok')
     if (!bot.state.me.pos) return now('아직 위치를 몰라요')
     if (!bot.state.dimChange && !portalEntries().length && !knownPortal()) return now(`${bot.DIM_KO[bot.state.world.dimension]}에서 지옥문 위치를 몰라요`)
     const job = new TravelJob(dim)
-    bot.brain.start(job, { parent: parent && bot.brain.isRunning(parent) ? parent : null, onEnd: doneOnEnd(done) })
+    bot.brain.start(job, { parent: bot.brain.canParent(parent) ? parent : null, onEnd: doneOnEnd(done) })
     job.begin()
     return null
   }
@@ -252,6 +252,16 @@ module.exports = function install (bot) {
     get show () { return this.phase === 'walk' ? 'job' : 'hidden' } // (the portal trip on top says it while it runs)
     set show (v) {}
     status () { return `${bot.DIM_KO[this.dim]}에 가려고 지옥문 (${this.known?.x}, ${this.known?.y}, ${this.known?.z}) 으로 걸어가는 중` }
+  }
+
+  // the portals we've been through, per world (to find our way back from far away)
+  function portalsHere () { bot.data.portalWorlds = bot.data.portalWorlds || {}; return bot.data.portalWorlds[bot.shared.worldKey || '?'] || [] }
+  function notePortal (dim, pos) {
+    const list = portalsHere()
+    const p = { dim, x: Math.floor(pos.x), y: Math.floor(pos.y), z: Math.floor(pos.z) }
+    if (list.some(q => q.dim === dim && bot.dist3d(q, p) < 6)) return
+    list.push(p); while (list.length > 20) list.shift()
+    bot.data.portalWorlds[bot.shared.worldKey || '?'] = list; bot.saveData()
   }
 
   return { TravelJob, onDimensionArrived, otherDim, sendStillInput, stepInTick, travelDim, walkOnto }

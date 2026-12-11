@@ -66,7 +66,7 @@ module.exports = function install (bot) {
   function startChestJob (t, { parent = null } = {}) {
     const T = { ...t, phase: 'walk', startedAt: Date.now(), at: Date.now(), walks: 0, opens: 0, fails: 0, put: {}, took: {}, skip: new Set() }
     bot.state.chestTask = T
-    bot.brain.start(new ChestJob(T), { parent: parent && bot.brain.isRunning(parent) ? parent : null })
+    bot.brain.start(new ChestJob(T), { parent: bot.brain.canParent(parent) ? parent : null })
     return T
   }
   const CHEST_PHASE_KO = { walk: '가는 중', opening: '여는 중', loading: '여는 중', moving: '옮기는 중' }

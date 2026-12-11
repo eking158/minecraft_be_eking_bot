@@ -28,11 +28,6 @@ module.exports = function install (bot) {
     }
   }
 
-  function sendStackRequest (entry) {
-    if (entry.method === 'auth') bot.state.authStackQueue.push(entry.request) // tick() puts it in player_auth_input
-    else bot.client.queue('item_stack_request', { requests: [entry.request] })
-  }
-
   // drops `count` items from each of the given slots; reply once when the server has answered all of them
   function dropSlots (plan, label, reply) {
     // with our inventory screen open, like a player (live: requests inside our own inventory were refused without it)
@@ -47,7 +42,7 @@ module.exports = function install (bot) {
       const request = dropRequest(slot, count)
       const entry = { batch, slot, count, method, request }
       bot.state.pendingStacks.set(request.request_id, entry)
-      sendStackRequest(entry)
+      bot.sendStackRequest(entry)
       setTimeout(() => { // no answer at all: give up on this one
         if (!bot.state.pendingStacks.has(request.request_id)) return
         bot.state.pendingStacks.delete(request.request_id)
@@ -80,7 +75,7 @@ module.exports = function install (bot) {
       if (entry.equip) {
         if (r.status === 'ok') { if (bot.data.dropMethod !== entry.method) { bot.data.dropMethod = entry.method; bot.saveData() } bot.finishEquip(entry, true) } else if (entry.method === 'packet' && !entry.retried) {
           entry.retried = true; entry.method = 'auth'; entry.request = bot.equipRequest(entry.invSlot, entry.armorSlot)
-          bot.state.pendingStacks.set(entry.request.request_id, entry); sendStackRequest(entry)
+          bot.state.pendingStacks.set(entry.request.request_id, entry); bot.sendStackRequest(entry)
         } else bot.finishEquip(entry, false, `서버가 거절 (${r.status})`)
         continue
       }
@@ -102,7 +97,7 @@ module.exports = function install (bot) {
         entry.retried = true; entry.method = 'auth'
         entry.request = dropRequest(entry.slot, entry.count)
         bot.state.pendingStacks.set(entry.request.request_id, entry)
-        sendStackRequest(entry)
+        bot.sendStackRequest(entry)
         bot.log('info', `버리기 요청이 거절돼서 다른 방식(auth)으로 다시 보내요`)
       } else {
         if (bot.data.dropMethod === entry.method) { delete bot.data.dropMethod; bot.saveData() }
@@ -111,5 +106,5 @@ module.exports = function install (bot) {
     }
   })
 
-  return { dropSlots, sendStackRequest }
+  return { dropSlots }
 }
