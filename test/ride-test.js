@@ -47,6 +47,7 @@ const ask = async (cmd, words, ms = 15000) => { const n = m.chats().length; m.sa
     check('!ride 말: walks to the horse and gets on', r.includes('말에 탔어요') && riding === horse, r)
     // a few ticks riding: still sending inputs (the server would drop a silent client), no steering
     const n0 = m.sent.length; await m.wait(500)
+    check('… getting on was a Brain job that ended done', !!(await m.waitFor(() => m.logs.some(l => l.includes('[brain] 작업 끝: 탈것 타기')), 1000)))
     check('… keeps sending inputs while riding', m.sent.slice(n0).some(x => x.name === 'player_auth_input'))
     check('… says it can steer it', r.includes('타고 가요'), r)
     // a saddled, tamed horse: a !goto rides it there (it doesn't get off)

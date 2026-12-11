@@ -373,6 +373,7 @@ node test/portal-test.js # 지옥문 오가기(!portal): 걸어가서 들어가�
 node test/map-test.js    # 웹 지도(api/map): 블록·높이, 몹·플레이어·상자, 경로
 node test/stay-test.js   # 자리 지키기: 월드마다 따로, 예전 한 자리 옮기기
 node test/interplay-test.js # 작업끼리: 걷다가 먹기, !stop, 상자 작업 중 사냥 안 함·시선 유지, 상자 연 채 멈추기
+node test/road-test.js   # 지옥 도로: 굴 파기 → 조약돌 벽, 용암 막기, !stop·이어서, 보급 상자, 완성 보고
 ```
 
 ## 로그

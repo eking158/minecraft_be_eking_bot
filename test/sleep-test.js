@@ -83,7 +83,7 @@ const ask = async (cmd, words, ms = 15000) => { const n = m.chats().length; m.sa
     monsters = true
     m.client.emit('move_player', { runtime_id: 1n, position: { x: 0.5, y: 65.62, z: 0.5 }, mode: 'teleport' }); await m.wait(200)
     const start = { ...m.botState().me.pos }
-    const n = m.chats().length
+    const n = m.chats().length; const logsAt = m.logs.length
     m.say('Eking The God', '!sleep')
     await m.waitFor(() => notSafe >= 1, 10000)
     monsters = false // far enough after the move
@@ -92,6 +92,8 @@ const ask = async (cmd, words, ms = 15000) => { const n = m.chats().length; m.sa
     const last = placedAt.at(-1); const first = placedAt.at(-2)
     check('monsters near: says it moves the bed', said.includes('다른 곳으로 옮겨서'), said)
     check('… broke the bed and picked it up', broken >= 1)
+    const steps = m.logs.slice(logsAt).filter(l => l.includes('[brain]') && l.includes('잠자기'))
+    check('… one Brain job all the way (bed moved inside it), ended done', steps.filter(l => l.includes('작업 시작: 잠자기')).length === 1 && steps.at(-1)?.includes('작업 끝: 잠자기'), steps.map(l => l.split('] ').pop()).join(' | '))
     check('… put it down again away from the first spot, and sleeps', m.botState().sleeping && last && first && Math.hypot(last.x - first.x, last.z - first.z) > 8, `${JSON.stringify(first)} → ${JSON.stringify(last)} / moved ${Math.hypot(m.botState().me.pos.x - start.x, m.botState().me.pos.z - start.z).toFixed(1)}`)
     m.client.emit('set_entity_data', { runtime_entity_id: 1n, metadata: [{ key: 'player_flags', type: 'byte', value: 0 }], tick: 0n })
   }
@@ -102,6 +104,15 @@ const ask = async (cmd, words, ms = 15000) => { const n = m.chats().length; m.sa
     await m.wait(300)
     check('awake, no bed used: flag changes don\'t make it "fall asleep"', !m.botState().sleeping && !m.chats().slice(n).some(c => c.includes('잘 자요')))
     m.client.emit('set_entity_data', { runtime_entity_id: 1n, metadata: [{ key: 'player_flags', type: 'byte', value: 0 }], tick: 0n })
+  }
+  { // !stop on the way to a bed: the job is cancelled, nothing left
+    if (bed) { m.client.emit('set_entity_data', { runtime_entity_id: 1n, metadata: [{ key: 'player_flags', type: 'byte', value: 0 }], tick: 0n }); await m.wait(200) }
+    m.client.emit('move_player', { runtime_id: 1n, position: { x: bed.cells[0].x - 8.5, y: 65.62, z: bed.cells[0].z + 0.5 }, mode: 'teleport' }); await m.wait(300)
+    const r = await ask('!sleep', ['가서 잘게요', '잘 자요', '없어요'], 4000)
+    const going = !!m.botState().sleepTask
+    await ask('!stop', ['멈췄어요'], 3000)
+    check('!sleep then !stop: on the way, then nothing left', r.includes('가서 잘게요') && going && !m.botState().sleepTask && !m.botState().sleeping, `${r} / going ${going} task ${!!m.botState().sleepTask} asleep ${m.botState().sleeping}`)
+    check('… the Brain cancelled it', m.logs.some(l => l.includes('[brain] 작업 취소: 잠자기')) && m.logs.some(l => l.includes('침대로 가기 중지')))
   }
   { // daytime: doesn't put the bed down
     // pick the bed back up first: break it

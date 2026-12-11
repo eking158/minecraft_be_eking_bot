@@ -57,6 +57,7 @@ async function revive () { // the server respawns us
     check('cliff: walks over the edge with the forward input held', overEdge.length > 0 && overEdge.every(p => p.fwd), `${overEdge.filter(p => p.fwd).length}/${overEdge.length}`)
     setHealth(0); await m.wait(100)
     check('cliff: died → done', m.botState().dead && !m.botState().suicide)
+    check('… the Brain job ended done', !!(await m.waitFor(() => m.logs.some(l => l.includes('[brain] 작업 끝: 스스로 죽기')), 2000)))
     await revive()
   }
 

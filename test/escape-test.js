@@ -76,6 +76,8 @@ const waitSaid = (n, words, ms) => m.waitFor(() => saidSince(n).find(c => words.
     check('dirt pit: says it is trapped and getting out', said.some(c => c.includes('구덩이에 갇혔어요')), said.join(' | '))
     check('dirt pit: got out and arrived', r?.startsWith('도착') && said.some(c => c.includes('구덩이에서 나왔어요')), said.join(' | '))
     check('dirt pit: collected dirt from the wall and built with it', digs >= 2 && places >= 2, `dug ${digs}, placed ${places}`)
+    await m.waitFor(() => m.logs.some(l => l.includes('[brain] 작업 끝: 구덩이 탈출')), 1000)
+    check('dirt pit: run by the Brain as a job, ended done', m.logs.some(l => l.includes('[brain] 작업 시작: 구덩이 탈출')) && m.logs.some(l => l.includes('[brain] 작업 끝: 구덩이 탈출')))
     check('dirt pit: never dug under its own feet', m.botState().world.blockAt(0, 58, 0)?.name === 'stone')
     const rim = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]].filter(([x, z]) => m.botState().world.blockAt(x, 62, z)?.name !== 'grass_block')
     check('dirt pit: left the ground at the rim alone (that\'s the way out)', rim.length === 0, JSON.stringify(rim))

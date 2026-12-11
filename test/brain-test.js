@@ -187,4 +187,30 @@ const newBrain = () => { logs.length = 0; return new Brain({ log: s => logs.push
   check('… longer times in minutes', b.describeTracked(t0 + 125000).includes("상자 여는 중 (2분 5초)"), b.describeTracked(t0 + 125000))
 }
 
+{ // jobs running alongside (hunting, the shield): ticked next to the main job at their cadence, before or after it
+  const b = newBrain()
+  const order = []
+  class Side extends Job {
+    constructor (name, opts, onFn) { super(name, opts); this.n = 0; this.onFn = onFn; this.tags = new Set(['roadWaits']) }
+    tick () { this.n++; order.push(this.name) }
+    on () { return this.onFn() }
+    text () { return '소 사냥하는 중' }
+  }
+  let hunting = false
+  const hunt = b.alongside(new Side('사냥', { everyTicks: 5, offset: 3 }, () => hunting))
+  const shield = b.alongside(new Side('방패', { everyTicks: 4, offset: 0 }, () => { throw new Error('x') }), { after: true })
+  shield.show = 'hidden'
+  const main = new Rec('상자 정리'); main.tick = function () { order.push(this.name); return 'running' }
+  b.start(main)
+  for (let i = 1; i <= 20; i++) b.tick({}, i)
+  check('alongside: each at its own cadence, next to the main job', hunt.n === 4 && shield.n === 5 && main.events[0] === 'enter', `hunt ${hunt.n} shield ${shield.n}`)
+  const at8 = order.slice(order.indexOf('사냥') - 1, order.indexOf('사냥') + 2)
+  check('… before (hunt) or after (shield) the main job', order.join(',').includes('사냥,상자 정리') && order.join(',').includes('상자 정리,방패'), at8.join(','))
+  check('… not shown / counted while not on', !b.any('roadWaits') && b.describe().startsWith('상자 정리 (') && !b.describe().includes('사냥'), b.describe())
+  hunting = true; b.observe()
+  check('… shown and counted for its tags when on (a throwing on() counts as off)', b.any('roadWaits') && b.describe().startsWith('상자 정리 > 소 사냥하는 중') && b.isRunning('사냥') && !b.isRunning('방패'), b.describe())
+  b.cancelAll()
+  check('… !stop leaves it running (it never ends)', b.background.length === 2 && b.isRunning('사냥'))
+}
+
 process.exit(done() ? 1 : 0)

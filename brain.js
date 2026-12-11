@@ -7,6 +7,9 @@
 //            a stack above it; when one ends the one below carries on and hears how it went.
 //   Phases – the steps inside a job (walk → open → move items → close), with the way from one to the next in
 //            one place.
+//   alongside – jobs that run next to whatever else is going on and never end (hunting hits what comes close
+//            even while walking somewhere; the shield): ticked every Brain tick at their cadence, before the main
+//            job (or after it: { after: true }). on() says whether they are doing something now.
 // No game code here: bot.js wraps its tasks in Jobs.
 
 const URGENT = 100 // jobs at this priority or above take over even from jobs marked not interruptible
@@ -33,6 +36,8 @@ class Job {
   resume (ctx, child) {} // carrying on; child = { job, result, why } when a job this one started has ended
   exit (result, why) {} // ended: 'done' | 'failed' | 'cancelled'
   status () { return '' } // a few words for the web page / !status
+  on () { return false } // (jobs running alongside) doing something right now?
+  cancel (why) {} // (jobs running alongside) !stop / a new order while on(): stop what it's doing
 
   elapsed () { return this.startedAt ? Date.now() - this.startedAt : 0 }
   // start another job on top of this one (this one waits and gets resume(ctx, { job, result }) when it ends)
@@ -48,7 +53,25 @@ class Brain {
     this.current = null // the job that ran last tick
     this.paused = new Set()
     this.tracked = [] // tasks bot.js still runs itself (see Tracked)
+    this.background = [] // jobs that run alongside (see alongside)
     this.tickNo = 0
+  }
+
+  // a job that runs next to the others for good: its tick() at its cadence every Brain tick (it holds itself back
+  // when it should, e.g. no hunting while a 'holdsHunt' task goes on), on() → doing something now (shown, counted
+  // by any(tag) with its tags)
+  alongside (job, { after = false } = {}) {
+    job.brain = this; job.after = after; job.tags = job.tags || new Set(); job.startedAt = Date.now()
+    this.background.push(job)
+    return job
+  }
+
+  _on (job) { try { return !!job.on() } catch (err) { this.log(`${job.name}.on 오류: ${err.message}`); return false } }
+  _runAlongside (ctx, after) {
+    for (const job of this.background) {
+      if (!!job.after !== after || this.tickNo % job.everyTicks !== job.offset) continue
+      try { job.tick(ctx) } catch (err) { this.log(`${job.name} 오류: ${err.stack || err.message}`) }
+    }
   }
 
   register (job) { job.brain = this; this.registered.push(job); return job }
@@ -60,26 +83,29 @@ class Brain {
 
   // tracked tasks going on now (optionally only those with a tag), in the order they were tracked
   activeTracked (tag) { return this.tracked.filter(j => (!tag || j.tags.has(tag)) && this._isActive(j)) }
-  // is any tracked task with this tag going on?
-  any (tag) { return this.tracked.some(j => j.tags.has(tag) && this._isActive(j)) }
+  // is any tracked task (or job running alongside) with this tag going on?
+  any (tag) { return this.tracked.some(j => j.tags.has(tag) && this._isActive(j)) || this.background.some(j => j.tags.has(tag) && this._on(j)) }
 
   // note when each tracked task started (call every tick)
   observe (now = Date.now()) {
     for (const j of this.tracked) {
       if (this._isActive(j)) { if (!j.activeSince) j.activeSince = now } else j.activeSince = 0
     }
+    for (const j of this.background) {
+      if (this._on(j)) { if (!j.onSince) j.onSince = now } else j.onSince = 0
+    }
   }
 
   // what the jobs and tracked tasks add up to: "먹는 중 · 지옥 도로 12/100블록 > '지옥보급' 상자 여는 중 (8초) · [블록 캐기]",
   // or ''. The Brain's own jobs (started / registered and running) sit in the same chain, by their order.
   describeTracked (now = Date.now()) {
-    const on = [...this.tracked.filter(j => j.show !== 'hidden' && this._isActive(j)), ...this.stack, ...this.active]
+    const on = [...this.tracked.filter(j => j.show !== 'hidden' && this._isActive(j)), ...this.stack, ...this.active, ...this.background.filter(j => j.show !== 'hidden' && this._on(j))]
     const reflex = on.filter(j => j.show === 'reflex').map(j => j.text())
     let jobs = on.filter(j => j.show === 'job').sort((a, b) => a.order - b.order)
     if (jobs.some(j => !j.alone)) jobs = jobs.filter(j => !j.alone)
     const actions = on.filter(j => j.show === 'action').map(j => j.text())
     const last = jobs.at(-1)
-    const since = last && ('activeSince' in last ? last.activeSince : last.startedAt)
+    const since = last && ('activeSince' in last ? last.activeSince : last.onSince || last.startedAt)
     const chain = jobs.map(j => { try { return j.text() } catch { return j.name } }).join(' > ') + (since ? ` (${secs(now - since)})` : '')
     return [reflex.join(', '), jobs.length ? chain : '', actions.length ? `[${actions.join(', ')}]` : ''].filter(Boolean).join(' · ')
   }
@@ -123,6 +149,13 @@ class Brain {
 
   tick (ctx, tickNo) {
     this.tickNo = tickNo === undefined ? this.tickNo + 1 : Number(tickNo)
+    this._runAlongside(ctx, false)
+    const job = this._tickMain(ctx)
+    this._runAlongside(ctx, true)
+    return job
+  }
+
+  _tickMain (ctx) {
     const job = this._pick(ctx)
     const prev = this.current
     if (job !== prev) {
@@ -179,6 +212,11 @@ class Brain {
       if (!job.cancelFn) continue
       try { job.cancelFn(why) } catch (err) { this.log(`${job.name} 멈추기 오류: ${err.message}`) }
     }
+    // jobs running alongside keep running; what they are doing now stops (cancel(), e.g. the road pauses)
+    for (const job of this.background) {
+      if (!this._on(job)) continue
+      try { job.cancel(why) } catch (err) { this.log(`${job.name} 멈추기 오류: ${err.message}`) }
+    }
   }
 
   cancel (job, why = '취소') { if (this._alive(job)) this._end(job, 'cancelled', why) }
@@ -193,7 +231,7 @@ class Brain {
 
   isRunning (nameOrJob) {
     const match = j => (typeof nameOrJob === 'string' ? j.name === nameOrJob : j === nameOrJob)
-    return this.stack.some(match) || [...this.active].some(match) || this.activeTracked().some(match)
+    return this.stack.some(match) || [...this.active].some(match) || this.activeTracked().some(match) || this.background.some(j => match(j) && this._on(j))
   }
 
   // "지옥 도로 > 보급 > 상자 열기 (12초)"
