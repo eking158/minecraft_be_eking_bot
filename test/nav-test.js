@@ -208,7 +208,9 @@ const B = (x, y, z, name, states, solid) => ({ x, y, z, name, states, solid })
     const before = m.botState().explore.visited.size
     m.client.emit('set_health', { health: 0 })
     await m.wait(300)
-    check('explore death: says it will carry on, waits', m.chats().slice(n).some(c => c.includes('리스폰하면 다시 탐험할게요')) && !m.botState().explore && m.botState().exploreAfterRespawn)
+    const job0 = m.botState().explore?.job
+    // (step 6: exploring stays on the Brain's stack while dead, everything else stops)
+    check('explore death: says it will carry on, waits (the explore job kept, marked dead)', m.chats().slice(n).some(c => c.includes('리스폰하면 다시 탐험할게요')) && m.botState().explore?.dead && global.__botBrain.stack.length === 1 && global.__botBrain.stack[0] === job0)
     m.client.emit('respawn', { state: 1, position: { x: 0.5, y: 65.62, z: 0.5 }, runtime_entity_id: 1n })
     await m.wait(100)
     m.client.emit('set_health', { health: 20 })
@@ -216,6 +218,7 @@ const B = (x, y, z, name, states, solid) => ({ x, y, z, name, states, solid })
     const e = m.botState().explore
     check('explore death: explores again after respawning', !!again && e && e.deaths === 1, again || '(답 없음)')
     check('explore death: remembers the chunks it saw before', e && e.visited.size >= before)
+    check('… the same explore job carried on (no new one)', e && e.job === job0 && !e.dead && global.__botBrain.isRunning(job0))
     m.say('Eking The God', '!stop'); await m.wait(300)
     // !stop while dead: no exploring after the respawn
     m.say('Eking The God', '!explore'); await m.waitFor(() => m.botState().explore, 2000)

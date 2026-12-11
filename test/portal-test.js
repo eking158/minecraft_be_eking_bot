@@ -73,7 +73,7 @@ m.hooks.push((name, p) => {
     const f = m.botState().me.pos
     check('… stepped out of the portal on the other side', !(Math.floor(f.x) === 6 && [0, 1].includes(Math.floor(f.z))), JSON.stringify(f))
     const steps = m.logs.filter(l => l.includes('[brain]') && l.includes('지옥문'))
-    check('… run by the Brain: walk → in → out, ended done', ['작업 시작: 지옥문 이동', 'walk → in', 'in → out', '작업 끝: 지옥문 이동'].every(w => steps.some(l => l.includes(w))), steps.map(l => l.split('] ').pop()).join(' | '))
+    check('… run by the Brain: walk → in → out, ended done', ['작업 시작: 다른 차원으로 가기 > 지옥문 이동', 'walk → in', 'in → out', '작업 끝: 지옥문 이동', '작업 이어서: 다른 차원으로 가기 (지옥문 이동 done)'].every(w => steps.some(l => l.includes(w))), steps.map(l => l.split('] ').pop()).join(' | '))
     check('… nothing left running', !m.botState().portalTrip && !m.botState().stepIn)
   }
 
@@ -96,7 +96,7 @@ m.hooks.push((name, p) => {
     const got = await m.waitFor(() => m.chats().slice(n).find(c => c.includes('되찾았어요') || c.includes('못 찾은')), 60000)
     const log = m.logs.filter(l => l.includes('[brain]'))
     check('died in the nether: goes back through the portal while recovering', !!sawChain)
-    check('… the portal trip sat on top of the recover job and handed back', log.some(l => l.includes('작업 시작: 아이템 찾으러 가기')) && log.some(l => l.includes('작업 끝: 지옥문 이동')) && log.some(l => l.includes('작업 이어서: 아이템 찾으러 가기 (지옥문 이동 done)')), log.slice(-12).map(l => l.split('] ').pop()).join(' | '))
+    check('… the trip there sat on top of the recover job and handed back', log.some(l => l.includes('작업 시작: 아이템 찾으러 가기 > 다른 차원으로 가기 > 지옥문 이동')) && log.some(l => l.includes('작업 끝: 지옥문 이동')) && log.some(l => l.includes('작업 이어서: 아이템 찾으러 가기 (다른 차원으로 가기 done)')), log.slice(-12).map(l => l.split('] ').pop()).join(' | '))
     check('… and got the sword back', (got || '').includes('되찾았어요') && inv.some(x => x.network_id === IDS.diamond_sword), got || '(답 없음)')
     check('… nothing left running', !m.botState().recover && !m.botState().portalTrip)
   }

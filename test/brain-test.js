@@ -213,4 +213,30 @@ const newBrain = () => { logs.length = 0; return new Brain({ log: s => logs.push
   check('… !stop leaves it running (it never ends)', b.background.length === 2 && b.isRunning('사냥'))
 }
 
+{ // step 6: onEnd (for whoever started a job from outside the stack), cancelAll keeping one job
+  const b = newBrain()
+  const ends = []
+  const a = new Rec('지옥문 이동'); a.tick = () => ({ result: 'failed', why: '지옥문이 없어요' })
+  b.start(a, { onEnd: e => ends.push(`${e.job.name} ${e.result} ${e.why}`) })
+  b.tick({}, 1)
+  check('onEnd: told once how it ended, after exit()', ends.length === 1 && ends[0] === '지옥문 이동 failed 지옥문이 없어요' && a.events.includes('exit:failed'), ends.join(' / '))
+  b.tick({}, 2)
+  check('… only once', ends.length === 1)
+  const c = new Rec('상자 정리')
+  b.start(c, { onEnd: e => ends.push(`${e.job.name} ${e.result}`) })
+  b.cancelAll()
+  check('… also when cancelled (the caller decides what to say)', ends.at(-1) === '상자 정리 cancelled')
+  const bad = new Rec('보트'); b.start(bad, { onEnd: () => { throw new Error('x') } }); b.end(bad)
+  check('… a throwing onEnd is logged, the Brain goes on', logs.some(l => l.includes('보트 끝난 뒤 오류')) && !b.stack.length)
+
+  const explore = new Rec('탐험'); b.start(explore)
+  const recover = new Rec('아이템 찾으러 가기'); explore.startChild(recover)
+  const portal = new Rec('지옥문 이동'); recover.startChild(portal)
+  b.tick({}, 3)
+  b.cancelAll('죽음', { keep: explore })
+  check('cancelAll keep: the jobs above it go, it stays (exploring while dead)', b.stack.length === 1 && b.stack[0] === explore && recover.events.includes('exit:cancelled') && !explore.events.some(e => e.startsWith('exit')), b.stack.map(j => j.name).join(','))
+  b.cancelAll()
+  check('… and without keep everything goes', !b.stack.length && explore.events.includes('exit:cancelled'))
+}
+
 process.exit(done() ? 1 : 0)

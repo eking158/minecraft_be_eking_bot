@@ -107,6 +107,24 @@ const nameOf = it => Object.entries(IDS).find(([, id]) => id === it.network_id)?
     await ask('!recover reset', ['되돌렸어요'])
   }
 
+  { // exploring, died with a diamond sword: going back for it sits on top of the explore job, which then carries on
+    // by itself (step 6 — it used to be a then() callback starting a new explore job)
+    ground.length = 0
+    await ask('!recover on', ['찾으러', '켰어요', '갈게요'])
+    inv = Array(36).fill(EMPTY); send(); await m.wait(200)
+    m.say('Eking The God', '!explore'); await m.waitFor(() => m.botState().explore, 3000)
+    const job0 = m.botState().explore?.job
+    inv[0] = item('diamond_sword'); send(); await m.wait(200)
+    const n = m.chats().length; const l0 = m.logs.length
+    await dieAt(18.5, -6.5)
+    const again = await m.waitFor(() => m.chats().slice(n).find(c => c.startsWith('다시 탐험할게요')), 40000)
+    const brainLog = m.logs.slice(l0).filter(l => l.includes('[brain] 작업'))
+    check('exploring: died, got the sword back, then explored on', m.chats().slice(n).some(c => c.includes('되찾았어요')) && !!again && inv.some(x => nameOf(x) === 'diamond_sword'), m.chats().slice(n).join(' | '))
+    check('… going back sat on top of the explore job and handed back to it', brainLog.some(l => l.includes('작업 시작: 탐험 > 아이템 찾으러 가기')) && brainLog.some(l => l.includes('작업 이어서: 탐험 (아이템 찾으러 가기 done)')) && !brainLog.some(l => l.includes('작업 취소: 탐험')), brainLog.map(l => l.split('] ').pop()).join(' | '))
+    check('… the same explore job all along', m.botState().explore?.job === job0 && m.botState().explore?.deaths === 1)
+    m.say('Eking The God', '!stop'); await m.wait(300)
+  }
+
   m.cleanup()
   process.exit(done() ? 1 : 0)
 })().catch(e => { m.print(e); process.exit(1) })

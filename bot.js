@@ -1084,10 +1084,14 @@ async function start () {
     const lowHp = state.lowHpExplore && Date.now() - state.lowHpExplore.at < 120000 ? state.lowHpExplore.e : null
     state.lowHpExplore = null
     if (state.explore || lowHp) {
+      // exploring stays on the Brain's stack while we're dead (everything else stops); after the respawn going back
+      // for our things goes on top of it, and when that's over it carries on by itself (ExploreJob.resume)
       const e = state.explore || lowHp
       notify('죽었어요. 리스폰하면 다시 탐험할게요')
-      cancelTasks()
-      state.exploreAfterRespawn = e // picked up again in onAlive (cancelTasks / !stop drop it)
+      const kept = state.explore === e && e.job && brain.isRunning(e.job) ? e.job : null
+      brain.cancelAll('죽음', { keep: kept }); state.lowHpExplore = null
+      if (!kept) { state.explore = { ...e, result: undefined }; brain.start(new ExploreJob(state.explore)) } // (it had stopped for low health)
+      state.explore.dead = true
     } else if (state.route) { notify('경로 이동을 멈췄어요 (죽었어요)'); cancelTasks() }
     log('info', `봇이 죽었어요${cause ? ` (${cause})` : ''}. 리스폰을 기다려요`)
   }
@@ -1108,9 +1112,9 @@ async function start () {
     const secs = ((Date.now() - state.deadSince) / 1000).toFixed(0)
     log('info', `리스폰 완료 (${secs}초 만에)`)
     notify('다시 살아났어요!')
-    const e = state.exploreAfterRespawn
     setTimeout(() => { // give the spawn area's chunks a moment to arrive
       if (state.dead || !state.me.pos) return
+      const ej = state.explore?.dead ? state.explore.job : null // (exploring, waiting for us to come back)
       // died working on the nether road with nothing left to work or fight with: the supply chests first, then back
       // for our things (asked for) — the road's own loop does the supplying and starts the recovery after it
       if (state.deathLoot && data.road?.active && data.road.worldKey === shared.worldKey && roadNeeds().length) {
@@ -1118,11 +1122,9 @@ async function start () {
         log('info', '보급품부터 챙기고 죽은 자리로 아이템을 찾으러 갈게요')
         return
       }
-      // valuable things dropped where we died: fetch them first, then carry on exploring
-      if (startRecover(() => { if (e && state.exploreAfterRespawn === e && !state.dead) { state.exploreAfterRespawn = null; resumeExplore(e) } })) return
-      if (!e || state.exploreAfterRespawn !== e) return
-      state.exploreAfterRespawn = null
-      resumeExplore(e)
+      // valuable things dropped where we died: fetch them first (on top of exploring, which then carries on)
+      if (startRecover({ parent: ej })) return
+      if (ej && brain.isRunning(ej)) ej.carryOn()
     }, 3000)
   }
   client.on('death_info', p => onDeath(p.cause, p.messages))
@@ -2385,9 +2387,10 @@ async function start () {
   }
   const lootText = items => items.map(i => `${itemLabel(i.name)}${i.count > 1 ? ` x${i.count}` : ''}`).join(', ')
   const countOf = name => [...state.inventory, ...(state.windows?.armor || []), ...(state.windows?.offhand || [])].reduce((n, it) => n + (it?.name === name ? it.count : 0), 0)
-  state.recover = null // { pos, items, phase: 'walk' | 'pick', startedAt, then }
-  // returns true when we're going back (then() runs when that's over)
-  function startRecover (then) {
+  state.recover = null // { pos, items, phase: 'portal' | 'walk' | 'pick', startedAt }
+  // returns true when we're going back: on top of `parent` (it hears how it went in resume(), e.g. exploring carries
+  // on), or on its own
+  function startRecover ({ parent = null } = {}) {
     const L = state.deathLoot
     state.deathLoot = null
     if (!L || data.settings.recover.enabled === false) return false
@@ -2397,16 +2400,17 @@ async function start () {
     const leftMs = 5 * 60000 - (Date.now() - L.at)
     if (leftMs < 30000) { notify(`죽은 지 너무 오래돼서 아이템이 사라졌을 거예요: ${lootText(missing)}`); return false }
     const before = Object.fromEntries(missing.map(i => [i.name, countOf(i.name)]))
-    const R = state.recover = { pos: L.pos, dim: L.dim, items: missing, before, phase: 'walk', startedAt: Date.now(), until: Date.now() + leftMs, then }
+    const R = state.recover = { pos: L.pos, dim: L.dim, items: missing, before, phase: 'walk', startedAt: Date.now(), until: Date.now() + leftMs }
     notify(`죽은 자리 (${fmt(L.pos)}) 로 먼저 가서 아이템을 찾아올게요: ${lootText(missing)} (${Math.floor(leftMs / 60000)}분 안에 가야 해요)`)
     log('info', `아이템 찾으러 죽은 자리로: ${fmt(L.pos)}, ${dist2d(L.pos, toFeet(state.me.pos)).toFixed(0)}블록`)
-    brain.start(new RecoverJob(R))
+    brain.start(new RecoverJob(R), { parent: parent && brain.isRunning(parent) ? parent : null })
     // died in the other dimension (e.g. the nether, respawned in the overworld): back through the portal first
     R.job.ph.start()
     return true
   }
-  // going back for our things as a Brain job (docs/statemachine-plan.md, step 5): portal (in the other dimension: a
-  // portal trip on top of this job) → walk (to the spot) → pick (walk over what lies around it, 40s) → finishRecover.
+  // going back for our things as a Brain job (docs/statemachine-plan.md, step 5): portal (in the other dimension: the
+  // trip there on top of this job; resume() moves on) → walk (to the spot) → pick (walk over what lies around it,
+  // 40s) → finishRecover.
   class RecoverJob extends Job {
     constructor (R) {
       super('아이템 찾으러 가기', { everyTicks: 10, offset: 4 }) // (the old recoverTick's cadence)
@@ -2416,10 +2420,8 @@ async function start () {
         portal: {
           enter: () => {
             R.phase = 'portal'
-            startPortalTrip(R.dim, r => {
-              if (state.recover !== R) return
-              if (r === 'ok') this.ph.go('walk'); else finishRecover(`${DIM_KO[R.dim]}에 못 가요 (${r})`)
-            }, { task: true, parent: this })
+            const r = travelDim(R.dim, null, { parent: this }) // (null: on its way, we hear in resume())
+            if (r) this.travelled(r)
           }
         },
         walk: { enter: () => recoverWalk(R) },
@@ -2433,6 +2435,12 @@ async function start () {
       if (state.dead) return 'running'
       this.ph.tick()
       return state.recover === R ? 'running' : R.result
+    }
+
+    resume (ctx, child) { if (child?.job instanceof TravelJob) this.travelled(child.result === 'done' ? 'ok' : child.why || child.result) }
+    travelled (r) {
+      if (state.recover !== this.R || this.R.phase !== 'portal') return
+      if (r === 'ok') this.ph.go('walk'); else finishRecover(`${DIM_KO[this.R.dim]}에 못 가요 (${r})`)
     }
 
     exit (result) { // !stop / a new order
@@ -2481,13 +2489,12 @@ async function start () {
     if (!R) return
     state.recover = null
     R.result = why ? 'failed' : 'done'
-    if (R.job) brain.end(R.job, R.result, why) // now: then() may start the next thing (exploring on)
+    if (R.job) brain.end(R.job, R.result, why) // (the job below, if any, carries on next tick: exploring)
     if (gotoTarget) { gotoTarget = null; state.nav = null }
     const got = R.items.filter(i => countOf(i.name) > (R.before[i.name] || 0))
     const lost = R.items.filter(i => countOf(i.name) <= (R.before[i.name] || 0))
     const text = why ? `${why}. 못 찾은 것: ${lootText(R.items)}` : got.length ? `죽은 자리에서 아이템을 되찾았어요: ${lootText(got)}${lost.length ? ` / 못 찾은 것: ${lootText(lost)}` : ''}` : `죽은 자리에 갔는데 아이템이 없어요 (누가 주웠거나 사라졌어요): ${lootText(R.items)}`
     notify(text); log('info', text)
-    R.then?.()
   }
 
   // ---- chests: put things in / take things out (!chest go <이름>) ----
@@ -2549,10 +2556,10 @@ async function start () {
   // Steps: walk (to a cell next to it) → opening (use it, up to 3 tries) → loading (the server opened it — the
   // container_open event moves us here — waiting for its slots) → moving (one stack at a time) → finishChest().
   // state.chestTask stays the job's data (T): the task table, the web page and the road read it.
-  function startChestJob (t) {
+  function startChestJob (t, { parent = null } = {}) {
     const T = { ...t, phase: 'walk', startedAt: Date.now(), at: Date.now(), walks: 0, opens: 0, fails: 0, put: {}, took: {}, skip: new Set() }
     state.chestTask = T
-    brain.start(new ChestJob(T))
+    brain.start(new ChestJob(T), { parent: parent && brain.isRunning(parent) ? parent : null })
     return T
   }
   const CHEST_PHASE_KO = { walk: '가는 중', opening: '여는 중', loading: '여는 중', moving: '옮기는 중' }
@@ -2713,7 +2720,7 @@ async function start () {
     if (!T) return
     state.chestTask = null
     T.result = why ? 'failed' : 'done'
-    if (T.job) brain.end(T.job, T.result, why) // now: its reply may start the next job (the road's supply)
+    if (T.job) brain.end(T.job, T.result, why) // (the job that wanted it, if any, carries on next tick)
     if (gotoTarget) { gotoTarget = null; state.nav = null }
     if (T.windowId !== undefined) {
       T.phase = 'closing'
@@ -4750,9 +4757,10 @@ async function start () {
     return null
   }
 
-  function startEscape (done, toward) {
+  // walk: the walk that got stuck — carried on when we're out (EscapeJob.exit)
+  function startEscape ({ walk = null, toward = null } = {}) {
     const f = toFeet(state.me.pos)
-    const e = state.escape = { done, toward, startedAt: Date.now(), from: { ...f }, dug: 0, placed: 0, fails: 0 }
+    const e = state.escape = { walk, toward, startedAt: Date.now(), from: { ...f }, dug: 0, placed: 0, fails: 0 }
     // on top of the job whose walk got stuck (it waits, then carries on with the same walk), or on its own
     const top = brain.stack.at(-1)
     brain.start(new EscapeJob(e), { parent: top || null })
@@ -4765,9 +4773,15 @@ async function start () {
   class EscapeJob extends Job {
     constructor (e) { super('구덩이 탈출'); this.e = e; e.job = this; this.order = 5 }
     tick () { return state.escape === this.e ? 'running' : { result: this.e.result || 'failed', why: this.e.why } }
-    exit (result) { // !stop / a new order
-      if (result !== 'cancelled' || state.escape !== this.e) return
-      log('move', '구덩이 탈출 중지'); state.escape = null; state.dig = null; state.place = null
+    exit (result) {
+      const e = this.e; const g = e.walk; e.walk = null
+      if (result === 'cancelled') { // !stop / a new order
+        if (state.escape === e) { log('move', '구덩이 탈출 중지'); state.escape = null; state.dig = null; state.place = null }
+        return
+      }
+      if (!g || state.dead || e.why === '죽음') return
+      // out: the same walk again (the job below it, if any, goes on with it) / not out: that walk can't go on
+      if (result === 'done') { gotoTarget = g; state.gotoStartedAt = Date.now(); log('move', '하던 이동을 계속해요') } else g.onDone?.('trapped')
     }
 
     status () { return '구덩이에서 빠져나가는 중' }
@@ -4777,7 +4791,6 @@ async function start () {
     if (!e) return
     state.escape = null; state.dig = null; state.place = null
     e.result = why ? 'failed' : 'done'; e.why = why
-    if (e.job) brain.end(e.job, e.result, why) // first: done() carries on with the walk (the job below goes on)
     const f = toFeet(state.me.pos)
     if (!why) {
       log('move', `구덩이에서 나왔어요 (${fmt(f)}, 캔 블록 ${e.dug}개, 쌓은 블록 ${e.placed}개)`)
@@ -4787,7 +4800,7 @@ async function start () {
       log('warn', `구덩이 탈출 실패 (${fmt(f)}): ${why}`)
       say(`구덩이에서 못 나가요 (${fmt(f)}): ${why}. ${PREFIX}tp 로 꺼내 주세요`)
     }
-    e.done(why ? 'fail' : 'ok')
+    if (e.job) brain.end(e.job, e.result, why) // (its exit carries on with the walk, or tells it it can't)
   }
   // the nearest water/lava we can see right around us (not in our own feet/head cells), or null
   function liquidNear (c) {
@@ -4970,9 +4983,7 @@ async function start () {
     if (!trappedHere()) return false
     g.escapes = (g.escapes || 0) + 1
     gotoTarget = null; state.nav = null; state.stuckWatch = null
-    startEscape(r => {
-      if (r === 'ok') { gotoTarget = g; state.gotoStartedAt = Date.now(); log('move', '하던 이동을 계속해요') } else if (g.onDone) g.onDone('trapped')
-    }, { x: g.x, z: g.z })
+    startEscape({ walk: g, toward: { x: g.x, z: g.z } })
     return true
   }
   if (process.env.BOT_TEST) global.__botBlocks.trappedHere = trappedHere
@@ -4998,18 +5009,24 @@ async function start () {
     }
     return out.sort((a, b) => a.d - b.d)
   }
-  // go to dimension `want` through the nearest portal; done('ok' | reason text)
-  function startPortalTrip (want, done = () => {}, { task = false, parent = null } = {}) {
-    if (!state.me.pos) return done('아직 위치를 몰라요')
-    if (state.dimChange) return setTimeout(() => startPortalTrip(want, done, { task, parent }), 1000) // still loading in: after that
-    if (state.world.dimension === want) return done('ok')
+  // a job's end for a callback outside the Brain's stack (a command's reply, the road running alongside):
+  // done('ok' | why); not when it was cancelled (!stop / a new order says so itself)
+  const doneOnEnd = done => done ? ({ result, why }) => { if (result !== 'cancelled') done(result === 'done' ? 'ok' : why || '실패했어요') } : null
+  // go to dimension `want` through the nearest portal (within 48 blocks). On top of `parent` (which hears how it
+  // went in resume()), or with done('ok' | why) when it ends. Returns the outcome when there's nothing to do or it
+  // can't start ('ok' / why, also passed to done), else null (started)
+  function startPortalTrip (want, done = null, { task = false, parent = null } = {}) {
+    const now = r => { if (done) done(r); return r }
+    if (!state.me.pos) return now('아직 위치를 몰라요')
+    if (state.world.dimension === want && !state.dimChange) return now('ok')
     if (!task) cancelTasks()
     const list = portalEntries()
-    if (!list.length) return done('근처(48블록)에 들어갈 수 있는 지옥문이 없어요')
-    const t = state.portalTrip = { want, ...list[0], phase: 'walk', since: Date.now(), startedAt: Date.now(), tries: 0, done }
+    if (!list.length) return now('근처(48블록)에 들어갈 수 있는 지옥문이 없어요')
+    const t = state.portalTrip = { want, ...list[0], phase: 'walk', since: Date.now(), startedAt: Date.now(), tries: 0 }
     log('move', `지옥문으로 가요: (${list[0].cell.x}, ${list[0].cell.y}, ${list[0].cell.z}) → ${DIM_KO[want]}`)
-    brain.start(new PortalJob(t), { parent: parent && brain.isRunning(parent) ? parent : null }) // (on top of the job that wants it)
+    brain.start(new PortalJob(t), { parent: parent && brain.isRunning(parent) ? parent : null, onEnd: doneOnEnd(done) }) // (on top of the job that wants it)
     t.job.ph.start() // walk now (as before), not on the Brain's next tick
+    return null
   }
   // the portal trip as a Brain job (docs/statemachine-plan.md, step 5): walk (to the cell in front) → in (step into
   // the portal, wait to be sent; 12s without → walk again, 3 times) → out (arrived: step out of the portal there).
@@ -5074,8 +5091,7 @@ async function start () {
     state.portalTrip = null; state.stepIn = null
     t.result = result === 'ok' ? 'done' : 'failed'
     log('move', `지옥문 이동 ${result === 'ok' ? '성공' : '실패: ' + result}`)
-    if (t.job) brain.end(t.job, t.result, result === 'ok' ? undefined : result) // now: done() may start the next job
-    t.done(result)
+    brain.end(t.job, t.result, result === 'ok' ? undefined : result) // (whoever wanted it hears it: resume / onEnd)
   }
   // arrived in another dimension (portal or respawn). Standing in a portal there (always after a portal trip;
   // also after reconnecting where we left off in one): step out of it, or it sends us back
@@ -5628,36 +5644,152 @@ async function start () {
     for (const piece of armorGaps()) take['_' + piece] = 1
     return take
   }
-  // go to another dimension: through a portal within 48 blocks, else walk to the nearest one we've used first
-  function travelDim (dim, done) {
-    if (state.world.dimension === dim) return done('ok')
-    if (portalEntries().length) return startPortalTrip(dim, done, { task: true })
-    const known = portalsHere().filter(p => p.dim === state.world.dimension).sort((a, b) => dist3d(a, toFeet(state.me.pos)) - dist3d(b, toFeet(state.me.pos)))[0]
-    if (!known) return done(`${DIM_KO[state.world.dimension]}에서 지옥문 위치를 몰라요`)
-    startGoto({ x: known.x + 0.5, y: known.y, z: known.z + 0.5 }, { silent: true, task: true, yTol: 3, timeoutSec: 1800, onDone: r => (r === 'arrived' || dist3d(known, toFeet(state.me.pos)) < 30 ? startPortalTrip(dim, done, { task: true }) : done(`지옥문까지 못 갔어요 (${r})`)) })
+  // go to another dimension: through a portal within 48 blocks, else walk to the nearest one we've used first.
+  // A job (docs/statemachine-plan.md, step 6): on top of `parent` (it hears how it went in resume()), or done('ok' |
+  // why) when it ends. Returns the outcome right away when there's nothing to do or no way ('ok' / why, also passed to
+  // done), else null (on its way)
+  const knownPortal = () => portalsHere().filter(p => p.dim === state.world.dimension).sort((a, b) => dist3d(a, toFeet(state.me.pos)) - dist3d(b, toFeet(state.me.pos)))[0]
+  function travelDim (dim, done = null, { parent = null } = {}) {
+    const now = r => { if (done) done(r); return r }
+    if (state.world.dimension === dim && !state.dimChange) return now('ok')
+    if (!state.me.pos) return now('아직 위치를 몰라요')
+    if (!state.dimChange && !portalEntries().length && !knownPortal()) return now(`${DIM_KO[state.world.dimension]}에서 지옥문 위치를 몰라요`)
+    const job = new TravelJob(dim)
+    brain.start(job, { parent: parent && brain.isRunning(parent) ? parent : null, onEnd: doneOnEnd(done) })
+    job.begin()
+    return null
   }
-  // one chest of the list: walk there (other dimension: through the portal), take what we need
-  function roadChest (R, name, done) {
-    const c = data.chests[name]
-    if (!c) return done(`'${name}' 상자가 없어요`)
-    travelDim(c.dim || 'overworld', r => {
-      if (state.road !== R) return
-      if (r !== 'ok') return done(r)
-      const take = roadTakeList()
-      const putSlots = [] // nearly broken pickaxes/swords go into the chest
-      state.inventory.forEach((it, i) => { if (i < 36 && it && /_(pickaxe|sword|axe|shovel)$/.test(it.name) && toolLeft(it) <= WORN_SWAP) putSlots.push(i) })
-      const open = () => { startChestJob({ name, pos: { x: c.x, y: c.y, z: c.z }, c: { ...c, put: [], putSlots, take }, reply: msg => { if (state.road === R) done('ok', msg) } })
-      log('info', `[지옥 도로] '${name}' 상자에서 보급: ${Object.entries(take).map(([k, v]) => `${k} ${v}`).join(', ')}`) }
-      if (dist3d(state.me.pos, { x: c.x + 0.5, y: c.y + 0.5, z: c.z + 0.5 }) < 5) return open()
+  // walk (to a portal we've used, when none is close) → the portal trip on top → done
+  class TravelJob extends Job {
+    constructor (dim) {
+      super('다른 차원으로 가기', { everyTicks: 10, offset: 8 })
+      this.dim = dim; this.order = 1.8; this.phase = 'start'; this.result = null; this.why = null
+    }
+
+    begin () {
+      if (this.result) return
+      if (state.dimChange) { this.phase = 'loading'; return } // still loading in: tick tries again
+      if (state.world.dimension === this.dim) return this.end('done')
+      if (portalEntries().length) {
+        this.phase = 'portal'
+        const r = startPortalTrip(this.dim, null, { task: true, parent: this })
+        if (r) this.end(r === 'ok' ? 'done' : 'failed', r === 'ok' ? null : r)
+        return
+      }
+      const known = knownPortal()
+      if (!known) return this.end('failed', `${DIM_KO[state.world.dimension]}에서 지옥문 위치를 몰라요`)
+      this.phase = 'walk'; this.known = known
+      startGoto({ x: known.x + 0.5, y: known.y, z: known.z + 0.5 }, {
+        silent: true,
+        task: true,
+        yTol: 3,
+        timeoutSec: 1800,
+        onDone: r => {
+          if (!brain.isRunning(this) || this.phase !== 'walk') return
+          if (r === 'arrived' || dist3d(known, toFeet(state.me.pos)) < 30) return this.begin() // (a portal within 48 now)
+          this.end('failed', `지옥문까지 못 갔어요 (${r})`)
+        }
+      })
+    }
+
+    end (result, why = null) { this.result = result; this.why = why; brain.end(this, result, why || undefined) }
+    tick () {
+      if (this.result) return { result: this.result, why: this.why }
+      if (this.phase === 'loading' && !state.dimChange) this.begin()
+      return 'running'
+    }
+
+    resume (ctx, child) { // the portal trip on top of us ended
+      if (!(child?.job instanceof PortalJob) || this.result) return
+      this.end(child.result === 'done' ? 'done' : 'failed', child.result === 'done' ? null : child.why || child.result)
+    }
+
+    exit (result) { if (result === 'cancelled' && this.phase === 'walk' && gotoTarget) { gotoTarget = null; state.nav = null } }
+    get show () { return this.phase === 'walk' ? 'job' : 'hidden' } // (the portal trip on top says it while it runs)
+    set show (v) {}
+    status () { return `${DIM_KO[this.dim]}에 가려고 지옥문 (${this.known?.x}, ${this.known?.y}, ${this.known?.z}) 으로 걸어가는 중` }
+  }
+  // the road's supply trip as a Brain job (docs/statemachine-plan.md, step 6), chest after chest of the list until
+  // nothing is missing: travel (other dimension: the trip there on top of this job) → walk (next to the chest, our
+  // own stairs if need be) → chest (the chest job on top) → pause → the next one. The jobs on top hand back in
+  // resume(). At the end: back to work, or wait for a refill (roadMissing). The road (running alongside) waits
+  // meanwhile (busy 'supply') and is freed when this ends, however it ends.
+  class SupplyJob extends Job {
+    constructor (R, names) {
+      super('보급', { everyTicks: 5, offset: 2 })
+      this.R = R; this.names = names; this.i = 0; this.order = 1.5; this.result = null
+      this.ph = new Phases({
+        next: { tick: () => this.next() },
+        travel: {}, // (resume moves on)
+        walk: { enter: () => this.walk() }, // (the walk's callback moves on)
+        chest: { enter: () => this.open() }, // (resume moves on)
+        pause: { tick: () => (this.ph.in() >= 500 ? 'next' : undefined) }
+      }, 'next', { log: msg => log('brain', `보급 단계: ${msg}`) })
+    }
+
+    tick () {
+      if (state.road !== this.R) return { result: 'failed', why: '지옥 도로가 멈췄어요' }
+      if (this.result) return this.result
+      if (!state.dead) this.ph.tick()
+      return this.result || 'running'
+    }
+
+    next () {
+      if (this.i >= this.names.length || !roadNeeds().length) return this.finish()
+      const name = this.cur = this.names[this.i++]
+      const c = this.c = data.chests[name]
+      if (!c) { log('warn', `[지옥 도로] 상자 보급 실패: '${name}' 상자가 없어요`); return 'pause' }
+      const r = travelDim(c.dim || 'overworld', null, { parent: this })
+      if (r === null) return 'travel'
+      if (r !== 'ok') { log('warn', `[지옥 도로] 상자 보급 실패: ${r}`); return 'pause' }
+      return 'walk'
+    }
+
+    resume (ctx, child) {
+      if (!child || this.result) return
+      if (child.job instanceof TravelJob && this.ph.name === 'travel') {
+        if (child.result === 'done') return this.ph.go('walk')
+        log('warn', `[지옥 도로] 상자 보급 실패: ${child.why || child.result}`); return this.ph.go('pause')
+      }
+      if (child.job instanceof ChestJob && this.ph.name === 'chest') this.ph.go('pause') // (its report is in the log)
+    }
+
+    walk () {
+      const c = this.c
+      if (dist3d(state.me.pos, { x: c.x + 0.5, y: c.y + 0.5, z: c.z + 0.5 }) < 5) return this.ph.go('chest')
       // a path if there is one, else our own stairs up/down (live: from deep in the stairs the walk to the chest
       // found no way and the supply failed again and again)
       const cell = chestStandCell({ x: c.x, y: c.y, z: c.z }) || { x: c.x + 1, y: c.y, z: c.z }
-      digWalkTo({ x: Math.floor(cell.x), y: Math.floor(cell.y), z: Math.floor(cell.z) }, () => { if (state.road === R) open() })
-    })
+      digWalkTo({ x: Math.floor(cell.x), y: Math.floor(cell.y), z: Math.floor(cell.z) }, () => { if (brain.isRunning(this) && this.ph.name === 'walk') this.ph.go('chest') })
+    }
+
+    open () {
+      const c = this.c; const name = this.cur
+      const take = roadTakeList()
+      const putSlots = [] // nearly broken pickaxes/swords go into the chest
+      state.inventory.forEach((it, i) => { if (i < 36 && it && /_(pickaxe|sword|axe|shovel)$/.test(it.name) && toolLeft(it) <= WORN_SWAP) putSlots.push(i) })
+      log('info', `[지옥 도로] '${name}' 상자에서 보급: ${Object.entries(take).map(([k, v]) => `${k} ${v}`).join(', ')}`)
+      startChestJob({ name, pos: { x: c.x, y: c.y, z: c.z }, c: { ...c, put: [], putSlots, take }, reply: msg => log('info', `[지옥 도로] ${msg}`) }, { parent: this })
+    }
+
+    finish () {
+      const R = this.R
+      this.result = 'done'
+      brain.end(this, 'done') // first: waiting for a refill may walk to the chest (a job of its own)
+      const still = roadNeeds()
+      if (still.length) return roadMissing(R, still)
+      roadSay(`보급 끝: 조약돌 ${cobbleCount()}개${debrisPick() ? `, ${itemLabel(debrisPick().it.name)}` : ''}, 음식 ${foodCount()}개. 작업하러 돌아가요`)
+      roadFree(R)
+    }
+
+    exit (result) { if (result !== 'done' && state.road === this.R && this.R.why === 'supply') roadFree(this.R) } // (stopped half way: the road tries again)
+    status () { return this.cur ? `'${this.cur}' 상자로 보급하러 가는 중 (${this.i}/${this.names.length})` : '보급하러 가는 중' }
   }
   function roadResupply (R, D) {
     const names = (data.roadChests || []).filter(n => data.chests[n])
     const need = roadNeeds()
+    // (live: handed what it needed while it waited, it then asked for "" and waited on)
+    if (!need.length) { log('info', '[지옥 도로] 모자란 게 없어요. 작업하러 돌아가요'); return roadFree(R) }
     if (!names.length) return roadMissing(R, need, `보급 상자가 정해지지 않았어요 (${PREFIX}road chest <상자 이름>)`)
     roadBusy(R, 'supply')
     // a full inventory can't take anything out: the nether junk goes first, right here (live: "inventory full", no
@@ -5684,18 +5816,7 @@ async function start () {
       return startGoto({ x: spot.x + 0.5, y: spot.y, z: spot.z + 0.5 }, { silent: true, task: true, yTol: 2, timeoutSec: 20, onDone: () => { if (state.road === R) drop() } })
     }
     R.supplyDropped = false
-    let i = 0
-    const next = () => {
-      if (state.road !== R) return
-      if (i >= names.length || !roadNeeds().length) {
-        const still = roadNeeds()
-        if (still.length) return roadMissing(R, still)
-        roadSay(`보급 끝: 조약돌 ${cobbleCount()}개${debrisPick() ? `, ${itemLabel(debrisPick().it.name)}` : ''}, 음식 ${foodCount()}개. 작업하러 돌아가요`)
-        return roadFree(R)
-      }
-      roadChest(R, names[i++], (r, msg) => { if (r !== 'ok') log('warn', `[지옥 도로] 상자 보급 실패: ${r}`); else if (msg) log('info', `[지옥 도로] ${msg}`); setTimeout(next, 500) })
-    }
-    next()
+    brain.start(new SupplyJob(R, names))
   }
   // missing everywhere: ask (game chat too: it's an item request) now and every 15 minutes, look again then
   // missing everywhere: ask (game chat too: it's an item request) now and every 15 minutes. Meanwhile we wait right
@@ -5703,7 +5824,7 @@ async function start () {
   // bots used to sit out the whole 15 minutes wherever they were)
   function roadMissing (R, need, why) {
     // waiting for supplies after a death: don't let our things vanish meanwhile (5 minutes) — go and get them now
-    if (state.recoverAfterSupply && state.deathLoot) { state.recoverAfterSupply = false; R.busy = false; if (startRecover(() => {})) return }
+    if (state.recoverAfterSupply && state.deathLoot) { state.recoverAfterSupply = false; R.busy = false; if (startRecover()) return }
     const list = need.map(n => NEED_KO[n] || itemLabel(n)).join(', ')
     const now = Date.now()
     if (!R.askedAt || now - R.askedAt >= 15 * 60000 || R.askedWhat !== list) {
@@ -5801,7 +5922,7 @@ async function start () {
     if (state.deathLoot && !state.recoverAfterSupply) return // getting our things back comes first
     if (state.deathLoot && state.recoverAfterSupply && !roadNeeds().length && !R.busy) { // supplied: now back for our things
       state.recoverAfterSupply = false
-      if (startRecover(() => {})) return
+      if (startRecover()) return
     }
     if (brain.any('roadWaits')) return
     if (combatOn() && (bestWeapon()?.tier >= 4 || hasBow()) && hostileClose(10)) return // a mob close by: the fight comes first (huntTick), then we carry on
@@ -6292,7 +6413,7 @@ async function start () {
   // a new order / !stop: what each task does is in its row of the task table (brain.track, near busyOtherwise)
   function cancelTasks () {
     brain.cancelAll()
-    state.exploreAfterRespawn = null; state.lowHpExplore = null
+    state.lowHpExplore = null
   }
 
   // ---- routes: several places / coordinates one after another ----
@@ -6380,35 +6501,39 @@ async function start () {
   }
   // exploring as a Brain job (docs/statemachine-plan.md, step 5): legs and backtracking are walks whose onDone
   // picks the next one (exploreLeg / exploreBacktrack); the job's tick is the old once-a-second exploreTick. The
-  // state.explore object is the job's data (a new one after respawning: resumeExplore starts a new job).
+  // state.explore object is the job's data. Dying keeps it (e.dead) on the stack: after the respawn it carries on
+  // from there (carryOn), straight away or once going back for our things — a job on top of it — is over.
   class ExploreJob extends Job {
     constructor (e) { super('탐험', { everyTicks: 20, offset: 10 }); this.e = e; e.job = this; this.order = 9 }
     tick () {
       const e = this.e
       if (state.explore !== e) return e.result || 'done'
-      if (!state.dead) exploreTick()
+      if (!state.dead && !e.dead) exploreTick()
       return state.explore === e ? 'running' : (e.result || 'done')
     }
 
-    exit (result) { // !stop / a new order / dying (onDeath keeps it to carry on after respawning)
+    resume (ctx, child) { if (this.e.dead && child?.job instanceof RecoverJob && !state.dead) this.carryOn() }
+    // after dying: carry on from the spawn point, remembering where we've been (the old trail is far away now)
+    carryOn () {
+      const e = this.e
+      if (state.explore !== e || !e.dead) return
+      const c = toFeet(state.me.pos)
+      e.dead = false; e.visited.add(chunkKey(c.x, c.z))
+      Object.assign(e, { heading: null, fails: 0, trail: [{ x: c.x, z: c.z }], backtracking: false, waiting: null, deaths: (e.deaths || 0) + 1 })
+      e.reply(`다시 탐험할게요 (지금까지 ${e.visited.size}개 청크, 리스폰 위치 ${fmt(c)})`)
+      log('info', `리스폰 후 탐험 다시 시작 (${e.deaths}번째)`)
+      exploreLeg()
+    }
+
+    exit (result) { // !stop / a new order
       if (result !== 'cancelled' || state.explore !== this.e) return
       log('info', '탐험 중지'); state.explore = null
     }
 
-    status () { const e = this.e; return `탐험 중 (${e.visited.size}개 청크${e.radius ? ', 반경 ' + e.radius : ''}${e.waiting ? ', 갇혀서 기다리는 중' : e.backtracking ? ', 막혀서 되돌아가는 중' : ''})` }
+    status () { const e = this.e; return e.dead ? `탐험 중 (죽어서 리스폰 기다리는 중, ${e.visited.size}개 청크)` : `탐험 중 (${e.visited.size}개 청크${e.radius ? ', 반경 ' + e.radius : ''}${e.waiting ? ', 갇혀서 기다리는 중' : e.backtracking ? ', 막혀서 되돌아가는 중' : ''})` }
   }
   // the explore job ended by itself (it may be inside a walk's onDone, not its own tick)
   function endExplore (e, result, why) { if (state.explore === e) state.explore = null; e.result = result; if (e.job) brain.end(e.job, result, why) }
-  // after dying: carry on from the spawn point, remembering where we've been (the old trail is far away now)
-  function resumeExplore (prev) {
-    cancelTasks()
-    const c = toFeet(state.me.pos)
-    state.explore = { ...prev, visited: new Set([...prev.visited, chunkKey(c.x, c.z)]), heading: null, fails: 0, trail: [{ x: c.x, z: c.z }], backtracking: false, deaths: (prev.deaths || 0) + 1, result: undefined }
-    brain.start(new ExploreJob(state.explore))
-    prev.reply(`다시 탐험할게요 (지금까지 ${prev.visited.size}개 청크, 리스폰 위치 ${fmt(c)})`)
-    log('info', `리스폰 후 탐험 다시 시작 (${state.explore.deaths}번째)`)
-    exploreLeg()
-  }
   // can't move on: stay put (keeping the trail) until someone gets us out, then carry on
   function exploreWait (e, why) {
     const f = toFeet(state.me.pos)
@@ -6930,7 +7055,7 @@ async function start () {
         if (!state.me.pos) { reply('아직 봇 위치를 몰라요'); break }
         if (/^(status|상태)$/.test(arg)) {
           const e = state.explore
-          if (!e && state.exploreAfterRespawn) { reply(`죽어서 리스폰을 기다리는 중이에요. 리스폰하면 다시 탐험해요 (${state.exploreAfterRespawn.visited.size}개 청크)`); break }
+          if (e?.dead) { reply(`죽어서 리스폰을 기다리는 중이에요. 리스폰하면 다시 탐험해요 (${e.visited.size}개 청크)`); break }
           reply(e ? `탐험 중: ${e.visited.size}개 청크, ${formatDuration(Date.now() - e.startedAt)} 지났어요, 시작점에서 ${dist2d(toFeet(state.me.pos), e.center).toFixed(0)}블록${e.waiting ? `, 갇혀서 기다리는 중 (${formatDuration(Date.now() - e.waiting.since)}째, ${PREFIX}tp 로 꺼내 주세요)` : ''}${state.escape ? ', 구덩이에서 빠져나가는 중' : ''}${e.backtracking ? ', 길이 막혀서 왔던 길로 되돌아가는 중' : ''}${e.backtracks ? ` (되돌아간 횟수 ${e.backtracks})` : ''}` : '탐험 중이 아니에요')
           break
         }

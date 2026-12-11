@@ -248,6 +248,34 @@ bot.js 는 아직 쓰지 않는다. 정한 규칙:
     dig-test 에 abort_break 확인. 실서버: `!road 8 64 0 10 0` → "사라졌어요" 0번, 마지막 놓기 15초 뒤 완성, 모서리들 서버에서 조약돌.
   - 오류 로그 0건.
 
+**6단계 결과 (2026-12-11)**: 작업이 끝난 뒤 이어가는 방식을 두 가지로 통일.
+- **작업이 부른 작업** → 부른 작업 위에 쌓고(`parent`), 끝나면 부른 작업이 `resume(ctx, { job, result, why })` 로 듣는다.
+- **스택 밖에서 시작한 작업**(명령어의 답, 같이 도는 지옥 도로) → `brain.start(job, { onEnd })`. Brain 이 어떻게 끝나든
+  (끝·실패·취소) `exit` 뒤에 한 번 부른다. 명령어 쪽은 `doneOnEnd(done)` 로 감싸서 취소일 땐 말하지 않는다 (예전과 같음).
+- Brain: `start(job, { parent, onEnd })`, `cancelAll(why, { keep })` (그 작업과 아래는 남김). brain-test 에 확인 추가.
+- 바꾼 사슬:
+  - **다른 차원으로 가기** `TravelJob` (새로): 48블록 안에 지옥문이 없으면 써 본 지옥문으로 걸어감 → 지옥문 이동을 위에 쌓음
+    → `resume` 으로 끝. `travelDim(dim, done, { parent })` 가 만든다. `!portal`·지옥 도로·아이템 찾기·보급이 모두 이것을 씀.
+    지옥문 이동(`startPortalTrip`)은 `t.done` 대신 Brain 으로 결과를 알림.
+  - **보급** `SupplyJob` (새로): 상자마다 travel(다른 차원이면 TravelJob 위에) → walk → chest(상자 Job 위에) → pause → 다음.
+    예전엔 `roadChest`·`next()`·`setTimeout` 콜백 사슬. 도로(같이 도는 작업)는 보급 중 기다리다가, 보급이 어떻게 끝나든
+    풀린다 (예전엔 상자 Job 이 다른 일로 취소되면 30분 감시가 풀 때까지 멈춰 있었음).
+  - **아이템 찾기**: `startRecover(then)` → `startRecover({ parent })`. 다른 차원이면 TravelJob 을 위에 쌓고 `resume`.
+  - **죽은 뒤 탐험**: 탐험 Job 이 죽어 있는 동안에도 스택에 남는다(`e.dead`, 나머지는 `cancelAll(keep)` 로 멈춤). 리스폰 후
+    아이템 찾기가 그 위에 쌓이고, 끝나면 탐험이 `resume` 에서 이어간다(`carryOn`). `exploreAfterRespawn`·`resumeExplore` 지움.
+  - **구덩이 탈출**: 막힌 걷기를 Job 이 들고 있다가 `exit` 에서 이어 걷거나(끝) 그 걷기에 'trapped' 를 알림(실패). done 콜백 지움.
+- 같이 고친 것: 보급을 기다리는 중에 필요한 걸 받으면 "가 필요한데…"(빈 목록)로 다시 기다리던 것 → 바로 작업으로 돌아감.
+- 테스트: brain-test(onEnd, cancelAll keep), road-test(보급 Job 위에 상자 Job), recover-test(탐험 중 죽음 → 탐험 위에서 아이템
+  찾기 → 같은 탐험 Job 이 이어감, 새 경우), nav-test·portal-test 기대값을 새 사슬로.
+- 실서버(bot-test, bot_1·bot_2):
+  - bot_2 탐험 중 검을 들고 죽음 → `작업 시작: 탐험 > 아이템 찾으러 가기` → 되찾음 → `작업 이어서: 탐험 (아이템 찾으러 가기 done)`.
+  - bot_2 구덩이 → `!goto` → 탈출 → "하던 이동을 계속해요".
+  - bot_1 지옥에서 조약돌 10개로 `!road 11 64 0 13 0` → `작업 시작: 보급` → `보급 > 상자 정리` → `작업 이어서: 보급 (상자 정리 done)` →
+    `작업 끝: 보급` → 도로 완성.
+  - bot_1 `!portal`(지옥 방에 cheat 로 만든 지옥문) → `다른 차원으로 가기 > 지옥문 이동` → 오버월드 도착.
+- 남은 것: 지옥 도로 자체가 하는 걷기(`digWalkTo`)·도로가 스스로 시작하는 지옥 가기/돌아오기는 도로가 같이 도는 작업이라 `onEnd`
+  (`travelDim` 의 done) 를 쓴다. 파일 나누기(`tasks/*.js`)는 아직 – 작업이 `gotoTarget` 을 직접 바꾸는 것부터 함수 뒤로 숨겨야 한다.
+
 5단계 순서 (괄호는 지금 bot.js 대략 줄 수):
 
 1. **상자** `chestTask` (~240) – 단계가 이미 분명(walk → opening → …)해서 시범으로 좋음

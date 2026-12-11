@@ -111,9 +111,12 @@ class Brain {
   }
 
   // start a job on request. Without a parent, whatever was asked before is cancelled (a new order replaces it);
-  // with a parent, it goes on top of the parent.
-  start (job, { parent = null } = {}) {
+  // with a parent, it goes on top of the parent (which hears how it went in resume()). onEnd({ job, result, why }):
+  // for whoever started it from outside the stack (a command's reply, the road running alongside) — called once,
+  // however it ends (done, failed, cancelled), after exit()
+  start (job, { parent = null, onEnd = null } = {}) {
     job.brain = this
+    job.onEnd = onEnd
     if (parent) {
       if (!this.stack.includes(parent)) throw new Error(`${parent.name} isn't running`)
       while (this.stack.at(-1) !== parent) this._end(this.stack.at(-1), 'cancelled', `${job.name} 시작`)
@@ -201,12 +204,16 @@ class Brain {
     job.startedAt = 0
     // the parent carries on next tick and hears how it went
     if (job.parent && this.stack.at(-1) === job.parent) { job.parent._childResult = { job, result, why }; this.paused.add(job.parent) }
+    const onEnd = job.onEnd; job.onEnd = null
+    if (onEnd) { try { onEnd({ job, result, why }) } catch (err) { this.log(`${job.name} 끝난 뒤 오류: ${err.stack || err.message}`) } }
   }
 
   // stop everything asked for (and any self-started job that is running), e.g. !stop; then the tracked tasks that
   // can be stopped, in the order they were tracked
-  cancelAll (why = '멈춤') {
-    while (this.stack.length) this._end(this.stack.at(-1), 'cancelled', why)
+  // keep: a job on the stack that stays (with what's below it), e.g. exploring while we're dead
+  cancelAll (why = '멈춤', { keep = null } = {}) {
+    const stop = keep && this.stack.includes(keep) ? this.stack.indexOf(keep) + 1 : 0
+    while (this.stack.length > stop) this._end(this.stack.at(-1), 'cancelled', why)
     for (const job of [...this.active]) this._end(job, 'cancelled', why)
     for (const job of this.activeTracked()) {
       if (!job.cancelFn) continue
