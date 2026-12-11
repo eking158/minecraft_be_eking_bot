@@ -43,7 +43,10 @@ const nameAt = (x, y, z) => m.botState().world.blockAt(x, y, z)?.name
   // dirt (bare hand: 0.5 × 1.5 = 0.75s → ~17 ticks)
   let r = await run(cb => B().digBlock({ x: 0, y: 64, z: 1 }, cb))
   check('dig: dirt broken', r === 'ok' && nameAt(0, 64, 1) === 'air', r)
-  check('dig: start_break, continue_break…, then predict_break + stop_break', actions[0]?.action === 'start_break' && actions.at(-2)?.action === 'predict_break' && actions.at(-1)?.action === 'stop_break', actions.map(a => a.action).join(','))
+  await m.wait(150) // (the abort goes out with the next input)
+  check('dig: start_break, continue_break…, then predict_break + stop_break', actions[0]?.action === 'start_break' && actions.at(-3)?.action === 'predict_break' && actions.at(-2)?.action === 'stop_break', actions.map(a => a.action).join(','))
+  // live (2026-12-11): without it the server kept "mining" the cell, and a block put there broke again ~10s later
+  check('… and then abort_break for the same block, once it is broken', actions.at(-1)?.action === 'abort_break' && actions.filter(a => a.action === 'abort_break').length === 1, actions.slice(-3).map(a => a.action).join(','))
   const n = actions.filter(a => a.action === 'continue_break').length
   check('dig: break time follows the block (~0.75s for dirt)', n >= 14 && n <= 20, String(n))
   check('dig: aimed at the right block, every entry', actions.every(a => a.position.x === 0 && a.position.y === 64 && a.position.z === 1))

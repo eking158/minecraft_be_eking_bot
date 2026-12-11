@@ -21,9 +21,12 @@ const sendBox = () => m.client.emit('inventory_content', { window_id: WIN, input
 const CHEST = { x: -5, y: 64, z: 3 }
 const LAVA = { x: 1, y: 65, z: -4 }
 let digs = 0; let places = 0; let opens = 0
+let mining = null; let aborts = 0; let takenBack = 0 // the cell the server thinks we're still mining
 m.hooks.push((name, p) => {
   if (name === 'player_auth_input') {
     for (const a of p.block_action || []) {
+      if (a.action === 'start_break') mining = { ...a.position }
+      if (a.action === 'abort_break' && mining && a.position.x === mining.x && a.position.y === mining.y && a.position.z === mining.z) { mining = null; aborts++ }
       if (a.action !== 'predict_break') continue
       const { x, y, z } = a.position
       digs++
@@ -42,7 +45,14 @@ m.hooks.push((name, p) => {
     const [dx, dy, dz] = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]][d.face ?? 1]
     places++
     inv[d.hotbar_slot] = held.count > 1 ? { ...held, count: held.count - 1 } : EMPTY
-    setTimeout(() => { m.put(b.x + dx, b.y + dy, b.z + dz, 'cobblestone'); send() }, 30)
+    const at = { x: b.x + dx, y: b.y + dy, z: b.z + dz }
+    setTimeout(() => { m.put(at.x, at.y, at.z, 'cobblestone'); send() }, 30)
+    // live (2026-12-11): the server goes on "mining" the last cell we broke until we abort it, so a block put there
+    // breaks again a while later (the bare-hand time) — the road was reported finished with a hole in that corner
+    if (mining && at.x === mining.x && at.y === mining.y && at.z === mining.z) {
+      takenBack++
+      setTimeout(() => { if (mining && at.x === mining.x && at.y === mining.y && at.z === mining.z) m.put(at.x, at.y, at.z, 'air') }, 6000)
+    }
   }
   if (name === 'item_stack_request') {
     for (const r of p.requests) {
@@ -137,6 +147,7 @@ function sliceOk (s) {
     const end = await m.waitFor(() => m.chats().find(c => c.includes('지옥 도로 완성')), 240000)
     check('the road is finished and reported', !!end, end || roadLogs(since).slice(-12).map(l => l.split('] ').pop()).join(' | '))
     check('… every slice walled with cobblestone, open inside', [0, 1, 2].every(s => sliceOk(s) === 'ok'), [0, 1, 2].map(sliceOk).join(' / '))
+    check('… stopped mining each dug cell (abort_break), so nothing it put there broke again', aborts > 0 && takenBack === 0, `aborts ${aborts}, blocks put where the server was still mining ${takenBack}`)
     const logs = roadLogs(since)
     check('… fetched cobblestone from the supply chest on the way (a chest job)', opens >= 1 && logs.some(l => l.includes("'보급' 상자에서 보급")) && logs.some(l => l.includes('작업 시작: 상자 정리')) && logs.some(l => l.includes('작업 끝: 상자 정리')), `opens ${opens} / ${logs.filter(l => /상자/.test(l)).map(l => l.split('] ').pop()).join(' | ')}`)
     check('… took cobblestone out of it', count(box, 'cobblestone') < 192, `box ${count(box, 'cobblestone')}`)

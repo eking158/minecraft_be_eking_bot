@@ -4297,7 +4297,8 @@ async function start () {
   // ---- digging / placing single blocks (for getting out of pits) ----
   // Live-verified on the 1.26.65 server (2026-12-03):
   //  - breaking: player_auth_input carries block_action entries: start_break, continue_break every tick for the
-  //    block's bare-hand break time, then predict_break + stop_break; the server answers with update_block
+  //    block's bare-hand break time, then predict_break + stop_break; the server answers with update_block.
+  //    After that, abort_break on the next input (2026-12-11: without it the server kept mining the last cell)
   //  - placing under our feet: jump holding the jump input, and at the top of the jump send an
   //    inventory_transaction click_block on the top face of the block we stood on (placing too early, while
   //    the server still has us in that spot, makes it take the item and drop it back)
@@ -5750,6 +5751,8 @@ async function start () {
     }, placeableSlot('cobblestone') ? { block: 'cobblestone' } : {})
     return true
   }
+  // how long the last slices must stay whole after the last cobblestone before the road counts as finished
+  const ROAD_END_SETTLE_MS = 15000
   function roadTick () {
     if (!state.road && roadHere() && data.road.active && state.spawned && !state.dead) startRoadRuntime()
     if (state.pf) state.pf.maxDrop = data.road?.active && roadHere() ? 1.25 : undefined // (also while getting our things back)
@@ -5802,10 +5805,12 @@ async function start () {
     }
     if (brain.any('roadWaits')) return
     if (combatOn() && (bestWeapon()?.tier >= 4 || hasBow()) && hostileClose(10)) return // a mob close by: the fight comes first (huntTick), then we carry on
-    // the end: the last slices checked again a few seconds later (live: the server took back a floor block right
-    // after the last one was placed), then the report
+    // the end: the last slices checked again until they've stayed whole for a while after the last block we put in
+    // (live: the server took back a floor block right after the last one was placed; on 2026-12-11 it took one back
+    // 6s after it had confirmed it, and once more after a 4s check had passed — the road was reported finished with
+    // a hole in its last floor corner), then the report
     if (D.done >= D.len && !roadNext(D, D.len, true)) {
-      if (!R.endCheckAt) { R.endCheckAt = now + 4000; return }
+      if (!R.endCheckAt) { R.endCheckAt = Math.max(now + 4000, (R.lastPlaceAt || 0) + ROAD_END_SETTLE_MS); return }
       if (now < R.endCheckAt) return
       return finishRoad(R, D)
     }
@@ -6000,8 +6005,7 @@ async function start () {
       R.placeTries = R.placeKey === key ? (R.placeTries || 0) + 1 : 1; R.placeKey = key
       if (R.placeTries > 6) { roadSay(`(${key.replace(/,/g, ', ')}) 에 조약돌을 못 놓아서 멈췄어요`); return stopRoad(false) }
       return placeAt(a.cell, r => {
-        if (r === 'ok') D.stats.cobble = (D.stats.cobble || 0) + 1
-        else log('warn', `[지옥 도로] 조약돌 놓기 실패 (${key}): ${r}`)
+        if (r === 'ok') { D.stats.cobble = (D.stats.cobble || 0) + 1; R.lastPlaceAt = Date.now() } else log('warn', `[지옥 도로] 조약돌 놓기 실패 (${key}): ${r}`)
         setTimeout(() => roadFree(R), 80)
       }, { block: 'cobblestone' })
     }
@@ -7416,7 +7420,20 @@ async function start () {
     const owner = BODY.find(b => b.wants())
     if (owner) { target = null; owner.step(inputs, out) }
     state.bodyOwner = owner?.name || null
-    const { forward, blockActions, placeJump } = out
+    const { forward, placeJump } = out
+    let blockActions = out.blockActions
+    // a dig just ended: tell the server we stopped mining there (live, 2026-12-11: after the last of a run of instant
+    // breaks the server kept "mining" that cell, and every cobblestone put there — even by /setblock — broke again
+    // ~10s later, the bare-hand time; the road was reported finished with a hole in its last floor corner)
+    // (also a dig dropped half way — !stop, the road pausing — or a new one somewhere else)
+    const mined = state.minedAt; const nowDig = state.dig
+    if (mined && !state.dead && (!nowDig || nowDig.pos.x !== mined.pos.x || nowDig.pos.y !== mined.pos.y || nowDig.pos.z !== mined.pos.z)) {
+      state.minedAt = null
+      blockActions = [{ action: 'abort_break', position: { ...mined.pos }, face: mined.face }, ...(blockActions || [])]
+      if (!inputs.includes('block_action')) inputs.push('block_action')
+    }
+    if (blockActions && nowDig) state.minedAt = { pos: { ...nowDig.pos }, face: nowDig.face }
+    if (state.dead) state.minedAt = null
     if (state.holdUntil > Date.now()) target = null // just corrected by the server: re-plan before walking on
     // a creeper close by: run away from it first (whatever we were doing carries on afterwards)
     const flee = !state.dead && !state.sleeping ? checkFlee() : null
