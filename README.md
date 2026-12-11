@@ -376,6 +376,16 @@ node test/interplay-test.js # 작업끼리: 걷다가 먹기, !stop, 상자 작�
 node test/road-test.js   # 지옥 도로: 굴 파기 → 조약돌 벽, 용암 막기, !stop·이어서, 보급 상자, 완성 보고
 ```
 
+## 코드 구조
+- `bot.js`: 접속·패킷·명령어·몸 동작 표(BODY)·웹/디스코드. `start()` 안의 **kit**(`const bot = { get state () … }`)으로
+  작업 파일들에 봇의 값과 함수를 넘겨요.
+- `brain.js`: 지금 무슨 작업을 할지 고르기 (Job, Brain, Phases). `pathfinder.js` 길찾기, `world.js` 블록 지도.
+- `tasks/*.js`: 작업마다 한 파일 — `chest`, `portal`(지옥문·다른 차원으로 가기), `road`(지옥 도로·보급), `recover`(죽은 자리
+  아이템), `sleep`(잠·침대), `explore`(경로·탐험), `escape`(구덩이 탈출), `suicide`, `combat`(활·방패·사냥), `boat`(보트·탈것),
+  `eat`, `armor`, `items`(버리기). 각 파일은 `module.exports = function install (bot) { … return { 밖에서 쓰는 것 } }`.
+- `tools/split-task.js`: `start()` 의 한 부분을 `tasks/<이름>.js` 로 옮기는 도구 (TypeScript 파서로 쓰는 이름을 찾아
+  `bot.<이름>` 으로 바꾸고 kit 을 고침). `node tools/check-names.js`: 모든 파일에 없는 이름을 쓰는 곳이 없는지 확인.
+
 ## 로그
 `logs/날짜.log` 에 접속/퇴장/채팅/서버 메시지가 저장돼요.
 

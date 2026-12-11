@@ -274,7 +274,34 @@ bot.js 는 아직 쓰지 않는다. 정한 규칙:
     `작업 끝: 보급` → 도로 완성.
   - bot_1 `!portal`(지옥 방에 cheat 로 만든 지옥문) → `다른 차원으로 가기 > 지옥문 이동` → 오버월드 도착.
 - 남은 것: 지옥 도로 자체가 하는 걷기(`digWalkTo`)·도로가 스스로 시작하는 지옥 가기/돌아오기는 도로가 같이 도는 작업이라 `onEnd`
-  (`travelDim` 의 done) 를 쓴다. 파일 나누기(`tasks/*.js`)는 아직 – 작업이 `gotoTarget` 을 직접 바꾸는 것부터 함수 뒤로 숨겨야 한다.
+  (`travelDim` 의 done) 를 쓴다.
+
+**파일 나누기 결과 (2026-12-12)**: `bot.js` 8,411줄 → 약 4,100줄, 작업 13개를 `tasks/*.js` 로 (동작 변화 없음).
+- 방법: `start()` 안의 코드는 서로 수백 개의 이름을 함께 써서 손으로 옮기면 빠뜨리기 쉽다. 그래서 `tools/split-task.js` 가
+  TypeScript 파서(이미 node_modules 에 있음)로 옮길 코드가 쓰는 이름 중 `start()` 나 파일 위쪽에 있는 것을 모두 찾아
+  `bot.<이름>` 으로 바꾸고, `start()` 맨 위의 **kit**(`const bot = { get state () { return state }, … }`, `let` 은 setter 도)에
+  넣는다. 옮긴 코드가 선언한 것 중 `bot.js` 가 쓰는 것은 `const { … } = require('./tasks/<이름>')(bot)` 로 돌려받는다.
+  `gotoTarget`·`followTarget` 같은 `let` 도 kit 의 setter 로 그대로 바꿀 수 있어서, 미리 함수 뒤로 숨길 필요가 없었다.
+- `tools/check-names.js`: TypeScript 의 "Cannot find name" 만 골라 모든 파일에 없는 이름이 없는지 확인 (옮길 때마다 실행).
+- 옮긴 것 (줄 수): road 980(도로·발자취·직접 파서 가기·보급·작업 루프), boat 822(보트·탈것 조종·자동 보트), combat 417(활·방패·
+  사냥 Job), escape 396, sleep 322(잠·침대), explore 266(경로·탐험), portal 258(지옥문·다른 차원으로 가기), chest 252, eat 209,
+  suicide 209, armor 149, recover 148, items 115(버리기).
+- `bot.js` 에 남긴 것: 접속·패킷 처리, 죽음·리스폰, 몹·플레이어, 이동·길찾기·문·도구·블록 캐기/놓기 같은 여러 작업이 함께 쓰는 것,
+  작업 표, 명령어(약 700줄), BODY·tick, 웹/디스코드/관리자.
+- 함정 1개: 활 코드에 지역 변수 `B`(활 상태)가 있어서 처음엔 kit 이름 `B` 가 가려졌다 (combat-test 가 잡음). kit 이름을 `bot` 으로
+  바꾸고, 도구는 옮길 코드에 `bot` 이라는 이름이 있으면 거절한다.
+- 자리가 어색한 것 (나중에 옮길 것): `aimAt`·`hitEntity`·`fireballTick` 이 boat.js, `clickBlock` 이 sleep.js, `sendStackRequest`
+  가 items.js, `toolLeft`·`portalsHere`·`notePortal` 이 road.js, `DIRS4`·`NATURAL` 이 escape.js 에 있다 (원래 그 구역에 있던 것).
+- 테스트: 23개 파일 모두 통과, 로그에 ReferenceError/TypeError 0건.
+- 실서버(bot-test, 2026-12-12 0:32~0:47, bot_1·bot_2 를 새 코드로 다시 켬) – 파일마다 한 번씩:
+  suicide(bot_2 바다에서 `!suicide yes` → 물에 빠져 죽음, 작업 끝), boat(bot_1 `!boat ride`·leave·take), explore+recover(bot_2
+  탐험 중 죽음 → `탐험 > 아이템 찾으러 가기` → `작업 이어서: 탐험`, 바다에서 죽은 두 번은 검이 물에 떠내려가 못 찾음 – 돌판 위에선
+  되찾음), combat(bot_2 드라운드 잡음), items(썩은 살점 자동 버림), armor(철 갑옷 4개 바로 입음), eat(배고픔 6 → 빵 먹기),
+  escape(bot_1 흙 구덩이 → 나와서 `!goto` 이어서 도착), sleep(bot_1 가진 침대 놓고 잠듦), chest+road(지옥에서 조약돌 10개로
+  `!road 14 64 0 15 0` → 보급 > 상자 정리 → 완성), portal(`!portal` → `다른 차원으로 가기 > 지옥문 이동` → 지상).
+  코드 오류 로그 0건 (월드가 친구 목록에서 잠시 안 보일 때의 재접속 메시지만).
+- 실서버 중 한 번: 다시 켠 뒤 월드가 Xbox 친구 월드 목록에서 사라져 봇들이 못 들어감 (bot_main 은 예전 연결로 남아 있었음).
+  호스트가 월드를 다시 여니 바로 들어감.
 
 5단계 순서 (괄호는 지금 bot.js 대략 줄 수):
 
