@@ -367,7 +367,36 @@ module.exports = function install (bot) {
   // Combat mode off: only what's within reach is hit back. Never while eating, sleeping, digging/placing, running from
   // a creeper (the task table: holdsHunt without letsDefend). Name-tagged mobs never; zombified piglins only when one is
   // right on us (left alone they leave us alone — hitting one sets the whole group on us).
-  const KITE_NEAR = 2.2
+  const KITE_NEAR = 2.6 // (asked for: step back a little as soon as one comes close — was 2.2)
+  // ---- critical hits: jump, hit on the way down (Bedrock: 1.5× damage while falling) — asked for, faster kills ----
+  // The jump is our own arc (like stepping up a block: 0.42 up, gravity 0.08, drag 0.98), run as a BODY row (hopTick)
+  // so walking waits. Only standing free, on the ground, nothing over our head, not in water. While going up we hold
+  // our hits; on the way down (~0.3s) everything in reach whose clock is up gets hit — all of them crits.
+  bot.state.hop = null // { vy, y0, falling }
+  function canHop () {
+    const why = hopBlocked(); if (why && bot.state.guard && !bot.state.guard.noHopSaid) { bot.state.guard.noHopSaid = true; bot.log('info', `치명타 점프 못 해요: ${why}`) }
+    return !why
+  }
+  function hopBlocked () {
+    if (bot.data.settings.combat?.crit === false || bot.state.hop || bot.state.stepIn || bot.state.eat) return 'busy'
+    const pf = bot.state.pf = bot.state.pf || Object.assign(new (require('../pathfinder').Pathfinder)(bot.state.world), { breakLeaves: true }) // (none yet right after joining)
+    const c = bot.feetCell()
+    if (pf.isWater?.(c.x, c.y, c.z)) return '물속'
+    if (!bot.blockInfo(c.x, c.y - 1, c.z)?.solid) return `발밑이 비었어요 (${c.x}, ${c.y - 1}, ${c.z}: ${bot.blockInfo(c.x, c.y - 1, c.z)?.name || '?'})` // (on the ground)
+    for (const h of [2, 3]) if (bot.blockInfo(c.x, c.y + h, c.z)?.solid) return '머리 위가 막혔어요' // (room to jump)
+    return null
+  }
+  function hopTick (inputs) {
+    const H = bot.state.hop; const me = bot.state.me
+    if (H.vy == null) { H.vy = 0.42; H.y0 = me.pos.y; H.at = Date.now(); inputs.push('start_jumping') }
+    if (Date.now() - H.at > 1500) { bot.state.hop = null; return false } // (moved by the server mid-jump: give it up)
+    if (H.vy > 0) inputs.push('jump_down', 'jumping', 'want_up')
+    me.pos = { ...me.pos, y: me.pos.y + H.vy }
+    H.vy = (H.vy - 0.08) * 0.98
+    H.falling = H.vy < 0
+    if (me.pos.y <= H.y0) { me.pos = { ...me.pos, y: H.y0 }; bot.state.hop = null }
+    return false
+  }
   const guardRange = () => { const r = Number(bot.data.settings.combat?.range); return Number.isFinite(r) && r >= 1 ? r : 4 }
   bot.state.guard = null // { since, hits, last }: fighting what's round us right now (for "what we're doing")
   const mobCenter = mob => ({ x: mob.pos.x, y: mob.pos.y + Math.min(0.8, (mob.height || 1.6) / 2), z: mob.pos.z })
@@ -427,7 +456,7 @@ module.exports = function install (bot) {
     bot.log('info', `활을 쏘는 ${bot.mobLabel(bot.shortName(a.mob.type))}에게 가요 (${a.d.toFixed(1)}블록)`)
   }
   function guardTick () {
-    if (!bot.state.spawned || bot.state.dead || !bot.state.me.pos) { bot.state.guard = null; return }
+    if (!bot.state.spawned || bot.state.dead || !bot.state.me.pos) { bot.state.guard = null; bot.state.hop = null; return }
     if (bot.busyOtherwise() && !bot.onlyDefend()) return
     const strong = bot.bestWeapon(); const meleeOk = !!(strong && strong.tier >= 4)
     const ordered = !!bot.state.huntOrder
@@ -448,7 +477,13 @@ module.exports = function install (bot) {
     if (bot.state.bow) cancelBow()
     // keep our distance when nothing else moves us (standing about, staying put, the hunt order between walks)
     const free = !bot.state.stepIn && !bot.state.dig && !bot.state.place && !bot.followTarget && (!bot.gotoTarget || bot.gotoTarget.hunt)
-    if (free && now - (G.kiteAt || 0) > 500) {
+    // a crit jump comes first: one close in that we can hit again (the hit on the way down knocks it back anyway).
+    // Only with one close in: up there our eyes are higher, one at the edge of reach would be out of it — and jumping
+    // over and over must not keep us from stepping in to one that isn't in reach yet (live: within 2.5 it never happened —
+    // stepping back at 2.6 kept them out of it; the hits on the way down still need reach ≤ 3 from up there). A crowd (3+ within 5 blocks): no
+    // jumping — holding our hits on the way up lets them all reach us
+    if (free && !bot.state.hop && near.some(n => n.reach <= bot.REACH - 0.15 && now - (n.mob.ourHitAt || 0) >= bot.HIT_EVERY_MS - 300) && near.filter(n => n.d < 5).length < 3 && canHop()) { bot.state.hop = { vy: null, y0: null, falling: false }; if (!G.hopSaid) { G.hopSaid = true; bot.log('info', '치명타 점프를 해요') } }
+    if (free && !bot.state.hop && now - (G.kiteAt || 0) > 500) {
       const melee = n => !/skeleton|stray|bogged|parched|pillager|witch/.test(bot.shortName(n.mob.type))
       const crowd = near.filter(melee).length >= 3 && near.some(n => melee(n) && n.d < STAND_AT) // (and one of them on us)
       const gap = crowd ? openSide(near.filter(melee)) : null
@@ -457,6 +492,7 @@ module.exports = function install (bot) {
       else if (!near.some(n => n.reach <= bot.REACH)) { if (stepAround(near, 'in')) G.kiteAt = now } // in range, out of reach: one step in
     }
     if (now - (G.hitAt || 0) < 45) return // (one hit a tick at most)
+    if (bot.state.hop && !bot.state.hop.falling) { bot.state.faceUntil = now + 300; return } // (going up: save the hits for the way down)
     const ready = near.filter(n => n.reach <= bot.REACH && now - (n.mob.ourHitAt || 0) >= bot.HIT_EVERY_MS)
     if (!ready.length) { // nothing to hit this tick: face what's most dangerous (the shield only stops what's in front)
       const archer = !near.some(n => n.reach <= bot.REACH) && archerOnUs()?.mob
@@ -464,8 +500,8 @@ module.exports = function install (bot) {
     }
     if (!holdWeapon(strong)) return
     const n = ready[0]
-    n.mob.ourHitAt = now; n.mob.ourHits = (n.mob.ourHits || 0) + 1
-    G.hitAt = now; G.hits++
+    n.mob.ourHitAt = now; n.mob.ourHits = (n.mob.ourHits || 0) + 1; if (bot.state.hop?.falling) n.mob.ourCrits = (n.mob.ourCrits || 0) + 1
+    G.hitAt = now; G.hits++; if (bot.state.hop?.falling) G.crits = (G.crits || 0) + 1
     bot.state.faceUntil = now + 300
     hitEntity(n.id, mobCenter(n.mob))
   }
@@ -474,7 +510,7 @@ module.exports = function install (bot) {
   //           hit them and out of where they hit us
   //  'in'   – toward the closest one, to ~2.6 from it, never closer than KITE_NEAR to any of them
   // false when there's no better cell
-  const STAND_AT = 2.6
+  const STAND_AT = 2.75 // (stepping in: just outside KITE_NEAR)
   // the way out when the mobs come from one side: the middle of the widest gap between them (as seen from us), if it's
   // 150° or more; null when they're all round us (backing off then only runs into the ones behind — stand and fight)
   function openSide (mobs) {
@@ -497,8 +533,8 @@ module.exports = function install (bot) {
     // (retreat: away from their middle, as far from the closest as we can; we walk faster than they do, so the first to
     //  catch up gets hit on its own)
     const mid = { x: few.reduce((a, n) => a + n.mob.pos.x, 0) / few.length, z: few.reduce((a, n) => a + n.mob.pos.z, 0) / few.length }
-    const score = p => (how === 'retreat' ? (dir ? (p.x - c.x) * dir.x + (p.z - c.z) * dir.z : 0) + 0.2 * dmin(p) + 0.1 * bot.dist2d({ x: p.x + 0.5, z: p.z + 0.5 }, mid) : how === 'away' ? Math.min(dmin(p), 2.7) : -Math.abs(dto(p) - STAND_AT)) // (2.7 across + the eye height: still within 3)
-    const ok = p => (how === 'retreat' ? true : how === 'away' ? dmin(p) >= 1.6 && dto(p) <= 2.8 : dmin(p) >= KITE_NEAR) // (away: the closest still in reach)
+    const score = p => (how === 'retreat' ? (dir ? (p.x - c.x) * dir.x + (p.z - c.z) * dir.z : 0) + 0.2 * dmin(p) + 0.1 * bot.dist2d({ x: p.x + 0.5, z: p.z + 0.5 }, mid) : how === 'away' ? Math.min(dmin(p), 2.8) : -Math.abs(dto(p) - STAND_AT)) // (2.8 across + the eye height: still within 3)
+    const ok = p => (how === 'retreat' ? true : how === 'away' ? dmin(p) >= 1.6 && dto(p) <= 2.85 : dmin(p) >= KITE_NEAR) // (away: the closest still in reach)
     const here = score(c)
     let best = null
     for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
@@ -622,7 +658,7 @@ module.exports = function install (bot) {
   // a mob we hit is gone: count it for the hunt order and remember where, for its drops
   function noteKill (mob) {
     if (!mob.ourHits || Date.now() - (mob.ourHitAt || 0) > 5000) return
-    bot.log('info', `${bot.withEul(bot.mobLabel(bot.shortName(mob.type)))} 잡았어요 (${mob.ourHits}번 때림)`)
+    bot.log('info', `${bot.withEul(bot.mobLabel(bot.shortName(mob.type)))} 잡았어요 (${mob.ourHits}번 때림${mob.ourCrits ? `, 치명타 ${mob.ourCrits}` : ''})`)
     const H = bot.state.huntOrder
     if (H) { H.kills++; H.loot.push({ pos: { ...mob.pos }, until: Date.now() + 60000 }); if (H.target && bot.state.mobs.get(H.target.id) === undefined) H.target = null }
   }
@@ -699,5 +735,5 @@ module.exports = function install (bot) {
     })
   }
 
-  return { arrowCount, bowSlot, closeInvScreen, finishOffhand, finishWeaponMove, fireballTick, guardRange, guardTick, hasBow, hasShieldOff, hitEntity, holdWeapon, huntOrderText, huntRadius, onMobGone, onMobHurt, shieldTick, startHuntOrder }
+  return { arrowCount, bowSlot, closeInvScreen, finishOffhand, finishWeaponMove, fireballTick, guardRange, guardTick, hasBow, hasShieldOff, hitEntity, holdWeapon, hopTick, huntOrderText, huntRadius, onMobGone, onMobHurt, shieldTick, startHuntOrder }
 }

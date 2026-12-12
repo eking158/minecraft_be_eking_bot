@@ -15,6 +15,7 @@ const mobs = new Map(); let nextMob = 900n
 const hits = new Map()
 const hitTimes = new Map() // our hits on each mob, when
 let knockback = false // (only for the mobs that walk at us)
+let crits = 0
 function addMob (type, x, z, { hp = 3, drop = 'rotten_flesh', metadata = [], y = 64 } = {}) {
   const id = nextMob++
   mobs.set(String(id), { type, hp, drop, pos: { x, y, z } })
@@ -35,7 +36,9 @@ function hitMob (id) {
       if (mb && knockback) { const dx = mb.pos.x - me.x; const dz = mb.pos.z - me.z; const d = Math.hypot(dx, dz) || 1; mb.pos.x += dx / d * 0.8; mb.pos.z += dz / d * 0.8; m.client.emit('move_entity', { runtime_entity_id: BigInt(id), flags: 0, position: { x: mb.pos.x, y: 64, z: mb.pos.z }, rotation: { x: 0, y: 0, z: 0 } }) }
     }
     const mob = mobs.get(id)
-    if (mob && --mob.hp <= 0) {
+    const crit = !!m.botState().hop?.falling // (the game: 1.5× while falling)
+    if (crit) crits++
+    if (mob && (mob.hp -= crit ? 1.5 : 1) <= 0) {
       mobs.delete(id)
       setTimeout(() => {
         m.client.emit('remove_entity', { entity_id_self: -BigInt(id) })
@@ -108,7 +111,8 @@ const removeAll = () => { for (const id of mobs.keys()) m.client.emit('remove_en
     const r = await ask('!hunt')
     check('!hunt: says where and how far', r.includes('32블록') && r.includes('사냥'), r)
     await m.waitFor(() => !mobs.has(z), 15000)
-    check('!hunt: walked up and killed it with the sword', !mobs.has(z) && hits.get(z) >= 3)
+    check('!hunt: walked up and killed it with the sword', !mobs.has(z) && hits.get(z) >= 2) // (2 with crits)
+    check('… with critical hits (jumped, hit on the way down: 2 hits instead of 3)', crits > 0 && hits.get(z) === 2, `crits ${crits}, hits ${hits.get(z)}`)
     check('… after moving the sword into the hotbar', inv.slice(0, 9).some(x => x.network_id === IDS.diamond_sword))
     await m.waitFor(() => !drops.length, 8000)
     check('… and picked up what it dropped', drops.length === 0, JSON.stringify(drops))

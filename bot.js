@@ -1693,7 +1693,7 @@ async function start () {
   state.roam = null // { anchor, nextAt }
   function combatOn () { return !!data.settings.combat?.enabled }
 
-  const { arrowCount, bowSlot, closeInvScreen, finishOffhand, finishWeaponMove, fireballTick, guardRange, guardTick, hasBow, hasShieldOff, hitEntity, holdWeapon, huntOrderText, huntRadius, onMobGone, onMobHurt, shieldTick, startHuntOrder } = require('./tasks/combat')(bot)
+  const { arrowCount, bowSlot, closeInvScreen, finishOffhand, finishWeaponMove, fireballTick, guardRange, guardTick, hasBow, hasShieldOff, hitEntity, holdWeapon, hopTick, huntOrderText, huntRadius, onMobGone, onMobHurt, shieldTick, startHuntOrder } = require('./tasks/combat')(bot)
 
   const { RecoverJob, lootText, noteDeathLoot, noteValuables, recoverDied, startRecover } = require('./tasks/recover')(bot)
 
@@ -1814,7 +1814,8 @@ async function start () {
     { name: '구덩이 탈출', wants: () => state.escape?.move, step: (inputs, out) => { if (escapeMoveTick(state.escape, inputs)) out.forward = true } },
     { name: '스스로 죽기', wants: () => state.suicide && ['drown', 'fall', 'wait'].includes(state.suicide.phase), step: (inputs, out) => { if (suicideTick(state.suicide, inputs)) out.forward = true } },
     { name: '블록 놓기', wants: () => state.place && !state.eat, step: (inputs, out) => { out.placeJump = placeTick(state.place); checkPlace() } },
-    { name: '들어가기', wants: () => state.stepIn, step: (inputs, out) => { if (stepInTick(inputs)) out.forward = true } }
+    { name: '들어가기', wants: () => state.stepIn, step: (inputs, out) => { if (stepInTick(inputs)) out.forward = true } },
+    { name: '치명타 점프', wants: () => state.hop, step: inputs => hopTick(inputs) } // (guardTick: hit on the way down)
   ]
   // checks run while alive, before moving, in this order: [every n ticks, at tick % n === offset, what]
   const WHILE_ALIVE = [
@@ -2190,7 +2191,7 @@ async function start () {
       nearby: [...state.entities.values()].map(e => ({ name: e.name, pos: toFeet(e.pos), biome: biomeOf(e.pos)?.ko || null, distance: +dist3d(e.pos, state.me.pos).toFixed(1) })),
       alertMobs: [...state.mobs.values()]
         .filter(m => data.settings.alertMobs.includes(shortName(m.type)) && canSeeMob(m))
-        .map(m => ({ type: mobLabel(shortName(m.type)), distance: +dist3d(m.pos, state.me.pos).toFixed(1) })),
+        .map(m => ({ type: mobLabel(shortName(m.type)), distance: +dist3d(m.pos, state.me.pos).toFixed(1), ...(m.width ? { size: +m.width.toFixed(2) } : {}) })), // (size: slimes, magma cubes)
       mobCount: state.mobs.size,
       route: state.route ? { stops: state.route.stops.map(s => s.name), i: state.route.i, loop: state.route.loop } : null,
       explore: state.explore ? { chunks: state.explore.visited.size, radius: state.explore.radius, backtracking: state.explore.backtracking, waiting: !!state.explore.waiting } : null,
