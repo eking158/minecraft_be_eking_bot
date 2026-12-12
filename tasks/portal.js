@@ -207,10 +207,10 @@ module.exports = function install (bot) {
   class TravelJob extends Job {
     constructor (dim) {
       super('다른 차원으로 가기', { everyTicks: 10, offset: 8 })
-      this.dim = dim; this.order = 1.8; this.phase = 'start'; this.result = null; this.why = null
+      this.dim = dim; this.order = 1.8; this.phase = 'start'; this.result = null; this.why = null; this.checks = 0
     }
 
-    begin () {
+    begin (afterWalk = false) {
       if (this.result) return
       if (bot.state.dimChange) { this.phase = 'loading'; return } // still loading in: tick tries again
       if (bot.state.world.dimension === this.dim) return this.end('done')
@@ -220,6 +220,9 @@ module.exports = function install (bot) {
         if (r) this.end(r === 'ok' ? 'done' : 'failed', r === 'ok' ? null : r)
         return
       }
+      // walked all the way to the one we used and still no portal to step into there (broken, or never loaded): don't
+      // walk to the same spot again (it did, forever)
+      if (afterWalk) return this.end('failed', `지옥문이 있던 자리 (${this.known.x}, ${this.known.y}, ${this.known.z}) 근처에 들어갈 지옥문이 없어요`)
       const known = knownPortal()
       if (!known) return this.end('failed', `${bot.DIM_KO[bot.state.world.dimension]}에서 지옥문 위치를 몰라요`)
       this.phase = 'walk'; this.known = known
@@ -230,7 +233,7 @@ module.exports = function install (bot) {
         timeoutSec: 1800,
         onDone: r => {
           if (!bot.brain.isRunning(this) || this.phase !== 'walk') return
-          if (r === 'arrived' || bot.dist3d(known, bot.toFeet(bot.state.me.pos)) < 30) return this.begin() // (a portal within 48 now)
+          if (r === 'arrived' || bot.dist3d(known, bot.toFeet(bot.state.me.pos)) < 30) return this.begin(true) // (a portal within 48 now)
           this.end('failed', `지옥문까지 못 갔어요 (${r})`)
         }
       })
@@ -240,6 +243,13 @@ module.exports = function install (bot) {
     tick () {
       if (this.result) return { result: this.result, why: this.why }
       if (this.phase === 'loading' && !bot.state.dimChange) this.begin()
+      // walking to a portal we've used: one we can step into came within 48 blocks on the way (live, bot_test
+      // 2026-12-12: the one picked at the start was 20 blocks up and the walk stalled 5 blocks from another) → take it
+      if (this.phase === 'walk' && ++this.checks % 4 === 0 && portalEntries().length) {
+        bot.log('move', '가는 길에 들어갈 수 있는 지옥문이 보여서 그쪽으로 가요')
+        bot.gotoTarget = null; bot.state.nav = null
+        this.begin()
+      }
       return 'running'
     }
 
