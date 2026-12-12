@@ -179,10 +179,20 @@ module.exports = function install (bot) {
           if (!st) { reply(`사용법: ${bot.PREFIX}combat style melee|ranged (근접/원거리) · 지금: ${c.style === 'ranged' ? '원거리' : '근접'}`); break }
           c.style = st; bot.saveData(); reply(st === 'ranged' ? '원거리를 선호할게요: 활과 화살이 있으면 떨어져서 쏘고, 바짝 붙으면 검으로 싸워요' : '근접을 선호할게요: 검·도끼로 싸우고, 근접 무기가 없을 때만 활을 써요'); break
         }
+        if ((a === 'shield' || a === '방패') && (b === 'hit' || b === '공격')) { // !combat shield hit on|off: keep it up while hitting
+          const v = (args[2] || '').toLowerCase()
+          if (!on(v) && !off(v)) { reply(`사용법: ${bot.PREFIX}combat shield hit on|off · 지금: ${c.shieldHit !== false ? '켜짐' : '꺼짐'}`); break }
+          c.shieldHit = on(v); bot.saveData(); reply(c.shieldHit ? '때리는 동안에도 방패를 들고 있을게요' : '때릴 땐 방패를 내릴게요'); break
+        }
         if (a === 'shield' || a === '방패') {
           if (!on(b) && !off(b)) { reply(`사용법: ${bot.PREFIX}combat shield on|off · 지금: ${c.shield === false ? '꺼짐' : '켜짐'}`); break }
           c.shield = on(b); bot.saveData(); if (!c.shield) bot.state.shieldUp = false
           reply(c.shield ? '방패가 있으면 왼손에 들고, 몹이 가까이 오면 막을게요' : '방패를 쓰지 않을게요'); break
+        }
+        if (a === 'range' || a === '범위') { // !combat range <blocks>: only mobs this close are dealt with
+          const n = Number(b)
+          if (!b || !Number.isFinite(n) || n < 1 || n > 8) { reply(`사용법: ${bot.PREFIX}combat range <1~8> · 지금: ${bot.guardRange()}블록 안으로 온 몹만 상대해요 (쫓아가지 않아요)`); break }
+          c.range = Math.round(n * 2) / 2; bot.saveData(); reply(`${c.range}블록 안으로 온 적대적인 몹만 상대할게요 (쫓아가지 않아요. 쫓아가서 잡을 땐 ${bot.PREFIX}hunt)`); break
         }
         if (a === 'hunt' && Number.isFinite(Number(b)) && b !== '') {
           const n = Math.round(Number(b)); if (n < 0 || n > 256) { reply('음식 개수는 0~256 사이로 적어주세요'); break }
@@ -194,7 +204,7 @@ module.exports = function install (bot) {
           const w = bot.bestWeapon()
           const withBow = bot.hasBow()
           const arms = [w && w.tier >= 4 ? bot.itemLabel(w.it.name) : null, withBow ? `활(화살 ${bot.arrowCount()}개)` : null].filter(Boolean)
-          reply(arms.length ? `전투 모드 켰어요 (${c.style === 'ranged' ? '원거리' : '근접'} 선호). ${bot.withRo(arms.join(', '))} 적대적인 몹을 잡을게요 (가만히 있을 땐 주변을 돌아다니며 사냥, 이동 중엔 가까이 온 몹만)` : '전투 모드 켰어요. 다이아몬드 이상 검·도끼나 활과 화살이 있어야 싸울 수 있어요. 봇 근처에 던져 주세요')
+          reply(arms.length ? `전투 모드 켰어요 (${c.style === 'ranged' ? '원거리' : '근접'} 선호). ${bot.withRo(arms.join(', '))} ${bot.guardRange()}블록 안으로 온 적대적인 몹을 잡을게요 (쫓아가지 않아요. 쫓아가서 잡을 땐 ${bot.PREFIX}hunt)` : '전투 모드 켰어요. 다이아몬드 이상 검·도끼나 활과 화살이 있어야 싸울 수 있어요. 봇 근처에 던져 주세요')
           break
         }
         if (off(a)) {
@@ -205,6 +215,21 @@ module.exports = function install (bot) {
         const w = bot.bestWeapon(); const sw = bot.bestWeapon(['sword'])
         const h = bot.state.hunt && bot.state.mobs.get(bot.state.hunt.id)
         reply(`전투 모드 ${c.enabled ? '켜짐' : '꺼짐'} (${c.style === 'ranged' ? '원거리' : '근접'} 선호) / 무기: ${w ? `${bot.itemLabel(w.it.name)}${w.tier >= 4 ? '' : ' (근접 전투엔 다이아몬드 이상 필요)'}` : '없음'} / 활: ${bot.bowSlot() >= 0 ? `있음, 화살 ${bot.arrowCount()}개` : '없음'} / 방패: ${bot.hasShieldOff() ? '왼손에 듦' : bot.state.inventory.some(it => it?.name === 'shield') ? '있음' : '없음'}${c.shield === false ? ' (안 씀)' : ''} / 동물 사냥 ${c.hunt === false ? '꺼짐' : `켜짐 (음식 ${c.huntBelow ?? 8}개 이하일 때, ${sw && sw.tier >= 2 ? `${bot.itemLabel(sw.it.name)}, 지금 음식 ${bot.foodCount()}개` : '돌 검 이상 필요'})`}${h ? ` / 지금 상대: ${bot.mobLabel(bot.shortName(h.type))}` : ''}`)
+        break
+      }
+      case 'hunt': case '사냥': { // !hunt [radius]: stop what we're doing, go after hostile mobs round here; !hunt range <n>
+        const a = (args[0] || '').toLowerCase()
+        if (a === 'range' || a === '범위') {
+          const n = Number(args[1])
+          if (!args[1] || !Number.isFinite(n) || n < 4 || n > 128) { reply(`사용법: ${bot.PREFIX}hunt range <4~128> · 지금: ${bot.huntRadius()}블록`); break }
+          bot.data.settings.combat.huntRadius = Math.round(n); bot.saveData(); reply(`${bot.PREFIX}hunt 는 명령을 받은 자리에서 ${Math.round(n)}블록 안의 몹을 사냥해요`); break
+        }
+        if (a === 'status' || a === '상태') { reply(bot.state.huntOrder ? bot.huntOrderText() : `사냥하고 있지 않아요 (${bot.PREFIX}hunt 로 시작, 반경 ${bot.huntRadius()}블록)`); break }
+        if (a && !Number.isFinite(Number(a))) { reply(`사용법: ${bot.PREFIX}hunt [반경] / ${bot.PREFIX}hunt range <블록> / ${bot.PREFIX}hunt status / 멈추기 ${bot.PREFIX}stop`); break }
+        const r = a ? Math.round(Number(a)) : bot.huntRadius()
+        if (r < 4 || r > 128) { reply('반경은 4~128블록 사이로 적어주세요'); break }
+        if (!bot.state.me.pos) { reply('아직 봇 위치를 몰라요'); break }
+        bot.startHuntOrder(r, reply)
         break
       }
       case 'road': case '도로': case '지옥도로': { // !road x1 y z1 x2 z2 [over] | stop | status | cancel | chest <names>

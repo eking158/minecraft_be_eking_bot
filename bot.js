@@ -197,6 +197,9 @@ if (typeof data.settings.autoEat !== 'object' || !data.settings.autoEat) data.se
 if (typeof data.settings.combat !== 'object' || !data.settings.combat) data.settings.combat = { enabled: false, hunt: true }
 if (!Number.isFinite(data.settings.combat.huntBelow)) data.settings.combat.huntBelow = 8
 if (!['melee', 'ranged'].includes(data.settings.combat.style)) data.settings.combat.style = 'melee' // preferred fighting style
+if (!Number.isFinite(data.settings.combat.range)) data.settings.combat.range = 4 // only mobs this close are dealt with (asked for: never gone after)
+if (!Number.isFinite(data.settings.combat.huntRadius)) data.settings.combat.huntRadius = 32 // !hunt: round the spot it was given
+if (data.settings.combat.shieldHit === undefined) data.settings.combat.shieldHit = true // keep the shield up while hitting (live: 3 hits instead of 5 against 12 mobs, the hits still land)
 if (data.settings.combat.shield === undefined) data.settings.combat.shield = true // hold a shield in the left hand and block // hunt animals only with this much food or less
 // going back for our things after dying: on/off and which items count as worth it (parts of item ids; '인챈트' = anything enchanted)
 const RECOVER_DEFAULT = ['diamond', 'netherite', 'emerald', 'elytra', 'totem_of_undying', 'enchanted_golden_apple', 'shulker_box', 'trident', 'nether_star', 'heart_of_the_sea', 'beacon', '인챈트']
@@ -627,7 +630,6 @@ async function start () {
     get bowSlot () { return bowSlot },
     get brain () { return brain },
     get busyOtherwise () { return busyOtherwise },
-    get onlyDefend () { return onlyDefend },
     get cancelTasks () { return cancelTasks },
     get canSeeBlock () { return canSeeBlock },
     get canSeeMob () { return canSeeMob },
@@ -680,13 +682,17 @@ async function start () {
     get gameClock () { return gameClock },
     get gameDay () { return gameDay },
     get gotoTarget () { return gotoTarget }, set gotoTarget (v) { gotoTarget = v },
+    get guardRange () { return guardRange },
     get hasBow () { return hasBow },
     get hasShieldOff () { return hasShieldOff },
     get HIT_EVERY_MS () { return HIT_EVERY_MS },
     get hitEntity () { return hitEntity },
     get holdWeapon () { return holdWeapon },
     get HOSTILE_IDS () { return HOSTILE_IDS },
+    get huntOrderText () { return huntOrderText },
+    get huntRadius () { return huntRadius },
     get idleText () { return idleText },
+    get inRoad () { return inRoad },
     get isNight () { return isNight },
     get isSibling () { return isSibling },
     get itemLabel () { return itemLabel },
@@ -705,6 +711,7 @@ async function start () {
     get nearestChest () { return nearestChest },
     get nextToWalkable () { return nextToWalkable },
     get notify () { return notify },
+    get onlyDefend () { return onlyDefend },
     get onTheMove () { return onTheMove },
     get otherDim () { return otherDim },
     get parseDuration () { return parseDuration },
@@ -742,6 +749,7 @@ async function start () {
     get startEat () { return startEat },
     get startExplore () { return startExplore },
     get startGoto () { return startGoto },
+    get startHuntOrder () { return startHuntOrder },
     get startRecover () { return startRecover },
     get startRide () { return startRide },
     get startRoute () { return startRoute },
@@ -1060,13 +1068,23 @@ async function start () {
     if (String(p.runtime_entity_id) !== state.me.runtimeId) return
     for (const a of p.attributes || []) {
       if (a.name === 'minecraft:health') {
+        noteHurt(state.me.health, a.current)
         state.me.health = a.current; state.me.maxHealth = a.max
         if (a.current <= 0) onDeath(); else if (state.dead && state.respawnRequestedAt) onAlive()
       }
       if (a.name === 'minecraft:player.hunger') { state.me.hunger = a.current; onHungerChanged() }
     }
   })
+  // lost health: say how much and what was round us (to see which mobs get hits in — asked for: no hits at all)
+  function noteHurt (before, now) {
+    if (before == null || now == null || now >= before || state.dead || !state.me.pos) return
+    const f = toFeet(state.me.pos)
+    const near = [...state.mobs.values()].filter(m => HOSTILE_IDS.includes(shortName(m.type)) && dist3d(m.pos, f) < 16).map(m => ({ t: mobLabel(shortName(m.type)), d: dist3d(m.pos, f) })).sort((a, b) => a.d - b.d).slice(0, 4)
+    log('hurt', `체력 ${before} → ${now} (-${+(before - now).toFixed(1)})${near.length ? `, 가까운 몹: ${near.map(n => `${n.t} ${n.d.toFixed(1)}`).join(', ')}` : ''}${state.shieldUp ? ' · 방패 듦' : ''}`)
+    state.hurtLog = [...(state.hurtLog || []).filter(h => Date.now() - h.at < 600000), { at: Date.now(), d: before - now }]
+  }
   client.on('set_health', p => {
+    noteHurt(state.me.health, p.health)
     state.me.health = p.health
     if (p.health <= 0) onDeath(); else if (state.dead && state.respawnRequestedAt) onAlive()
   })
@@ -1675,7 +1693,7 @@ async function start () {
   state.roam = null // { anchor, nextAt }
   function combatOn () { return !!data.settings.combat?.enabled }
 
-  const { arrowCount, bowSlot, closeInvScreen, finishOffhand, finishWeaponMove, fireballTick, hasBow, hasShieldOff, hitEntity, holdWeapon, onMobGone, onMobHurt, shieldTick } = require('./tasks/combat')(bot)
+  const { arrowCount, bowSlot, closeInvScreen, finishOffhand, finishWeaponMove, fireballTick, guardRange, guardTick, hasBow, hasShieldOff, hitEntity, holdWeapon, huntOrderText, huntRadius, onMobGone, onMobHurt, shieldTick, startHuntOrder } = require('./tasks/combat')(bot)
 
   const { RecoverJob, lootText, noteDeathLoot, noteValuables, recoverDied, startRecover } = require('./tasks/recover')(bot)
 
@@ -1723,7 +1741,7 @@ async function start () {
 
   const { TravelJob, onDimensionArrived, otherDim, sendStillInput, stepInTick, travelDim, walkOnto } = require('./tasks/portal')(bot)
 
-  const { ROAD_JUNK, cobbleCount, digWalkTo, noteTrail, roadCell, roadHere, roadNeeds, roadStatus, setupRoad, stopRoad } = require('./tasks/road')(bot)
+  const { ROAD_JUNK, cobbleCount, digWalkTo, inRoad, noteTrail, roadCell, roadHere, roadNeeds, roadStatus, setupRoad, stopRoad } = require('./tasks/road')(bot)
 
   const { deadlyDrop, startSuicide, suicidePlan, suicideTick } = require('./tasks/suicide')(bot)
 
@@ -1821,6 +1839,7 @@ async function start () {
     state.tick++
     brain.observe() // (for how long each task has been going on: brain.describe)
     fireballTick()
+    guardTick() // (hostile mobs within combat.range: hit, spread over all of them)
     if (state.dimChange) { checkDimChange(); if (state.dimChange) { sendStillInput(); return } }
     checkTime()
     if (state.dead) {
@@ -2031,7 +2050,7 @@ async function start () {
     }
 
     runEvery(TASK_TICKS)
-    if (state.tick % 20n === 5n) checkStuck(!!(target && (aim || climb || navInfo)) && !state.eat)
+    if (state.tick % 20n === 5n) checkStuck(!!(target && (aim || climb || navInfo)) && !state.eat, !!(gotoTarget || followTarget) && !state.dead) // (not target: it's null for a moment after a pull-back)
     if (!aim) {
       if (state.sprinting && !(state.stepIn?.quick && forward)) { inputs.push('stop_sprinting'); state.sprinting = false }
       if (state.swimming) { inputs.push('stop_swimming'); state.swimming = false }

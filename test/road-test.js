@@ -160,6 +160,21 @@ function sliceOk (s) {
     check('… and !status no longer says the road', !doing.includes('지옥 도로'), doing)
   }
 
+  { // inside the finished road, shut off at both ends (like a tube between two portals): a walk that can't go on
+    // doesn't start a pit escape in there (live: it pillared 4 cobblestones up inside the finished road). (The real
+    // trigger is 4 × 30s of not moving; the test asks the same question straight away.)
+    for (let z = -2; z <= 2; z++) for (let y = 64; y <= 67; y++) m.put(-1, y, z, 'cobblestone')
+    m.client.emit('move_player', { runtime_id: 1n, position: { x: 1.5, y: 64 + 1.62, z: 0.5 }, mode: 'teleport' }); await m.wait(500)
+    const shut = global.__botBlocks.trappedHere()
+    const p0 = places; const d0 = digs; const since2 = m.logs.length
+    m.say('Eking The God', '!goto 12 64 0'); await m.waitFor(() => m.botState().nav, 3000)
+    const started = global.__botBlocks.escapeThenResume()
+    await m.wait(1500)
+    check('inside the finished road, shut at both ends: looks like a pit', shut === true)
+    check('… but no pit escape in there: nothing put or dug', started === false && !m.botState().escape && !m.logs.slice(since2).some(l => l.includes('구덩이에 갇혔어요')) && places === p0 && digs === d0, `started ${started}, placed ${places - p0}, dug ${digs - d0}`)
+    m.say('Eking The God', '!stop'); await m.wait(300)
+  }
+
   m.cleanup()
   process.exit(done() ? 1 : 0)
 })().catch(e => { m.print(e); process.exit(1) })

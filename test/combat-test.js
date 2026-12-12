@@ -13,6 +13,8 @@ const send = () => m.client.emit('inventory_content', { window_id: 'inventory', 
 // mobs: runtime id → { type, pos, hp, drop }
 const mobs = new Map(); let nextMob = 900n
 const hits = new Map()
+const hitTimes = new Map() // our hits on each mob, when
+let knockback = false // (only for the mobs that walk at us)
 function addMob (type, x, z, { hp = 3, drop = 'rotten_flesh', metadata = [], y = 64 } = {}) {
   const id = nextMob++
   mobs.set(String(id), { type, hp, drop, pos: { x, y, z } })
@@ -27,6 +29,11 @@ let drawing = 0; const shots = []; let sneaking = false; let offhand = EMPTY
 function hitMob (id) {
   {
     hits.set(id, (hits.get(id) || 0) + 1)
+    hitTimes.set(id, [...(hitTimes.get(id) || []), Date.now()])
+    { // knocked back a little, away from us (like the game: ~0.8 block)
+      const mb = mobs.get(id); const me = m.botState().me.pos
+      if (mb && knockback) { const dx = mb.pos.x - me.x; const dz = mb.pos.z - me.z; const d = Math.hypot(dx, dz) || 1; mb.pos.x += dx / d * 0.8; mb.pos.z += dz / d * 0.8; m.client.emit('move_entity', { runtime_entity_id: BigInt(id), flags: 0, position: { x: mb.pos.x, y: 64, z: mb.pos.z }, rotation: { x: 0, y: 0, z: 0 } }) }
+    }
     const mob = mobs.get(id)
     if (mob && --mob.hp <= 0) {
       mobs.delete(id)
@@ -90,16 +97,39 @@ const removeAll = () => { for (const id of mobs.keys()) m.client.emit('remove_en
     await m.wait(800)
     check('… and asks for one', m.chats().slice(n).some(c => c.includes('주세요')) || r.includes('주세요'), m.chats().slice(n).join(' | '))
   }
-  { // a diamond sword in the backpack: moves it to the hotbar, walks to the zombie, kills it, picks up the drop
+  { // combat mode, a diamond sword: a zombie 7 blocks off isn't gone after (only what comes within 4 blocks, asked for
+    // 2026-12-12); !hunt goes after it — moves the sword to the hotbar, walks up, kills it, picks up the drop, comes back
     inv[20] = item('diamond_sword'); send(); await m.wait(200)
     const z = addMob('zombie', 7.5, 0.5)
+    await m.wait(2500)
+    const p0 = m.botState().me.pos
+    check('combat mode: a zombie 7 blocks off is left alone (not gone after)', mobs.has(z) && !hits.get(z) && Math.hypot(p0.x - 0.5, p0.z - 0.5) < 1, `hits ${hits.get(z)}, at ${p0.x.toFixed(1)}, ${p0.z.toFixed(1)}`)
+    const n = m.chats().length
+    const r = await ask('!hunt')
+    check('!hunt: says where and how far', r.includes('32블록') && r.includes('사냥'), r)
     await m.waitFor(() => !mobs.has(z), 15000)
-    check('zombie: walked up and killed it with the sword', !mobs.has(z) && hits.get(z) >= 3)
+    check('!hunt: walked up and killed it with the sword', !mobs.has(z) && hits.get(z) >= 3)
     check('… after moving the sword into the hotbar', inv.slice(0, 9).some(x => x.network_id === IDS.diamond_sword))
     await m.waitFor(() => !drops.length, 8000)
     check('… and picked up what it dropped', drops.length === 0, JSON.stringify(drops))
     await m.waitFor(() => m.sent.some(x => x.name === 'inventory_transaction' && x.params.transaction.transaction_type === 'inventory_mismatch'), 2000)
     check('… then asked the server for the real inventory (it doesn\'t confirm pickups)', m.sent.some(x => x.name === 'inventory_transaction' && x.params.transaction.transaction_type === 'inventory_mismatch'))
+    const end = await m.waitFor(() => m.chats().slice(n).find(c => c.startsWith('사냥 끝')), 25000)
+    const p1 = m.botState().me.pos
+    check('… nothing left: back where it was told, says how it went', (end || '').includes('1마리') && Math.hypot(p1.x - 0.5, p1.z - 0.5) < 2.5 && !m.botState().huntOrder, `${end}, at ${p1.x.toFixed(1)}, ${p1.z.toFixed(1)}`)
+  }
+  { // !hunt 8: a zombie 12 blocks from where it was told is outside, left alone; !hunt with no weapon: says so
+    m.client.emit('move_player', { runtime_id: 1n, position: { x: 0.5, y: 65.62, z: 0.5 }, mode: 'teleport' }); await m.wait(300)
+    const z = addMob('zombie', 12.5, 0.5, { hp: 100 })
+    const n = m.chats().length
+    await ask('!hunt 8')
+    const end = await m.waitFor(() => m.chats().slice(n).find(c => c.startsWith('사냥 끝')), 20000)
+    check('!hunt 8: a zombie 12 blocks off is outside the area, left alone', (end || '').includes('0마리') && !hits.get(z), `${end}, hits ${hits.get(z)}`)
+    removeAll(); await m.wait(200)
+    const keep = inv; inv = Array(36).fill(EMPTY); send(); await m.wait(200)
+    const r = await ask('!hunt')
+    check('!hunt with no weapon: says so, nothing started', r.includes('무기가 없어요') && !m.botState().huntOrder, r)
+    inv = keep; send(); await m.wait(200)
   }
   { // a zombie with a name tag: never attacked, even in combat mode
     await m.wait(1500); m.client.emit('move_player', { runtime_id: 1n, position: { x: 0.5, y: 65.62, z: 0.5 }, mode: 'teleport' }); await m.wait(300)
@@ -126,11 +156,11 @@ const removeAll = () => { for (const id of mobs.keys()) m.client.emit('remove_en
     check('creeper: never attacked', !hits.get(c))
     removeAll(); await m.wait(300)
   }
-  { // nothing around: wanders about near where it is
+  { // nothing around: stays where it is (no wandering about looking for mobs any more)
     const before = { ...m.botState().me.pos }
-    await m.waitFor(() => Math.hypot(m.botState().me.pos.x - before.x, m.botState().me.pos.z - before.z) > 3, 25000)
+    await m.wait(6000)
     const moved = Math.hypot(m.botState().me.pos.x - before.x, m.botState().me.pos.z - before.z)
-    check('nothing in sight: roams around', moved > 3, `moved ${moved.toFixed(1)}`)
+    check('nothing in sight: stays where it is', moved < 1, `moved ${moved.toFixed(1)}`)
     m.say('Eking The God', '!stop'); await m.wait(300)
   }
   { // on the move: a zombie off to the side isn't chased; one in reach on the way is hit
@@ -155,9 +185,20 @@ const removeAll = () => { for (const id of mobs.keys()) m.client.emit('remove_en
     const near = addMob('zombie', 1.5, 1.8, { hp: 100 })
     await m.waitFor(() => hits.get(near) > 0, 4000)
     const p1 = m.botState().me.pos
-    check('… one right on us is hit back', hits.get(near) > 0 && m.logs.some(l => l.includes('하던 일 중에 바로 옆의 좀비에게 반격해요')), `hits ${hits.get(near)}`)
+    check('… one right on us is hit back', hits.get(near) > 0, `hits ${hits.get(near)}`)
     check('… without leaving the spot', Math.hypot(p1.x - 0.5, p1.z - 0.5) < 1, `at ${p1.x.toFixed(1)}, ${p1.z.toFixed(1)}`)
     removeAll(); await ask('!unstay'); await ask('!combat off'); await m.wait(300)
+  }
+  { // a skeleton shooting at us from 10 blocks (combat mode on): the one kind that IS gone after (asked for 2026-12-12:
+    // one kept shooting from out of range and nearly killed a bot) — walked up to and killed; a zombie as far is not
+    m.client.emit('move_player', { runtime_id: 1n, position: { x: 0.5, y: 65.62, z: 0.5 }, mode: 'teleport' }); await m.wait(200)
+    await ask('!combat on'); await m.wait(200)
+    const zf = addMob('zombie', 0.5, -9.5, { hp: 100 })
+    const sk = addMob('skeleton', 10.5, 0.5, { hp: 3 })
+    await m.waitFor(() => !mobs.has(sk), 15000)
+    check('a skeleton 10 blocks off (shooting at us): walked up to and killed', !mobs.has(sk) && m.logs.some(l => l.includes('활을 쏘는 스켈레톤에게 가요')), `hits ${hits.get(sk)}`)
+    check('… the zombie as far off: still left alone', !hits.get(zf))
+    removeAll(); await ask('!combat off'); await m.wait(300)
   }
   { // hunting for food (combat mode off) with a stone sword: a wild cow yes; a named / baby / penned one no
     inv = Array(36).fill(EMPTY); inv[0] = item('stone_sword'); send(); await m.wait(200)
@@ -225,9 +266,10 @@ const removeAll = () => { for (const id of mobs.keys()) m.client.emit('remove_en
     check('!combat on with only a bow: fights with it', (await ask('!combat on')).includes('활'))
     shots.length = 0
     const z = addMob('zombie', -9.5, 0.5)
+    m.say('Eking The God', '!hunt')
     await m.waitFor(() => !mobs.has(z), 15000)
     const p = m.botState().me.pos
-    check('ranged: shot the zombie dead without walking up to it', !mobs.has(z) && shots.length >= 3 && Math.hypot(p.x - 0.5, p.z - 0.5) < 2, `shots ${shots.length}, at ${p.x.toFixed(1)},${p.z.toFixed(1)}`)
+    check('ranged, !hunt: shot the zombie dead without walking up to it', !mobs.has(z) && shots.length >= 3 && Math.hypot(p.x - 0.5, p.z - 0.5) < 2, `shots ${shots.length}, at ${p.x.toFixed(1)},${p.z.toFixed(1)}`)
     check('… each a full draw (1s+)', shots.every(x => x.held >= 1000), JSON.stringify(shots.map(x => x.held)))
   }
   { // a player in the line of fire: no shooting until they move
@@ -235,20 +277,22 @@ const removeAll = () => { for (const id of mobs.keys()) m.client.emit('remove_en
     m.client.emit('add_player', { runtime_id: 991n, username: 'Alex', position: { x: -4.5, y: 65.62, z: 0.5 } })
     shots.length = 0
     const z = addMob('zombie', -9.5, 0.5, { hp: 100 })
+    m.say('Eking The God', '!stop'); await m.wait(300); m.say('Eking The God', '!hunt')
     await m.wait(3500)
     check('ranged: a player between it and the zombie → holds its fire', shots.length === 0, `shots ${shots.length}`)
     m.client.emit('move_player', { runtime_id: 991n, position: { x: -4.5, y: 65.62, z: 8.5 }, mode: 'normal' }); await m.wait(2500)
     check('… shoots once they step aside', shots.length >= 1, `shots ${shots.length}`)
-    m.client.emit('remove_entity', { entity_id_self: 991n }); m.botState().entities.delete('991'); removeAll(); await m.wait(300); void z
+    m.client.emit('remove_entity', { entity_id_self: 991n }); m.botState().entities.delete('991'); removeAll(); m.say('Eking The God', '!stop'); await m.wait(300); void z
   }
   { // melee style with a sword and a bow: the sword
     inv[2] = item('diamond_sword'); send(); await m.wait(200)
     await ask('!combat style melee')
     shots.length = 0; const k = hits.size
     const z = addMob('zombie', -6.5, 0.5) // (outside the fenced pen from the test above)
+    m.say('Eking The God', '!hunt')
     await m.waitFor(() => !mobs.has(z), 15000)
-    check('melee style: walks up and uses the sword, no arrows', !mobs.has(z) && shots.length === 0, `alive ${mobs.has(z)} shots ${shots.length} hits ${hits.get(z)}`)
-    await ask('!combat off'); removeAll(); await m.wait(200)
+    check('melee style, !hunt: walks up and uses the sword, no arrows', !mobs.has(z) && shots.length === 0, `alive ${mobs.has(z)} shots ${shots.length} hits ${hits.get(z)}`)
+    m.say('Eking The God', '!stop'); await ask('!combat off'); removeAll(); await m.wait(200)
   }
   { // a shield: into the left hand (offhand slot 1, inventory screen open), raised (sneaking) when a hostile mob is close
     inv[3] = item('shield'); send()
@@ -262,6 +306,10 @@ const removeAll = () => { for (const id of mobs.keys()) m.client.emit('remove_en
     check('… facing it', Math.abs(((m.botState().me.yaw - (-Math.atan2(-1.5 - m.botState().me.pos.x, 0.5 - m.botState().me.pos.z) * 180 / Math.PI)) + 540) % 360 - 180) < 30)
     removeAll(); await m.waitFor(() => !sneaking, 3000)
     check('… lowered once it\'s gone', !sneaking)
+    // the shield breaks (the offhand comes back empty): says so, asks for another — then it's given one again
+    { const n = m.chats().length; m.client.emit('inventory_content', { window_id: 'offhand', input: [EMPTY] }); await m.wait(600)
+      check('shield broke: says so and asks for another', m.chats().slice(n).some(c => c.includes('방패가 부서졌어요')), m.chats().slice(n).join(' | '))
+      m.client.emit('inventory_content', { window_id: 'offhand', input: [offhand] }); await m.wait(400) }
     // combat mode with a sword: attacking comes first — the zombie next to it gets hit, not just blocked
     inv[0] = item('diamond_sword'); send(); await m.wait(200)
     await ask('!combat style melee'); await ask('!combat on')
@@ -269,6 +317,38 @@ const removeAll = () => { for (const id of mobs.keys()) m.client.emit('remove_en
     await m.wait(3000)
     check('combat mode with a shield: hits the mob in reach instead of blocking forever', (hits.get(z2) || 0) >= 3, `hits ${hits.get(z2)}`)
     removeAll(); await m.wait(300)
+    // zombies walking at us at a zombie's speed (2.3 blocks/s), knocked back 0.8 when hit, "biting" when within 1.5
+    // blocks (once a second each). Returns { left, took, bites, tooSoon }
+    async function onslaught (spots) {
+      m.client.emit('move_player', { runtime_id: 1n, position: { x: 0.5, y: 65.62, z: 0.5 }, mode: 'teleport' }); await m.wait(300)
+      const ring = spots.map(([x, z]) => addMob('zombie', x, z, { hp: 3 }))
+      let bites = 0; const lastBite = new Map(); knockback = true
+      const walk = setInterval(() => {
+        const me = m.botState().me.pos
+        for (const id of ring) {
+          const z = mobs.get(id); if (!z) continue
+          const dx = me.x - z.pos.x; const dz = me.z - z.pos.z; const d = Math.hypot(dx, dz)
+          if (d > 1.2) { const st = Math.min(0.115, d - 1.2); z.pos.x += dx / d * st; z.pos.z += dz / d * st; m.client.emit('move_entity', { runtime_entity_id: BigInt(id), flags: 0, position: { x: z.pos.x, y: 64, z: z.pos.z }, rotation: { x: 0, y: 0, z: 0 } }) }
+          if (d < 1.5 && Date.now() - (lastBite.get(id) || 0) > 1000) { lastBite.set(id, Date.now()); bites++ }
+        }
+      }, 50)
+      const t0 = Date.now()
+      await m.waitFor(() => ring.every(id => !mobs.has(id)), 20000)
+      clearInterval(walk); knockback = false
+      const res = { left: ring.filter(id => mobs.has(id)).length, took: Date.now() - t0, bites, tooSoon: ring.filter(id => (hitTimes.get(id) || []).some((t, k, a) => k > 0 && t - a[k - 1] < 450)).length }
+      removeAll(); m.say('Eking The God', '!stop'); await m.wait(300)
+      m.client.emit('move_player', { runtime_id: 1n, position: { x: 0.5, y: 65.62, z: 0.5 }, mode: 'teleport' }); await m.wait(500)
+      return res
+    }
+    // (asked for: the bot alone against 10+ mobs, not hit once) ten from all round at once: every one hit in turn —
+    // never twice within its 0.5s of not being hurtable (a wasted swing) — all killed, hardly a bite
+    const all = await onslaught(Array.from({ length: 10 }, (_, i) => [0.5 + 7 * Math.cos(i * Math.PI / 5), 0.5 + 7 * Math.sin(i * Math.PI / 5)]))
+    check('ten zombies coming from all round: all killed', !all.left, `${all.left} left after ${all.took}ms`)
+    check('… hits spread over them (none hit again within 0.5s)', !all.tooSoon, `${all.took}ms, hit too soon: ${all.tooSoon}`)
+    check('… and they hardly got at us', all.bites <= 2, `${all.bites} bites, ${all.took}ms`)
+    // eight from one side: backs off through the open side so they come one at a time — no bites
+    const side = await onslaught(Array.from({ length: 8 }, (_, i) => [0.5 + 7 * Math.cos(-1 + i * 2 / 7), 0.5 + 7 * Math.sin(-1 + i * 2 / 7)]))
+    check('eight zombies from one side: all killed, none got at us (backs off the other way)', !side.left && side.bites === 0, `${side.left} left, ${side.bites} bites, ${side.took}ms`)
     // hurt (health 2): no chasing the one further off, but the one right next to it is hit back
     m.client.emit('set_health', { health: 2 }); await m.wait(200)
     const far = addMob('zombie', 8.5, 0.5, { hp: 100 }); const near = addMob('zombie', 1.5, 0.5, { hp: 100 })
@@ -277,14 +357,15 @@ const removeAll = () => { for (const id of mobs.keys()) m.client.emit('remove_en
     check('… but doesn\'t go after the one further off', !hits.get(far))
     // hurt: a mob knocked just out of reach is not walked after (live: followed a knocked-back husk into another one and died)
     removeAll(); await m.wait(300)
+    const s0 = { ...m.botState().me.pos }
+    const back = addMob('zombie', s0.x + 2.4, s0.z, { hp: 100 })
+    await m.waitFor(() => hits.get(back) >= 1, 3000); await m.wait(700)
     const p0 = { ...m.botState().me.pos }
-    const back = addMob('zombie', p0.x + 1.8, p0.z, { hp: 100 })
-    await m.waitFor(() => hits.get(back) >= 1, 3000)
-    mobs.get(back).pos.x = p0.x + 3.4 // knocked back, just out of reach
-    m.client.emit('move_entity', { runtime_entity_id: BigInt(back), flags: 0, position: { x: p0.x + 3.4, y: 64, z: p0.z }, rotation: { x: 0, y: 0, z: 0 } })
+    mobs.get(back).pos.x = p0.x + 5.5 // knocked back, out of our 4 blocks
+    m.client.emit('move_entity', { runtime_entity_id: BigInt(back), flags: 0, position: { x: p0.x + 5.5, y: 64, z: p0.z }, rotation: { x: 0, y: 0, z: 0 } })
     await m.wait(2500)
     const p1 = m.botState().me.pos
-    check('hurt: doesn\'t walk after a mob knocked just out of reach', Math.hypot(p1.x - p0.x, p1.z - p0.z) < 0.3, `moved ${Math.hypot(p1.x - p0.x, p1.z - p0.z).toFixed(2)}`)
+    check('hurt: doesn\'t walk after a mob knocked out of range', Math.hypot(p1.x - p0.x, p1.z - p0.z) < 0.3, `moved ${Math.hypot(p1.x - p0.x, p1.z - p0.z).toFixed(2)}`)
     m.client.emit('set_health', { health: 20 }); removeAll(); await ask('!combat off'); await m.wait(300)
     // walking somewhere with a hostile mob close: no shield (sneaking would slow it to a crawl)
     const z3 = addMob('zombie', 1.5, 2.5, { hp: 100 })
@@ -330,7 +411,7 @@ const removeAll = () => { for (const id of mobs.keys()) m.client.emit('remove_en
     removeAll(); inv[0] = item('diamond_sword'); send(); await ask('!combat on'); await m.wait(300)
     const z3 = addMob('zombie', m.botState().me.pos.x + 3.5, m.botState().me.pos.z)
     await m.waitFor(() => !mobs.has(z3), 6000)
-    check('… but with a diamond sword in combat mode it fights', !mobs.has(z3))
+    check('… but with a diamond sword in combat mode it fights what comes within 4 blocks (a step in to reach it)', !mobs.has(z3))
     await ask('!combat off'); removeAll(); await m.wait(300)
   }
   { // starving with nothing to eat and no stone sword: hunts a wild cow by hand

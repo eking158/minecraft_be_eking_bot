@@ -280,6 +280,24 @@ const B = (x, y, z, name, states, solid) => ({ x, y, z, name, states, solid })
     check('stuck 30s at a hidden obstacle: re-routes around it and arrives', (r || '').startsWith('도착') && pushed > 0 && m.logs.some(l => /30초 동안 거의 못 움직였어요/.test(l)), `${r}, pushed back ${pushed}x`)
     check('stuck: tells the players once', m.chats().slice(n).some(c => c.startsWith('여기서 막혔어요')))
   }
+  { // the same, but the server pulls us back 2+ blocks each time (live, bot_test 2026-12-12: 3.5 minutes in one spot).
+    // Each big pull-back re-plans the path (a moment without moving) — that used to start the 30s watch over, forever
+    await scene([], [0.5, 5.5]) // (its own row: the test above left cells on row z 0 avoided)
+    let pulled = 0; let lastPull = 0
+    const ghost = (name, p) => {
+      if (name !== 'player_auth_input') return
+      if (Math.floor(p.position.x) === 5 && Math.floor(p.position.z) === 5 && Date.now() - lastPull > 250) {
+        pulled++; lastPull = Date.now()
+        m.client.emit('correct_player_move_prediction', { prediction_type: 'player', position: { x: 3.0, y: 65.62, z: 5.5 }, delta: { x: 0, y: 0, z: 0 }, on_ground: true, tick: 0n })
+      }
+    }
+    m.hooks.push(ghost)
+    const n = m.chats().length; const since = m.logs.length
+    m.say('Eking The God', '!goto 10 64 5')
+    const r = await m.waitFor(() => m.replyAfter(n, '도착', '그쪽으로', '시간 안에', '계속 막혀서'), 75000)
+    m.hooks.splice(m.hooks.indexOf(ghost), 1)
+    check('pulled back 2+ blocks over and over: still counts as stuck, re-routes, arrives', (r || '').startsWith('도착') && pulled > 3 && m.logs.slice(since).some(l => /30초 동안 거의 못 움직였어요/.test(l)), `${r}, pulled back ${pulled}x`)
+  }
   { // walled-in goal: gives up and says so
     const w = []; for (let x = 6; x <= 10; x++) for (let z = -2; z <= 2; z++) if (x === 6 || x === 10 || Math.abs(z) === 2) for (let y = 64; y <= 66; y++) w.push(B(x, y, z, 'stone'))
     await scene(w)

@@ -380,6 +380,9 @@ module.exports = function install (bot) {
     // the road digs its own stairs, also while it's paused (live: the pit escape pillared three bots up to the nether
     // roof, and later, with the road paused for a moment, dug one from y15 up to y51)
     if (bot.state.road || (bot.data.road && bot.data.road.worldKey === bot.shared.worldKey && !bot.data.road.finishedAt)) return false
+    // inside the road's tunnel (also once it's finished: a closed tube between portals looks like a pit) — never build
+    // or dig in there (live: 4 cobblestones pillared up inside the finished road)
+    if (bot.inRoad()) return false
     const ef = bot.state.escapeFailed
     if (ef && Date.now() - ef.at < 10 * 60000 && bot.dist3d(ef.pos, bot.toFeet(bot.state.me.pos)) < 3) return false
     if (!trappedHere()) return false
@@ -388,7 +391,7 @@ module.exports = function install (bot) {
     startEscape({ walk: g, toward: { x: g.x, z: g.z } })
     return true
   }
-  if (process.env.BOT_TEST) global.__botBlocks.trappedHere = trappedHere
+  if (process.env.BOT_TEST) { global.__botBlocks.trappedHere = trappedHere; global.__botBlocks.escapeThenResume = escapeThenResume }
 
   return { escapeMoveTick, escapeThenResume, trappedHere }
 }

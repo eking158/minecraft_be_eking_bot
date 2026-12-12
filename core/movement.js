@@ -218,10 +218,18 @@ module.exports = function install (bot) {
       bot.log('warn', `물속에서 숨을 못 쉬고 있어요 (${(under / 1000).toFixed(0)}초째, 공기 ${bot.state.me.air ?? '?'}): 위로 헤엄쳐요. 예측 ${bot.fmt(bot.toFeet(bot.state.me.pos))}, 서버 ${ls ? bot.fmt(bot.toFeet(ls.pos)) : '?'}`)
     }
   }
-  function checkStuck (moving) {
+  // moving: pushing toward a waypoint right now; walking: there's still a walk/follow on. A moment without moving
+  // (re-planning after a correction, eating) pauses the watch instead of starting it over — live (bot_test
+  // 2026-12-12): the server pulled us back to one spot for 3.5 minutes, each big pull-back re-planned the path and
+  // the watch restarted every time, so it never got to 30s. A long pause (over 10s, e.g. following someone who stands
+  // still) does start it over.
+  function checkStuck (moving, walking = moving) {
     const now = Date.now()
     const me = bot.state.me.pos
-    if (!moving || !me) { bot.state.stuckWatch = null; return }
+    if (!walking || !me) { bot.state.stuckWatch = null; return }
+    const w0 = bot.state.stuckWatch
+    if (!moving) { if (w0 && !w0.pausedAt) w0.pausedAt = now; return }
+    if (w0?.pausedAt) { if (now - w0.pausedAt > 10000) bot.state.stuckWatch = null; else w0.pausedAt = 0 } // (a short pause counts: being pulled back is being stuck)
     // judge by where the server last put us when it's been correcting us: our own guess runs ahead (up to ~2 blocks)
     // before each correction pulls it back, which would keep restarting the watch while we really stand still
     const ls = bot.state.moveDiag.lastServer

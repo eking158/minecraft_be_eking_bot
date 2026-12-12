@@ -37,6 +37,17 @@ module.exports = function install (bot) {
   const goodPick = () => bot.state.inventory.some(it => it && /^(diamond|netherite)_pickaxe$/.test(it.name) && !(bot.toolLeft(it) <= WORN_SWAP))
   const swordWorn = () => { const w = bot.bestWeapon(); return !!w && bot.toolLeft(w.it) <= WORN_SWAP }
   const roadHere = () => bot.data.road && bot.data.road.worldKey === bot.shared.worldKey
+  // standing inside this world's road tunnel (finished or not): its 5 wide × 4 high inside, one below for the ground of a
+  // slice still only dug out. (A finished road is a closed tube between two portals — the walkable-area check calls
+  // that a pit: live, chasing a zombified piglin it pillared 4 cobblestones up inside the finished road.)
+  function inRoad (pos = bot.state.me.pos && bot.toFeet(bot.state.me.pos)) {
+    const D = bot.data.road
+    if (!pos || !roadHere() || bot.state.world.dimension !== 'nether' || !D.len) return false
+    const along = (D.axis === 'x' ? Math.floor(pos.x) - D.sx : Math.floor(pos.z) - D.sz) * D.dir
+    const lat = (D.axis === 'x' ? Math.floor(pos.z) : Math.floor(pos.x)) - D.lat
+    const y = Math.floor(pos.y + 0.05)
+    return along >= -1 && along <= D.len && Math.abs(lat) <= 2 && y >= D.y - 1 && y <= D.y + 3
+  }
   // world cell of slice s, lateral l, height h
   const roadCell = (D, s, l, h) => (D.axis === 'x' ? { x: D.sx + s * D.dir, y: h, z: D.lat + l } : { x: D.lat + l, y: h, z: D.sz + s * D.dir })
   // where we stand to work on slice s: the middle of slice s-1 — on its floor (feet at y) once that's there, else on
@@ -987,5 +998,5 @@ module.exports = function install (bot) {
     return `지옥 도로 (${a.x}, ${a.y}, ${a.z}) → (${b.x}, ${b.y}, ${b.z}): 굴 ${D.dug ?? D.done}/${D.len}, 벽 ${D.done}/${D.len}블록 ${D.finishedAt ? '완성' : D.active ? (R?.waitUntil > Date.now() ? '(보급 기다리는 중)' : '(작업 중)') : '(멈춤)'} / 조약돌 ${cobbleCount()}개, 고대의 잔해 ${st.debrisPicked || 0}개 / 보급 상자: ${(bot.data.roadChests || []).join(', ') || '없음'}`
   }
 
-  return { ROAD_JUNK, cobbleCount, digWalkTo, noteTrail, roadCell, roadHere, roadNeeds, roadStatus, setupRoad, stopRoad }
+  return { ROAD_JUNK, cobbleCount, digWalkTo, inRoad, noteTrail, roadCell, roadHere, roadNeeds, roadStatus, setupRoad, stopRoad }
 }
