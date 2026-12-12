@@ -377,6 +377,7 @@ module.exports = function install (bot) {
     const why = hopBlocked(); if (why && bot.state.guard && !bot.state.guard.noHopSaid) { bot.state.guard.noHopSaid = true; bot.log('info', `치명타 점프 못 해요: ${why}`) }
     return !why
   }
+  const canHopQuiet = () => !hopBlocked() || hopBlocked() === 'busy' // (could jump here: no water, floor, room)
   function hopBlocked () {
     if (bot.data.settings.combat?.crit === false || bot.state.hop || bot.state.stepIn || bot.state.eat) return 'busy'
     const pf = bot.state.pf = bot.state.pf || Object.assign(new (require('../pathfinder').Pathfinder)(bot.state.world), { breakLeaves: true }) // (none yet right after joining)
@@ -477,18 +478,21 @@ module.exports = function install (bot) {
     if (bot.state.bow) cancelBow()
     // keep our distance when nothing else moves us (standing about, staying put, the hunt order between walks)
     const free = !bot.state.stepIn && !bot.state.dig && !bot.state.place && !bot.followTarget && (!bot.gotoTarget || bot.gotoTarget.hunt)
-    // a crit jump comes first: one close in that we can hit again (the hit on the way down knocks it back anyway).
-    // Only with one close in: up there our eyes are higher, one at the edge of reach would be out of it — and jumping
-    // over and over must not keep us from stepping in to one that isn't in reach yet (live: within 2.5 it never happened —
-    // stepping back at 2.6 kept them out of it; the hits on the way down still need reach ≤ 3 from up there). A crowd (3+ within 5 blocks): no
-    // jumping — holding our hits on the way up lets them all reach us
-    if (free && !bot.state.hop && near.some(n => n.reach <= bot.REACH - 0.15 && now - (n.mob.ourHitAt || 0) >= bot.HIT_EVERY_MS - 300) && near.filter(n => n.d < 5).length < 3 && canHop()) { bot.state.hop = { vy: null, y0: null, falling: false }; if (!G.hopSaid) { G.hopSaid = true; bot.log('info', '치명타 점프를 해요') } }
+    // a crit jump comes first (1–2 mobs; a crowd of 3+ within 5 blocks: no jumping — holding our hits on the way up
+    // lets them all reach us). We meet one coming at us: jumping when it's still ~3.6 away, so it walks into our reach
+    // just as we come down (a zombie covers ~0.7 block in the 0.3s up) — and since we jump instead of stepping back
+    // (live: stepping back at 2.6 kept them out of jumping range, one crit in four zombies). One standing still only
+    // gets a jump once it's in reach (not over and over in front of one that never comes).
+    const melee = n => !/skeleton|stray|bogged|parched|pillager|witch/.test(bot.shortName(n.mob.type))
+    for (const n of near) { const m = n.mob; m.closing = m.lastD != null && now - (m.lastDAt || 0) < 400 ? m.lastD - n.d : 0; if (now - (m.lastDAt || 0) >= 150) { m.lastD = n.d; m.lastDAt = now } }
+    const few = near.filter(n => n.d < 5).length < 3
+    const hitSoon = n => now - (n.mob.ourHitAt || 0) >= bot.HIT_EVERY_MS - 300
+    if (free && !bot.state.hop && few && near.some(n => hitSoon(n) && (n.reach <= bot.REACH - 0.15 || (n.d <= 3.6 && n.mob.closing > 0.05))) && canHop()) { bot.state.hop = { vy: null, y0: null, falling: false }; if (!G.hopSaid) { G.hopSaid = true; bot.log('info', '치명타 점프를 해요') } }
     if (free && !bot.state.hop && now - (G.kiteAt || 0) > 500) {
-      const melee = n => !/skeleton|stray|bogged|parched|pillager|witch/.test(bot.shortName(n.mob.type))
       const crowd = near.filter(melee).length >= 3 && near.some(n => melee(n) && n.d < STAND_AT) // (and one of them on us)
       const gap = crowd ? openSide(near.filter(melee)) : null
       if (gap) { if (stepAround(near, 'retreat', gap)) G.kiteAt = now - 250 } // three or more coming from one side: keep backing off (they come one at a time)
-      else if (near.some(n => n.d < KITE_NEAR && melee(n))) { if (stepAround(near, 'away')) G.kiteAt = now } // too close: back off
+      else if (near.some(n => n.d < (few && canHopQuiet() ? 1.9 : KITE_NEAR) && melee(n))) { if (stepAround(near, 'away')) G.kiteAt = now } // too close: back off (1–2 we meet with a jump: only when one got right on us)
       else if (!near.some(n => n.reach <= bot.REACH)) { if (stepAround(near, 'in')) G.kiteAt = now } // in range, out of reach: one step in
     }
     if (now - (G.hitAt || 0) < 45) return // (one hit a tick at most)

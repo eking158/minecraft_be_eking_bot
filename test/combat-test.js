@@ -350,6 +350,10 @@ const removeAll = () => { for (const id of mobs.keys()) m.client.emit('remove_en
     check('ten zombies coming from all round: all killed', !all.left, `${all.left} left after ${all.took}ms`)
     check('… hits spread over them (none hit again within 0.5s)', !all.tooSoon, `${all.took}ms, hit too soon: ${all.tooSoon}`)
     check('… and they hardly got at us', all.bites <= 2, `${all.bites} bites, ${all.took}ms`)
+    // one walking at us: met with a jump — it walks into our reach as we come down, crit hits, no bites
+    const c0 = crits
+    const duel = await onslaught([[0.5 + 8, 0.5]])
+    check('one zombie walking at us: killed with crits (jumped to meet it), no bites', !duel.left && crits > c0 && duel.bites === 0, `${duel.left} left, crits ${crits - c0}, ${duel.bites} bites, ${duel.took}ms`)
     // eight from one side: backs off through the open side so they come one at a time — no bites
     const side = await onslaught(Array.from({ length: 8 }, (_, i) => [0.5 + 7 * Math.cos(-1 + i * 2 / 7), 0.5 + 7 * Math.sin(-1 + i * 2 / 7)]))
     check('eight zombies from one side: all killed, none got at us (backs off the other way)', !side.left && side.bites === 0, `${side.left} left, ${side.bites} bites, ${side.took}ms`)
