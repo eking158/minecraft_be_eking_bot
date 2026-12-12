@@ -29,6 +29,9 @@ module.exports = function install (bot) {
     const empty = ![...(bot.state.inventory || []), ...(bot.state.windows?.armor || []), ...(bot.state.windows?.offhand || [])].some(Boolean)
     if (empty) for (const h of bot.state.valHist || []) if (Date.now() - h.at < 4000 && total(h.items) > total(items)) items = h.items
     bot.state.valHist = []
+    // died again with nothing before going back for the last lot (live: killed right after the respawn, before the
+    // trip started): keep that one, its things are still lying there
+    if (!items.length && bot.state.deathLoot && !bot.state.recover) { bot.log('info', '빈손으로 또 죽었어요. 앞서 죽은 자리의 아이템은 그대로 찾으러 가요'); return }
     bot.state.deathLoot = items.length ? { pos: bot.toFeet(bot.state.me.pos), dim: bot.state.world.dimension, items, at: Date.now(), cause: cause || null } : null
     if (items.length) bot.log('info', `죽을 때 가진 귀한 아이템: ${items.map(i => `${bot.itemLabel(i.name)} x${i.count}${i.ench ? '(인챈트)' : ''}`).join(', ')} / 위치 ${bot.fmt(bot.state.deathLoot.pos)}`)
   }
@@ -41,6 +44,9 @@ module.exports = function install (bot) {
     const L = bot.state.deathLoot
     bot.state.deathLoot = null
     if (!L || bot.data.settings.recover.enabled === false) return false
+    // died again on the way back for the last lot (live, bot_test 2026-12-12: magma cubes at the spot, it went back
+    // into them with nothing): not a third time
+    if (L.onRecover) { bot.notify(`아이템 찾으러 가다가 또 죽어서 다시 가지 않아요 (${bot.fmt(L.pos)}): ${lootText(L.items)}`); return false }
     if (/lava|fire|onFire|inFire|outOfWorld|void/i.test(L.cause || '')) { bot.notify(`죽은 곳의 아이템은 ${/outOfWorld|void/i.test(L.cause) ? '세상 밖으로 떨어져서' : '불에 타서'} 못 찾아요: ${lootText(L.items)}`); return false }
     const missing = L.items.filter(i => countOf(i.name) < i.count)
     if (!missing.length) { bot.log('info', '죽었는데 귀한 아이템이 그대로 있어요 (인벤토리 유지)'); return false }
@@ -131,6 +137,13 @@ module.exports = function install (bot) {
     bot.startGoto({ x: best.pos.x, y: Math.floor(best.pos.y), z: best.pos.z }, { silent: true, task: true, timeoutSec: 12 })
     if (bot.gotoTarget) bot.gotoTarget.yTol = 2
   }
+  // we died while going back for our things: that trip is over (it used to sit there "walking" forever: the walk
+  // goes when we die and never calls back). (onDeath marks what we had this time: not fetched, startRecover)
+  function recoverDied () {
+    const R = bot.state.recover
+    if (!R) return
+    finishRecover('아이템 찾으러 가다가 죽었어요')
+  }
   function finishRecover (why) {
     const R = bot.state.recover
     if (!R) return
@@ -144,5 +157,5 @@ module.exports = function install (bot) {
     bot.notify(text); bot.log('info', text)
   }
 
-  return { RecoverJob, lootText, noteDeathLoot, noteValuables, startRecover }
+  return { RecoverJob, lootText, noteDeathLoot, noteValuables, recoverDied, startRecover }
 }

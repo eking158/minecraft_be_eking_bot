@@ -1237,6 +1237,7 @@ async function start () {
       setTimeout(() => sendDeathReport(r), 1500)
     }
     if (state.spawned && state.me.pos) noteDeathLoot(cause)
+    if (state.recover && state.deathLoot) state.deathLoot.onRecover = true // (died going back for our things: see startRecover)
     state.dead = true
     state.deadSince = Date.now()
     state.respawnTries = 0
@@ -1256,6 +1257,7 @@ async function start () {
       if (!kept) { state.explore = { ...e, result: undefined }; brain.start(new ExploreJob(state.explore)) } // (it had stopped for low health)
       state.explore.dead = true
     } else if (state.route) { notify('경로 이동을 멈췄어요 (죽었어요)'); cancelTasks() }
+    recoverDied() // (going back for our things when we died: over)
     log('info', `봇이 죽었어요${cause ? ` (${cause})` : ''}. 리스폰을 기다려요`)
   }
   function requestRespawn () {
@@ -1668,7 +1670,7 @@ async function start () {
 
   const { arrowCount, bowSlot, closeInvScreen, finishOffhand, finishWeaponMove, fireballTick, hasBow, hasShieldOff, hitEntity, holdWeapon, onMobGone, onMobHurt, shieldTick } = require('./tasks/combat')(bot)
 
-  const { RecoverJob, lootText, noteDeathLoot, noteValuables, startRecover } = require('./tasks/recover')(bot)
+  const { RecoverJob, lootText, noteDeathLoot, noteValuables, recoverDied, startRecover } = require('./tasks/recover')(bot)
 
   const { ChestJob, chestStandCell, finishChestMove, nearestChest, startChest, startChestJob } = require('./tasks/chest')(bot)
 

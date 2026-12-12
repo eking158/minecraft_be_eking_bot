@@ -87,6 +87,31 @@ const nameOf = it => Object.entries(IDS).find(([, id]) => id === it.network_id)?
     check('died in lava: the enchanted pickaxe burnt, doesn\'t go back', m.chats().slice(n).some(c => c.includes('불에 타서') && c.includes('철 곡괭이')) && !m.botState().recover, m.chats().slice(n).join(' | '))
     ground.length = 0
   }
+  { // died again on the way back (live, bot_test 2026-12-12: it then sat "going back" for 25 minutes): that trip
+    // ends, and what we had the second time isn't fetched (it would walk back into whatever killed us)
+    inv = Array(36).fill(EMPTY); inv[0] = item('diamond_sword'); send(); await m.wait(200)
+    const n = m.chats().length
+    await dieAt(30.5, 6.5)
+    await m.waitFor(() => m.botState().recover?.phase === 'walk', 8000)
+    const went = !!m.botState().recover
+    inv[0] = item('diamond_sword'); send(); await m.wait(200)
+    await dieAt(8.5, 2.5)
+    await m.wait(5000)
+    const said = m.chats().slice(n)
+    check('died again going back: that trip ends', went && said.some(c => c.includes('아이템 찾으러 가다가 죽었어요')), said.join(' | '))
+    check('… and doesn\'t go back a second time', said.some(c => c.includes('또 죽어서 다시 가지 않아요')) && !m.botState().recover, said.join(' | '))
+    ground.length = 0
+  }
+  { // died with a sword, then again with nothing right after the respawn (before going back): still goes for the sword
+    inv = Array(36).fill(EMPTY); inv[0] = item('diamond_sword'); send(); await m.wait(200)
+    const n = m.chats().length
+    await dieAt(-14.5, -10.5)
+    await m.wait(500)
+    await dieAt(2.5, 3.5) // (nothing on us now)
+    const r = await m.waitFor(() => m.chats().slice(n).find(c => c.includes('되찾았어요') || c.includes('못 갔어요') || c.includes('못 찾은')), 30000)
+    check('died again empty-handed right after the respawn: still goes back for the sword', (r || '').includes('되찾았어요') && inv.some(x => nameOf(x) === 'diamond_sword'), m.chats().slice(n).join(' | '))
+    ground.length = 0
+  }
   { // the list and on/off
     check('!recover: shows on and the list', (await ask('!recover', ['켜짐', '꺼짐'])).includes('diamond'))
     check('!recover add 황금사과', (await ask('!recover add 황금사과', ['추가', '이미'])).includes('golden_apple'))
