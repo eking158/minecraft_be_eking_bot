@@ -239,10 +239,35 @@ module.exports = function install (bot) {
     bot.state.hunt = null
     if (bot.gotoTarget?.hunt) { bot.gotoTarget = null; bot.state.nav = null }
   }
+  // busy with something else that still lets us hit back (letsDefend: going back for our things, a portal trip, walking
+  // to a chest, staying put): a hostile mob in reach gets hit with a real weapon — never walked after, nothing hunted
+  // (live, bot_test 2026-12-12: magma cubes killed bot_2 while it walked back for its things without hitting back)
+  function defendTick () {
+    const h = bot.state.hunt
+    if (!bot.onlyDefend()) return
+    if (h && !h.defend) { bot.state.hunt = null; if (bot.gotoTarget?.hunt) { bot.gotoTarget = null; bot.state.nav = null } }
+    const strong = bot.bestWeapon()
+    if (!strong || strong.tier < 4) { if (bot.state.hunt) bot.state.hunt = null; return }
+    const now = Date.now()
+    if (!bot.state.hunt) {
+      const t = pickTarget(bot.REACH, ['combat'])
+      if (!t) return
+      bot.state.hunt = { id: t.id, kind: 'combat', since: now, hits: 0, lastHit: 0, defend: true }
+      bot.log('info', `하던 일 중에 바로 옆의 ${bot.mobLabel(bot.shortName(t.mob.type))}에게 반격해요`)
+    }
+    const d = bot.state.hunt; const mob = bot.state.mobs.get(d.id)
+    if (!mob || mob.named || now - d.since > 60000) { bot.state.hunt = null; return }
+    const center = { x: mob.pos.x, y: mob.pos.y + Math.min(0.8, (mob.height || 1.6) / 2), z: mob.pos.z }
+    const reach = bot.dist3d(bot.state.me.pos, center) - Math.max(0, ((mob.width || 0.6) - 0.6) / 2)
+    if (reach > bot.REACH + 1) { bot.state.hunt = null; return } // (backed off or we walked on: let it go)
+    if (reach > bot.REACH || !holdWeapon(strong)) return
+    if (now - d.lastHit >= bot.HIT_EVERY_MS) { d.lastHit = now; d.hits++; hitEntity(d.id, center) }
+  }
   // every 5 ticks
   function huntTick () {
     if (bot.state.keptDirty && Date.now() - (bot.state.keptSavedAt || 0) > 10000) { bot.state.keptDirty = false; bot.state.keptSavedAt = Date.now(); bot.saveData() }
-    if (!bot.state.me.pos || !bot.state.spawned || bot.busyOtherwise()) return
+    if (!bot.state.me.pos || !bot.state.spawned) return
+    if (bot.busyOtherwise()) return defendTick()
     const now = Date.now()
     const combat = bot.combatOn()
     const strong = bot.bestWeapon()

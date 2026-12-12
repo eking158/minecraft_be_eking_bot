@@ -144,6 +144,21 @@ const removeAll = () => { for (const id of mobs.keys()) m.client.emit('remove_en
     check('… and it still got where it was going', m.chats().some(c => c.startsWith('도착했어요: 2')))
     removeAll(); await ask('!combat off'); await m.wait(300)
   }
+  { // staying put (holds hunting, letsDefend), combat mode on: a zombie 7 blocks off isn't gone after; one right on us
+    // is hit back, without leaving the spot (asked for, 2026-12-12: busy bots didn't hit back at all)
+    m.client.emit('move_player', { runtime_id: 1n, position: { x: 0.5, y: 65.62, z: 0.5 }, mode: 'teleport' }); await m.wait(200)
+    await ask('!combat on'); await ask('!stay'); await m.wait(300)
+    const far = addMob('zombie', 7.5, 0.5, { hp: 100 })
+    await m.wait(2500)
+    const p0 = m.botState().me.pos
+    check('staying put: a zombie 7 blocks off is left alone', !hits.get(far) && Math.hypot(p0.x - 0.5, p0.z - 0.5) < 1, `hits ${hits.get(far)}, at ${p0.x.toFixed(1)}, ${p0.z.toFixed(1)}`)
+    const near = addMob('zombie', 1.5, 1.8, { hp: 100 })
+    await m.waitFor(() => hits.get(near) > 0, 4000)
+    const p1 = m.botState().me.pos
+    check('… one right on us is hit back', hits.get(near) > 0 && m.logs.some(l => l.includes('하던 일 중에 바로 옆의 좀비에게 반격해요')), `hits ${hits.get(near)}`)
+    check('… without leaving the spot', Math.hypot(p1.x - 0.5, p1.z - 0.5) < 1, `at ${p1.x.toFixed(1)}, ${p1.z.toFixed(1)}`)
+    removeAll(); await ask('!unstay'); await ask('!combat off'); await m.wait(300)
+  }
   { // hunting for food (combat mode off) with a stone sword: a wild cow yes; a named / baby / penned one no
     inv = Array(36).fill(EMPTY); inv[0] = item('stone_sword'); send(); await m.wait(200)
     m.client.emit('move_player', { runtime_id: 1n, position: { x: 0.5, y: 65.62, z: 0.5 }, mode: 'teleport' }); await m.wait(200)

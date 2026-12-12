@@ -627,6 +627,7 @@ async function start () {
     get bowSlot () { return bowSlot },
     get brain () { return brain },
     get busyOtherwise () { return busyOtherwise },
+    get onlyDefend () { return onlyDefend },
     get cancelTasks () { return cancelTasks },
     get canSeeBlock () { return canSeeBlock },
     get canSeeMob () { return canSeeMob },
@@ -1618,19 +1619,23 @@ async function start () {
   // ---- what the bot is doing: one table instead of lists of flags (docs/statemachine-plan.md, step 2) ----
   // Each task bot.js runs is tracked here with the questions it counts for (tags):
   //   holdsHunt    – no hunting / fighting on our own meanwhile (huntTick)
+  //   letsDefend   – … but a hostile mob in reach still gets hit back, with a weapon, never walked after (when every
+  //                  task holding hunting says so: onlyDefend)
   //   holdsShield  – the shield stays down (shieldTick)
   //   roadStallOk  – the road isn't stuck, it's waiting on this (the 20s "stuck step" check)
   //   roadWaits    – the road work loop waits until this is over
   //   work         – on a job: no looking at players / glancing about when standing still
   // A new task gets one row here. cancel: what !stop / a new order does to it (rows in the old cancelTasks order).
-  // (The tags copy the old lists exactly — e.g. a portal trip doesn't hold hunting — so nothing changes in step 2.)
+  // (The tags copied the old lists exactly in step 2. 2026-12-12, asked for: going back for our things, a portal trip,
+  //  walking to a chest and staying put only hit back what's on us — a portal trip used to hunt freely, the others not
+  //  even hit back: live, bot_2 died to magma cubes on the way back for its things.)
   const brain = new Brain({ log: msg => log('brain', msg) })
   const idleText = d => (d === '쉬는 중' ? '대기 중' : d) // (nothing going on)
   const roadHereActive = () => !!(state.road || (data.road?.active && data.road.worldKey === shared.worldKey))
   for (const [name, o] of [
     ['탐험', { show: 'hidden', active: () => state.explore, tags: ['holdsShield', 'work'] }], // (shown by the ExploreJob)
     ['경로 이동', { show: 'hidden', active: () => state.route, tags: ['holdsShield', 'work'] }], // (shown by the RouteJob)
-    ['아이템 찾으러 가기', { show: 'hidden', order: 3, text: () => `죽은 자리로 아이템 찾으러 가는 중 (${lootText(state.recover.items || [])})`, active: () => state.recover, cancel: () => { log('info', '아이템 찾으러 가기 중지'); state.recover = null }, tags: ['holdsHunt', 'holdsShield', 'roadWaits', 'work'] }],
+    ['아이템 찾으러 가기', { show: 'hidden', order: 3, text: () => `죽은 자리로 아이템 찾으러 가는 중 (${lootText(state.recover.items || [])})`, active: () => state.recover, cancel: () => { log('info', '아이템 찾으러 가기 중지'); state.recover = null }, tags: ['holdsHunt', 'letsDefend', 'holdsShield', 'roadWaits', 'work'] }],
     ['침대 놓기', { show: 'hidden', active: () => state.bedTask, tags: ['holdsHunt', 'holdsShield'] }], // (shown by the SleepJob)
     ['상자 정리', {
       show: 'hidden', // (shown by the ChestJob itself)
@@ -1638,11 +1643,11 @@ async function start () {
       text: () => { const T = state.chestTask; return `'${T.name}' 상자 정리하는 중 (${({ walk: '가는 중', opening: '여는 중', loading: '여는 중', moving: '옮기는 중' })[T.phase] || T.phase})` },
       active: () => state.chestTask,
       cancel: () => { const T = state.chestTask; state.chestTask = null; if (T.windowId !== undefined) client.queue('container_close', { window_id: T.windowId, window_type: T.windowType ?? 'container', server: false }); log('info', '상자 정리 중지') },
-      tags: ['holdsHunt', 'holdsShield', 'roadStallOk', 'roadWaits', 'work']
+      tags: ['holdsHunt', 'letsDefend', 'holdsShield', 'roadStallOk', 'roadWaits', 'work'] // (letsDefend: only while walking, onlyDefend)
     }],
     ['구덩이 탈출', { show: 'hidden', active: () => state.escape, tags: ['holdsHunt', 'holdsShield', 'roadWaits', 'work'] }], // (shown by the EscapeJob)
     ['스스로 죽기', { show: 'hidden', active: () => state.suicide, tags: ['holdsHunt', 'holdsShield'] }], // (shown by the SuicideJob)
-    ['지옥문 이동', { show: 'hidden', order: 2, text: () => `지옥문으로 ${state.portalTrip.want === 'nether' ? '지옥에' : '지상으로'} 가는 중`, active: () => state.portalTrip, cancel: () => { log('info', '지옥문 이동 중지'); state.portalTrip = null; state.stepIn = null }, tags: ['roadStallOk', 'roadWaits', 'work'] }],
+    ['지옥문 이동', { show: 'hidden', order: 2, text: () => `지옥문으로 ${state.portalTrip.want === 'nether' ? '지옥에' : '지상으로'} 가는 중`, active: () => state.portalTrip, cancel: () => { log('info', '지옥문 이동 중지'); state.portalTrip = null; state.stepIn = null }, tags: ['holdsHunt', 'letsDefend', 'holdsShield', 'roadStallOk', 'roadWaits', 'work'] }],
     ['좌표로 이동', { order: 13, text: () => (gotoTarget.hunt ? '몹에게 가는 중' : `(${Math.round(gotoTarget.x)}, ${Math.round(gotoTarget.z)}) 로 이동 중`), active: () => gotoTarget, tags: ['roadStallOk', 'roadWaits', 'work'] }],
     ['걸어서 이동', { show: 'hidden', active: () => gotoTarget && !gotoTarget.hunt, tags: ['holdsShield'] }], // (walking after a mob doesn't lower the shield)
     ['따라가기', { order: 11, text: () => `${followTarget} 님 따라가는 중`, active: () => followTarget, tags: ['holdsShield'] }],
@@ -1658,10 +1663,12 @@ async function start () {
     ['활 쏘기', { show: 'action', active: () => state.bow, tags: ['holdsShield'] }],
     ['보트', { show: 'hidden', active: () => state.boat, tags: ['holdsShield'] }], // (getting on: the BoardJob / BoatTripJob show it)
     ['타고 있음', { order: 12, text: () => { const b = state.boat; return b.kind ? `${rideLabel(b)} 타는 중` : b.target ? `보트로 (${Math.round(b.target.x)}, ${Math.round(b.target.z)}) 가는 중` : '보트에 타 있어요' }, active: () => state.boat?.riding && !state.boatTrip }], // (sitting in it: a state of the body, not a job; shown only)
-    ['자리 지키기', { order: 99, alone: true, text: () => '자리 지키는 중', active: () => stayHere() && !state.road, tags: ['holdsHunt'], priority: 10 }]
+    ['자리 지키기', { order: 99, alone: true, text: () => '자리 지키는 중', active: () => stayHere() && !state.road, tags: ['holdsHunt', 'letsDefend'], priority: 10 }]
   ]) brain.track(new Tracked(name, o))
   if (process.env.BOT_TEST) global.__botBrain = brain
   const busyOtherwise = () => brain.any('holdsHunt')
+  // holding hunting, but only things that still let a mob on us be hit back (a chest: not once its window is open)
+  const onlyDefend = () => !brain.activeTracked('holdsHunt').some(j => !j.tags.has('letsDefend')) && !(state.chestTask && state.chestTask.phase !== 'walk')
 
   state.hunt = null // { id, kind: 'combat' | 'food', since, hits, lastHit }
   state.loot = null // { pos, until }: pick up what dropped where something we killed died
