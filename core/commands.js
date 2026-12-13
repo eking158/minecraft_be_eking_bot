@@ -189,6 +189,12 @@ module.exports = function install (bot) {
           c.shield = on(b); bot.saveData(); if (!c.shield) bot.state.shieldUp = false
           reply(c.shield ? '방패가 있으면 왼손에 들고, 몹이 가까이 오면 막을게요' : '방패를 쓰지 않을게요'); break
         }
+        if (a === 'wither' || a === '위더') { // !combat wither tunnel|bunker: how we shelter from a wither
+          const t = /^(tunnel|굴|땅굴)$/.test(b) ? 'tunnel' : /^(bunker|방|벙커|흑요석)$/.test(b) ? 'bunker' : null
+          const say = x => x === 'bunker' ? '흑요석 방 (흑요석 16개 필요, 모자라면 깊은 굴)' : '깊은 굴 (16칸 아래, 옆으로 12칸)'
+          if (!t) { reply(`사용법: ${bot.PREFIX}combat wither tunnel|bunker (깊은 굴/흑요석 방) · 지금: ${say(c.witherTactic)}`); break }
+          c.witherTactic = t; bot.saveData(); reply(`위더가 나오면 ${say(t)}에서 싸울게요`); break
+        }
         if (a === 'range' || a === '범위') { // !combat range <blocks>: only mobs this close are dealt with
           const n = Number(b)
           if (!b || !Number.isFinite(n) || n < 1 || n > 8) { reply(`사용법: ${bot.PREFIX}combat range <1~8> · 지금: ${bot.guardRange()}블록 안으로 온 몹만 상대해요 (쫓아가지 않아요)`); break }

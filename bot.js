@@ -199,6 +199,7 @@ if (!Number.isFinite(data.settings.combat.huntBelow)) data.settings.combat.huntB
 if (!['melee', 'ranged'].includes(data.settings.combat.style)) data.settings.combat.style = 'melee' // preferred fighting style
 if (!Number.isFinite(data.settings.combat.range)) data.settings.combat.range = 4 // only mobs this close are dealt with (asked for: never gone after)
 if (!Number.isFinite(data.settings.combat.huntRadius)) data.settings.combat.huntRadius = 32 // !hunt: round the spot it was given
+if (!['tunnel', 'bunker'].includes(data.settings.combat.witherTactic)) data.settings.combat.witherTactic = 'tunnel' // !combat wither: how we shelter from a wither
 if (data.settings.combat.shieldHit === undefined) data.settings.combat.shieldHit = true // keep the shield up while hitting (live: 3 hits instead of 5 against 12 mobs, the hits still land)
 if (data.settings.combat.shield === undefined) data.settings.combat.shield = true // hold a shield in the left hand and block // hunt animals only with this much food or less
 // going back for our things after dying: on/off and which items count as worth it (parts of item ids; '인챈트' = anything enchanted)
@@ -337,7 +338,7 @@ const FOODS = [
   ['cookie', '쿠키', 2, 32], ['potato', '감자', 1, 32], ['beetroot', '비트', 1, 32], ['tropical_fish', '열대어', 1, 32],
   ['dried_kelp', '말린 켈프', 1, 16], ['honey_bottle', '꿀이 담긴 병', 6, 40],
   // off by default: valuable, or bad side effects (hunger/poison/nausea/random teleport)
-  ['golden_apple', '황금 사과', 4, 32, true], ['enchanted_golden_apple', '마법이 부여된 황금 사과', 4, 32, true],
+  ['golden_apple', '황금 사과', 4, 32, true], ['enchanted_golden_apple', '마법이 부여된 황금 사과', 4, 32, true], ['milk_bucket', '우유', 0, 32, true], // (risky: never as plain food — healCheck uses them)
   ['chicken', '익히지 않은 닭고기', 2, 32, true], ['rotten_flesh', '썩은 살점', 4, 32, true], ['spider_eye', '거미 눈', 2, 32, true],
   ['poisonous_potato', '독이 있는 감자', 2, 32, true], ['pufferfish', '복어', 1, 32, true], ['chorus_fruit', '후렴과', 4, 32, true],
   ['suspicious_stew', '수상한 스튜', 6, 32, true]
@@ -910,6 +911,11 @@ async function start () {
   function setPos (id, x, y, z) {
     const e = state.entities.get(id) || state.mobs.get(id) || state.droppedItems?.get(id)
     if (!e) return
+    // how fast it's going (blocks per second; for dodging wither skulls): from the last two positions
+    const now = Date.now()
+    const last = e.posAt || e.seenAddAt // (the first move: from where it appeared)
+    if (last && now - last > 20 && now - last < 1000) { const dt = (now - last) / 1000; e.vel = { x: ((x ?? e.pos.x) - e.pos.x) / dt, y: ((y ?? e.pos.y) - e.pos.y) / dt, z: ((z ?? e.pos.z) - e.pos.z) / dt } }
+    e.posAt = now
     if (x !== undefined) e.pos.x = x
     if (y !== undefined) e.pos.y = y
     if (z !== undefined) e.pos.z = z
@@ -1064,8 +1070,21 @@ async function start () {
     state.loop = setInterval(tick, 50) // 20 ticks/s
   })
 
-  client.on('update_attributes', p => {
+  // effects on us (wither, poison, regeneration…): { id → { amp, until } } — healCheck drinks milk / eats golden apples
+  client.on('mob_effect', p => {
     if (String(p.runtime_entity_id) !== state.me.runtimeId) return
+    state.me.effects = state.me.effects || new Map()
+    if (p.event_id === 'remove') state.me.effects.delete(p.effect_id)
+    else state.me.effects.set(p.effect_id, { amp: p.amplifier, until: Date.now() + Math.max(0, p.duration) * 50 })
+    if ([10, 19, 20].includes(p.effect_id)) log('info', `효과 ${{ 10: '재생', 19: '독', 20: '시듦' }[p.effect_id]} ${p.event_id}${p.event_id === 'remove' ? '' : ` (${p.amplifier + 1}단계, ${(p.duration / 20).toFixed(0)}초)`}`)
+  })
+  client.on('update_attributes', p => {
+    if (String(p.runtime_entity_id) !== state.me.runtimeId) { // a mob's health (the wither's: which phase it's in)
+      const mob = state.mobs.get(String(p.runtime_entity_id))
+      const h = mob && (p.attributes || []).find(a => a.name === 'minecraft:health')
+      if (h) { mob.health = h.current; mob.maxHealth = h.max; if (/wither$/.test(mob.type) && Date.now() - (mob.hpLogAt || 0) > 1000) { mob.hpLogAt = Date.now(); log('boss', `위더 체력 ${h.current}/${h.max}`) } }
+      return
+    }
     for (const a of p.attributes || []) {
       if (a.name === 'minecraft:health') {
         noteHurt(state.me.health, a.current)
@@ -1259,6 +1278,7 @@ async function start () {
     if (state.recover && state.deathLoot) state.deathLoot.onRecover = true // (died going back for our things: see startRecover)
     state.dead = true
     state.deadSince = Date.now()
+    state.witherFight = null // (a wither shelter back where we died is no use)
     state.respawnTries = 0
     state.eat = null
     gotoTarget = null // follow and stay continue after respawn
@@ -1371,6 +1391,7 @@ async function start () {
   client.on('add_entity', p => {
     const id = String(p.runtime_id)
     state.mobs.set(id, { type: p.entity_type, pos: { ...p.position }, uid: String(p.unique_id), seenAddAt: Date.now() })
+    if (/wither(?!_skeleton)/.test(p.entity_type) && state.me.pos) log('boss', `나타남: ${p.entity_type} (${fmt(p.position)}, ${dist3d(p.position, state.me.pos).toFixed(1)}블록)`) // (the wither and its skulls)
     noteMobData(state.mobs.get(id), p.metadata)
     state.uniqueToRuntime.set(String(p.unique_id), id)
     if (isBoatType(p.entity_type)) onBoatAdded(id, p)
@@ -1749,6 +1770,7 @@ async function start () {
   function cancelTasks () {
     brain.cancelAll()
     state.lowHpExplore = null
+    state.witherHunt = null; state.witherFight = null // (no more looking for a wither that flew off; our shelter's forgotten)
   }
 
   const { ExploreJob, parseStops, startExplore, startRoute, teleportTo } = require('./tasks/explore')(bot)
@@ -1809,8 +1831,10 @@ async function start () {
   // ---- the body: one thing uses it per tick (docs/statemachine-plan.md, step 4) ----
   // The first row that wants the body gets it this tick (and walking stops); its step adds to the inputs and may set
   // out.forward (move forward by hand), out.blockActions (digging), out.placeJump. Order = who comes first.
+  // (digging waits while we eat or drink: it would switch back to the pickaxe mid-bite — live: withered in the tunnel
+  //  we dug, never healed)
   const BODY = [
-    { name: '블록 캐기', wants: () => state.dig, step: (inputs, out) => { out.blockActions = digTick(state.dig); if (out.blockActions) inputs.push('block_action'); checkDig() } },
+    { name: '블록 캐기', wants: () => state.dig && !state.eat, step: (inputs, out) => { out.blockActions = digTick(state.dig); if (out.blockActions) inputs.push('block_action'); checkDig() } },
     { name: '구덩이 탈출', wants: () => state.escape?.move, step: (inputs, out) => { if (escapeMoveTick(state.escape, inputs)) out.forward = true } },
     { name: '스스로 죽기', wants: () => state.suicide && ['drown', 'fall', 'wait'].includes(state.suicide.phase), step: (inputs, out) => { if (suicideTick(state.suicide, inputs)) out.forward = true } },
     { name: '블록 놓기', wants: () => state.place && !state.eat, step: (inputs, out) => { out.placeJump = placeTick(state.place); checkPlace() } },

@@ -145,6 +145,7 @@ module.exports = function install (bot) {
     if (!info.diggable || !(info.hardness >= 0)) return done(`${info.name} 은(는) 캘 수 없어요`)
     const reach = bot.dist3d(bot.state.me.pos, { x: pos.x + 0.5, y: pos.y + 0.5, z: pos.z + 0.5 })
     if (reach > 5.5) return done(`너무 멀어요 (${reach.toFixed(1)}블록)`)
+    if (bot.state.eat) { setTimeout(() => digBlock(pos, done, waited), 300); return } // (eating/drinking: the pickaxe after)
     // the fitting tool in hand first (it may have to come into the hotbar: try again in a moment)
     const tool = bestToolFor(info.name)
     if (tool && !bot.holdWeapon(tool)) {

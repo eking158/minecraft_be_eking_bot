@@ -326,16 +326,19 @@ module.exports = function install (bot) {
 
   // ---- getting somewhere: a path if there is one, else dig our own 1×2 way there (with a floor) ----
   // done('ok' | reason)
-  function digWalkTo (to, done, { maxSteps = 400 } = {}) {
+  // noWalk: dig our own way from the start (a shelter from the wither: there's no path to a cell inside the ground)
+  // keepOn: called before each step, false stops it (quietly)
+  // digAny: an emergency (the wither shelter) — everything in the way is dug, but things people use (chests, beds, doors…)
+  function digWalkTo (to, done, { maxSteps = 400, noWalk = false, keepOn = null, digAny = false } = {}) {
     // whoever asked (the road's work, or going back for our things after a death): stop when that's over
     const owner = () => bot.state.road || bot.state.recover
     const R = owner()
-    let steps = 0; let tried = false; let trailTried = false
+    let steps = 0; let tried = noWalk; let trailTried = noWalk
     const visited = new Set() // cells we stood in (detours don't go back and forth)
     let lastDir = null // the way the last step went (stairs keep going straight)
     const floorFails = new Map() // floor blocks the server refused, by cell
     const step = () => {
-      if (owner() !== R) return
+      if (owner() !== R || (keepOn && !keepOn())) return
       const f = bot.state.me.pos; const fy = Math.floor(f.y - bot.EYE_HEIGHT + 0.05)
       const cx = Math.floor(f.x); const cz = Math.floor(f.z)
       if (cx === to.x && cz === to.z && fy === to.y) return bot.walkOnto(to, () => done('ok'))
@@ -377,7 +380,7 @@ module.exports = function install (bot) {
       // (inside our own road's 7×6, the stand before it included, everything gets dug anyway: not "built" for us —
       //  live: our own lava-fill cobblestone on the start cell kept the bot walking round it for 400 steps)
       const inOwnRoad = c => { const D = bot.data.road; if (!D || !roadHere()) return false; const a = (D.axis === 'x' ? c.x - D.sx : c.z - D.sz) * D.dir; const l = (D.axis === 'x' ? c.z : c.x) - D.lat; if (a === D.done - 1) return Math.abs(l) <= 2 && c.y >= D.y && c.y <= D.y + 3; if (c.y === D.y - 1 && nameAt(c) === 'cobblestone') return false /* the walkway floor stays */; return a >= D.done && a < D.len && Math.abs(l) <= 3 && c.y >= D.y - 1 && c.y <= D.y + 4 } // (the finished part's walls stay)
-      const builtIn = c => { const nm = nameAt(c); return !!nm && !AIRISH.test(nm) && !isLiquidName(nm) && !bot.state.myPlaced.has(`${c.x},${c.y},${c.z}`) && !inOwnRoad(c) && (nm === 'cobblestone' || !(bot.NATURAL.test(nm) || ROAD_JUNK.test(nm) || /^(ancient_debris|glowstone|\w+_nylium|\w+_wart_block|shroomlight)$/.test(nm))) }
+      const builtIn = c => { if (digAny) { const nm = nameAt(c); return !!nm && /chest|barrel|shulker|_bed$|door|furnace|crafting|anvil|enchant|brewing|beacon|portal|spawner|bedrock/.test(nm) } const nm = nameAt(c); return !!nm && !AIRISH.test(nm) && !isLiquidName(nm) && !bot.state.myPlaced.has(`${c.x},${c.y},${c.z}`) && !inOwnRoad(c) && (nm === 'cobblestone' || !(bot.NATURAL.test(nm) || ROAD_JUNK.test(nm) || /^(ancient_debris|glowstone|\w+_nylium|\w+_wart_block|shroomlight)$/.test(nm))) }
       const sx = Math.sign(dx); const sz = Math.sign(dz)
       const down = !dx && !dz // right above (or below) the target: a stair step beside it
       const major = down ? [1, 0] : Math.abs(dx) >= Math.abs(dz) ? [sx, 0] : [0, sz]

@@ -146,6 +146,13 @@ module.exports = function install (bot) {
   // creeper within 5 blocks → pick a spot ~10 blocks away from it and go there; done once it's 9+ blocks away
   bot.state.flee = null
   function checkFlee () {
+    // in a wither shelter (the deep tunnel, the obsidian room — or making one): we stay — running from a creeper took
+    // the bot out of its obsidian room into the wither's skulls (live); in there the walls take the blast, and one
+    // that comes to the opening gets hit (guardTick)
+    if (['digging', 'building', 'in', 'shooting'].includes(bot.state.boss?.shelter)) {
+      if (bot.state.flee) { bot.state.flee = null; bot.state.nav = null }
+      return null
+    }
     // named hostile mobs (never hit back): stepped away from only while standing about — on the way somewhere we
     // just pass them (running made the bot stop dead), but standing still next to one it would kill us
     const idle = !(bot.gotoTarget && !bot.gotoTarget.hunt) && !bot.followTarget && !bot.state.route && !bot.state.explore // (wandering about in combat mode counts as idle)

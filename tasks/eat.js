@@ -35,6 +35,60 @@ module.exports = function install (bot) {
     return best
   }
   const LAST_RESORT_FOOD = new Set(['rotten_flesh', 'chicken'])
+  // one item by name in the hotbar (milk, golden apples), or null
+  function pickExactly (name) {
+    for (let slot = 0; slot < 9; slot++) { const it = bot.state.inventory[slot]; if (it?.name === name) return { slot, item: it, food: bot.FOOD.get(name), rank: 0 } }
+    return null
+  }
+
+  // ---- healing (asked for: fighting a wither without dying) ----
+  // Withered (or poisoned and getting low): drink milk — it clears every effect. Health 10 or less and no regeneration
+  // going: a golden apple (an enchanted one first at 6 or less), whatever our hunger. In the backpack: into the hotbar
+  // first. Checked every tick from checkEat; while eating/drinking nothing else (fighting holds off, like eating).
+  const hasEffect = id => (bot.state.me.effects?.get(id)?.until || 0) > Date.now()
+  const EFFECT = { regeneration: 10, poison: 19, wither: 20 }
+  function haveSomewhere (name) { return bot.state.inventory.findIndex(it => it?.name === name) }
+  function healWith (name, why) {
+    const i = haveSomewhere(name)
+    if (i < 0) return false
+    if (i >= 9) { // backpack: into the hotbar, then next time
+      // (another move going — the pickaxe in and out while digging: not "done", the next rule gets its turn; live: the
+      //  milk rule kept answering "moving it" while we dug a tunnel withered, no milk, no apple, 20 → 2)
+      if (bot.state.weaponMove) return false
+      bot.log('info', `${bot.itemLabel(name)}을(를) 단축바로 옮겨요 (${why})`); bot.holdWeapon({ slot: i, it: bot.state.inventory[i] })
+      bot.state.healAt = Date.now() + 1500
+      return true
+    }
+    bot.log('info', `${why}: ${bot.itemLabel(name)} ${name === 'milk_bucket' ? '마셔요' : '먹어요'} (체력 ${bot.state.me.health ?? '?'})`)
+    if (!startEat('heal', null, { item: name })) { bot.state.healAt = Date.now() + 2000; return false }
+    return true
+  }
+  function healCheck () {
+    if (bot.state.eat || !bot.state.spawned || bot.state.dead || Date.now() < (bot.state.healAt || 0) || Date.now() < bot.state.eatCooldownUntil) return false
+    const hp = bot.state.me.health
+    // still going down for all that (live: an apple's regeneration on, the wither effect taking 1 a second, 7 → 1 in
+    // 8s and no second apple): what we lost in the last few seconds, and the steady 1-point ticks of the effect
+    const now = Date.now()
+    const recent = (bot.state.hurtLog || []).filter(h => now - h.at < 4000)
+    const falling = recent.reduce((a, h) => a + h.d, 0) >= 2
+    // the wither effect without its packet (live: after a rejoin nothing said we had it, and no milk): a boss about
+    // and 1 a second going with no hit
+    const witherTicks = !!bot.state.boss && recent.filter(h => h.d > 0.9 && h.d < 1.1).length >= 3
+    // very low first: an apple (its regeneration outheals the wither effect; milk alone kept us at 2 — live, the wither
+    // put it right back on every few seconds and we never ate)
+    if (hp != null && hp <= 6 && (!hasEffect(EFFECT.regeneration) || falling)) {
+      if (healWith('enchanted_golden_apple', '체력이 아주 낮아요')) return true
+      if (healWith('golden_apple', '체력이 아주 낮아요')) return true
+    }
+    if (hasEffect(EFFECT.wither) || witherTicks || (hasEffect(EFFECT.poison) && hp != null && hp <= 12)) {
+      if (healWith('milk_bucket', hasEffect(EFFECT.wither) || witherTicks ? '시듦에 걸렸어요' : '독에 걸렸어요')) return true
+    }
+    if (hp != null && hp <= 10 && !hasEffect(EFFECT.regeneration)) {
+      if (hp <= 6 && healWith('enchanted_golden_apple', '체력이 낮아요')) return true
+      if (healWith('golden_apple', '체력이 낮아요')) return true
+    }
+    return false
+  }
   const foodInBackpack = () => bot.state.inventory.slice(9).some(it => it && bot.FOOD.has(it.name) && !bot.FOOD.get(it.name).risky)
 
   const useItemData = (slot, raw, legacy) => ({
@@ -64,11 +118,13 @@ module.exports = function install (bot) {
     }
   }
 
-  // reason: 'auto' | 'manual'; reply: where to report (manual only)
-  function startEat (reason, reply) {
+  // reason: 'auto' | 'manual' | 'heal'; reply: where to report (manual only); item: this one exactly (milk, golden
+  // apples — eaten / drunk whatever our hunger)
+  function startEat (reason, reply, { item: only = null } = {}) {
     if (bot.state.eat) { reply?.('지금 먹는 중이에요'); return false }
-    if (bot.state.me.hunger != null && bot.state.me.hunger >= 20) { reply?.('배가 불러서 못 먹어요 (배고픔 20/20)'); return false }
-    const pick = pickFood()
+    if (!only && bot.state.me.hunger != null && bot.state.me.hunger >= 20) { reply?.('배가 불러서 못 먹어요 (배고픔 20/20)'); return false }
+    const pick = only ? pickExactly(only) : pickFood()
+    if (only && !pick) return false
     bot.state.waitingForFood = !pick
     if (!pick && foodInBackpack()) {
       // food only in the backpack: bring the best one into the hotbar (asked for) and eat on the next try
@@ -103,7 +159,7 @@ module.exports = function install (bot) {
       bot.state.selectedSlot = slot
     }
     bot.state.eat = {
-      reason, reply, slot, food, method, raw: item.raw, startTick: bot.state.tick, flagSent: false, step: 'wait',
+      reason, reply, slot, food, method, forced: !!only, raw: item.raw, startTick: bot.state.tick, flagSent: false, step: 'wait',
       startCount: item.count, startHunger: bot.state.me.hunger, resyncs: 0
     }
     sendUse(bot.state.eat)
@@ -118,6 +174,7 @@ module.exports = function install (bot) {
     if (ok) {
       const how = { wait: '서버가 자동 완료', consume: 'consume 신호', click: '두 번째 사용 신호' }[e.step]
       bot.state.eatCooldownUntil = Date.now() + 1500
+      if (e.forced) { bot.state.eatFails = 0; bot.log('info', `${e.food.ko} ${e.food.id === 'milk_bucket' ? '마셨어요' : '먹었어요'} (체력 ${bot.state.me.health ?? '?'})`); return } // (milk, golden apples: one at a time)
       bot.state.eatFails = 0
       if (bot.data.eatMethod !== e.method) { bot.data.eatMethod = e.method; bot.saveData() } // remember what works on this server
       // once we start eating we keep going until hunger is full (or the food runs out): one report at the end
@@ -174,6 +231,7 @@ module.exports = function install (bot) {
         if (!startEat(c.reason, null)) { bot.state.eatChain = null; c.reply?.(`${c.bites}번 먹었어요 (배고픔 ${bot.state.me.hunger ?? '?'}/20)`) }
         return
       }
+      if (healCheck()) return
       const ae = bot.data.settings.autoEat
       if (ae.enabled && bot.state.me.hunger != null && bot.state.me.hunger <= ae.below && Date.now() >= bot.state.eatCooldownUntil) {
         if (!startEat('auto')) bot.state.eatCooldownUntil = Date.now() + 10000
