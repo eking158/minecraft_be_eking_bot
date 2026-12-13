@@ -646,6 +646,7 @@ async function start () {
     get COMBAT_MIN_HEALTH () { return COMBAT_MIN_HEALTH },
     get combatOn () { return combatOn },
     get config () { return config },
+    get craftCommand () { return craftCommand },
     get data () { return data }, set data (v) { data = v },
     get deadlyDrop () { return deadlyDrop },
     get digBlock () { return digBlock },
@@ -671,6 +672,7 @@ async function start () {
     get finishChestMove () { return finishChestMove },
     get finishEquip () { return finishEquip },
     get finishOffhand () { return finishOffhand },
+    get finishTradeRequest () { return finishTradeRequest },
     get finishWeaponMove () { return finishWeaponMove },
     get fmt () { return fmt },
     get fmtTimeout () { return fmtTimeout },
@@ -699,6 +701,7 @@ async function start () {
     get itemLabel () { return itemLabel },
     get itemNbt () { return itemNbt },
     get leaveBoat () { return leaveBoat },
+    get listVillagers () { return listVillagers },
     get log () { return log },
     get lootText () { return lootText },
     get MELEE_TARGETS () { return MELEE_TARGETS },
@@ -756,6 +759,7 @@ async function start () {
     get startRoute () { return startRoute },
     get startSleep () { return startSleep },
     get startSuicide () { return startSuicide },
+    get startTradeRun () { return startTradeRun },
     get state () { return state },
     get stayHere () { return stayHere },
     get stayKey () { return stayKey },
@@ -765,6 +769,8 @@ async function start () {
     get teleportTo () { return teleportTo },
     get toFeet () { return toFeet },
     get toolLeft () { return toolLeft },
+    get tradeLook () { return tradeLook },
+    get tradeSettings () { return tradeSettings },
     get trappedHere () { return trappedHere },
     get travelDim () { return travelDim },
     get TravelJob () { return TravelJob },
@@ -1621,6 +1627,8 @@ async function start () {
         for (const k of ['baby', 'tamed', 'leashed', 'saddled', 'chested', 'inlove', 'sitting', 'no_ai']) if (m.value[k] !== undefined) mob[k] = !!m.value[k]
       }
       if (m.key === 'nametag') mob.named = !!String(m.value || '').trim()
+      if (m.key === 'variant') mob.variant = Number(m.value) // (a villager's profession)
+      if (m.key === 'mark_variant') mob.markVariant = Number(m.value)
       if (m.key === 'boundingbox_width' && Number(m.value) > 0) mob.width = Number(m.value) // (slimes, magma cubes: their size)
       if (m.key === 'boundingbox_height' && Number(m.value) > 0) mob.height = Number(m.value)
       if (m.key === 'owner_eid') mob.owned = m.value !== undefined && String(m.value) !== '-1' && String(m.value) !== '0'
@@ -1765,6 +1773,7 @@ async function start () {
   const { ROAD_JUNK, cobbleCount, digWalkTo, inRoad, noteTrail, roadCell, roadHere, roadNeeds, roadStatus, setupRoad, stopRoad } = require('./tasks/road')(bot)
 
   const { deadlyDrop, startSuicide, suicidePlan, suicideTick } = require('./tasks/suicide')(bot)
+  const { craftCommand, finishTradeRequest, listVillagers, startTradeRun, tradeLook, tradeSchedule, tradeSettings } = require('./tasks/trade')(bot)
 
   // a new order / !stop: what each task does is in its row of the task table (brain.track, near busyOtherwise)
   function cancelTasks () {
@@ -1847,6 +1856,7 @@ async function start () {
     [1n, 0n, () => noteDoorsWeAreIn()],
     [10n, 0n, () => closeDoorsBehind()],
     [20n, 10n, () => checkBiomes()], // (exploring: the ExploreJob's tick)
+    [20n, 15n, () => tradeSchedule()], // (!trade on: the twice-a-day trading round)
     // (getting on a boat, crossing water by boat: the BoardJob / BoatTripJob, every tick)
     [1n, 0n, () => { if (!state.sleeping) checkEat() }]
   ]

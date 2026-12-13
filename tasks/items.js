@@ -71,6 +71,7 @@ module.exports = function install (bot) {
       bot.state.pendingStacks.delete(r.request_id)
       if (entry.weapon) { if (r.status !== 'ok') bot.log('inv', `단축바 옮기기 응답: ${r.status} / 보낸 것 ${JSON.stringify(entry.request.actions, (k, v) => (typeof v === 'bigint' ? String(v) : v))}`); bot.finishWeaponMove(entry, r.status === 'ok'); continue }
       if (entry.chest) { bot.finishChestMove(entry, r); continue }
+      if (entry.trade) { bot.finishTradeRequest(entry, r); continue }
       if (entry.offhand) { bot.finishOffhand(entry, r); continue }
       if (entry.equip) {
         if (r.status === 'ok') { if (bot.data.dropMethod !== entry.method) { bot.data.dropMethod = entry.method; bot.saveData() } bot.finishEquip(entry, true) } else if (entry.method === 'packet' && !entry.retried) {

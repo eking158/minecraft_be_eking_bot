@@ -497,6 +497,40 @@ module.exports = function install (bot) {
         break
 
       // !suicide: explains how it would die; !suicide yes: does it
+      case 'trade': case '거래': { // !trade: villager trading (twice a day: rotten flesh/gold → clerics → emeralds)
+        const a = (args[0] || '').toLowerCase(); const t = bot.tradeSettings()
+        const chestOk = n => !!bot.findChestName(n)
+        const show = () => `주민 거래 ${t.enabled ? '켜짐' : '꺼짐'} · 재료 상자 '${t.source || '-'}' · 에메랄드 상자 '${t.dest || '-'}' · 상점 '${t.area}' (반경 ${t.radius}, 높이 ±${t.height}) · 시간 ${t.times.join(', ')} · 한 번에 썩은 살점 ${t.flesh}개, 금 블록 ${t.goldBlocks}개`
+        if (a === 'look' || a === '보기') { bot.tradeLook(reply); break }
+        if (a === 'villagers' || a === '주민') { bot.listVillagers(reply); break }
+        if (a === 'now' || a === '지금') { bot.startTradeRun(reply); break }
+        if (a === 'craft' || a === '조합') { const n = Math.max(1, Math.min(64, Number(args[1]) || 1)); bot.craftCommand(n, reply); break }
+        if (a === 'from' || a === '재료') { // !trade from <상자> [상자…]: one or more (flesh and gold may be in different ones)
+          const names = args.slice(1); const bad = names.filter(n => !chestOk(n))
+          if (!names.length || bad.length) { reply(`${bad.length ? `'${bad.join("', '")}' 상자가 없어요. 상자 앞에서 ${bot.PREFIX}chest add <이름> 으로 먼저 저장해 주세요` : `사용법: ${bot.PREFIX}trade from <상자> [상자…]`}`); break }
+          t.source = names.map(n => bot.findChestName(n)).join(','); bot.saveData(); reply(`재료(썩은 살점, 금 블록)는 '${t.source.split(',').join("', '")}' 상자에서 꺼낼게요`); break
+        }
+        if (a === 'to' || a === '에메랄드') { const n = args.slice(1).join(' '); if (!chestOk(n)) { reply(`'${n}' 상자가 없어요. 상자 앞에서 ${bot.PREFIX}chest add <이름> 으로 먼저 저장해 주세요`); break } t.dest = bot.findChestName(n); bot.saveData(); reply(`에메랄드는 '${t.dest}' 상자에 넣을게요`); break }
+        if (a === 'area' || a === '상점') {
+          const n = args[1] || ''; const r = Number(args[2]); const h = Number(args[3])
+          if (!n || !bot.findPlaceName(n)) { reply(`'${n}' 장소가 없어요 (${bot.PREFIX}places). 사용법: ${bot.PREFIX}trade area <장소> [반경] [높이]`); break }
+          t.area = bot.findPlaceName(n); if (Number.isFinite(r) && r >= 4 && r <= 96) t.radius = r; if (Number.isFinite(h) && h >= 2 && h <= 128) t.height = h
+          bot.saveData(); reply(`'${t.area}' 에서 반경 ${t.radius}블록, 위아래 ${t.height}블록 안의 성직자와 거래할게요`); break
+        }
+        if (a === 'times' || a === '시간') {
+          const ts = args.slice(1).map(Number).filter(x => Number.isFinite(x) && x >= 0 && x < 24000)
+          if (!ts.length) { reply(`사용법: ${bot.PREFIX}trade times <게임 시간> [게임 시간] (0~23999, 아침 0 · 정오 6000) · 지금: ${t.times.join(', ')}`); break }
+          t.times = ts.slice(0, 4).sort((x, y) => x - y); bot.saveData(); reply(`하루 ${t.times.length}번, 게임 시간 ${t.times.join(', ')}에 거래하러 갈게요`); break
+        }
+        if (a === 'carry' || a === '양') {
+          const f = Number(args[1]); const g = Number(args[2])
+          if (!Number.isFinite(f) || !Number.isFinite(g) || f < 0 || g < 0) { reply(`사용법: ${bot.PREFIX}trade carry <썩은 살점 개수> <금 블록 개수> · 지금: ${t.flesh}, ${t.goldBlocks}`); break }
+          t.flesh = Math.min(1600, Math.round(f)); t.goldBlocks = Math.min(256, Math.round(g)); bot.saveData(); reply(`한 번에 썩은 살점 ${t.flesh}개, 금 블록 ${t.goldBlocks}개를 꺼내 갈게요`); break
+        }
+        if (['on', '켬', '켜기'].includes(a)) { t.enabled = true; bot.saveData(); reply(`주민 거래를 켰어요. ${show()}`); break }
+        if (['off', '끔', '끄기'].includes(a)) { t.enabled = false; bot.saveData(); reply('주민 거래를 껐어요'); break }
+        reply(`${show()}\n명령: ${bot.PREFIX}trade on|off|now|look · from <상자> · to <상자> · area <장소> [반경] [높이] · times <시간…> · carry <살점> <금 블록>`); break
+      }
       case 'suicide': case '자살': {
         if (!/^(yes|네|응|확인)$/i.test(args[0] || '')) {
           const plan = bot.suicidePlan()
@@ -548,7 +582,7 @@ module.exports = function install (bot) {
         const kinds = [...new Set(found.map(f => f.name))]
         const near = found.slice(0, 3).map(f => `${f.name} (${f.x}, ${f.y}, ${f.z}) ${f.distance.toFixed(0)}m`)
         reply(`${speaker ? speaker.name + '님' : '봇'} 주변 ${radius}블록: ${term} ${found.length}개${kinds.length > 1 ? ` (${kinds.join(', ')})` : ''} / 가까운 곳: ${near.join(', ')}`.slice(0, 480))
-        bot.log('info', `블록 찾기 '${term}': ${found.length}개`)
+        bot.log('info', `블록 찾기 '${term}': ${found.length}개 — ${found.slice(0, 60).map(f => `(${f.x}, ${f.y}, ${f.z})`).join(' ')}`)
         break
       }
       case 'sleep': {
