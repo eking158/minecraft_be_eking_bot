@@ -190,6 +190,7 @@ class World {
       this.fail(`청크 (${p.x}, ${p.z}) 해석 실패: ${err.message}`)
       if (!requestMode) return null
     }
+    col.mapRev = 1
     this.columns.set(`${p.x},${p.z}`, col)
     this.stats.columns = this.columns.size
     if (!requestMode) { this.stats.sections += count; return null }
@@ -217,6 +218,7 @@ class World {
       try {
         await col.networkDecodeSubChunkNoCache(cy, e.payload)
         this.stats.sections++
+        col.mapRev = (col.mapRev || 0) + 1 // (the whole-world map looks at it again)
       } catch (err) {
         this.fail(`섹션 (${cx}, ${cy}, ${cz}) 해석 실패: ${err.message}`)
       }
@@ -228,7 +230,7 @@ class World {
     const col = this.columns.get(`${pos.x >> 4},${pos.z >> 4}`)
     const stateId = this.runtimeToState[runtimeId]
     if (!col || stateId === undefined) return
-    try { col.setBlockStateId({ x: pos.x & 15, y: pos.y, z: pos.z & 15, l: layer }, stateId) } catch {}
+    try { col.setBlockStateId({ x: pos.x & 15, y: pos.y, z: pos.z & 15, l: layer }, stateId); col.mapRev = (col.mapRev || 0) + 1 } catch {}
   }
 
   handleUpdateBlock (p) { this.setRuntime(p.position, p.block_runtime_id, p.layer || 0) }

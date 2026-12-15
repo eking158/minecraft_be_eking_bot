@@ -10,6 +10,7 @@ function loadBot ({ port = 18090, config = {} } = {}) {
   const { createSerializer, createDeserializer } = require(r('bedrock-protocol/src/transforms/serializer'))
   const ser = createSerializer('1.26.60'); const des = createDeserializer('1.26.60')
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'botmock-'))
+  process.env.BOT_MAP_DIR = path.join(tmp, 'worldmaps') // (the whole-world map: not into the real worldmaps/)
   const DATA = path.join(BOT, 'data.json'); const CONF = path.join(BOT, 'config.json')
   const oR = fs.readFileSync; const oW = fs.writeFileSync; const oA = fs.appendFileSync
   fs.readFileSync = (f, ...a) => {

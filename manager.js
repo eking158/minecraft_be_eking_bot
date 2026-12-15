@@ -18,6 +18,21 @@ const crypto = require('crypto')
 const readline = require('readline')
 const { fork } = require('child_process')
 const { WebGuard, Tunnel, LOGIN_PAGE } = require('./webguard')
+const WebAssets = require('./webassets')
+const WorldMaps = require('./worldmap')
+// the whole-world maps: one per server world, fed by every bot (IPC 'worldmap'), saved to worldmaps/<world>.wmap
+const worldMaps = new Map() // world key → WorldMap
+const MAP_DIR = require('path').join(__dirname, 'worldmaps')
+function worldMapFor (key, name) {
+  let m = worldMaps.get(key)
+  if (!m) { m = WorldMaps.WorldMap.load(key, MAP_DIR, name); worldMaps.set(key, m) }
+  if (name && !m.name) m.name = name
+  return m
+}
+// (the files already there: listed on the page even before a bot of ours is in that world again)
+try { for (const f of require('fs').readdirSync(MAP_DIR)) if (f.endsWith('.wmap')) { const m = WorldMaps.WorldMap.loadFile(require('path').join(MAP_DIR, f)); if (m && !worldMaps.has(m.key)) worldMaps.set(m.key, m) } } catch {}
+const saveWorldMaps = () => { for (const m of worldMaps.values()) { try { m.save() } catch (err) { console.log(`전체 지도 저장 실패: ${err.message}`) } } }
+setInterval(saveWorldMaps, 60000).unref()
 const { DiscordLink, escapeMd, discordSettingsCommand } = require('./discordlink')
 
 const ROOT = __dirname
@@ -216,6 +231,15 @@ function onBotMessage (bot, msg) {
       if (!key) break
       mgr.places[key] = cleanPlaces(msg.places); save()
       for (const b of botList()) if (b !== bot && b.joinedKey === key) b.send({ t: 'places', worldKey: key, places: mgr.places[key] })
+      break
+    }
+    case 'worldmap': { // a bot's newly seen / changed chunks, and where it is
+      const key = String(msg.worldKey || '')
+      if (!key) break
+      const m = worldMapFor(key, String(msg.name || ''))
+      for (const r of Array.isArray(msg.records) ? msg.records.slice(0, 2000) : []) { try { m.merge(r) } catch {} }
+      bot.mapPos = msg.pos ? { worldKey: key, x: Number(msg.pos.x), z: Number(msg.pos.z), dim: String(msg.pos.dim || 'overworld'), at: Date.now() } : null
+      bot.mapWorld = key
       break
     }
     case 'discord': discordFromBot(bot, String(msg.kind || 'reply'), String(msg.text || ''), msg.worldKey || null); break
@@ -427,6 +451,12 @@ function startWeb () {
       }
       if (rest === '') { res.writeHead(301, { location: `/b/${encodeURIComponent(bot.alias)}/` }); return res.end() }
       if (rest === '/' || rest === '/index.html') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return res.end(page()) }
+      if (rest.startsWith('/mc/')) { WebAssets.serveAsset(rest.slice(3), res); return } // (the game's textures: no need to ask the bot)
+      if (rest.startsWith('/api/worldmap/')) { // the whole-world map: kept here, for all the bots
+        if (bot.mapWorld) worldMapFor(bot.mapWorld)
+        const bots = botList().filter(b => b.mapPos && Date.now() - b.mapPos.at < 120000).map(b => ({ name: b.alias, worldKey: b.mapPos.worldKey, x: b.mapPos.x, z: b.mapPos.z, dim: b.mapPos.dim }))
+        return WorldMaps.handleRequest(url, res, { maps: worldMaps, current: bot.mapWorld || null, extra: { bots } })
+      }
       if (rest.startsWith('/api/')) return proxy(bot, rest + url.search, req, res, sendJson)
     }
     res.writeHead(404); res.end('not found')
@@ -535,6 +565,7 @@ function shutdown () {
   if (shuttingDown) return
   shuttingDown = true
   log('info', '관리자 종료: 봇들을 끄는 중')
+  saveWorldMaps()
   for (const b of botList()) b.stop()
   if (tunnel) tunnel.stop()
   discord.stop()

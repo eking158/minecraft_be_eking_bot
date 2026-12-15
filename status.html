@@ -128,6 +128,92 @@
   .dot.ok { background: var(--ok); } .dot.mid { background: var(--warn); } .dot.bad { background: var(--bad); }
   .botbar button { flex: 0 0 auto; }
   .linkbtn { display: inline-block; font-size: 13px; padding: 5px 12px; border-radius: 6px; background: var(--accent); color: #fff; text-decoration: none; font-weight: 600; }
+
+  /* ---- Minecraft look (asked for 2026-12-14): the game's grey GUI panels with bevels, a dirt background, slots
+     like the inventory, stone buttons, the Galmuri pixel font (Korean included) ---- */
+  @font-face { font-family: 'Galmuri11'; src: url('https://cdn.jsdelivr.net/npm/galmuri@2.40.3/dist/Galmuri11.woff2') format('woff2'); font-display: swap; }
+  @font-face { font-family: 'Galmuri11'; font-weight: 700; src: url('https://cdn.jsdelivr.net/npm/galmuri@2.40.3/dist/Galmuri11-Bold.woff2') format('woff2'); font-display: swap; }
+  :root, :root[data-theme] {
+    --bg: #8b8b8b; --card: #c6c6c6; --text: #2b2b2b; --muted: #4f4f4f; --line: #8b8b8b;
+    --ok: #2f7d1e; --bad: #b3261e; --warn: #9a6a00; --accent: #3a56b8; --chip: #b4b4b4;
+    --hi: #ffffff; --lo: #555555; --slot: #8b8b8b; --slotHi: #ffffff; --slotLo: #373737;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #8b8b8b; --card: #c6c6c6; --text: #2b2b2b; --muted: #4f4f4f; --line: #8b8b8b; --ok: #2f7d1e; --bad: #b3261e; --warn: #9a6a00; --accent: #3a56b8; --chip: #b4b4b4; }
+  }
+  body {
+    font-family: 'Galmuri11', system-ui, "Noto Sans KR", sans-serif; font-size: 14px; color: var(--text);
+    background-color: #3b2a1e;
+    background-image: linear-gradient(rgba(0,0,0,.55), rgba(0,0,0,.55)), url('mc/tex/blocks/dirt.png');
+    background-size: auto, 64px 64px; image-rendering: pixelated;
+  }
+  header h1, header .sub, header .status { text-shadow: 2px 2px 0 #3f3f3f; }
+  header h1 { color: #ffffff; font-size: 22px; letter-spacing: .02em; }
+  header .sub { color: #d0d0d0; }
+  .status.on { color: #7cfc5a; } .status.off { color: #ff6b5a; }
+  .card {
+    background: var(--card); border: 2px solid #000; border-radius: 0;
+    box-shadow: inset 2px 2px 0 var(--hi), inset -2px -2px 0 var(--lo);
+    padding: 12px 14px;
+  }
+  .card h2 { color: #3f3f3f; font-size: 14px; font-weight: 700; }
+  li, .ptable > div, .chestRow { border-bottom-color: #a8a8a8; }
+  .chip { background: #b4b4b4; border: 2px solid #000; border-radius: 0; box-shadow: inset 1px 1px 0 #fff, inset -1px -1px 0 #555; color: #2b2b2b; }
+  button, .linkbtn, .bot-tab {
+    font-family: inherit; color: #ffffff; text-shadow: 1px 1px 0 #3f3f3f;
+    background: #6f6f6f; border: 2px solid #000; border-radius: 0;
+    box-shadow: inset 2px 2px 0 #aaaaaa, inset -2px -2px 0 #3f3f3f;
+  }
+  button:hover:not(:disabled), .bot-tab:hover, .linkbtn:hover { background: #7a83b8; box-shadow: inset 2px 2px 0 #b5bdf0, inset -2px -2px 0 #3c4270; }
+  button.primary { background: #4f8a2b; box-shadow: inset 2px 2px 0 #8fd067, inset -2px -2px 0 #2c4f17; border-color: #000; }
+  button.danger { color: #ffb4a8; }
+  .bot-tab { color: #fff; }
+  .bot-tab .gt { color: #d8d8d8; }
+  .bot-tab.on { background: #8b8b8b; box-shadow: inset 2px 2px 0 #fff, inset -2px -2px 0 #3f3f3f; outline: 2px solid #fff; outline-offset: -4px; }
+  input, select, textarea, .ptable input, .addplace input, .pickadd input[list], input[type=number], .maphead select, #worldSel {
+    font-family: inherit; background: #000 !important; color: #e0e0e0 !important; border: 2px solid #a0a0a0 !important; border-radius: 0 !important;
+  }
+  input:focus, select:focus { outline: none; border-color: #ffffff !important; }
+  input[type=checkbox] { accent-color: #4f8a2b; }
+  .num { color: #4f4f4f; }
+  .log ol, .invlog { background: rgba(0,0,0,.78); color: #e8e8e8; padding: 6px 8px; border: 2px solid #000; box-shadow: inset 2px 2px 0 #373737; }
+  .log .t { color: #a8a8a8; } .log li, .invlog li { border-bottom-color: #2b2b2b; }
+  .log .k-chat { color: #7fd0ff; } .log .k-join { color: #7cfc5a; } .log .k-leave, .log .k-warn, .log .k-error, .log .k-alert { color: #ff7b6b; }
+  .log .empty, .invlog .empty { color: #a8a8a8; }
+  #map { border: 2px solid #000; border-radius: 0; box-shadow: 0 0 0 2px #8b8b8b; }
+  .codebox { background: #000; color: #e0e0e0; border: 2px solid #a0a0a0; border-radius: 0; }
+  /* inventory slots: the game's dark-inset squares, the item's icon, the count in the corner */
+  .slots { gap: 0; grid-template-columns: repeat(9, minmax(0, 46px)); }
+  .slots.armorSlots { grid-template-columns: repeat(4, minmax(0, 46px)); }
+  .slot {
+    position: relative; aspect-ratio: 1; min-height: 0; padding: 0; border-radius: 0; background: var(--slot); border: 0;
+    box-shadow: inset 2px 2px 0 var(--slotLo), inset -2px -2px 0 var(--slotHi); align-items: center; justify-content: center;
+  }
+  .slot.empty { opacity: 1; }
+  .slot .icon { width: 72%; height: 72%; image-rendering: pixelated; pointer-events: none; }
+  .slot .i { position: absolute; inset: 3px; display: flex; align-items: center; justify-content: center; text-align: center; font-size: 9px; line-height: 1.1; color: #1f1f1f; overflow: hidden; }
+  .slot .c { position: absolute; right: 3px; bottom: 1px; font-size: 12px; font-weight: 700; color: #fff; text-shadow: 1px 1px 0 #3f3f3f; }
+  .slot .n { position: absolute; left: 3px; top: 1px; font-size: 8px; color: #d8d8d8; text-shadow: 1px 1px 0 #3f3f3f; }
+  .slot .dur { position: absolute; left: 4px; right: 4px; bottom: 4px; height: 3px; background: #000; border-radius: 0; margin: 0; }
+  .slot.sel { outline: 3px solid #fff; outline-offset: -3px; }
+  .slot.filled:hover { background: #a6a6a6; }
+  .slot.ench .icon { filter: drop-shadow(0 0 2px #c48cff) drop-shadow(0 0 1px #c48cff); }
+  .slot.food { box-shadow: inset 2px 2px 0 var(--slotLo), inset -2px -2px 0 var(--slotHi), inset 0 0 0 3px rgba(79,138,43,.5); }
+  @media (max-width: 560px) { .slots { grid-template-columns: repeat(9, minmax(0, 1fr)); } }
+  /* hearts, hunger, air: the game's HUD icons */
+  .icons { display: flex; flex-wrap: wrap; gap: 1px; margin: 4px 0 10px; min-height: 18px; }
+  .icons i { width: 18px; height: 18px; background-size: 18px 18px; image-rendering: pixelated; }
+  .hearts i { background-image: url('mc/tex/gui/sprites/hud/heart/container.png'); }
+  .hearts i.full { background-image: url('mc/tex/gui/sprites/hud/heart/full.png'), url('mc/tex/gui/sprites/hud/heart/container.png'); }
+  .hearts i.half { background-image: url('mc/tex/gui/sprites/hud/heart/half.png'), url('mc/tex/gui/sprites/hud/heart/container.png'); }
+  .foods i { background-image: url('mc/tex/gui/sprites/hud/food_empty.png'); }
+  .foods i.full { background-image: url('mc/tex/gui/sprites/hud/food_full.png'), url('mc/tex/gui/sprites/hud/food_empty.png'); }
+  .foods i.half { background-image: url('mc/tex/gui/sprites/hud/food_half.png'), url('mc/tex/gui/sprites/hud/food_empty.png'); }
+  .airs i { background-image: url('mc/tex/gui/sprites/hud/air_empty.png'); }
+  .airs i.full { background-image: url('mc/tex/gui/sprites/hud/air.png'); }
+  html, body { overflow-x: hidden; }
+  main { overflow-wrap: anywhere; }
+  .legend img { width: 14px; height: 14px; image-rendering: pixelated; vertical-align: -3px; margin-right: 4px; }
 </style>
 </head>
 <body>
@@ -152,11 +238,11 @@
       <div class="big" id="pos">–</div>
       <div class="sub" id="moving"></div>
       <div style="margin-top:10px">체력 <span id="hpText" class="num"></span></div>
-      <div class="bar"><span id="hp" style="width:0"></span></div>
+      <div class="icons hearts" id="hpIcons"></div>
       <div>배고픔 <span id="foodText" class="num"></span></div>
-      <div class="bar food"><span id="food" style="width:0"></span></div>
+      <div class="icons foods" id="foodIcons"></div>
       <div>공기 <span id="airText" class="num"></span></div>
-      <div class="bar air"><span id="air" style="width:0"></span></div>
+      <div class="icons airs" id="airIcons"></div>
       <div class="sub" id="time"></div>
       <div class="sub" id="biome"></div>
       <div class="sub" id="combatLine"></div>
@@ -173,16 +259,29 @@
       <div id="mapTip" class="sub">지도 위에 마우스를 올리면 그 자리의 블록이 보여요 (위가 북쪽)</div>
       <div class="legend">
         <span><i style="background:#ffffff;border:2px solid #111"></i>봇</span>
-        <span><i style="background:#3b82f6"></i>플레이어</span>
-        <span><i style="background:#ef4444"></i>적대 몹</span>
-        <span><i style="background:#f59e0b"></i>중립 몹</span>
-        <span><i style="background:#facc15"></i>동물</span>
-        <span><i style="background:#e5e7eb;border-radius:0"></i>아이템</span>
+        <span><img src="mc/tex/entity/player/wide/steve.png" alt="" style="object-fit:none;object-position:-8px -8px;width:8px;height:8px;transform:scale(1.75);margin:0 8px 0 3px">플레이어 (스킨 얼굴)</span>
+        <span><i style="background:#c0261b;border-radius:0"></i>적대 몹 (빨간 테두리 얼굴)</span>
+        <span><i style="background:#d08a10;border-radius:0"></i>중립 몹 (주황 테두리)</span>
+        <span><i style="background:#202020;border-radius:0"></i>동물 (검은 테두리)</span>
+        <span><img src="mc/item/apple.png" alt="">떨어진 아이템</span>
         <span><i style="background:#22d3ee;border-radius:0;height:3px"></i>걷는 경로</span>
         <span><i style="background:#16a34a;border-radius:0"></i>지킬 자리</span>
         <span><i style="background:#a0522d;border-radius:0"></i>상자</span>
         <span><i style="background:#a855f7;border-radius:0"></i>장소</span>
       </div>
+    </section>
+
+    <section class="card wide" id="worldCard">
+      <div class="maphead">
+        <h2>전체 지도 (봇들이 다녀간 곳)</h2>
+        <select id="wmWorld" title="서버 월드"></select>
+        <select id="wmDim" title="차원"><option value="overworld">지상</option><option value="nether">지옥</option><option value="end">엔드</option></select>
+        <button type="button" id="wmOut" title="멀리">－</button><button type="button" id="wmIn" title="가까이">＋</button>
+        <button type="button" id="wmCenter">이 봇 위치로</button>
+        <span id="wmInfo"></span>
+      </div>
+      <canvas id="wmap" width="900" height="520" aria-label="봇들이 다녀간 곳 전체 지도" style="display:block;width:100%;height:auto;border:2px solid #000;background:#1d1d1d;image-rendering:pixelated;cursor:grab;touch-action:none"></canvas>
+      <div id="wmTip" class="sub">끌어서 옮기고, 휠이나 －/＋로 크게·작게 봐요 (위가 북쪽). 모든 봇이 본 청크가 월드마다 파일 하나로 모여요</div>
     </section>
 
     <section class="card">
@@ -424,13 +523,12 @@ async function refresh () {
   $('moving').textContent = b?.doing || '대기 중' // what the bot is doing (bot.js: brain.describe, the task table)
   const hp = b?.health, max = b?.maxHealth || 20, food = b?.hunger
   $('hpText').textContent = hp == null ? '?' : `${Math.round(hp)} / ${Math.round(max)}`
-  $('hp').style.width = hp == null ? '0' : `${Math.max(0, Math.min(100, hp / max * 100))}%`
+  hudIcons('hpIcons', hp == null ? null : hp / max * 20, 10)
   $('foodText').textContent = (food == null ? '?' : `${Math.round(food)} / 20`) + (b ? ` · 음식: ${b.food?.length ? b.food.join(', ') : '없음'}` : '')
-  $('food').style.width = food == null ? '0' : `${Math.max(0, Math.min(100, food / 20 * 100))}%`
+  hudIcons('foodIcons', food, 10)
   const air = b?.air
-  $('airText').textContent = air == null ? '?' : `${'●'.repeat(air)}${'○'.repeat(10 - air)} ${air} / 10${air < 10 ? ' · 물속' : ''}`
-  $('air').style.width = air == null ? '0' : `${air * 10}%`
-  $('air').parentElement.classList.toggle('low', air != null && air <= 3)
+  $('airText').textContent = air == null ? '?' : `${air} / 10${air < 10 ? ' · 물속' : ''}`
+  hudIcons('airIcons', air == null ? null : air * 2, 10, true)
   if (b?.gameTime != null) {
     const t = b.gameTime, h = Math.floor((t / 1000 + 6) % 24), m = Math.floor(t % 1000 * 60 / 1000)
     $('time').textContent = `${b.gameDay}일째 ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')} · ${b.phase === 'night' ? '밤' : '낮'} · ${b.weather}`
@@ -491,12 +589,30 @@ function durBar (d) {
   f.style.background = d.pct > 50 ? 'var(--ok, #3a3)' : d.pct > 15 ? '#d9a400' : '#d33'
   b.append(f); return b
 }
+// a row of the game's HUD icons: 10 of them, 2 points each (a half icon for an odd point) — hearts, hunger, air
+function hudIcons (id, points, n, wholeOnly) {
+  const box = $(id); if (!box) return
+  const icons = []
+  for (let i = 0; i < n; i++) {
+    const v = points == null ? 0 : Math.max(0, Math.min(2, Math.round(points) - i * 2))
+    icons.push(el('i', v >= 2 ? 'full' : v === 1 && !wholeOnly ? 'half' : v === 1 ? 'full' : ''))
+  }
+  box.replaceChildren(...icons)
+}
+// the item's icon (the game's texture, from minecraft-assets via …/mc/item/<id>.png); no icon: the name
+function itemIcon (it) {
+  const img = el('img', 'icon'); img.alt = it.name; img.loading = 'lazy'; img.src = `mc/item/${encodeURIComponent(it.id || '')}.png`
+  img.onerror = () => { img.replaceWith(el('span', 'i', it.name)) }
+  return img
+}
 function slotCell (it, num, selected) {
-  const c = el('div', 'slot' + (it ? ' filled' : ' empty') + (it?.food ? ' food' : '') + (selected ? ' sel' : ''))
+  const c = el('div', 'slot' + (it ? ' filled' : ' empty') + (it?.food ? ' food' : '') + (it?.ench?.length ? ' ench' : '') + (selected ? ' sel' : ''))
   c.title = it ? `${num}번 칸: ${it.name} (minecraft:${it.id}) x${it.count}${detailText(it)}${it.food ? '\n먹을 수 있음' : ''}\n누르면 떨어뜨리기` : `${num}번 칸: 비어 있음`
   if (it) c.addEventListener('click', () => dropFromSlot(num - 1, it))
-  c.append(el('span', 'n', String(num) + (it?.ench?.length ? ' ✦' : '')), el('span', 'i', it ? it.name : ''), el('span', 'c', it ? `x${it.count}` : ''))
-  if (it?.dur) c.append(durBar(it.dur))
+  c.append(el('span', 'n', String(num)))
+  if (it) c.append(itemIcon(it))
+  if (it && it.count > 1) c.append(el('span', 'c', String(it.count)))
+  if (it?.dur && it.dur.pct < 100) c.append(durBar(it.dur))
   return c
 }
 function renderInventory (b) {
@@ -507,10 +623,11 @@ function renderInventory (b) {
   const armorNames = ['머리', '몸통', '다리', '발']
   $('armorSlots').replaceChildren(...armorNames.map((label, i) => {
     const a = s?.armorInfo?.[i]
-    const c = el('div', 'slot' + (a ? '' : ' empty'))
+    const c = el('div', 'slot' + (a ? ' filled' : ' empty') + (a?.ench?.length ? ' ench' : ''))
     c.title = a ? `${label}: ${a.name}${a.why ? ' · ' + a.why : ''}${detailText(a)}` : `${label}: 없음`
-    c.append(el('span', 'n', label + (a?.ench?.length ? ' ✦' : '')), el('span', 'i', a ? a.name : ''), el('span', 'c', a?.why ? a.why.replace(/^.*?방어 /, '방어 ').slice(0, 24) : ''))
-    if (a?.dur) c.append(durBar(a.dur))
+    c.append(el('span', 'n', label))
+    if (a) c.append(itemIcon(a)); else { const ghost = el('img', 'icon'); ghost.src = `mc/tex/gui/sprites/container/slot/${['helmet', 'chestplate', 'leggings', 'boots'][i]}.png`; ghost.style.opacity = '.55'; ghost.onerror = () => ghost.remove(); c.append(ghost) }
+    if (a?.dur && a.dur.pct < 100) c.append(durBar(a.dur))
     return c
   }))
   const gear = []
@@ -1023,6 +1140,39 @@ const shade = (hex, h) => { // higher than us: lighter, lower: darker
   const ch = s => Math.max(0, Math.min(255, Math.round(((n >> s) & 255) * f)))
   return `rgb(${ch(16)},${ch(8)},${ch(0)})`
 }
+// mob faces: the texture and the face's rectangle on it (x, y, w, h — the model's front-of-head UV)
+const FACES = {
+  zombie: ['entity/zombie/zombie.png', 8, 8, 8, 8], husk: ['entity/zombie/husk.png', 8, 8, 8, 8], drowned: ['entity/zombie/drowned.png', 8, 8, 8, 8],
+  zombie_villager: ['entity/zombie_villager/zombie_villager.png', 8, 8, 8, 10], zombie_villager_v2: ['entity/zombie_villager/zombie_villager.png', 8, 8, 8, 10],
+  skeleton: ['entity/skeleton/skeleton.png', 8, 8, 8, 8], stray: ['entity/skeleton/stray.png', 8, 8, 8, 8], wither_skeleton: ['entity/skeleton/wither_skeleton.png', 8, 8, 8, 8],
+  creeper: ['entity/creeper/creeper.png', 8, 8, 8, 8], enderman: ['entity/enderman/enderman.png', 8, 8, 8, 8],
+  spider: ['entity/spider/spider.png', 40, 12, 8, 8], cave_spider: ['entity/spider/cave_spider.png', 40, 12, 8, 8],
+  villager: ['entity/villager/villager.png', 8, 8, 8, 10], villager_v2: ['entity/villager/villager.png', 8, 8, 8, 10], witch: ['entity/witch.png', 8, 8, 8, 10],
+  slime: ['entity/slime/slime.png', 8, 8, 8, 8], iron_golem: ['entity/iron_golem/iron_golem.png', 8, 8, 8, 10],
+  blaze: ['entity/blaze.png', 8, 8, 8, 8], ghast: ['entity/ghast/ghast.png', 16, 16, 16, 16],
+  piglin: ['entity/piglin/piglin.png', 8, 8, 10, 8], zombie_pigman: ['entity/piglin/zombified_piglin.png', 8, 8, 10, 8],
+  // animals: the 1.21.4 textures (the newest remodelled pigs, cows, chickens…; checked crop by crop)
+  pig: ['v1.21.4/entity/pig/pig.png', 8, 8, 8, 8], cow: ['v1.21.4/entity/cow/cow.png', 6, 6, 8, 8], mooshroom: ['v1.21.4/entity/cow/red_mooshroom.png', 6, 6, 8, 8],
+  chicken: ['v1.21.4/entity/chicken.png', 3, 3, 4, 6], sheep: ['v1.21.4/entity/sheep/sheep.png', 8, 8, 6, 6], wolf: ['v1.21.4/entity/wolf/wolf.png', 4, 4, 6, 6],
+  cat: ['v1.21.4/entity/cat/tabby.png', 5, 5, 5, 4], ocelot: ['v1.21.4/entity/cat/ocelot.png', 5, 5, 5, 4], fox: ['v1.21.4/entity/fox/fox.png', 7, 11, 8, 6],
+  llama: ['v1.21.4/entity/llama/brown.png', 6, 20, 8, 8], trader_llama: ['v1.21.4/entity/llama/brown.png', 6, 20, 8, 8], bee: ['v1.21.4/entity/bee/bee.png', 10, 10, 7, 7],
+  panda: ['v1.21.4/entity/panda/panda.png', 9, 15, 13, 10], polar_bear: ['v1.21.4/entity/bear/polarbear.png', 7, 7, 7, 7],
+  squid: ['v1.21.4/entity/squid/squid.png', 12, 12, 12, 16], glow_squid: ['v1.21.4/entity/squid/glow_squid.png', 12, 12, 12, 16], strider: ['v1.21.4/entity/strider/strider.png', 16, 16, 16, 14],
+  player: ['entity/player/wide/steve.png', 8, 8, 8, 8]
+}
+// no face for it (horses, rabbits, fish, frogs… — or one we couldn't crop well): its spawn egg's icon
+const EGG = { villager_v2: 'villager', zombie_villager_v2: 'zombie_villager', zombie_pigman: 'zombified_piglin', evocation_illager: 'evoker', tropicalfish: 'tropical_fish' }
+const eggIcon = type => `mc/item/${EGG[type] || type}_spawn_egg.png`
+// images by url, redrawn when one arrives; null until it's there (or when it never comes)
+const imgCache = new Map()
+function img (src) {
+  let e = imgCache.get(src)
+  if (!e) {
+    e = { im: new Image(), ok: false }; e.im.onload = () => { e.ok = true; drawMap(); if (/worldmap/.test(src)) wmDraw() }; e.im.src = src; imgCache.set(src, e)
+    if (imgCache.size > 800) { let n = 0; for (const k of imgCache.keys()) { if (n++ >= 200) break; imgCache.delete(k) } } // (old tiles out)
+  }
+  return e.ok ? e.im : null
+}
 let mapData = null
 function drawMap () {
   const m = mapData; const cv = $('map'); const ctx = cv.getContext('2d')
@@ -1059,9 +1209,26 @@ function drawMap () {
   if (m.stay) box(m.stay.x, m.stay.z, unit * 1.6, 'rgba(22,163,74,.25)', '#16a34a')
   for (const c of m.chests) { box(c.x, c.z, unit, '#a0522d', '#fff'); label(c.x, c.z, c.name, '#fcd9b6') }
   for (const p of m.places) { box(p.x, p.z, unit, '#a855f7'); label(p.x, p.z, p.name, '#e9d5ff') }
-  for (const it of m.items) box(it.x, it.z, Math.max(3 * dpr, cell * 0.5), '#e5e7eb', '#111')
-  for (const mob of m.mobs) dot(mob.x, mob.z, unit * 0.6, { hostile: '#ef4444', neutral: '#f59e0b' }[mob.kind] || '#facc15', mob.named ? '#fff' : '#111')
-  for (const p of m.players) { dot(p.x, p.z, unit * 0.7, '#3b82f6', '#fff'); label(p.x, p.z, p.name, '#bfdbfe') }
+  // faces and icons (the game's textures); one not loaded (yet / missing): the old dot
+  ctx.imageSmoothingEnabled = false
+  const face = Math.max(8 * dpr, cell * 1.0) // (about one block: bigger hid the ground round them — asked for)
+  const pic = (x, z, im, src, size, ring) => {
+    const px = X(x) - size / 2; const pz = Z(z) - size / 2
+    ctx.fillStyle = ring; ctx.fillRect(px - dpr, pz - dpr, size + 2 * dpr, size + 2 * dpr)
+    if (src) ctx.drawImage(im, src[0], src[1], src[2], src[3], px, pz, size, size); else ctx.drawImage(im, px, pz, size, size)
+  }
+  for (const it of m.items) { const im = img(`mc/item/${encodeURIComponent(it.id || '')}.png`); if (im) { ctx.drawImage(im, X(it.x) - face * 0.35, Z(it.z) - face * 0.35, face * 0.7, face * 0.7) } else box(it.x, it.z, Math.max(3 * dpr, cell * 0.5), '#e5e7eb', '#111') }
+  for (const mob of m.mobs) {
+    const f = FACES[mob.type]; const im = f && img('mc/tex/' + f[0])
+    const ring = mob.named ? '#ffffff' : { hostile: '#c0261b', neutral: '#d08a10' }[mob.kind] || '#202020'
+    const egg = !im && img(eggIcon(mob.type))
+    if (im) pic(mob.x, mob.z, im, f.slice(1), face, ring); else if (egg) pic(mob.x, mob.z, egg, null, face, ring); else dot(mob.x, mob.z, unit * 0.6, { hostile: '#ef4444', neutral: '#f59e0b' }[mob.kind] || '#facc15', mob.named ? '#fff' : '#111')
+  }
+  for (const p of m.players) {
+    const im = img(`api/face?name=${encodeURIComponent(p.name)}`) || img('mc/tex/' + FACES.player[0])
+    if (im) pic(p.x, p.z, im, im.naturalWidth === 8 ? null : FACES.player.slice(1), Math.max(10 * dpr, face * 1.15), '#ffffff'); else dot(p.x, p.z, unit * 0.7, '#3b82f6', '#fff')
+    label(p.x, p.z, p.name, '#ffffff')
+  }
   // us: an arrow the way we face (yaw 0 = south, 90 = west)
   const a = m.me.yaw * Math.PI / 180; const fx = -Math.sin(a); const fz = Math.cos(a); const L = Math.max(9 * dpr, cell * 1.4)
   ctx.beginPath(); ctx.moveTo(X(m.me.x) + fx * L, Z(m.me.z) + fz * L); ctx.lineTo(X(m.me.x) - fz * L * 0.55 - fx * L * 0.5, Z(m.me.z) + fx * L * 0.55 - fz * L * 0.5); ctx.lineTo(X(m.me.x) + fz * L * 0.55 - fx * L * 0.5, Z(m.me.z) - fx * L * 0.55 - fz * L * 0.5); ctx.closePath()
@@ -1097,6 +1264,80 @@ try { const v = localStorage.getItem('mapR'); if (v) $('mapR').value = v } catch
 $('mapR').addEventListener('change', () => { try { localStorage.setItem('mapR', $('mapR').value) } catch {} })
 loadMap()
 setInterval(loadMap, 2000)
+
+// ---- the whole-world map: tiles from …/api/worldmap/tile (the manager keeps one file per server world) ----
+const WM = { meta: null, world: null, dim: 'overworld', x: 0, z: 0, ppb: 1, centered: false, drag: null, ver: 0 }
+const WM_PPB = [4, 2, 1, 1 / 2, 1 / 4, 1 / 8, 1 / 16, 1 / 32] // pixels per block
+async function wmLoadMeta () {
+  if (document.hidden || noBotPage()) return
+  try {
+    const r = await fetch('api/worldmap/meta', { cache: 'no-store' }); if (!r.ok) return
+    const d = await r.json(); WM.meta = d
+    const sel = $('wmWorld'); const keys = d.worlds.map(w => w.key)
+    if (!WM.world || !keys.includes(WM.world)) WM.world = d.current && keys.includes(d.current) ? d.current : keys[0] || null
+    sel.replaceChildren(...d.worlds.map(w => { const o = el('option', null, `${w.name || w.key} (${w.chunks}청크)`); o.value = w.key; o.selected = w.key === WM.world; return o }))
+    const me = d.bots?.find(b => b.worldKey === WM.world && b.dim === WM.dim)
+    if (!WM.centered) {
+      const any = d.bots?.find(b => b.worldKey === WM.world)
+      if (any) { WM.dim = any.dim; $('wmDim').value = any.dim; WM.x = (me || any).x; WM.z = (me || any).z; WM.centered = true }
+      else { const w = d.worlds.find(x => x.key === WM.world); const dm = w?.dims?.[WM.dim]; if (dm) { WM.x = (dm.minX + dm.maxX) / 2; WM.z = (dm.minZ + dm.maxZ) / 2; WM.centered = true } }
+    }
+    const w = d.worlds.find(x => x.key === WM.world)
+    $('wmInfo').textContent = w ? `${w.dims?.[WM.dim]?.chunks || 0}청크 · 파일 ${(w.fileBytes / 1024).toFixed(0)}KB · 블록 종류 ${w.palette}` : '아직 기록된 청크가 없어요'
+    WM.ver = Math.floor(Date.now() / 30000) // (tiles fetched again every 30s: new chunks show up)
+    wmDraw()
+  } catch {}
+}
+function wmDraw () {
+  const cv = $('wmap'); const ctx = cv.getContext('2d')
+  const dpr = window.devicePixelRatio || 1; const cssW = cv.clientWidth || 900; const cssH = Math.round(cssW * 0.58)
+  if (cv.width !== Math.round(cssW * dpr)) { cv.width = Math.round(cssW * dpr); cv.height = Math.round(cssH * dpr) }
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#1d1d1d'; ctx.fillRect(0, 0, cv.width, cv.height)
+  if (!WM.world) return
+  ctx.imageSmoothingEnabled = false
+  const ppb = WM.ppb * dpr; const s = Math.max(1, Math.min(32, Math.round(1 / WM.ppb))); const span = 256 * s
+  const x0 = WM.x - cv.width / 2 / ppb; const z0 = WM.z - cv.height / 2 / ppb
+  const X = x => (x - x0) * ppb; const Z = z => (z - z0) * ppb
+  for (let tz = Math.floor(z0 / span); tz * span < z0 + cv.height / ppb; tz++) {
+    for (let tx = Math.floor(x0 / span); tx * span < x0 + cv.width / ppb; tx++) {
+      const im = img(`api/worldmap/tile?world=${encodeURIComponent(WM.world)}&dim=${WM.dim}&s=${s}&x=${tx}&z=${tz}&v=${WM.ver}`)
+      if (im) ctx.drawImage(im, Math.floor(X(tx * span)), Math.floor(Z(tz * span)), Math.ceil(span * ppb), Math.ceil(span * ppb))
+    }
+  }
+  // the bots where they are now
+  const steve = img('mc/tex/' + FACES.player[0])
+  for (const b of WM.meta?.bots || []) {
+    if (b.worldKey !== WM.world || b.dim !== WM.dim) continue
+    const sz = 14 * dpr; const px = X(b.x) - sz / 2; const pz = Z(b.z) - sz / 2
+    ctx.fillStyle = '#fff'; ctx.fillRect(px - dpr, pz - dpr, sz + 2 * dpr, sz + 2 * dpr)
+    if (steve) ctx.drawImage(steve, 8, 8, 8, 8, px, pz, sz, sz)
+    ctx.font = `${11 * dpr}px Galmuri11, sans-serif`; ctx.lineWidth = 3 * dpr; ctx.strokeStyle = 'rgba(0,0,0,.8)'; ctx.strokeText(b.name, px + sz + 4 * dpr, pz + sz); ctx.fillStyle = '#fff'; ctx.fillText(b.name, px + sz + 4 * dpr, pz + sz)
+  }
+}
+const wmZoom = (dir, at) => {
+  const i = WM_PPB.indexOf(WM.ppb); const j = Math.max(0, Math.min(WM_PPB.length - 1, i - dir))
+  if (j === i) return
+  if (at) { const f = 1 / WM_PPB[i] - 1 / WM_PPB[j]; WM.x += at.dx * f; WM.z += at.dz * f } // (keep the point under the mouse in place)
+  WM.ppb = WM_PPB[j]; wmDraw()
+}
+$('wmIn').onclick = () => wmZoom(1); $('wmOut').onclick = () => wmZoom(-1)
+$('wmDim').onchange = () => { WM.dim = $('wmDim').value; WM.centered = false; wmLoadMeta() }
+$('wmWorld').onchange = () => { WM.world = $('wmWorld').value; WM.centered = false; wmLoadMeta() }
+$('wmCenter').onclick = () => { WM.centered = false; wmLoadMeta() }
+const wmCanvas = $('wmap')
+wmCanvas.addEventListener('wheel', e => { e.preventDefault(); const r = wmCanvas.getBoundingClientRect(); wmZoom(e.deltaY < 0 ? 1 : -1, { dx: e.clientX - r.left - r.width / 2, dz: e.clientY - r.top - r.height / 2 }) }, { passive: false })
+wmCanvas.addEventListener('pointerdown', e => { WM.drag = { x: e.clientX, z: e.clientY, cx: WM.x, cz: WM.z }; wmCanvas.setPointerCapture(e.pointerId); wmCanvas.style.cursor = 'grabbing' })
+wmCanvas.addEventListener('pointermove', e => {
+  const r = wmCanvas.getBoundingClientRect()
+  const bx = Math.floor(WM.x + (e.clientX - r.left - r.width / 2) / WM.ppb); const bz = Math.floor(WM.z + (e.clientY - r.top - r.height / 2) / WM.ppb)
+  $('wmTip').textContent = `(${bx}, ${bz}) · 확대 ${WM.ppb >= 1 ? WM.ppb + '칸/블록' : '1칸에 ' + (1 / WM.ppb) + '블록'}`
+  if (!WM.drag) return
+  WM.x = WM.drag.cx - (e.clientX - WM.drag.x) / WM.ppb; WM.z = WM.drag.cz - (e.clientY - WM.drag.z) / WM.ppb; wmDraw()
+})
+const wmEnd = () => { WM.drag = null; wmCanvas.style.cursor = 'grab' }
+wmCanvas.addEventListener('pointerup', wmEnd); wmCanvas.addEventListener('pointercancel', wmEnd)
+window.addEventListener('resize', wmDraw)
+wmLoadMeta(); setInterval(wmLoadMeta, 10000)
 </script>
 </body>
 </html>

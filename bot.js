@@ -16,6 +16,7 @@ const { World, isAirLike } = require('./world')
 const { Brain, Tracked, Job, Phases } = require('./brain')
 const { Pathfinder } = require('./pathfinder')
 const { WebGuard, Tunnel, LOGIN_PAGE } = require('./webguard')
+const WebAssets = require('./webassets')
 const { XboxAccount } = require('./xboxaccount')
 const { DiscordLink, escapeMd, discordSettingsCommand } = require('./discordlink')
 
@@ -696,6 +697,7 @@ async function start () {
     get huntRadius () { return huntRadius },
     get idleText () { return idleText },
     get inRoad () { return inRoad },
+    get ipcSend () { return ipcSend },
     get isNight () { return isNight },
     get isSibling () { return isSibling },
     get itemLabel () { return itemLabel },
@@ -704,6 +706,7 @@ async function start () {
     get listVillagers () { return listVillagers },
     get log () { return log },
     get lootText () { return lootText },
+    get MANAGED () { return MANAGED },
     get MELEE_TARGETS () { return MELEE_TARGETS },
     get mobLabel () { return mobLabel },
     get moveSummary () { return moveSummary },
@@ -1483,6 +1486,8 @@ async function start () {
     const records = Array.isArray(p.records) ? p.records : (p.records?.records || [])
     for (const r of records) {
       if (r.type === 'add' && r.username) {
+        // their face for the web map (8×8 PNG out of the skin; only the face is kept)
+        try { const f = WebAssets.faceFromSkin(r.skin_data?.skin_data || r.skin_data); if (f) { state.skins = state.skins || new Map(); state.skins.set(r.username.toLowerCase(), f) } } catch {}
         const isNew = !state.online.has(r.uuid)
         state.online.set(r.uuid, r.username)
         if (isNew && r.username !== myName()) {
@@ -1774,6 +1779,7 @@ async function start () {
 
   const { deadlyDrop, startSuicide, suicidePlan, suicideTick } = require('./tasks/suicide')(bot)
   const { craftCommand, finishTradeRequest, listVillagers, startTradeRun, tradeLook, tradeSchedule, tradeSettings } = require('./tasks/trade')(bot)
+  const { mapTick, worldMapRequest } = require('./tasks/mapper')(bot)
 
   // a new order / !stop: what each task does is in its row of the task table (brain.track, near busyOtherwise)
   function cancelTasks () {
@@ -1857,6 +1863,7 @@ async function start () {
     [10n, 0n, () => closeDoorsBehind()],
     [20n, 10n, () => checkBiomes()], // (exploring: the ExploreJob's tick)
     [20n, 15n, () => tradeSchedule()], // (!trade on: the twice-a-day trading round)
+    [100n, 37n, () => mapTick()], // (the whole-world map: changed chunks, every 5s)
     // (getting on a boat, crossing water by boat: the BoardJob / BoatTripJob, every tick)
     [1n, 0n, () => { if (!state.sleeping) checkEat() }]
   ]
@@ -2147,6 +2154,8 @@ async function start () {
     // a top-down map around the bot for the web page (asked for: a way to see what the bots see). Each cell: the first
     // block looking down from a little above us (12 up; in the nether 3, under the roof) and its height relative to our
     // feet; -1 = terrain we don't have. Plus who and what is around, the way we're walking, places, chests, the road.
+    worldMapRequest: (url, res) => worldMapRequest(url, res), // (tasks/mapper.js)
+    faceOf: name => state.skins?.get(String(name || '').toLowerCase()) || null, // (a player's face from their skin)
     mapView: (radius = 32) => {
       const me = state.me.pos; const w = state.world
       if (!me || !w || !state.spawned) return null
@@ -2185,7 +2194,7 @@ async function start () {
         me: { ...at(me), y: fy, yaw: state.me.yaw || 0 },
         players: [...state.entities.values()].filter(e => near(e.pos)).map(e => ({ name: e.name, ...at(e.pos) })),
         mobs: [...state.mobs.values()].filter(m => near(m.pos) && !NOT_A_MOB.test(shortName(m.type))).map(m => { const t = shortName(m.type); return { type: t, ko: MOB_KO.get(t) || OTHER_MOB_KO[t] || t, kind: HOSTILE_IDS.includes(t) ? 'hostile' : MOB_KO.has(t) ? 'neutral' : 'animal', named: !!m.named, ...at(m.pos) } }),
-        items: [...state.droppedItems.values()].filter(it => near(it.pos)).slice(0, 100).map(it => ({ name: itemLabel(it.name), count: it.count, ...at(it.pos) })),
+        items: [...state.droppedItems.values()].filter(it => near(it.pos)).slice(0, 100).map(it => ({ id: it.name, name: itemLabel(it.name), count: it.count, ...at(it.pos) })),
         path: state.nav?.path ? state.nav.path.slice(state.nav.i || 0, (state.nav.i || 0) + 300).map(p => ({ x: p.x + 0.5, z: p.z + 0.5 })) : [],
         goto: gotoTarget ? { x: gotoTarget.x, z: gotoTarget.z } : null,
         stay: sameDim(stayHere()) ? stayHere() : null,
@@ -2239,7 +2248,7 @@ async function start () {
         hotbar: Array.from({ length: 9 }, (_, i) => slotView(state.inventory[i])),
         backpack: Array.from({ length: 27 }, (_, i) => slotView(state.inventory[i + 9])),
         armor: (state.windows.armor || []).map(slotView),
-        armorInfo: [0, 1, 2, 3].map(i => { const it = state.windows.armor?.[i]; return it ? { name: itemLabel(it.name), why: armorScore(it)?.why || '', ...itemDetail(it) } : null }),
+        armorInfo: [0, 1, 2, 3].map(i => { const it = state.windows.armor?.[i]; return it ? { id: it.name, name: itemLabel(it.name), why: armorScore(it)?.why || '', ...itemDetail(it) } : null }),
         offhand: (state.windows.offhand || []).map(slotView),
         selected: state.selectedSlot ?? null
       },
@@ -2607,6 +2616,17 @@ if (config.webPort !== 0 || MANAGED) {
       return res.end(LOGIN_PAGE)
     }
     if (req.url === '/api/logout' && req.method === 'POST') { guard.logout(req); return sendJson(200, { ok: true }, { 'set-cookie': 'botsid=; Path=/; Max-Age=0' }) }
+    // the whole-world map (on our own; under the manager it answers these itself): tasks/mapper.js
+    if (req.url.startsWith('/api/worldmap/')) { if (!current) { res.writeHead(503); return res.end() } return current.worldMapRequest(new URL(req.url, 'http://x'), res) }
+    // the game's textures (item icons, mob textures for their faces): webassets.js
+    if (req.url.startsWith('/mc/')) { WebAssets.serveAsset(req.url.split('?')[0].slice(3), res); return }
+    // a player's face, cut out of the skin the server sent us for them (player_list)
+    if (req.url.startsWith('/api/face?')) {
+      const name = new URL(req.url, 'http://x').searchParams.get('name') || ''
+      const sk = current?.faceOf(name)
+      if (!sk) { res.writeHead(404, { 'cache-control': 'no-store' }); return res.end() }
+      res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'max-age=300' }); return res.end(sk)
+    }
     // a terminal line (same as typing it in the bot's / manager's terminal): answers that come within a second
     if (req.url === '/api/console' && req.method === 'POST') {
       return readJsonAsync(req, res, async b => {
