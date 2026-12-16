@@ -1559,6 +1559,23 @@ async function mapClick (e) {
     if (ok) { nm.value = ''; y.value = '' }
   }
   box.append(form)
+  if (!MAP_ONLY) return // (a bot's own page has no manager to pick a bot through)
+  // send the bot chosen under "이동할 봇" here (!goto; it stops staying first). The height is optional: empty → it finds the ground
+  const mv = el('form', 'picksave'); mv.autocomplete = 'off'
+  const my = el('input'); my.type = 'number'; my.step = '1'; my.placeholder = '높이 (비우면 자동)'; my.title = '비워 두면 봇이 그 x,z 의 땅을 찾아가요'
+  const mgo = el('button', 'primary', ''); mgo.type = 'submit'
+  mgo.textContent = `${$('placeBot').value || '봇'} 여기로 이동`
+  const mmsg = el('span', 'sub')
+  mv.append(my, mgo, mmsg)
+  mv.onsubmit = async ev => {
+    ev.preventDefault(); mmsg.textContent = '…'
+    try {
+      const r = await fetch('api/goto', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ world: MV.world, bot: $('placeBot').value, dim: MV.dim, x: bx, z: bz, y: my.value === '' ? null : Number(my.value) }) })
+      const res = await r.json()
+      mmsg.className = r.ok ? 'ok' : 'err'; mmsg.textContent = r.ok ? (res.message || '보냈어요') : (res.error || '실패')
+    } catch (err) { mmsg.className = 'err'; mmsg.textContent = err.message }
+  }
+  box.append(mv)
 }
 // touch: one finger drags, two fingers pinch (zoom smoothly, the point between them stays under the fingers)
 const touches = new Map(); let pinch = null

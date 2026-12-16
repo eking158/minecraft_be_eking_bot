@@ -446,7 +446,7 @@ function startWeb () {
       return WorldMaps.handleRequest(url, res, { maps: worldMaps, current: first?.mapWorld || null, extra: { listKeys } }) // (worlds with saved places / chests are listed too)
     }
     if (url.pathname === '/map/api/face') return faceFromAnyBot(url, res) // (a player's face: whichever bot has their skin)
-    if ((url.pathname === '/map/api/places' || url.pathname === '/map/api/chests') && req.method === 'POST') return mapEdit(req, url.pathname.slice(4), sendJson)
+    if ((url.pathname === '/map/api/places' || url.pathname === '/map/api/chests' || url.pathname === '/map/api/goto') && req.method === 'POST') return mapEdit(req, url.pathname.slice(4), sendJson)
     if (url.pathname.startsWith('/map/api/')) return sendJson(404, { error: '지도 탭에서는 쓸 수 없는 요청이에요' })
     if (url.pathname === '/' || url.pathname === '/index.html') {
       const first = botList()[0]
@@ -596,9 +596,22 @@ function mapEdit (req, target, sendJson) {
     if (!b) return sendJson(409, { error: want ? `'${want}' 봇이 이 월드에 없어요` : '이 월드에 접속한 봇이 없어요 (장소·상자는 그 월드에 있는 봇을 거쳐 저장돼요)' })
     const { world: _w, bot: _b, ...rest } = body
     let pre = ''
-    if (target === '/api/places' && (rest.action === 'go' || rest.action === 'tp')) {
+    // a click on the map → "go there": !goto x z (or x y z), only in the dimension the bot is in
+    let line = null
+    if (target === '/api/goto') {
+      const x = Math.floor(Number(rest.x)); const z = Math.floor(Number(rest.z)); const y = rest.y === undefined || rest.y === null || rest.y === '' ? null : Math.floor(Number(rest.y))
+      if (!Number.isFinite(x) || !Number.isFinite(z) || (y !== null && !Number.isFinite(y))) return sendJson(400, { error: '좌표가 이상해요' })
+      if (rest.dim && b.mapPos?.dim && rest.dim !== b.mapPos.dim) return sendJson(409, { error: `'${b.alias}' 봇은 지금 다른 차원(${b.mapPos.dim})에 있어요` })
+      line = y === null ? `!goto ${x} ${z}` : `!goto ${x} ${y} ${z}`
+    }
+    if (line || (target === '/api/places' && (rest.action === 'go' || rest.action === 'tp'))) {
       const now = await askBot(b, '/api/map?r=8&t=0') // (staying? it would walk straight back: unstay first)
       if (now?.stay) { const u = await postBot(b, '/api/console', { line: '!unstay' }); pre = (u.body?.replies || []).join(' ') || '자리 지키기를 껐어요' }
+    }
+    if (line) {
+      const r = await postBot(b, '/api/console', { line })
+      const msg = [pre, (r.body?.replies || []).join(' ') || `${line} 보냈어요`].filter(Boolean).join(' · ')
+      return sendJson(r.status, { ok: r.status === 200, message: `[${b.alias}] ${msg}` })
     }
     const r = await postBot(b, target, rest)
     const msg = [pre, r.body?.message].filter(Boolean).join(' · ')
