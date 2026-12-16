@@ -1157,7 +1157,7 @@ async function start () {
     const it = toSlot(p.item)
     if (!it) return
     const id = String(p.runtime_entity_id)
-    state.droppedItems.set(id, { name: it.name, count: it.count, pos: { ...p.position }, raw: it.raw })
+    state.droppedItems.set(id, { name: it.name, count: it.count, pos: { ...p.position }, raw: it.raw, uid: p.entity_id_self !== undefined ? String(p.entity_id_self) : undefined })
     if (p.entity_id_self !== undefined) state.uniqueToRuntime.set(String(p.entity_id_self), id) // remove_entity uses this id
     const d = state.me.pos ? dist3d(p.position, state.me.pos) : Infinity
     if (d <= 8) invEvent(`봇 근처 ${d.toFixed(1)}블록에 아이템 떨어짐: ${itemText(it)}`)
@@ -2156,17 +2156,19 @@ async function start () {
     // feet; -1 = terrain we don't have. Plus who and what is around, the way we're walking, places, chests, the road.
     worldMapRequest: (url, res) => worldMapRequest(url, res), // (tasks/mapper.js)
     faceOf: name => state.skins?.get(String(name || '').toLowerCase()) || null, // (a player's face from their skin)
-    mapView: (radius = 32) => {
+    // terrain false: who and what is around only (the page's map zoomed out — the ground comes from the world map)
+    mapView: (radius = 32, terrain = true) => {
       const me = state.me.pos; const w = state.world
       if (!me || !w || !state.spawned) return null
-      const r = Math.max(8, Math.min(64, Math.round(Number(radius)) || 32))
+      // (up to 160 for who and what is round — the server sends about 10 chunks round us; with the blocks 64: that's (2r+1)² of them)
+      const r = Math.max(8, Math.min(terrain ? 64 : 160, Math.round(Number(radius)) || 32))
       const fy = Math.floor(toFeet(me).y + 0.05)
       const dim = w.dimension || 'overworld'
       const top = fy + (dim === 'nether' ? 3 : 12); const bottom = fy - 24
       const bx = Math.floor(me.x); const bz = Math.floor(me.z); const size = 2 * r + 1
       const palette = []; const byName = new Map(); const bySid = new Map() // state id → palette index (-2: air)
       const cells = new Array(size * size).fill(-1); const heights = new Array(size * size).fill(0)
-      for (let dz = -r; dz <= r; dz++) {
+      for (let dz = -r; dz <= r && terrain; dz++) {
         for (let dx = -r; dx <= r; dx++) {
           const x = bx + dx; const z = bz + dz; const i = (dz + r) * size + (dx + r)
           for (let y = top; y >= bottom; y--) {
@@ -2190,11 +2192,11 @@ async function start () {
       const sameDim = p => (p?.dim || 'overworld') === dim
       const D = data.road
       return {
-        r, center: { x: bx, z: bz }, dimension: dim, palette, cells, heights,
-        me: { ...at(me), y: fy, yaw: state.me.yaw || 0 },
+        r, center: { x: bx, z: bz }, dimension: dim, palette, cells: terrain ? cells : [], heights: terrain ? heights : [],
+        me: { ...at(me), y: fy, yaw: state.me.yaw || 0, health: state.me.health ?? null, maxHealth: state.me.maxHealth ?? 20, hunger: state.me.hunger ?? null, air: airBubbles(), name: myName() }, // (the map tab's table: every bot's numbers)
         players: [...state.entities.values()].filter(e => near(e.pos)).map(e => ({ name: e.name, ...at(e.pos) })),
-        mobs: [...state.mobs.values()].filter(m => near(m.pos) && !NOT_A_MOB.test(shortName(m.type))).map(m => { const t = shortName(m.type); return { type: t, ko: MOB_KO.get(t) || OTHER_MOB_KO[t] || t, kind: HOSTILE_IDS.includes(t) ? 'hostile' : MOB_KO.has(t) ? 'neutral' : 'animal', named: !!m.named, ...at(m.pos) } }),
-        items: [...state.droppedItems.values()].filter(it => near(it.pos)).slice(0, 100).map(it => ({ id: it.name, name: itemLabel(it.name), count: it.count, ...at(it.pos) })),
+        mobs: [...state.mobs.values()].filter(m => near(m.pos) && !NOT_A_MOB.test(shortName(m.type))).map(m => { const t = shortName(m.type); return { u: m.uid, type: t, ko: MOB_KO.get(t) || OTHER_MOB_KO[t] || t, kind: HOSTILE_IDS.includes(t) ? 'hostile' : MOB_KO.has(t) ? 'neutral' : 'animal', named: !!m.named, ...at(m.pos) } }),
+        items: [...state.droppedItems.values()].filter(it => near(it.pos)).slice(0, 100).map(it => ({ u: it.uid, id: it.name, name: itemLabel(it.name), count: it.count, ...at(it.pos) })),
         path: state.nav?.path ? state.nav.path.slice(state.nav.i || 0, (state.nav.i || 0) + 300).map(p => ({ x: p.x + 0.5, z: p.z + 0.5 })) : [],
         goto: gotoTarget ? { x: gotoTarget.x, z: gotoTarget.z } : null,
         stay: sameDim(stayHere()) ? stayHere() : null,
@@ -2690,7 +2692,7 @@ if (config.webPort !== 0 || MANAGED) {
       res.end(JSON.stringify(body))
     } else if (req.url === '/api/map' || req.url.startsWith('/api/map?')) {
       const q = new URL(req.url, 'http://x').searchParams
-      const m = current ? current.mapView(Number(q.get('r')) || 32) : null
+      const m = current ? current.mapView(Number(q.get('r')) || 32, q.get('t') !== '0') : null
       res.writeHead(m ? 200 : 503, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
       res.end(JSON.stringify(m || { error: '봇이 월드에 없어요' }))
     } else if (req.url.startsWith('/api/block?') || req.url.startsWith('/api/find?')) {

@@ -53,7 +53,7 @@ class WorldMap {
     this.palette = []; this.byName = new Map()
     this.chunks = new Map() // "d:cx,cz" → Buffer(512)
     this.bounds = {} // dim → { minX, maxX, minZ, maxZ } in chunks
-    this.dirty = false
+    this.dirty = false; this.rev = 0 // (rev: goes up with every change — the page fetches tiles again only then)
     this.tiles = new Map() // "d:s:tx,tz" → PNG (cache)
     this.colors = [] // palette index → [r, g, b]
   }
@@ -108,7 +108,7 @@ class WorldMap {
     const old = this.chunks.get(key)
     if (old && old.equals(buf)) return false
     this.setChunk(rec.d, rec.x, rec.z, buf)
-    this.dirty = true
+    this.dirty = true; this.rev++
     // the tiles over it, at every scale, are out of date
     for (const s of SCALES) { const span = TILE * s; this.tiles.delete(`${rec.d}:${s}:${Math.floor(rec.x * 16 / span)},${Math.floor(rec.z * 16 / span)}`) }
     return true
@@ -139,7 +139,16 @@ class WorldMap {
       dims[DIMS[d]] = { chunks: n, minX: b.minX * 16, maxX: b.maxX * 16 + 15, minZ: b.minZ * 16, maxZ: b.maxZ * 16 + 15 }
     }
     let size = 0; try { size = fs.statSync(this.file).size } catch {}
-    return { key: this.key, name: this.name, dims, chunks: this.chunks.size, fileBytes: size, palette: this.palette.length }
+    return { key: this.key, name: this.name, dims, chunks: this.chunks.size, fileBytes: size, palette: this.palette.length, rev: this.rev }
+  }
+
+  // the top block of column x, z as last seen (the map tab's click): { name, y } or null
+  blockAt (dimName, x, z) {
+    const c = this.chunks.get(`${dimIndex(dimName)}:${Math.floor(x) >> 4},${Math.floor(z) >> 4}`)
+    if (!c) return null
+    const i = ((Math.floor(z) & 15) << 4) | (Math.floor(x) & 15)
+    if (c[i] === 255) return null
+    return { name: this.palette[c[i]] || '?', y: c[256 + i] - 64 }
   }
 
   // a 256×256 PNG of the area x = tx·256·s …, z = tz·256·s … (s blocks per pixel); null when we know nothing there.
@@ -213,7 +222,17 @@ function summarizeColumn (world, cx, cz, isAir) {
 function handleRequest (url, res, { maps, current, extra = {} }) {
   const send = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(obj)) }
   if (url.pathname.endsWith('/worldmap/meta')) {
-    return send(200, { current, worlds: [...maps.values()].map(m => m.meta()).filter(w => w.chunks > 0 || w.key === current), ...extra })
+    // (also the worlds with saved places / chests but no map yet: extra.listKeys)
+    const keep = new Set(extra.listKeys || []); const rest = { ...extra }; delete rest.listKeys
+    const worlds = [...maps.values()].map(m => m.meta()).filter(w => w.chunks > 0 || w.key === current || keep.has(w.key))
+    for (const k of keep) if (!worlds.some(w => w.key === k)) worlds.push({ key: k, name: '', dims: {}, chunks: 0, fileBytes: 0, palette: 0, rev: 0 })
+    return send(200, { current, worlds, ...rest })
+  }
+  if (url.pathname.endsWith('/worldmap/block')) {
+    const m = maps.get(url.searchParams.get('world') || current)
+    const x = Number(url.searchParams.get('x')); const z = Number(url.searchParams.get('z'))
+    if (!m || !Number.isFinite(x) || !Number.isFinite(z)) return send(404, { error: '그 자리를 몰라요' })
+    return send(200, { x: Math.floor(x), z: Math.floor(z), block: m.blockAt(url.searchParams.get('dim') || 'overworld', x, z) })
   }
   if (url.pathname.endsWith('/worldmap/tile')) {
     const m = maps.get(url.searchParams.get('world') || current)

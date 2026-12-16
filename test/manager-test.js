@@ -34,7 +34,7 @@ fs.writeFileSync(path.join(BOTS, 'bot1', 'fake.json'), JSON.stringify({ world: '
 Object.assign(process.env, {
   DISCORD_GATEWAY: 'ws://127.0.0.1:18298', DISCORD_API: 'http://127.0.0.1:18297', MANAGER_TEST: '1',
   MANAGER_FILE: path.join(tmp, 'manager.json'), MANAGER_BOTS_DIR: BOTS, MANAGER_LEGACY_DIR: legacy,
-  MANAGER_BOT_SCRIPT: path.join(__dirname, 'fake-bot.js'), MANAGER_WEB_PORT: '18093'
+  MANAGER_BOT_SCRIPT: path.join(__dirname, 'fake-bot.js'), MANAGER_WEB_PORT: '18093', MANAGER_MAP_DIR: path.join(tmp, 'worldmaps')
 })
 const origLog = console.log
 const { check: check0, done } = tester(origLog)
@@ -96,6 +96,40 @@ const term = line => { const out = []; M.terminalLine(line, x => out.push(x)); r
   check('web: Korean bot names in the address', d.alias === '봇2')
   d = await (await req('/api/bots')).json()
   check('bots list: both, with gamertags and state', d.bots.length === 2 && d.bots[1].gamertag === 'GT-봇2' && d.bots[1].connected === true, JSON.stringify(d.bots))
+  { // the map: every bot's chunks into one file per world; what's round the OTHER bots in view, each mob once
+    term('!bot1 sendmap 0 0'); term('!봇2 sendmap 40 0'); await wait(400)
+    const meta = await (await req('/b/bot1/api/worldmap/meta')).json()
+    check('world map: both bots\' chunks in one world map', meta.worlds.length === 1 && meta.worlds[0].chunks === 2 && meta.bots.length === 2, JSON.stringify(meta).slice(0, 300))
+    const live = await (await req(`/b/bot1/api/worldmap/live?world=${encodeURIComponent(meta.current)}&dim=overworld&x0=-50&z0=-50&x1=100&z1=50`)).json()
+    check('world map live (asked from bot1\'s page): only 봇2 round there, with its arrow', live.bots.length === 1 && live.bots[0].name === '봇2' && live.bots[0].yaw === 90, JSON.stringify(live.bots))
+    check('… its mobs, the cow both see once, its player', live.mobs.some(x => x.type === 'zombie') && live.mobs.filter(x => x.type === 'cow').length === 1 && live.players[0].name === 'Steve', JSON.stringify(live.mobs))
+    // the map tab: one page for all the bots, every bot's numbers, what's round those in view
+    const pg = await req('/map/')
+    check('map tab: /map/ is the page', pg.status === 200 && (await pg.text()).includes('id="map"'))
+    const all = await (await req(`/map/api/worldmap/all?world=${encodeURIComponent(meta.current)}&dim=overworld&x0=-50&z0=-50&x1=100&z1=50`)).json()
+    check('map tab: every bot with health / hunger / air as numbers', all.bots.length === 2 && all.bots.every(b => b.health === 17 && b.hunger === 19 && b.air === 10 && b.online), JSON.stringify(all.bots).slice(0, 300))
+    check('map tab: each bot\'s way and where it\'s going', all.bots.every(b => b.path.length === 2 && b.goto && b.goto.x === b.x + 3))
+    check('… the mobs round them (the cow both see: once)', all.mobs.filter(x => x.type === 'cow').length === 1 && all.mobs.filter(x => x.type === 'zombie').length === 2, JSON.stringify(all.mobs))
+    const small = await (await req(`/map/api/worldmap/all?r=16&world=${encodeURIComponent(meta.current)}&dim=overworld&x0=-50&z0=-50&x1=100&z1=50`)).json()
+    check('map tab: a smaller radius (16): the cow 5 blocks from bot1 still, nothing further', small.r === 16 && small.mobs.some(x => x.type === 'cow') && small.mobs.every(x => Math.abs(x.x) <= 16 || Math.abs(x.x - 40) <= 16))
+    const mmeta = await (await req('/map/api/worldmap/meta')).json()
+    check('map tab: the world map (meta) without any bot\'s address', mmeta.worlds.length === 1)
+    check('map tab: a bot-only request: refused', (await req('/map/api/status')).status === 404)
+    // places and chests per world, changed through a bot in that world; "move" unstays first
+    let rr = await req('/map/api/places', { body: { world: meta.current, bot: '봇2', action: 'save', name: '광장', pos: { x: 10, y: 64, z: 20 } } })
+    check('map tab: save a place → done by the chosen bot (봇2)', rr.status === 200 && /봇2/.test((await rr.json()).message))
+    const lists = await waitFor(async () => { const L = await (await req(`/map/api/worldmap/lists?world=${encodeURIComponent(meta.current)}`)).json(); return L.places.광장 ? L : null })
+    check('… the world\'s list has it (kept by the manager), with the bots in that world', lists && lists.places.광장.x === 10 && lists.bots.includes('bot1') && lists.bots.includes('봇2'))
+    rr = await req('/map/api/places', { body: { world: meta.current, bot: 'bot1', action: 'go', name: '광장' } })
+    const moved = await rr.json()
+    check('map tab: move bot1 there → it stopped staying first, then went', rr.status === 200 && /자리 지키기를 껐어요/.test(moved.message) && /출발/.test(moved.message), moved.message)
+    const order = (await received('bot1', 'consoleApi')).map(x => x.line)
+    check('… (!unstay sent to bot1 before the move)', order.includes('!unstay'))
+    rr = await req('/map/api/places', { body: { world: 'nowhere|x', action: 'save', name: 'a', pos: { x: 1, y: 1, z: 1 } } })
+    check('map tab: a world none of our bots is in: refused, says why', rr.status === 409)
+    const far = await (await req(`/b/bot1/api/worldmap/live?world=${encodeURIComponent(meta.current)}&dim=overworld&x0=900&z0=900&x1=1000&z1=1000`)).json()
+    check('… a view far from 봇2: nothing asked of it shown', far.bots.length === 0 && far.mobs.length === 0)
+  }
   const sib = (await received('bot1', 'siblings')).at(-1)
   check('siblings: bot1 knows 봇2 and its gamertag', sib?.list.some(s => s.alias === '봇2' && s.gamertag === 'GT-봇2'), JSON.stringify(sib))
   const pl = (await received('봇2', 'places')).at(-1)
@@ -146,8 +180,9 @@ const term = line => { const out = []; M.terminalLine(line, x => out.push(x)); r
   check('places: kept per world by the manager', M.mgr.places['host|w1'].창고 && JSON.parse(fs.readFileSync(path.join(tmp, 'manager.json'), 'utf8')).places['host|w1'].창고)
 
   // terminal
+  const b1before = (await received('bot1', 'console')).length // (the map's sendmap above went to it)
   term('!봇2 ping')
-  check('terminal: !봇2 ping → 봇2 only', await waitFor(async () => (await received('봇2', 'console')).some(x => x.line === '!ping')) && !(await received('bot1', 'console')).length)
+  check('terminal: !봇2 ping → 봇2 only', await waitFor(async () => (await received('봇2', 'console')).some(x => x.line === '!ping')) && (await received('bot1', 'console')).length === b1before)
   term('@bot1 /time set day')
   check('terminal: @bot1 line → that bot\'s terminal as is', await waitFor(async () => (await received('bot1', 'console')).some(x => x.line === '/time set day')))
   check('terminal: !bots lists', /봇2/.test(term('!bots')))

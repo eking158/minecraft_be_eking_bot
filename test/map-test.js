@@ -28,6 +28,12 @@ const cellAt = (d, x, z) => { const size = 2 * d.r + 1; const i = (z - d.center.
   check('… the pond is water', cellAt(d, 6, 3).name === 'water', JSON.stringify(cellAt(d, 6, 3)))
   check('… the pillar\'s top is 2 above our feet', cellAt(d, -4, 0).name === 'stone' && cellAt(d, -4, 0).h === 2, JSON.stringify(cellAt(d, -4, 0)))
   check('… terrain we don\'t have is unknown', cellAt(d, 16, 0).name === null, JSON.stringify(cellAt(d, 16, 0)))
+  { // t=0 (the page zoomed out: the ground comes from the world map): who and what is round, no blocks
+    const res = await fetch('http://127.0.0.1:18115/api/map?r=16&t=0'); const e = await res.json()
+    const big = await (await fetch('http://127.0.0.1:18115/api/map?r=160&t=0')).json(); const bigT = await (await fetch('http://127.0.0.1:18115/api/map?r=160')).json()
+    check('api/map: up to 160 round without the blocks, 64 with them', big.r === 160 && bigT.r === 64, `${big.r} / ${bigT.r}`)
+    check('api/map?t=0: no blocks (cells empty) but the mobs, players and us', res.status === 200 && e.cells.every(c => c === -1) && e.palette.length === 0 && e.mobs.length >= 1 && e.players.length === 1 && !!e.me, `cells ${e.cells.filter(c => c !== -1).length}, mobs ${e.mobs.length}`)
+  }
   check('… zombie hostile, cow an animal', d.mobs.some(x => x.type === 'zombie' && x.kind === 'hostile') && d.mobs.some(x => x.type === 'cow' && x.kind === 'animal' && x.ko === '소'), JSON.stringify(d.mobs))
   check('… an arrow is no mob', !d.mobs.some(x => x.type === 'arrow'), JSON.stringify(d.mobs.map(x => x.type)))
   check('… the player', d.players.some(p => p.name === 'Steve' && p.x === 2.5), JSON.stringify(d.players))

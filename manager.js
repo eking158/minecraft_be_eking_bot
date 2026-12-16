@@ -22,7 +22,7 @@ const WebAssets = require('./webassets')
 const WorldMaps = require('./worldmap')
 // the whole-world maps: one per server world, fed by every bot (IPC 'worldmap'), saved to worldmaps/<world>.wmap
 const worldMaps = new Map() // world key → WorldMap
-const MAP_DIR = require('path').join(__dirname, 'worldmaps')
+const MAP_DIR = process.env.MANAGER_MAP_DIR || require('path').join(__dirname, 'worldmaps') // (tests: their own folder)
 function worldMapFor (key, name) {
   let m = worldMaps.get(key)
   if (!m) { m = WorldMaps.WorldMap.load(key, MAP_DIR, name); worldMaps.set(key, m) }
@@ -434,6 +434,20 @@ function startWeb () {
       }
       return sendJson(200, { bots: botList().map(b => b.info()), web: webInfo(req), discord: discord.info() })
     }
+    // the map tab: one map for all the bots (not under any bot's address)
+    if (url.pathname === '/map') { res.writeHead(301, { location: '/map/' }); return res.end() }
+    if (url.pathname === '/map/' || url.pathname === '/map/index.html') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return res.end(page()) }
+    if (url.pathname.startsWith('/map/mc/')) { WebAssets.serveAsset(url.pathname.slice(7), res); return }
+    if (url.pathname.startsWith('/map/api/worldmap/all')) return mapAll(url, res, sendJson)
+    if (url.pathname === '/map/api/worldmap/lists') return mapLists(url, sendJson) // (the map tab: a world's places and chests)
+    if (url.pathname.startsWith('/map/api/worldmap/')) {
+      const first = botList().find(b => b.mapWorld)
+      const listKeys = [...new Set([...Object.keys(mgr.places || {}), ...Object.keys(mgr.chests || {})])].filter(k => Object.keys(mgr.places?.[k] || {}).length || Object.keys(mgr.chests?.[k] || {}).length)
+      return WorldMaps.handleRequest(url, res, { maps: worldMaps, current: first?.mapWorld || null, extra: { listKeys } }) // (worlds with saved places / chests are listed too)
+    }
+    if (url.pathname === '/map/api/face') return faceFromAnyBot(url, res) // (a player's face: whichever bot has their skin)
+    if ((url.pathname === '/map/api/places' || url.pathname === '/map/api/chests') && req.method === 'POST') return mapEdit(req, url.pathname.slice(4), sendJson)
+    if (url.pathname.startsWith('/map/api/')) return sendJson(404, { error: '지도 탭에서는 쓸 수 없는 요청이에요' })
     if (url.pathname === '/' || url.pathname === '/index.html') {
       const first = botList()[0]
       if (first) { res.writeHead(302, { location: `/b/${encodeURIComponent(first.alias)}/` }); return res.end() }
@@ -452,6 +466,7 @@ function startWeb () {
       if (rest === '') { res.writeHead(301, { location: `/b/${encodeURIComponent(bot.alias)}/` }); return res.end() }
       if (rest === '/' || rest === '/index.html') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return res.end(page()) }
       if (rest.startsWith('/mc/')) { WebAssets.serveAsset(rest.slice(3), res); return } // (the game's textures: no need to ask the bot)
+      if (rest.startsWith('/api/worldmap/live')) return worldLive(bot, url, res, sendJson) // (what's round every bot in view)
       if (rest.startsWith('/api/worldmap/')) { // the whole-world map: kept here, for all the bots
         if (bot.mapWorld) worldMapFor(bot.mapWorld)
         const bots = botList().filter(b => b.mapPos && Date.now() - b.mapPos.at < 120000).map(b => ({ name: b.alias, worldKey: b.mapPos.worldKey, x: b.mapPos.x, z: b.mapPos.z, dim: b.mapPos.dim }))
@@ -492,6 +507,140 @@ function startWeb () {
   server.on('error', err => log('error', `웹 페이지를 열지 못했어요 (${port}번 포트): ${err.message}`))
   server.listen(port, host, () => { webPort = server.address().port; log('info', `웹 페이지: http://localhost:${webPort} (봇 ${botList().length}개)`) })
   if (host === '127.0.0.1') http.createServer(handler).on('error', () => {}).listen(port, '::1')
+}
+
+// ---------- the map: what's round every bot ----------
+// GET /b/<bot>/api/worldmap/live?world=&dim=&x0=&z0=&x1=&z1= — the mobs, players and items round the OTHER bots of
+// ours in that world and dimension whose surroundings reach into the view (x0…x1, z0…z1), and where those bots are
+// and face. Each such bot is asked for its surroundings without the blocks (api/map?t=0); the same mob seen by two
+// bots once (its unique id), a player once (name). One answer per world+dimension is kept for a second: many pages
+// open at once don't ask the bots any more often
+const liveCache = new Map() // "world|dim" → { at, bots: [{ alias, data }] }
+function askBot (b, target) {
+  return new Promise(resolve => {
+    if (!b.ready()) return resolve(null)
+    const req = http.request({ host: '127.0.0.1', port: b.port, path: target, method: 'GET', headers: { 'x-bot-key': b.key }, timeout: 1500 }, res => {
+      let body = ''; res.setEncoding('utf8'); res.on('data', c => { body += c; if (body.length > 2e6) req.destroy() })
+      res.on('end', () => { try { resolve(res.statusCode === 200 ? JSON.parse(body) : null) } catch { resolve(null) } })
+    })
+    req.on('timeout', () => req.destroy()); req.on('error', () => resolve(null)); req.end()
+  })
+}
+// every bot's surroundings (no blocks) — asked at most once a second per bot; r: how far round it (64 in view,
+// 8 when only its numbers are wanted)
+const botLiveCache = new Map() // alias → { at, r, data }
+async function botLive (b, r) {
+  const c = botLiveCache.get(b.alias)
+  if (c && Date.now() - c.at < 1000 && c.r >= r) return c.data
+  const data = await askBot(b, `/api/map?r=${r}&t=0`)
+  botLiveCache.set(b.alias, { at: Date.now(), r, data })
+  if (data && b.mapPos) b.mapPos = { ...b.mapPos, x: data.me.x, z: data.me.z }
+  return data
+}
+// GET /map/api/worldmap/all?world=&dim=&x0=&z0=&x1=&z1= — the map tab: every bot (where, which world, health / hunger /
+// air as numbers), and the mobs, players and items round the bots of that world and dimension near the view (each
+// once). One request a page every 2s; each bot is asked at most once a second whatever the number of pages
+async function mapAll (url, res, sendJson) {
+  const q = url.searchParams; const world = q.get('world') || ''; const dim = q.get('dim') || 'overworld'
+  const box = ['x0', 'z0', 'x1', 'z1'].map(k => Number(q.get(k)))
+  const R = Math.max(8, Math.min(160, Math.round(Number(q.get('r'))) || 64)) // (how far round each bot: the page's choice; the server sends ~10 chunks)
+  const near = p => !box.every(Number.isFinite) || (p.x + R >= box[0] && p.x - R <= box[2] && p.z + R >= box[1] && p.z - R <= box[3])
+  const list = botList()
+  const got = await Promise.all(list.map(async b => {
+    const here = b.mapPos && b.mapPos.worldKey === world && b.mapPos.dim === dim && near(b.mapPos)
+    return { b, here, data: b.ready() ? await botLive(b, here ? R : 8) : null }
+  }))
+  const mobs = new Map(); const players = new Map(); const items = new Map(); const bots = []
+  for (const { b, here, data } of got) {
+    const me = data?.me
+    bots.push({ path: (data?.path || []).slice(0, 300), goto: data?.goto || null, stay: data?.stay || null, name: b.alias, gamertag: me?.name || b.gamertag || null, world: b.mapPos?.worldKey || null, worldName: worldMaps.get(b.mapPos?.worldKey)?.name || null, dim: data?.dimension || b.mapPos?.dim || null, online: !!data, x: me?.x ?? null, z: me?.z ?? null, y: me?.y ?? null, yaw: me?.yaw ?? 0, health: me?.health ?? null, maxHealth: me?.maxHealth ?? 20, hunger: me?.hunger ?? null, air: me?.air ?? null })
+    if (!here || !data || data.dimension !== dim) continue
+    const inR = e => Math.abs(e.x - me.x) <= R && Math.abs(e.z - me.z) <= R // (a cached answer may reach further)
+    for (const m of data.mobs || []) if (inR(m)) mobs.set(m.u || `${b.alias}:${m.x},${m.z}`, m)
+    for (const p of data.players || []) if (inR(p)) players.set(p.name, p)
+    for (const it of data.items || []) if (inR(it)) items.set(it.u || `${b.alias}:${it.x},${it.z}`, it)
+  }
+  // the world's saved places and chests (kept here for all the bots), in this dimension
+  const sameDim = o => (o?.dim || 'overworld').replace('the_end', 'end') === dim.replace('the_end', 'end')
+  const places = Object.entries(mgr.places?.[world] || {}).filter(([, p]) => p && Number.isFinite(p.x) && sameDim(p)).map(([name, p]) => ({ name, x: p.x, z: p.z }))
+  const chests = Object.entries(mgr.chests?.[world] || {}).filter(([, c]) => c && Number.isFinite(c.x) && sameDim(c)).map(([name, c]) => ({ name, x: c.x + 0.5, z: c.z + 0.5 }))
+  sendJson(200, { r: R, bots, mobs: [...mobs.values()], players: [...players.values()], items: [...items.values()], places, chests })
+}
+// the map tab's places and chests, per world (kept here for all the bots); a version so the page redraws only on change
+const fp = o => { const t = JSON.stringify(o || {}); let h = 0; for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return `${t.length}:${h}` }
+function mapLists (url, sendJson) {
+  const world = url.searchParams.get('world') || ''
+  const places = mgr.places?.[world] || {}; const chests = mgr.chests?.[world] || {}
+  const bots = botList().filter(b => b.ready() && b.mapPos?.worldKey === world).map(b => b.alias)
+  sendJson(200, { world, places, placesVersion: fp(places), chests, chestsVersion: fp(chests), bots })
+}
+function postBot (b, target, body) {
+  return new Promise(resolve => {
+    const data = Buffer.from(JSON.stringify(body))
+    const req = http.request({ host: '127.0.0.1', port: b.port, path: target, method: 'POST', headers: { 'x-bot-key': b.key, 'content-type': 'application/json', 'content-length': data.length }, timeout: 4000 }, res => {
+      let t = ''; res.setEncoding('utf8'); res.on('data', c => { t += c }); res.on('end', () => { let j = {}; try { j = JSON.parse(t) } catch {} resolve({ status: res.statusCode, body: j }) })
+    })
+    req.on('timeout', () => req.destroy()); req.on('error', err => resolve({ status: 502, body: { error: `봇에 연결하지 못했어요: ${err.message}` } })); req.end(data)
+  })
+}
+// POST /map/api/places | /map/api/chests { world, bot?, action, … }: done by a bot of ours in that world (it saves and
+// tells the others, as from its own page) — the chosen one, else any. "go" (walk there): that bot stops staying first
+function mapEdit (req, target, sendJson) {
+  let raw = ''
+  req.on('data', c => { raw += c; if (raw.length > 20000) req.destroy() })
+  req.on('end', async () => {
+    let body = {}; try { body = JSON.parse(raw) } catch { return sendJson(400, { error: 'JSON 이 아니에요' }) }
+    const world = String(body.world || ''); const want = String(body.bot || '')
+    const inWorld = botList().filter(b => b.ready() && b.mapPos?.worldKey === world)
+    const b = inWorld.find(x => x.alias === want) || (want ? null : inWorld[0])
+    if (!b) return sendJson(409, { error: want ? `'${want}' 봇이 이 월드에 없어요` : '이 월드에 접속한 봇이 없어요 (장소·상자는 그 월드에 있는 봇을 거쳐 저장돼요)' })
+    const { world: _w, bot: _b, ...rest } = body
+    let pre = ''
+    if (target === '/api/places' && (rest.action === 'go' || rest.action === 'tp')) {
+      const now = await askBot(b, '/api/map?r=8&t=0') // (staying? it would walk straight back: unstay first)
+      if (now?.stay) { const u = await postBot(b, '/api/console', { line: '!unstay' }); pre = (u.body?.replies || []).join(' ') || '자리 지키기를 껐어요' }
+    }
+    const r = await postBot(b, target, rest)
+    const msg = [pre, r.body?.message].filter(Boolean).join(' · ')
+    sendJson(r.status, { ...r.body, ...(msg ? { message: `[${b.alias}] ${msg}` } : {}) })
+  })
+}
+async function faceFromAnyBot (url, res) {
+  for (const b of botList().filter(x => x.ready())) {
+    const ok = await new Promise(resolve => {
+      const req = http.request({ host: '127.0.0.1', port: b.port, path: `/api/face?name=${encodeURIComponent(url.searchParams.get('name') || '')}`, headers: { 'x-bot-key': b.key }, timeout: 1500 }, r => {
+        if (r.statusCode !== 200) { r.resume(); return resolve(false) }
+        res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'max-age=300' }); r.pipe(res); resolve(true)
+      })
+      req.on('timeout', () => req.destroy()); req.on('error', () => resolve(false)); req.end()
+    })
+    if (ok) return
+  }
+  res.writeHead(404); res.end()
+}
+async function worldLive (self, url, res, sendJson) {
+  const q = url.searchParams; const world = q.get('world') || self.mapWorld || ''; const dim = q.get('dim') || 'overworld'
+  const box = ['x0', 'z0', 'x1', 'z1'].map(k => Number(q.get(k)))
+  const R = 64 // (what a bot reports round itself)
+  const inView = p => !box.every(Number.isFinite) || (p.x + R >= box[0] && p.x - R <= box[2] && p.z + R >= box[1] && p.z - R <= box[3])
+  const key = `${world}|${dim}`
+  let c = liveCache.get(key)
+  if (!c || Date.now() - c.at > 1000) {
+    const bots = botList().filter(b => b.mapPos && b.mapPos.worldKey === world && b.mapPos.dim === dim && Date.now() - b.mapPos.at < 120000)
+    const got = await Promise.all(bots.map(async b => ({ alias: b.alias, data: await askBot(b, `/api/map?r=${R}&t=0`) })))
+    c = { at: Date.now(), bots: got.filter(g => g.data && g.data.dimension === dim) }
+    liveCache.set(key, c)
+    for (const g of c.bots) { const b = bots.find(x => x.alias === g.alias); if (b) b.mapPos = { ...b.mapPos, x: g.data.me.x, z: g.data.me.z } } // (fresher than the last chunk report)
+  }
+  const mobs = new Map(); const players = new Map(); const items = new Map(); const out = []
+  for (const g of c.bots) {
+    if (g.alias === self.alias || !inView(g.data.me)) continue
+    out.push({ name: g.alias, x: g.data.me.x, z: g.data.me.z, yaw: g.data.me.yaw })
+    for (const m of g.data.mobs || []) mobs.set(m.u || `${g.alias}:${m.x},${m.z}`, m)
+    for (const p of g.data.players || []) players.set(p.name, p)
+    for (const it of g.data.items || []) items.set(it.u || `${g.alias}:${it.x},${it.z}`, it)
+  }
+  sendJson(200, { bots: out, mobs: [...mobs.values()], players: [...players.values()], items: [...items.values()] })
 }
 
 // ---------- terminal ----------

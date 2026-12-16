@@ -214,6 +214,36 @@
   html, body { overflow-x: hidden; }
   main { overflow-wrap: anywhere; }
   .legend img { width: 14px; height: 14px; image-rendering: pixelated; vertical-align: -3px; margin-right: 4px; }
+
+  /* the map tab: nothing but the map, as big as the window allows (square) */
+  body.maponly .grid > section:not(#mapCard):not(#placesCard):not(#chestsCard), body.maponly #botTools, body.maponly #stay { display: none !important; }
+  body.managed:not(.maponly) #placesCard, body.managed:not(.maponly) #chestsCard { display: none !important; } /* (under the manager: on the map tab, per world) */
+  body.maponly main { max-width: none; }
+  body.maponly #mapCard { grid-column: 1 / -1; }
+  body.maponly #map { max-width: min(100%, calc(100vh - 230px)) !important; margin: 0 auto; }
+  body.maponly #mapCard .legend { justify-content: center; }
+  .maptab .nm { color: #ffe27a; }
+
+  body.managed:not(.maponly) #mapCard { display: none !important; } /* (the map has its own tab) */
+  body:not(.maponly) .maponlyshow { display: none !important; }
+  .mapbots { max-width: 760px; margin: 8px auto 0; display: grid; gap: 4px; }
+  .mapbots .mb { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 6px 10px; background: rgba(0,0,0,.78); color: #fff; border: 2px solid #000; text-shadow: 1px 1px 0 #3f3f3f; }
+  .mapbots .mb:hover { background: rgba(40,40,60,.85); }
+  .mapbots .nm { color: #ffe27a; min-width: 64px; font-weight: 700; }
+  .mapbots .st { display: inline-flex; align-items: center; gap: 4px; font-size: 15px; font-variant-numeric: tabular-nums; }
+  .mapbots .st img, .mapbots .where img { width: 18px; height: 18px; image-rendering: pixelated; }
+  .mapbots .st b { min-width: 2ch; text-align: right; }
+  .mapbots .st small { color: #a8a8a8; font-size: 12px; margin-left: -2px; }
+  .mapbots .st.low b { color: #ff6b5a; }
+  .mapbots .where { display: inline-flex; align-items: center; gap: 5px; color: #d0d0d0; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .mapbots .mb.off { color: #8a8a8a; } .mapbots .mb.off .nm { color: #9a9a7a; }
+  .mappick { display: flex; flex-wrap: wrap; gap: 4px 12px; max-width: 760px; margin: 6px auto 0; padding: 6px 10px; background: rgba(0,0,0,.78); color: #fff; border: 2px solid #ffe27a; font-size: 13px; text-shadow: 1px 1px 0 #3f3f3f; }
+  .mappick .xyz { color: #ffe27a; font-variant-numeric: tabular-nums; }
+  .mappick[hidden] { display: none; }
+  .mappick .picksave { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; }
+  .mappick .picksave input { width: 120px; padding: 3px 6px; }
+  .mappick .picksave input[type=number] { width: 110px; }
+  .mappick .picksave .sub { color: #d0d0d0; }
 </style>
 </head>
 <body>
@@ -227,6 +257,9 @@
   <nav id="botbar" class="botbar" hidden aria-label="봇 목록"></nav>
   <div id="botTools" class="addplace" hidden style="margin:-6px 0 14px">
     <span class="sub" id="botToolsMsg"></span>
+    <button type="button" id="botStay" title="지금 봇이 있는 자리를 지켜요 (!stay)">여기 지키기 (stay)</button>
+    <button type="button" id="botUnstay" title="자리 지키기를 꺼요 (!unstay)">지키기 끄기 (unstay)</button>
+    <span class="sub" id="stayState"></span>
     <button type="button" id="botRestart">이 봇 다시 켜기</button>
     <button type="button" id="botRename">이 봇 이름 바꾸기</button>
     <button type="button" id="botRemove" class="danger">이 봇 삭제</button>
@@ -250,13 +283,20 @@
 
     <section class="card wide" id="mapCard">
       <div class="maphead">
-        <h2>지도 (봇 주변을 위에서 본 모습)</h2>
-        <label>반경 <select id="mapR"><option>16</option><option selected>32</option><option>48</option><option>64</option></select> 블록</label>
-        <label><input type="checkbox" id="mapOn" checked> 2초마다 새로 그리기</label>
+        <h2>지도</h2>
+        <select id="wmWorld" title="서버 월드"></select>
+        <select id="wmDim" title="차원"><option value="overworld">지상</option><option value="nether">지옥</option><option value="end">엔드</option></select>
+        <button type="button" id="wmOut" title="멀리 보기">－</button><button type="button" id="wmIn" title="가까이 보기">＋</button>
+        <label title="봇이 움직이면 지도도 따라가요"><input type="checkbox" id="mapFollow" checked> 봇 따라가기</label>
+        <select id="mapFollowBot" class="maponlyshow" title="따라갈 봇"></select>
+        <label title="봇 주변의 몹·플레이어·아이템·경로를 2초마다 새로 받아요"><input type="checkbox" id="mapOn" checked> 실시간</label>
+        <label title="봇 주변 몇 블록까지 볼지 (지도에 점선 네모로 표시). 서버가 봇에게 약 160블록(10청크)까지 알려 줘요. 봇 페이지의 최신 블록은 64블록까지">반경 <select id="mapRadius"><option>16</option><option>32</option><option>48</option><option selected>64</option><option>96</option><option>128</option><option>160</option></select> 블록</label>
         <span id="mapInfo"></span>
       </div>
-      <div class="mapwrap"><canvas id="map" width="640" height="640" aria-label="봇 주변 지도"></canvas></div>
-      <div id="mapTip" class="sub">지도 위에 마우스를 올리면 그 자리의 블록이 보여요 (위가 북쪽)</div>
+      <canvas id="map" width="760" height="760" aria-label="지도: 봇들이 다녀간 곳과 이 봇 주변" style="display:block;width:100%;max-width:760px;aspect-ratio:1/1;height:auto;border:2px solid #000;background:#1d1d1d;image-rendering:pixelated;cursor:grab;touch-action:none"></canvas>
+      <div id="mapPick" class="mappick" hidden></div>
+      <div class="mapbots maponlyshow" id="mapBots"></div>
+      <div id="mapTip" class="sub">끌어서 옮기고, 휠이나 －/＋로 크게·작게 봐요 (위가 북쪽). 땅은 모든 봇이 본 청크를 모은 전체 지도, 봇 주변은 지금 이 순간이에요</div>
       <div class="legend">
         <span><i style="background:#ffffff;border:2px solid #111"></i>봇</span>
         <span><img src="mc/tex/entity/player/wide/steve.png" alt="" style="object-fit:none;object-position:-8px -8px;width:8px;height:8px;transform:scale(1.75);margin:0 8px 0 3px">플레이어 (스킨 얼굴)</span>
@@ -269,19 +309,6 @@
         <span><i style="background:#a0522d;border-radius:0"></i>상자</span>
         <span><i style="background:#a855f7;border-radius:0"></i>장소</span>
       </div>
-    </section>
-
-    <section class="card wide" id="worldCard">
-      <div class="maphead">
-        <h2>전체 지도 (봇들이 다녀간 곳)</h2>
-        <select id="wmWorld" title="서버 월드"></select>
-        <select id="wmDim" title="차원"><option value="overworld">지상</option><option value="nether">지옥</option><option value="end">엔드</option></select>
-        <button type="button" id="wmOut" title="멀리">－</button><button type="button" id="wmIn" title="가까이">＋</button>
-        <button type="button" id="wmCenter">이 봇 위치로</button>
-        <span id="wmInfo"></span>
-      </div>
-      <canvas id="wmap" width="900" height="520" aria-label="봇들이 다녀간 곳 전체 지도" style="display:block;width:100%;height:auto;border:2px solid #000;background:#1d1d1d;image-rendering:pixelated;cursor:grab;touch-action:none"></canvas>
-      <div id="wmTip" class="sub">끌어서 옮기고, 휠이나 －/＋로 크게·작게 봐요 (위가 북쪽). 모든 봇이 본 청크가 월드마다 파일 하나로 모여요</div>
     </section>
 
     <section class="card">
@@ -343,8 +370,8 @@
       <div class="sub" id="mobCount" style="margin-top:6px"></div>
     </section>
 
-    <section class="card wide">
-      <h2>저장된 장소 <span class="sub">(게임에서 !save 이름 → 말한 사람 위치 저장)</span></h2>
+    <section class="card wide" id="placesCard">
+      <h2>저장된 장소 <span class="sub">(게임에서 !save 이름 → 말한 사람 위치 저장)</span> <label class="maponlyshow sub">이동할 봇 <select id="placeBot"></select></label></h2>
       <div class="ptable" id="places"></div>
       <div class="sub" id="stay" style="margin-top:6px"></div>
       <form class="addplace" id="addForm" autocomplete="off">
@@ -358,7 +385,7 @@
       </form>
     </section>
 
-    <section class="card wide">
+    <section class="card wide" id="chestsCard">
       <h2>상자 <span class="sub">(월드마다 따로 · 같은 월드의 봇끼리 같이 써요 · 게임에서 !chest 로도 관리)</span></h2>
       <div id="chestList"></div>
       <form class="addplace" id="chestForm" autocomplete="off">
@@ -544,6 +571,7 @@ async function refresh () {
   renderPlaces(d)
   renderChests(d)
   $('stay').textContent = d.stay ? `자리 지키는 중: ${fmt(d.stay)}` : ''
+  $('stayState').textContent = d.stay ? `지키는 자리: ${fmt(d.stay)}` : '지키는 자리 없음'
   list($('reminders'), (d.reminders || []).sort((x, y) => x.inMs - y.inMs).map(r => [r.text, `${dur(r.inMs)} 뒤`]), '예약된 알림이 없어요')
   renderInventory(b)
   const w = b?.world
@@ -677,12 +705,13 @@ const c1 = v => (Math.round(v * 10) / 10).toString()
 async function placeApi (body) {
   const msg = $('placeMsg'); msg.className = ''; msg.textContent = '…'
   try {
+    if (MAP_ONLY) body = { ...body, world: MV.world, bot: $('placeBot').value } // (the map tab: that world, done by the chosen bot)
     const r = await fetch('api/places', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
     const res = await r.json()
     if (!r.ok) throw new Error(res.error || '실패')
     msg.className = 'ok'; msg.textContent = res.message || '완료'
     editing = null; placesShown = null
-    await refresh()
+    if (MAP_ONLY) await loadLists(); else await refresh()
     return true
   } catch (err) { msg.className = 'err'; msg.textContent = err.message; return false }
 }
@@ -714,7 +743,7 @@ function renderPlaces (d, force) {
     }
     const act = el('div', 'pact')
     const b = (label, fn, cls) => { const x = el('button', cls, label); x.type = 'button'; x.onclick = fn; act.append(x) }
-    b('걸어가기', () => placeApi({ action: 'go', name }))
+    b(MAP_ONLY ? '이동' : '걸어가기', () => placeApi({ action: 'go', name }))
     b('순간이동', () => placeApi({ action: 'tp', name }))
     b('수정', () => { editing = name; renderPlaces(last, true) })
     b('삭제', () => { if (confirm(`'${name}' 장소를 지울까요?`)) placeApi({ action: 'remove', name }) }, 'danger')
@@ -824,12 +853,13 @@ let chestsShown = null, chestEditing = false
 async function chestApi (body) {
   const msg = $('chestMsg'); msg.className = ''; msg.textContent = '…'
   try {
+    if (MAP_ONLY) body = { ...body, world: MV.world, bot: $('placeBot').value }
     const r = await fetch('api/chests', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
     const res = await r.json()
     if (!r.ok) throw new Error(res.error || '실패')
     msg.className = 'ok'; msg.textContent = res.message || '완료'
     chestsShown = null; chestEditing = false
-    await refresh()
+    if (MAP_ONLY) await loadLists(); else await refresh()
     return true
   } catch (err) { msg.className = 'err'; msg.textContent = err.message; return false }
 }
@@ -1065,6 +1095,9 @@ $('logout').addEventListener('click', async () => { await post('/api/logout').ca
 // ---- several bots (manager.js): tabs to switch, add / restart / rename / remove ----
 const botMatch = /^\/b\/([^/]+)\//.exec(location.pathname)
 const currentBot = botMatch ? decodeURIComponent(botMatch[1]) : null
+// the map tab (asked for 2026-12-16): the same page with nothing but the map, filling the window (…/?map=1)
+const MAP_ONLY = location.pathname.startsWith('/map/') || new URLSearchParams(location.search).has('map')
+if (MAP_ONLY) { document.body.classList.add('maponly'); document.title = '지도'; $('title').textContent = '지도 · 모든 봇'; $('conn').textContent = ''; $('since').textContent = '' }
 const BOT_STATUS = { connected: ['ok', '접속 중'], connecting: ['mid', '접속하는 중'], waiting: ['mid', '재접속 대기'], offline: ['bad', '끊음'], stopped: ['bad', '꺼짐'], starting: ['mid', '켜는 중'] }
 async function loadBots () {
   let d
@@ -1073,9 +1106,9 @@ async function loadBots () {
   bar.hidden = false; $('botTools').hidden = !currentBot
   const tabs = d.bots.map(b => {
     const [cls, label] = BOT_STATUS[b.status] || ['', b.status]
-    const a = el('a', 'bot-tab' + (b.alias === currentBot ? ' on' : ''))
+    const a = el('a', 'bot-tab' + (b.alias === currentBot && !MAP_ONLY ? ' on' : ''))
     a.href = `/b/${encodeURIComponent(b.alias)}/`
-    if (b.alias === currentBot) a.setAttribute('aria-current', 'page')
+    if (b.alias === currentBot && !MAP_ONLY) a.setAttribute('aria-current', 'page')
     const nm = el('span', 'nm'); nm.append(el('span', 'dot ' + cls), b.alias)
     a.append(nm, el('span', 'gt', b.loggedIn === false ? 'Xbox 로그인 필요' : `${b.gamertag || '–'} · ${label}`))
     a.title = `${b.alias}${b.gamertag ? ' (' + b.gamertag + ')' : ''} · ${label}${b.world ? ' · ' + b.world : ''}`
@@ -1087,8 +1120,15 @@ async function loadBots () {
     if (!name) return
     try { await post('/api/bots', { action: 'add', alias: name }); location.href = `/b/${encodeURIComponent(name)}/` } catch (err) { alert(err.message) }
   })
-  bar.replaceChildren(...tabs, add)
-  if (!currentBot) { $('conn').textContent = d.bots.length ? '위에서 봇을 고르세요' : '봇이 없어요. + 봇 추가 를 눌러 만드세요'; $('conn').className = 'status off' }
+  // first: the map (every bot's chunks and surroundings; through this bot's address, or the first bot's)
+  document.body.classList.add('managed') // (under the manager: the map is its own tab, not on each bot's page)
+  const mapTab = el('a', 'bot-tab maptab' + (MAP_ONLY ? ' on' : ''))
+  mapTab.href = '/map/'
+  if (MAP_ONLY) mapTab.setAttribute('aria-current', 'page')
+  const mn = el('span', 'nm'); mn.append('🗺 지도'); mapTab.append(mn, el('span', 'gt', `봇 ${d.bots.length}개 · 전체 지도`))
+  bar.replaceChildren(mapTab, ...tabs, add)
+  if (MAP_ONLY) $('botTools').hidden = true
+  if (!currentBot && !MAP_ONLY) { $('conn').textContent = d.bots.length ? '위에서 봇을 고르세요' : '봇이 없어요. + 봇 추가 를 눌러 만드세요'; $('conn').className = 'status off' }
 }
 $('botRestart').addEventListener('click', async () => {
   try { $('botToolsMsg').textContent = (await post('/api/bots', { action: 'restart', alias: currentBot })).message; loadBots() } catch (err) { $('botToolsMsg').textContent = err.message }
@@ -1105,8 +1145,28 @@ $('botRemove').addEventListener('click', async () => {
 loadBots()
 setInterval(loadBots, 3000)
 const noBotPage = () => !currentBot && !$('botbar').hidden // several bots but none chosen: no bot to ask
-refresh()
-setInterval(() => { if (!noBotPage()) refresh() }, 2000)
+if (!MAP_ONLY) refresh()
+setInterval(() => { if (!noBotPage() && !MAP_ONLY) refresh() }, 2000)
+
+// ---- the map tab: the chosen world's places and chests (the manager keeps them per world; changes go through a bot
+// of ours in that world — the one chosen under "이동할 봇", which is also the one that walks / teleports there) ----
+async function loadLists () {
+  if (!MAP_ONLY || !MV.world || document.hidden) return
+  try {
+    const d = await (await fetch(`api/worldmap/lists?world=${encodeURIComponent(MV.world)}`, { cache: 'no-store' })).json()
+    if (d.world !== MV.world) return
+    last = d // (the cards' edit/cancel redraw from it)
+    const sel = $('placeBot'); const cur = sel.value
+    if ([...sel.options].map(o => o.value).join() !== d.bots.join()) sel.replaceChildren(...(d.bots.length ? d.bots.map(n => { const o = el('option', null, n); o.value = n; return o }) : [el('option', null, '(이 월드에 봇 없음)')]))
+    if (d.bots.includes(cur)) sel.value = cur
+    renderPlaces(d); renderChests(d)
+  } catch {}
+}
+if (MAP_ONLY) { setInterval(loadLists, 3000); setTimeout(loadLists, 800) }
+// each bot's tab: stay / unstay
+const stayCmd = async line => { try { const r = await post('api/console', { line }); $('botToolsMsg').textContent = (r.replies || []).join(' ') || '보냈어요'; refresh() } catch (err) { $('botToolsMsg').textContent = err.message } }
+$('botStay').addEventListener('click', () => stayCmd('!stay'))
+$('botUnstay').addEventListener('click', () => stayCmd('!unstay'))
 
 // ---- map: what's around the bot, seen from above (api/map) ----
 const BLOCK_COLORS = [
@@ -1165,179 +1225,398 @@ const EGG = { villager_v2: 'villager', zombie_villager_v2: 'zombie_villager', zo
 const eggIcon = type => `mc/item/${EGG[type] || type}_spawn_egg.png`
 // images by url, redrawn when one arrives; null until it's there (or when it never comes)
 const imgCache = new Map()
+const tileShown = new Map() // world map tile (world|dim|scale|x,z) → the last image drawn there
+// (many tiles and faces arriving at once: one redraw a frame, not one each)
+let drawQueued = false
+const requestDraw = () => { if (drawQueued) return; drawQueued = true; requestAnimationFrame(() => { drawQueued = false; drawMap() }) }
 function img (src) {
   let e = imgCache.get(src)
   if (!e) {
-    e = { im: new Image(), ok: false }; e.im.onload = () => { e.ok = true; drawMap(); if (/worldmap/.test(src)) wmDraw() }; e.im.src = src; imgCache.set(src, e)
+    e = { im: new Image(), ok: false }; e.im.onload = () => { e.ok = true; requestDraw() }; e.im.src = src; imgCache.set(src, e)
     if (imgCache.size > 800) { let n = 0; for (const k of imgCache.keys()) { if (n++ >= 200) break; imgCache.delete(k) } } // (old tiles out)
   }
   return e.ok ? e.im : null
 }
-let mapData = null
-function drawMap () {
-  const m = mapData; const cv = $('map'); const ctx = cv.getContext('2d')
-  const dpr = window.devicePixelRatio || 1; const css = cv.clientWidth || 640
-  if (cv.width !== Math.round(css * dpr)) { cv.width = Math.round(css * dpr); cv.height = cv.width }
-  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height)
-  if (!m) return
-  const size = 2 * m.r + 1; const cell = cv.width / size
-  const X = x => (x - (m.center.x - m.r)) * cell; const Z = z => (z - (m.center.z - m.r)) * cell
-  const unknown = getComputedStyle(document.body).getPropertyValue('--line') || '#ddd'
-  for (let i = 0; i < m.cells.length; i++) {
-    const pi = m.cells[i]
-    ctx.fillStyle = pi < 0 ? unknown : shade(blockColor(m.palette[pi]), m.heights[i])
-    const x0 = Math.round((i % size) * cell); const z0 = Math.round(Math.floor(i / size) * cell) // whole pixels: no seams
-    ctx.fillRect(x0, z0, Math.round((i % size + 1) * cell) - x0, Math.round((Math.floor(i / size) + 1) * cell) - z0)
-  }
-  const dot = (x, z, r, fill, stroke) => { ctx.beginPath(); ctx.arc(X(x), Z(z), r, 0, Math.PI * 2); ctx.fillStyle = fill; ctx.fill(); if (stroke) { ctx.lineWidth = 2 * dpr; ctx.strokeStyle = stroke; ctx.stroke() } }
-  const box = (x, z, s, fill, stroke) => { ctx.fillStyle = fill; ctx.fillRect(X(x) - s / 2, Z(z) - s / 2, s, s); if (stroke) { ctx.lineWidth = 2 * dpr; ctx.strokeStyle = stroke; ctx.strokeRect(X(x) - s / 2, Z(z) - s / 2, s, s) } }
-  const label = (x, z, text, color) => { ctx.font = `${11 * dpr}px system-ui, sans-serif`; ctx.lineWidth = 3 * dpr; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.strokeText(text, X(x) + 6 * dpr, Z(z) - 6 * dpr); ctx.fillStyle = color; ctx.fillText(text, X(x) + 6 * dpr, Z(z) - 6 * dpr) }
-  const unit = Math.max(4 * dpr, cell * 0.9)
-  if (m.road) { // the nether road: 5 wide along its axis; dug part lighter, finished part solid
-    const R = m.road; const band = (from, to, color) => {
-      if (to <= from) return
-      ctx.fillStyle = color
-      if (R.axis === 'x') { const a = R.sx + R.dir * from; const b = R.sx + R.dir * to; ctx.fillRect(X(Math.min(a, b)), Z(R.lat - 2), Math.abs(b - a) * cell, 5 * cell) } else { const a = R.sz + R.dir * from; const b = R.sz + R.dir * to; ctx.fillRect(X(R.lat - 2), Z(Math.min(a, b)), 5 * cell, Math.abs(b - a) * cell) }
-    }
-    band(0, R.len, 'rgba(255,255,255,.12)'); band(0, R.dug, 'rgba(250,204,21,.25)'); band(0, R.done, 'rgba(34,197,94,.35)')
-  }
-  if (m.path.length) {
-    ctx.beginPath(); ctx.moveTo(X(m.me.x), Z(m.me.z)); for (const p of m.path) ctx.lineTo(X(p.x), Z(p.z))
-    ctx.lineWidth = Math.max(2 * dpr, cell * 0.25); ctx.strokeStyle = '#22d3ee'; ctx.stroke()
-  }
-  if (m.goto) { const s = unit; ctx.lineWidth = 3 * dpr; ctx.strokeStyle = '#ef4444'; ctx.beginPath(); ctx.moveTo(X(m.goto.x) - s, Z(m.goto.z) - s); ctx.lineTo(X(m.goto.x) + s, Z(m.goto.z) + s); ctx.moveTo(X(m.goto.x) + s, Z(m.goto.z) - s); ctx.lineTo(X(m.goto.x) - s, Z(m.goto.z) + s); ctx.stroke() }
-  if (m.stay) box(m.stay.x, m.stay.z, unit * 1.6, 'rgba(22,163,74,.25)', '#16a34a')
-  for (const c of m.chests) { box(c.x, c.z, unit, '#a0522d', '#fff'); label(c.x, c.z, c.name, '#fcd9b6') }
-  for (const p of m.places) { box(p.x, p.z, unit, '#a855f7'); label(p.x, p.z, p.name, '#e9d5ff') }
-  // faces and icons (the game's textures); one not loaded (yet / missing): the old dot
-  ctx.imageSmoothingEnabled = false
-  const face = Math.max(8 * dpr, cell * 1.0) // (about one block: bigger hid the ground round them — asked for)
-  const pic = (x, z, im, src, size, ring) => {
-    const px = X(x) - size / 2; const pz = Z(z) - size / 2
-    ctx.fillStyle = ring; ctx.fillRect(px - dpr, pz - dpr, size + 2 * dpr, size + 2 * dpr)
-    if (src) ctx.drawImage(im, src[0], src[1], src[2], src[3], px, pz, size, size); else ctx.drawImage(im, px, pz, size, size)
-  }
-  for (const it of m.items) { const im = img(`mc/item/${encodeURIComponent(it.id || '')}.png`); if (im) { ctx.drawImage(im, X(it.x) - face * 0.35, Z(it.z) - face * 0.35, face * 0.7, face * 0.7) } else box(it.x, it.z, Math.max(3 * dpr, cell * 0.5), '#e5e7eb', '#111') }
-  for (const mob of m.mobs) {
-    const f = FACES[mob.type]; const im = f && img('mc/tex/' + f[0])
-    const ring = mob.named ? '#ffffff' : { hostile: '#c0261b', neutral: '#d08a10' }[mob.kind] || '#202020'
-    const egg = !im && img(eggIcon(mob.type))
-    if (im) pic(mob.x, mob.z, im, f.slice(1), face, ring); else if (egg) pic(mob.x, mob.z, egg, null, face, ring); else dot(mob.x, mob.z, unit * 0.6, { hostile: '#ef4444', neutral: '#f59e0b' }[mob.kind] || '#facc15', mob.named ? '#fff' : '#111')
-  }
-  for (const p of m.players) {
-    const im = img(`api/face?name=${encodeURIComponent(p.name)}`) || img('mc/tex/' + FACES.player[0])
-    if (im) pic(p.x, p.z, im, im.naturalWidth === 8 ? null : FACES.player.slice(1), Math.max(10 * dpr, face * 1.15), '#ffffff'); else dot(p.x, p.z, unit * 0.7, '#3b82f6', '#fff')
-    label(p.x, p.z, p.name, '#ffffff')
-  }
-  // us: an arrow the way we face (yaw 0 = south, 90 = west)
-  const a = m.me.yaw * Math.PI / 180; const fx = -Math.sin(a); const fz = Math.cos(a); const L = Math.max(9 * dpr, cell * 1.4)
-  ctx.beginPath(); ctx.moveTo(X(m.me.x) + fx * L, Z(m.me.z) + fz * L); ctx.lineTo(X(m.me.x) - fz * L * 0.55 - fx * L * 0.5, Z(m.me.z) + fx * L * 0.55 - fz * L * 0.5); ctx.lineTo(X(m.me.x) + fz * L * 0.55 - fx * L * 0.5, Z(m.me.z) - fx * L * 0.55 - fz * L * 0.5); ctx.closePath()
-  ctx.fillStyle = '#fff'; ctx.fill(); ctx.lineWidth = 2 * dpr; ctx.strokeStyle = '#111'; ctx.stroke()
+// ---- the map: one view. Underneath, the whole-world map's tiles (every chunk any of our bots saw; the manager keeps
+// one file per server world); on top, round this bot, what it knows this moment — the newest blocks when zoomed in,
+// mobs, players, items, its way, chests, places, the road and itself; the other bots where they are.
+// Cheap: tiles come only for what's in view and only again when the world map changed (its rev); this bot's
+// surroundings only while it's in view, and without the blocks when zoomed out (the tiles have them)
+const MV = { meta: null, world: null, dim: 'overworld', x: 0, z: 0, ppb: 4, follow: true, drag: null, live: null, rev: 0, centered: false }
+const PPB = [16, 12, 8, 6, 4, 3, 2, 1.5, 1, 3 / 4, 1 / 2, 3 / 8, 1 / 4, 3 / 16, 1 / 8, 1 / 16, 1 / 32] // screen pixels per block (wheel: one step each)
+const tileScale = ppb => Math.max(1, Math.min(32, 2 ** Math.floor(Math.log2(1 / ppb + 1e-9)))) // (tiles come in 1, 2, 4… blocks a pixel)
+try { const v = Number(localStorage.getItem('mapPpb')); if (v >= PPB[PPB.length - 1] && v <= PPB[0]) MV.ppb = v } catch {}
+const cvMap = $('map')
+if (MAP_ONLY) {
+  MV.follow = false
+  try { const v = JSON.parse(localStorage.getItem('mapView') || 'null'); if (v) { Object.assign(MV, { world: v.world || null, dim: v.dim || 'overworld', x: Number(v.x) || 0, z: Number(v.z) || 0, follow: !!v.follow, centered: Number.isFinite(Number(v.x)) }); $('wmDim').value = MV.dim; MV.followBot = v.bot } } catch {}
+  $('mapFollow').checked = MV.follow
 }
-async function loadMap () {
-  if (!$('mapOn').checked || document.hidden || noBotPage()) return
-  try {
-    const r = await fetch(`api/map?r=${encodeURIComponent($('mapR').value)}`, { cache: 'no-store' })
-    const d = await r.json()
-    if (!r.ok) { mapData = null; $('mapInfo').textContent = d.error || '지도를 못 가져왔어요'; drawMap(); return }
-    mapData = d
-    const dimKo = { overworld: '지상', nether: '지옥', the_end: '엔드' }[d.dimension] || d.dimension
-    $('mapInfo').textContent = `${dimKo} · 중심 (${d.center.x}, ${d.center.z}) · 높이 ${d.me.y} · 플레이어 ${d.players.length} · 몹 ${d.mobs.length}${d.doing && d.doing !== '대기 중' ? ' · 지금: ' + d.doing : ''}`
-    drawMap()
-  } catch (err) { $('mapInfo').textContent = `지도를 못 가져왔어요: ${err.message}` }
-}
-$('map').addEventListener('mousemove', e => {
-  const m = mapData; if (!m) return
-  const rect = e.currentTarget.getBoundingClientRect(); const size = 2 * m.r + 1
-  const cx = Math.floor((e.clientX - rect.left) / rect.width * size); const cz = Math.floor((e.clientY - rect.top) / rect.height * size)
-  if (cx < 0 || cz < 0 || cx >= size || cz >= size) return
-  const x = m.center.x - m.r + cx; const z = m.center.z - m.r + cz; const i = cz * size + cx
-  const pi = m.cells[i]
-  const near = (list, f) => list.filter(o => Math.floor(o.x) === x && Math.floor(o.z) === z).map(f)
-  const extra = [...near(m.players, p => p.name), ...near(m.mobs, mb => mb.ko + (mb.named ? ' (이름표)' : '')), ...near(m.items, it => `${it.name} x${it.count}`), ...near(m.chests, c => `상자 '${c.name}'`), ...near(m.places, p => `장소 '${p.name}'`)]
-  $('mapTip').textContent = `(${x}, ${z}) ${pi < 0 ? '아직 모르는 땅' : `${m.palette[pi]} · 높이 ${m.me.y + m.heights[i]} (봇보다 ${m.heights[i] >= 0 ? '+' : ''}${m.heights[i]})`}${extra.length ? ' · ' + extra.join(', ') : ''}`
-})
-$('mapR').addEventListener('change', loadMap)
-$('mapOn').addEventListener('change', loadMap)
-window.addEventListener('resize', drawMap)
-try { const v = localStorage.getItem('mapR'); if (v) $('mapR').value = v } catch {}
-$('mapR').addEventListener('change', () => { try { localStorage.setItem('mapR', $('mapR').value) } catch {} })
-loadMap()
-setInterval(loadMap, 2000)
-
-// ---- the whole-world map: tiles from …/api/worldmap/tile (the manager keeps one file per server world) ----
-const WM = { meta: null, world: null, dim: 'overworld', x: 0, z: 0, ppb: 1, centered: false, drag: null, ver: 0 }
-const WM_PPB = [4, 2, 1, 1 / 2, 1 / 4, 1 / 8, 1 / 16, 1 / 32] // pixels per block
-async function wmLoadMeta () {
-  if (document.hidden || noBotPage()) return
+// the map is drawn on the map tab, or on a bot's own page when there's no manager (no tabs); otherwise not at all
+const mapShown = () => MAP_ONLY || !document.body.classList.contains('managed')
+const sameWorld = () => !!MV.live && MV.live.dimension === MV.dim && (!MV.meta?.current || MV.world === MV.meta.current)
+const mapRadius = () => Number($('mapRadius').value) || 64 // (how far round each bot we look: chosen above the map)
+function viewBlocks () { const r = cvMap.getBoundingClientRect(); return { w: (r.width || 760) / MV.ppb, h: (r.height || r.width || 760) / MV.ppb } }
+async function loadMeta () {
+  if (document.hidden || !mapShown() || (!MAP_ONLY && noBotPage())) return
   try {
     const r = await fetch('api/worldmap/meta', { cache: 'no-store' }); if (!r.ok) return
-    const d = await r.json(); WM.meta = d
-    const sel = $('wmWorld'); const keys = d.worlds.map(w => w.key)
-    if (!WM.world || !keys.includes(WM.world)) WM.world = d.current && keys.includes(d.current) ? d.current : keys[0] || null
-    sel.replaceChildren(...d.worlds.map(w => { const o = el('option', null, `${w.name || w.key} (${w.chunks}청크)`); o.value = w.key; o.selected = w.key === WM.world; return o }))
-    const me = d.bots?.find(b => b.worldKey === WM.world && b.dim === WM.dim)
-    if (!WM.centered) {
-      const any = d.bots?.find(b => b.worldKey === WM.world)
-      if (any) { WM.dim = any.dim; $('wmDim').value = any.dim; WM.x = (me || any).x; WM.z = (me || any).z; WM.centered = true }
-      else { const w = d.worlds.find(x => x.key === WM.world); const dm = w?.dims?.[WM.dim]; if (dm) { WM.x = (dm.minX + dm.maxX) / 2; WM.z = (dm.minZ + dm.maxZ) / 2; WM.centered = true } }
-    }
-    const w = d.worlds.find(x => x.key === WM.world)
-    $('wmInfo').textContent = w ? `${w.dims?.[WM.dim]?.chunks || 0}청크 · 파일 ${(w.fileBytes / 1024).toFixed(0)}KB · 블록 종류 ${w.palette}` : '아직 기록된 청크가 없어요'
-    WM.ver = Math.floor(Date.now() / 30000) // (tiles fetched again every 30s: new chunks show up)
-    wmDraw()
+    const d = await r.json(); MV.meta = d
+    const keys = d.worlds.map(w => w.key)
+    if (!MV.world || !keys.includes(MV.world)) MV.world = d.current && keys.includes(d.current) ? d.current : keys[0] || d.current || null
+    $('wmWorld').replaceChildren(...d.worlds.map(w => { const o = el('option', null, `${w.name || w.key} (${w.chunks ? w.chunks + '청크' : '지도 없음'})`); o.value = w.key; o.selected = w.key === MV.world; return o }))
+    const w = d.worlds.find(x => x.key === MV.world)
+    MV.rev = w?.rev ?? 0
+    // (live on: the bot's position centres it)
+    if (!MV.centered && !MV.live && !$('mapOn').checked) { const dm = w?.dims?.[MV.dim]; if (dm) { MV.x = (dm.minX + dm.maxX) / 2; MV.z = (dm.minZ + dm.maxZ) / 2; MV.centered = true } }
+    mapInfo(); drawMap()
   } catch {}
 }
-function wmDraw () {
-  const cv = $('wmap'); const ctx = cv.getContext('2d')
-  const dpr = window.devicePixelRatio || 1; const cssW = cv.clientWidth || 900; const cssH = Math.round(cssW * 0.58)
-  if (cv.width !== Math.round(cssW * dpr)) { cv.width = Math.round(cssW * dpr); cv.height = Math.round(cssH * dpr) }
+async function loadMap () {
+  if (!$('mapOn').checked || document.hidden || !mapShown() || (!MAP_ONLY && noBotPage())) return
+  if (MAP_ONLY) return loadAll()
+  // in view? (following: always) — else only where it is (a few blocks round it, nothing else)
+  const v = viewBlocks(); const L = MV.live?.me
+  const inView = MV.follow || !L || (Math.abs(L.x - MV.x) < v.w / 2 + 64 && Math.abs(L.z - MV.z) < v.h / 2 + 64)
+  const r = inView ? mapRadius() : 8
+  const terrain = inView && MV.ppb >= 1 ? 1 : 0
+  try {
+    const res = await fetch(`api/map?r=${r}&t=${terrain}`, { cache: 'no-store' })
+    const d = await res.json()
+    if (!res.ok) { MV.live = null; $('mapInfo').textContent = d.error || '지도를 못 가져왔어요'; drawMap(); return }
+    MV.live = d
+    if (MV.follow || !MV.centered) {
+      MV.x = d.me.x; MV.z = d.me.z; MV.centered = true
+      if (MV.dim !== d.dimension && ['overworld', 'nether', 'end'].includes(d.dimension)) { MV.dim = d.dimension; $('wmDim').value = d.dimension }
+    }
+    mapInfo(); drawMap()
+  } catch (err) { $('mapInfo').textContent = `지도를 못 가져왔어요: ${err.message}` }
+  loadOthers()
+}
+// the map tab: every bot (numbers, where) and what's round those near the view — one request to the manager
+async function loadAll () {
+  const v = viewBlocks(); const box = { x0: MV.x - v.w / 2, z0: MV.z - v.h / 2, x1: MV.x + v.w / 2, z1: MV.z + v.h / 2 }
+  try {
+    const q = new URLSearchParams({ r: mapRadius(), world: MV.world || '', dim: MV.dim, x0: Math.floor(box.x0), z0: Math.floor(box.z0), x1: Math.ceil(box.x1), z1: Math.ceil(box.z1) })
+    const r = await fetch(`api/worldmap/all?${q}`, { cache: 'no-store' }); if (!r.ok) return
+    const d = await r.json()
+    MV.others = { ...d, world: MV.world, dim: MV.dim }
+    const fb = $('mapFollowBot').value
+    const follow = MV.follow && d.bots.find(b => b.name === fb && b.online && b.x != null)
+    const first = d.bots.find(b => b.online && b.x != null && (!MV.world || b.world === MV.world))
+    if (follow || (!MV.centered && first)) {
+      const b = follow || first; MV.x = b.x; MV.z = b.z; MV.centered = true
+      if (b.world && b.world !== MV.world) { MV.world = b.world; loadMeta() }
+      if (b.dim && b.dim !== MV.dim && ['overworld', 'nether', 'end'].includes(b.dim)) { MV.dim = b.dim; $('wmDim').value = b.dim }
+    }
+    botTable(d.bots); saveView(); drawMap()
+  } catch {}
+}
+// every bot's numbers under the map; a row: the map goes to that bot
+function botTable (bots) {
+  const sel = $('mapFollowBot'); const cur = sel.value
+  if ([...sel.options].map(o => o.value).join() !== bots.map(b => b.name).join()) sel.replaceChildren(...bots.map(b => { const o = el('option', null, b.name); o.value = b.name; return o }))
+  const want = cur || MV.followBot; if (want && bots.some(b => b.name === want)) sel.value = want
+  const dimKo = { overworld: '지상', nether: '지옥', end: '엔드', the_end: '엔드' }
+  const DIM_ICON = { overworld: 'mc/item/oak_sapling.png', nether: 'mc/item/netherrack.png', end: 'mc/item/end_stone.png', the_end: 'mc/item/end_stone.png' }
+  // [icon number]: the game's HUD icons; low numbers in red
+  const stat = (src, v, max, title, low) => { const c = el('span', 'st' + (v != null && v <= low ? ' low' : '')); c.title = title; const i = el('img'); i.src = src; i.alt = ''; c.append(i, el('b', null, v == null ? '–' : String(Math.round(v))), el('small', null, `/${max}`)); return c } // (how many of how many)
+  const rows = bots.map(b => {
+    const row = el('div', 'mb' + (b.online ? '' : ' off'))
+    row.append(el('span', 'nm', b.name))
+    if (!b.online) { row.append(el('span', 'where', '접속 안 함')); return row }
+    row.append(
+      stat('mc/tex/gui/sprites/hud/heart/full.png', b.health, Math.round(b.maxHealth || 20), `체력 ${Math.round(b.health ?? 0)} / ${Math.round(b.maxHealth || 20)}`, 6),
+      stat('mc/tex/gui/sprites/hud/food_full.png', b.hunger, 20, `배고픔 ${Math.round(b.hunger ?? 0)} / 20`, 6),
+      stat('mc/tex/gui/sprites/hud/air.png', b.air, 10, `공기 ${Math.round(b.air ?? 0)} / 10`, 3))
+    const w = el('span', 'where'); const di = el('img'); di.src = DIM_ICON[b.dim] || DIM_ICON.overworld; di.alt = ''
+    w.title = `${b.worldName || b.world || ''} · ${dimKo[b.dim] || b.dim || ''}`
+    w.append(di, `${b.world && b.world !== MV.world ? (b.worldName || b.world) + ' · ' : ''}${Math.round(b.x)}, ${Math.round(b.y)}, ${Math.round(b.z)}`)
+    row.append(w)
+    if (b.x != null) { row.style.cursor = 'pointer'; row.title = '눌러서 지도에서 이 봇 보기'; row.onclick = () => { if (b.world) MV.world = b.world; if (b.dim) { MV.dim = b.dim; $('wmDim').value = b.dim } MV.x = b.x; MV.z = b.z; $('mapFollowBot').value = b.name; loadMeta(); drawMap() } }
+    return row
+  })
+  $('mapBots').replaceChildren(...rows)
+}
+function saveView () { try { localStorage.setItem('mapView', JSON.stringify({ world: MV.world, dim: MV.dim, x: MV.x, z: MV.z, follow: MV.follow, bot: $('mapFollowBot').value })) } catch {} }
+// the other bots' surroundings, in one request to the manager — only when another of our bots is in this world and
+// dimension and near the view (the manager asks just those, without the blocks)
+async function loadOthers () {
+  const v = viewBlocks(); const box = { x0: MV.x - v.w / 2, z0: MV.z - v.h / 2, x1: MV.x + v.w / 2, z1: MV.z + v.h / 2 }
+  const near = (MV.meta?.bots || []).some(b => b.worldKey === MV.world && b.dim === MV.dim && b.x + 96 >= box.x0 && b.x - 96 <= box.x1 && b.z + 96 >= box.z0 && b.z - 96 <= box.z1 && !(MV.live && Math.hypot(b.x - MV.live.me.x, b.z - MV.live.me.z) < 3))
+  if (!near || !MV.world) { if (MV.others) { MV.others = null; drawMap() } return }
+  try {
+    const q = new URLSearchParams({ world: MV.world, dim: MV.dim, x0: Math.floor(box.x0), z0: Math.floor(box.z0), x1: Math.ceil(box.x1), z1: Math.ceil(box.z1) })
+    const r = await fetch(`api/worldmap/live?${q}`, { cache: 'no-store' }); if (!r.ok) return
+    MV.others = { ...(await r.json()), world: MV.world, dim: MV.dim }
+    drawMap()
+  } catch {}
+}
+function mapInfo () {
+  const d = MV.live; const w = MV.meta?.worlds?.find(x => x.key === MV.world)
+  const dimKo = { overworld: '지상', nether: '지옥', end: '엔드', the_end: '엔드' }[MV.dim] || MV.dim
+  const parts = [dimKo]
+  if (d && sameWorld()) parts.push(`봇 (${Math.round(d.me.x)}, ${Math.round(d.me.z)}) 높이 ${d.me.y}`, `플레이어 ${d.players.length}`, `몹 ${d.mobs.length}`)
+  if (w) parts.push(`전체 ${w.dims?.[MV.dim]?.chunks || 0}청크 · 파일 ${(w.fileBytes / 1024).toFixed(0)}KB`)
+  if (d?.doing && d.doing !== '대기 중' && sameWorld()) parts.push('지금: ' + d.doing)
+  $('mapInfo').textContent = parts.join(' · ')
+}
+function drawMap () {
+  const cv = cvMap; const ctx = cv.getContext('2d')
+  const dpr = window.devicePixelRatio || 1; const cssW = cv.clientWidth || 760; const cssH = cssW // (square, asked for)
+  if (cv.width !== Math.round(cssW * dpr) || cv.height !== Math.round(cssH * dpr)) { cv.width = Math.round(cssW * dpr); cv.height = Math.round(cssH * dpr) }
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#1d1d1d'; ctx.fillRect(0, 0, cv.width, cv.height)
-  if (!WM.world) return
   ctx.imageSmoothingEnabled = false
-  const ppb = WM.ppb * dpr; const s = Math.max(1, Math.min(32, Math.round(1 / WM.ppb))); const span = 256 * s
-  const x0 = WM.x - cv.width / 2 / ppb; const z0 = WM.z - cv.height / 2 / ppb
+  const ppb = MV.ppb * dpr
+  const x0 = MV.x - cv.width / 2 / ppb; const z0 = MV.z - cv.height / 2 / ppb
   const X = x => (x - x0) * ppb; const Z = z => (z - z0) * ppb
-  for (let tz = Math.floor(z0 / span); tz * span < z0 + cv.height / ppb; tz++) {
-    for (let tx = Math.floor(x0 / span); tx * span < x0 + cv.width / ppb; tx++) {
-      const im = img(`api/worldmap/tile?world=${encodeURIComponent(WM.world)}&dim=${WM.dim}&s=${s}&x=${tx}&z=${tz}&v=${WM.ver}`)
-      if (im) ctx.drawImage(im, Math.floor(X(tx * span)), Math.floor(Z(tz * span)), Math.ceil(span * ppb), Math.ceil(span * ppb))
+  // 1. the world map's tiles
+  if (MV.world) {
+    const s = tileScale(MV.ppb); const span = 256 * s
+    for (let tz = Math.floor(z0 / span); tz * span < z0 + cv.height / ppb; tz++) {
+      for (let tx = Math.floor(x0 / span); tx * span < x0 + cv.width / ppb; tx++) {
+        const key = `${MV.world}|${MV.dim}|${s}|${tx},${tz}`
+        const fresh = img(`api/worldmap/tile?world=${encodeURIComponent(MV.world)}&dim=${MV.dim}&s=${s}&x=${tx}&z=${tz}&v=${MV.rev}`)
+        // (a newer version still on its way: the one we had stays on screen — no black flash every time the map changes)
+        if (fresh) { tileShown.delete(key); tileShown.set(key, fresh); if (tileShown.size > 600) tileShown.delete(tileShown.keys().next().value) }
+        const im = fresh || tileShown.get(key)
+        if (im) ctx.drawImage(im, Math.floor(X(tx * span)), Math.floor(Z(tz * span)), Math.ceil(span * ppb) + 1, Math.ceil(span * ppb) + 1)
+      }
     }
   }
-  // the bots where they are now
+  const cell = ppb; const unit = Math.max(4 * dpr, cell * 0.9); const face = Math.max(8 * dpr, cell * 1.0)
+  const dot = (x, z, r, fill, stroke) => { ctx.beginPath(); ctx.arc(X(x), Z(z), r, 0, Math.PI * 2); ctx.fillStyle = fill; ctx.fill(); if (stroke) { ctx.lineWidth = 2 * dpr; ctx.strokeStyle = stroke; ctx.stroke() } }
+  const box = (x, z, sz, fill, stroke) => { ctx.fillStyle = fill; ctx.fillRect(X(x) - sz / 2, Z(z) - sz / 2, sz, sz); if (stroke) { ctx.lineWidth = 2 * dpr; ctx.strokeStyle = stroke; ctx.strokeRect(X(x) - sz / 2, Z(z) - sz / 2, sz, sz) } }
+  const label = (x, z, text, color) => { ctx.font = `${11 * dpr}px Galmuri11, system-ui, sans-serif`; ctx.lineWidth = 3 * dpr; ctx.strokeStyle = 'rgba(0,0,0,.75)'; ctx.strokeText(text, X(x) + 6 * dpr, Z(z) - 6 * dpr); ctx.fillStyle = color; ctx.fillText(text, X(x) + 6 * dpr, Z(z) - 6 * dpr) }
+  const pic = (x, z, im, src, sz, ring) => { const px = X(x) - sz / 2; const pz = Z(z) - sz / 2; ctx.fillStyle = ring; ctx.fillRect(px - dpr, pz - dpr, sz + 2 * dpr, sz + 2 * dpr); if (src) ctx.drawImage(im, src[0], src[1], src[2], src[3], px, pz, sz, sz); else ctx.drawImage(im, px, pz, sz, sz) }
+  // mobs, items, players (ours and the other bots' — each once)
+  const drawn = new Set()
+  const entities = e => {
+    if (MV.ppb >= 1 / 2) {
+      for (const it of e.items || []) { if (it.u && drawn.has('i' + it.u)) continue; drawn.add('i' + it.u); const im = img(`mc/item/${encodeURIComponent(it.id || '')}.png`); if (im) ctx.drawImage(im, X(it.x) - face * 0.35, Z(it.z) - face * 0.35, face * 0.7, face * 0.7); else box(it.x, it.z, Math.max(3 * dpr, cell * 0.5), '#e5e7eb', '#111') }
+      for (const mob of e.mobs || []) {
+        if (mob.u && drawn.has('m' + mob.u)) continue; drawn.add('m' + mob.u)
+        const f = FACES[mob.type]; const im = f && img('mc/tex/' + f[0])
+        const ring = mob.named ? '#ffffff' : { hostile: '#c0261b', neutral: '#d08a10' }[mob.kind] || '#202020'
+        const egg = !im && img(eggIcon(mob.type))
+        if (im) pic(mob.x, mob.z, im, f.slice(1), face, ring); else if (egg) pic(mob.x, mob.z, egg, null, face, ring); else dot(mob.x, mob.z, unit * 0.6, { hostile: '#ef4444', neutral: '#f59e0b' }[mob.kind] || '#facc15', mob.named ? '#fff' : '#111')
+      }
+    }
+    // (our own bots are players too, seen by the others: they're drawn as their arrow with the manager's name —
+    //  not again with their gamertag on top of it)
+    const ours = new Set((MV.others?.bots || []).map(b => String(b.gamertag || '').toLowerCase()).filter(Boolean))
+    for (const p of e.players || []) {
+      if (drawn.has('p' + p.name) || ours.has(String(p.name).toLowerCase())) continue; drawn.add('p' + p.name)
+      const im = img(`api/face?name=${encodeURIComponent(p.name)}`) || img('mc/tex/' + FACES.player[0])
+      const sz = Math.max(10 * dpr, face * 1.15)
+      if (im) pic(p.x, p.z, im, im.naturalWidth === 8 ? null : FACES.player.slice(1), sz, '#ffffff'); else dot(p.x, p.z, unit * 0.7, '#3b82f6', '#fff')
+      label(p.x, p.z, p.name, '#ffffff')
+    }
+  }
+  // a bot: an arrow the way it faces (yaw 0 = south, 90 = west); ours white, the others yellow with their name
+  const arrow = (x, z, yaw, fill, name) => {
+    const a = yaw * Math.PI / 180; const fx = -Math.sin(a); const fz = Math.cos(a); const Ln = Math.max(9 * dpr, Math.min(cell * 1.4, 24 * dpr))
+    ctx.beginPath(); ctx.moveTo(X(x) + fx * Ln, Z(z) + fz * Ln); ctx.lineTo(X(x) - fz * Ln * 0.55 - fx * Ln * 0.5, Z(z) + fx * Ln * 0.55 - fz * Ln * 0.5); ctx.lineTo(X(x) + fz * Ln * 0.55 - fx * Ln * 0.5, Z(z) - fx * Ln * 0.55 - fz * Ln * 0.5); ctx.closePath()
+    ctx.fillStyle = fill; ctx.fill(); ctx.lineWidth = 2 * dpr; ctx.strokeStyle = '#111'; ctx.stroke()
+    if (name) label(x, z, name, fill)
+  }
+  const m = MV.live
+  if (m && sameWorld()) {
+    // 2. the newest blocks round the bot (zoomed in: one block is a few pixels)
+    if (m.cells?.length && MV.ppb >= 1) {
+      const size = 2 * m.r + 1
+      for (let i = 0; i < m.cells.length; i++) {
+        const pi = m.cells[i]; if (pi < 0) continue
+        const bx = m.center.x - m.r + (i % size); const bz = m.center.z - m.r + Math.floor(i / size)
+        ctx.fillStyle = shade(blockColor(m.palette[pi]), m.heights[i])
+        const px = Math.floor(X(bx)); const pz = Math.floor(Z(bz))
+        ctx.fillRect(px, pz, Math.floor(X(bx + 1)) - px, Math.floor(Z(bz + 1)) - pz)
+      }
+    }
+    // 3. what's round it
+    if (m.road) {
+      const R = m.road; const band = (from, to, color) => {
+        if (to <= from) return
+        ctx.fillStyle = color
+        if (R.axis === 'x') { const a = R.sx + R.dir * from; const b = R.sx + R.dir * to; ctx.fillRect(X(Math.min(a, b)), Z(R.lat - 2), Math.abs(b - a) * cell, 5 * cell) } else { const a = R.sz + R.dir * from; const b = R.sz + R.dir * to; ctx.fillRect(X(R.lat - 2), Z(Math.min(a, b)), 5 * cell, Math.abs(b - a) * cell) }
+      }
+      band(0, R.len, 'rgba(255,255,255,.12)'); band(0, R.dug, 'rgba(250,204,21,.25)'); band(0, R.done, 'rgba(34,197,94,.35)')
+    }
+    if (m.path.length) { ctx.beginPath(); ctx.moveTo(X(m.me.x), Z(m.me.z)); for (const p of m.path) ctx.lineTo(X(p.x), Z(p.z)); ctx.lineWidth = Math.max(2 * dpr, cell * 0.25); ctx.strokeStyle = '#22d3ee'; ctx.stroke() }
+    if (m.goto) { const sz = unit; ctx.lineWidth = 3 * dpr; ctx.strokeStyle = '#ef4444'; ctx.beginPath(); ctx.moveTo(X(m.goto.x) - sz, Z(m.goto.z) - sz); ctx.lineTo(X(m.goto.x) + sz, Z(m.goto.z) + sz); ctx.moveTo(X(m.goto.x) + sz, Z(m.goto.z) - sz); ctx.lineTo(X(m.goto.x) - sz, Z(m.goto.z) + sz); ctx.stroke() }
+    if (m.stay) box(m.stay.x, m.stay.z, unit * 1.6, 'rgba(22,163,74,.25)', '#16a34a')
+    for (const c of m.chests) { box(c.x, c.z, unit, '#a0522d', '#fff'); if (MV.ppb >= 1) label(c.x, c.z, c.name, '#fcd9b6') }
+    for (const p of m.places) { box(p.x, p.z, unit, '#a855f7'); label(p.x, p.z, p.name, '#e9d5ff') }
+    entities(m)
+    arrow(m.me.x, m.me.z, m.me.yaw, '#ffffff')
+  }
+  // the map tab: each bot's way (the path it's walking, cyan) and where it's going (a red X)
+  if (MAP_ONLY && MV.others) {
+    for (const b of MV.others.bots || []) {
+      if (!b.online || b.x == null || b.world !== MV.world || b.dim !== MV.dim) continue
+      if (b.path?.length) { ctx.beginPath(); ctx.moveTo(X(b.x), Z(b.z)); for (const p of b.path) ctx.lineTo(X(p.x), Z(p.z)); ctx.lineWidth = Math.max(2 * dpr, cell * 0.25); ctx.strokeStyle = '#22d3ee'; ctx.stroke() }
+      if (b.goto && Number.isFinite(b.goto.x)) { const sz = Math.max(unit, 6 * dpr); ctx.lineWidth = 3 * dpr; ctx.strokeStyle = '#ef4444'; ctx.beginPath(); ctx.moveTo(X(b.goto.x) - sz, Z(b.goto.z) - sz); ctx.lineTo(X(b.goto.x) + sz, Z(b.goto.z) + sz); ctx.moveTo(X(b.goto.x) + sz, Z(b.goto.z) - sz); ctx.lineTo(X(b.goto.x) - sz, Z(b.goto.z) + sz); ctx.stroke() }
+    }
+  }
+  // the map tab: the world's saved places and chests, every bot's spot to keep (!stay) — names once zoomed in a little
+  if (MAP_ONLY && MV.others) {
+    const named = MV.ppb >= 1 / 2
+    for (const b of MV.others.bots || []) if (b.stay && b.world === MV.world && b.dim === MV.dim) { box(b.stay.x, b.stay.z, unit * 1.6, 'rgba(22,163,74,.25)', '#16a34a'); if (named) label(b.stay.x, b.stay.z, `${b.name} 지킬 자리`, '#86efac') }
+    for (const c of MV.others.chests || []) { box(c.x, c.z, Math.max(unit, 6 * dpr), '#a0522d', '#fff'); if (MV.ppb >= 1) label(c.x, c.z, c.name, '#fcd9b6') }
+    for (const p of MV.others.places || []) { box(p.x, p.z, Math.max(unit, 7 * dpr), '#a855f7', '#fff'); if (named) label(p.x, p.z, p.name, '#e9d5ff') }
+  }
+  // the area each bot is looking at (the chosen radius): a dashed square
+  const R = mapRadius()
+  const ring = (x, z) => { ctx.save(); ctx.setLineDash([6 * dpr, 4 * dpr]); ctx.lineWidth = 2 * dpr; ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.strokeRect(X(x - R), Z(z - R), 2 * R * ppb, 2 * R * ppb); ctx.restore() }
+  if (MAP_ONLY) { for (const b of MV.others?.bots || []) if (b.online && b.x != null && b.world === MV.world && b.dim === MV.dim) ring(b.x, b.z) } else if (m && sameWorld()) ring(m.me.x, m.me.z)
+  // the spot clicked: a yellow square
+  if (MV.pick && MV.pick.world === MV.world && MV.pick.dim === MV.dim) { ctx.lineWidth = 3 * dpr; ctx.strokeStyle = '#ffe27a'; const sz = Math.max(ppb, 10 * dpr); ctx.strokeRect(X(MV.pick.x + 0.5) - sz / 2, Z(MV.pick.z + 0.5) - sz / 2, sz, sz) }
+  // 4. the other bots: what's round them (the manager asked them — only those in view), and where they are
+  const others = MV.others && MV.others.world === MV.world && MV.others.dim === MV.dim ? MV.others : null
+  if (others) { entities(others); for (const b of others.bots) if (!MAP_ONLY || (b.online && b.x != null && b.world === MV.world && b.dim === MV.dim)) arrow(b.x, b.z, b.yaw, MAP_ONLY ? '#ffffff' : '#facc15', b.name) }
+  if (MAP_ONLY) return // (every bot is in others there)
   const steve = img('mc/tex/' + FACES.player[0])
-  for (const b of WM.meta?.bots || []) {
-    if (b.worldKey !== WM.world || b.dim !== WM.dim) continue
+  for (const b of MV.meta?.bots || []) {
+    if (b.worldKey !== MV.world || b.dim !== MV.dim) continue
+    if (m && sameWorld() && Math.hypot(b.x - m.me.x, b.z - m.me.z) < 3) continue // (this bot: its arrow)
+    if (others?.bots.some(o => o.name === b.name)) continue // (drawn: its arrow)
     const sz = 14 * dpr; const px = X(b.x) - sz / 2; const pz = Z(b.z) - sz / 2
+    if (px < -50 || pz < -50 || px > cv.width + 50 || pz > cv.height + 50) continue
     ctx.fillStyle = '#fff'; ctx.fillRect(px - dpr, pz - dpr, sz + 2 * dpr, sz + 2 * dpr)
     if (steve) ctx.drawImage(steve, 8, 8, 8, 8, px, pz, sz, sz)
     ctx.font = `${11 * dpr}px Galmuri11, sans-serif`; ctx.lineWidth = 3 * dpr; ctx.strokeStyle = 'rgba(0,0,0,.8)'; ctx.strokeText(b.name, px + sz + 4 * dpr, pz + sz); ctx.fillStyle = '#fff'; ctx.fillText(b.name, px + sz + 4 * dpr, pz + sz)
   }
 }
-const wmZoom = (dir, at) => {
-  const i = WM_PPB.indexOf(WM.ppb); const j = Math.max(0, Math.min(WM_PPB.length - 1, i - dir))
+const PPB_MIN = PPB[PPB.length - 1]; const PPB_MAX = PPB[0]
+const mapZoom = (dir, at) => {
+  // (after a pinch the zoom can be anywhere between two steps: from the nearest one)
+  const i = PPB.reduce((best, v, k) => Math.abs(Math.log(v / MV.ppb)) < Math.abs(Math.log(PPB[best] / MV.ppb)) ? k : best, 0)
+  const j = Math.max(0, Math.min(PPB.length - 1, i - dir))
   if (j === i) return
-  if (at) { const f = 1 / WM_PPB[i] - 1 / WM_PPB[j]; WM.x += at.dx * f; WM.z += at.dz * f } // (keep the point under the mouse in place)
-  WM.ppb = WM_PPB[j]; wmDraw()
+  if (at && !MV.follow) { const f = 1 / MV.ppb - 1 / PPB[j]; MV.x += at.dx * f; MV.z += at.dz * f } // (the point under the mouse stays put)
+  MV.ppb = PPB[j]; try { localStorage.setItem('mapPpb', String(MV.ppb)) } catch {}
+  drawMap(); loadMap()
 }
-$('wmIn').onclick = () => wmZoom(1); $('wmOut').onclick = () => wmZoom(-1)
-$('wmDim').onchange = () => { WM.dim = $('wmDim').value; WM.centered = false; wmLoadMeta() }
-$('wmWorld').onchange = () => { WM.world = $('wmWorld').value; WM.centered = false; wmLoadMeta() }
-$('wmCenter').onclick = () => { WM.centered = false; wmLoadMeta() }
-const wmCanvas = $('wmap')
-wmCanvas.addEventListener('wheel', e => { e.preventDefault(); const r = wmCanvas.getBoundingClientRect(); wmZoom(e.deltaY < 0 ? 1 : -1, { dx: e.clientX - r.left - r.width / 2, dz: e.clientY - r.top - r.height / 2 }) }, { passive: false })
-wmCanvas.addEventListener('pointerdown', e => { WM.drag = { x: e.clientX, z: e.clientY, cx: WM.x, cz: WM.z }; wmCanvas.setPointerCapture(e.pointerId); wmCanvas.style.cursor = 'grabbing' })
-wmCanvas.addEventListener('pointermove', e => {
-  const r = wmCanvas.getBoundingClientRect()
-  const bx = Math.floor(WM.x + (e.clientX - r.left - r.width / 2) / WM.ppb); const bz = Math.floor(WM.z + (e.clientY - r.top - r.height / 2) / WM.ppb)
-  $('wmTip').textContent = `(${bx}, ${bz}) · 확대 ${WM.ppb >= 1 ? WM.ppb + '칸/블록' : '1칸에 ' + (1 / WM.ppb) + '블록'}`
-  if (!WM.drag) return
-  WM.x = WM.drag.cx - (e.clientX - WM.drag.x) / WM.ppb; WM.z = WM.drag.cz - (e.clientY - WM.drag.z) / WM.ppb; wmDraw()
+$('wmIn').onclick = () => mapZoom(1); $('wmOut').onclick = () => mapZoom(-1)
+$('wmDim').onchange = () => { MV.dim = $('wmDim').value; MV.follow = false; $('mapFollow').checked = false; MV.centered = false; loadMeta() }
+$('wmWorld').onchange = () => { MV.world = $('wmWorld').value; MV.follow = false; $('mapFollow').checked = false; MV.centered = false; placesShown = null; chestsShown = null; loadMeta(); loadLists(); if (MAP_ONLY) saveView() }
+$('mapFollow').onchange = () => { MV.follow = $('mapFollow').checked; saveView(); if (MV.follow) { if (!MAP_ONLY) MV.world = MV.meta?.current || MV.world; loadMap(); loadMeta() } }
+$('mapFollowBot').onchange = () => { MV.follow = true; $('mapFollow').checked = true; saveView(); loadMap() }
+$('mapOn').addEventListener('change', loadMap)
+$('mapRadius').addEventListener('change', () => { try { localStorage.setItem('mapRadius', $('mapRadius').value) } catch {} drawMap(); loadMap() })
+try { const v = localStorage.getItem('mapRadius'); if (v && [...$('mapRadius').options].some(o => o.value === v)) $('mapRadius').value = v } catch {}
+// the wheel: one zoom step per notch (a trackpad's many small scrolls add up to one)
+let wheelAcc = 0
+cvMap.addEventListener('wheel', e => {
+  e.preventDefault()
+  wheelAcc += e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY
+  if (Math.abs(wheelAcc) < 50) return
+  const r = cvMap.getBoundingClientRect(); const dir = wheelAcc < 0 ? 1 : -1; wheelAcc = 0
+  mapZoom(dir, { dx: e.clientX - r.left - r.width / 2, dz: e.clientY - r.top - r.height / 2 })
+}, { passive: false })
+// a click (not a drag): what's at that spot — its coordinates, the top block (the world map; the newest blocks round this
+// bot when it has them), and the mobs, players, items and bots right there
+async function mapClick (e) {
+  const r = cvMap.getBoundingClientRect()
+  const bx = Math.floor(MV.x + (e.clientX - r.left - r.width / 2) / MV.ppb); const bz = Math.floor(MV.z + (e.clientY - r.top - r.height / 2) / MV.ppb)
+  MV.pick = { x: bx, z: bz, world: MV.world, dim: MV.dim }; drawMap()
+  const box = $('mapPick'); box.hidden = false
+  const near = Math.max(1.5, 8 / MV.ppb) // (the size of a face on screen, in blocks)
+  const at = o => Math.abs(o.x - (bx + 0.5)) <= near && Math.abs(o.z - (bz + 0.5)) <= near
+  const lists = [MV.others, sameWorld() ? MV.live : null].filter(Boolean)
+  const seen = new Set(); const pick = (key, f) => { const out = []; for (const L of lists) for (const o of L[key] || []) { const id = (o.u || o.name || '') + key; if (at(o) && !seen.has(id)) { seen.add(id); out.push(f(o)) } } return out }
+  const count = arr => { const c = new Map(); for (const a of arr) c.set(a, (c.get(a) || 0) + 1); return [...c].map(([n, k]) => k > 1 ? `${n} ${k}` : n).join(', ') }
+  const mobs = count(pick('mobs', o => o.ko || o.type)); const players = pick('players', o => o.name).join(', ')
+  const items = pick('items', o => `${o.name} x${o.count}`).join(', ')
+  const bots = (MV.others?.bots || []).filter(b => b.online && b.world === MV.world && b.dim === MV.dim && at(b)).map(b => b.name).join(', ')
+  // the newest block round this bot, else the world map's
+  let block = null
+  const m = MV.live
+  if (m && sameWorld() && m.cells?.length) { const size = 2 * m.r + 1; const cx = bx - (m.center.x - m.r); const cz = bz - (m.center.z - m.r); if (cx >= 0 && cz >= 0 && cx < size && cz < size) { const pi = m.cells[cz * size + cx]; if (pi >= 0) block = { name: m.palette[pi], y: m.me.y + m.heights[cz * size + cx] } } }
+  if (!block && MV.world) { try { const d = await (await fetch(`api/worldmap/block?${new URLSearchParams({ world: MV.world, dim: MV.dim, x: bx, z: bz })}`, { cache: 'no-store' })).json(); block = d.block } catch {} }
+  const parts = [`📍 ${bx}${block ? `, ${block.y}` : ''}, ${bz}`, block ? `블록 ${block.name} (높이 ${block.y})` : '블록: 아직 아무 봇도 못 본 곳']
+  const saved = []
+  for (const p of MV.others?.places || []) if (at(p)) saved.push(`장소 '${p.name}'`)
+  for (const c of MV.others?.chests || []) if (at(c)) saved.push(`상자 '${c.name}'`)
+  for (const b of MV.others?.bots || []) if (b.stay && b.world === MV.world && b.dim === MV.dim && at(b.stay)) saved.push(`${b.name} 지킬 자리`)
+  if (saved.length) parts.push(saved.join(', '))
+  if (bots) parts.push(`봇: ${bots}`); if (players) parts.push(`플레이어: ${players}`); if (mobs) parts.push(`몹: ${mobs}`); if (items) parts.push(`아이템: ${items}`)
+  if (!bots && !players && !mobs && !items) parts.push('엔티티 없음')
+  box.replaceChildren(...parts.map((t, i) => el('span', i ? '' : 'xyz', t)))
+  // save this spot as a place (!save): the name and the height are typed in (the height under it as a hint only)
+  const form = el('form', 'picksave'); form.autocomplete = 'off'
+  const nm = el('input'); nm.placeholder = '장소 이름'; nm.maxLength = 30; nm.required = true
+  const y = el('input'); y.type = 'number'; y.step = '1'; y.required = true; y.placeholder = block ? `높이 (예: ${block.y + 1})` : '높이 y'; y.title = '저장할 높이(y)를 직접 적어요'
+  const go = el('button', 'primary', '이 위치 저장'); go.type = 'submit'
+  const msg = el('span', 'sub')
+  form.append(nm, y, go, msg)
+  form.onsubmit = async ev => {
+    ev.preventDefault()
+    if (y.value === '') { msg.textContent = '높이(y)를 적어주세요'; return }
+    msg.textContent = '…'
+    const ok = await placeApi({ action: 'save', name: nm.value.trim(), pos: { x: bx + 0.5, y: Number(y.value), z: bz + 0.5 } })
+    msg.textContent = ok ? `'${nm.value.trim()}' 저장했어요 (${bx + 0.5}, ${y.value}, ${bz + 0.5})` : ($('placeMsg').textContent || '저장하지 못했어요')
+    if (ok) { nm.value = ''; y.value = '' }
+  }
+  box.append(form)
+}
+// touch: one finger drags, two fingers pinch (zoom smoothly, the point between them stays under the fingers)
+const touches = new Map(); let pinch = null
+const pinchState = () => { const [a, b] = [...touches.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 } }
+cvMap.addEventListener('pointerdown', e => {
+  touches.set(e.pointerId, { x: e.clientX, y: e.clientY }); cvMap.setPointerCapture(e.pointerId)
+  if (touches.size === 2) { // a second finger: from dragging to pinching
+    const p = pinchState(); const r = cvMap.getBoundingClientRect()
+    pinch = { d0: p.d, ppb0: MV.ppb, wx: MV.x + (p.mx - r.left - r.width / 2) / MV.ppb, wz: MV.z + (p.my - r.top - r.height / 2) / MV.ppb }
+    MV.drag = null; MV.follow = false; $('mapFollow').checked = false
+    return
+  }
+  if (touches.size > 2) return
+  MV.drag = { x: e.clientX, z: e.clientY, cx: MV.x, cz: MV.z, moved: false }; cvMap.style.cursor = 'grabbing'
 })
-const wmEnd = () => { WM.drag = null; wmCanvas.style.cursor = 'grab' }
-wmCanvas.addEventListener('pointerup', wmEnd); wmCanvas.addEventListener('pointercancel', wmEnd)
-window.addEventListener('resize', wmDraw)
-wmLoadMeta(); setInterval(wmLoadMeta, 10000)
+cvMap.addEventListener('pointermove', e => {
+  if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY })
+  if (pinch && touches.size === 2) {
+    const p = pinchState(); const r = cvMap.getBoundingClientRect()
+    MV.ppb = Math.max(PPB_MIN, Math.min(PPB_MAX, pinch.ppb0 * p.d / pinch.d0))
+    MV.x = pinch.wx - (p.mx - r.left - r.width / 2) / MV.ppb; MV.z = pinch.wz - (p.my - r.top - r.height / 2) / MV.ppb
+    drawMap(); return
+  }
+  const r = cvMap.getBoundingClientRect()
+  const bx = Math.floor(MV.x + (e.clientX - r.left - r.width / 2) / MV.ppb); const bz = Math.floor(MV.z + (e.clientY - r.top - r.height / 2) / MV.ppb)
+  if (MV.drag) {
+    if (Math.hypot(e.clientX - MV.drag.x, e.clientY - MV.drag.z) > 3 && !MV.drag.moved) { MV.drag.moved = true; MV.follow = false; $('mapFollow').checked = false }
+    if (MV.drag.moved) { MV.x = MV.drag.cx - (e.clientX - MV.drag.x) / MV.ppb; MV.z = MV.drag.cz - (e.clientY - MV.drag.z) / MV.ppb; drawMap() }
+    return
+  }
+  const m = MV.live; const extra = []; let block = ''
+  if (m && sameWorld()) {
+    const size = 2 * m.r + 1; const cx = bx - (m.center.x - m.r); const cz = bz - (m.center.z - m.r)
+    if (m.cells?.length && cx >= 0 && cz >= 0 && cx < size && cz < size) { const i = cz * size + cx; const pi = m.cells[i]; if (pi >= 0) block = ` ${m.palette[pi]} · 높이 ${m.me.y + m.heights[i]}` }
+    const near = (list, f) => list.filter(o => Math.floor(o.x) === bx && Math.floor(o.z) === bz).map(f)
+    extra.push(...near(m.players, p => p.name), ...near(m.mobs, mb => mb.ko + (mb.named ? ' (이름표)' : '')), ...near(m.items, it => `${it.name} x${it.count}`), ...near(m.chests, c => `상자 '${c.name}'`), ...near(m.places, p => `장소 '${p.name}'`))
+  }
+  $('mapTip').textContent = `(${bx}, ${bz})${block}${extra.length ? ' · ' + extra.join(', ') : ''} · ${MV.ppb >= 1 ? `1블록 ${+MV.ppb.toFixed(1)}칸` : `1칸 ${+(1 / MV.ppb).toFixed(1)}블록`}`
+})
+const mapDragEnd = e => {
+  touches.delete(e.pointerId)
+  if (pinch) { // (a finger lifted off a pinch: no click; the other one, if still down, drags from here)
+    if (touches.size < 2) {
+      pinch = null; try { localStorage.setItem('mapPpb', String(MV.ppb)) } catch {}
+      const [rest] = [...touches.values()]
+      MV.drag = rest ? { x: rest.x, z: rest.y, cx: MV.x, cz: MV.z, moved: true } : null
+      if (MAP_ONLY) saveView(); loadMap()
+    }
+    return
+  }
+  const click = MV.drag && !MV.drag.moved; MV.drag = null; cvMap.style.cursor = 'grab'
+  if (click && e?.type === 'pointerup') { mapClick(e); return }
+  if (MAP_ONLY) saveView(); loadMap()
+}
+cvMap.addEventListener('pointerup', mapDragEnd); cvMap.addEventListener('pointercancel', mapDragEnd)
+window.addEventListener('resize', drawMap)
+loadMeta(); loadMap()
+setInterval(loadMap, 2000); setInterval(loadMeta, 10000)
 </script>
 </body>
 </html>

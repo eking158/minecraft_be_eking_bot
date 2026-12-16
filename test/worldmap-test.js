@@ -57,6 +57,11 @@ const hills = (x, z) => [(x + z) % 7 === 0 ? 1 : 0, 64 + 63 + ((x * 3 + z) % 5)]
     check('…/api/worldmap/meta: the worlds and where the bots are', meta2.current === back.key && meta2.worlds.length === 1 && meta2.bots[0].name === 'bot_1')
     const r2 = res(); handleRequest(new URL(`http://x/api/worldmap/tile?world=${encodeURIComponent(back.key)}&dim=overworld&s=1&x=0&z=0`), r2, { maps, current: back.key })
     check('…/api/worldmap/tile: a PNG', r2.code === 200 && r2.headers['content-type'] === 'image/png')
+    const r4 = res(); handleRequest(new URL('http://x/api/worldmap/block?dim=overworld&x=-1&z=-1'), r4, { maps, current: back.key })
+    const blk = JSON.parse(r4.body).block
+    check('…/api/worldmap/block: the top block and its height there (a click on the map)', blk && blk.name === 'grass_block' && blk.y === 63 + ((15 * 3 + 15) % 5), JSON.stringify(blk))
+    const r5 = res(); handleRequest(new URL('http://x/api/worldmap/block?dim=overworld&x=5000&z=5000'), r5, { maps, current: back.key })
+    check('… nowhere any bot has been: nothing', JSON.parse(r5.body).block === null)
     const r3 = res(); handleRequest(new URL('http://x/api/worldmap/tile?dim=overworld&s=1&x=99&z=99'), r3, { maps, current: back.key })
     check('… nothing there: 204', r3.code === 204)
   }
