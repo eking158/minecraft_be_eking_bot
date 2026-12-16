@@ -310,6 +310,58 @@ const waitSaid = (n, words, ms) => m.waitFor(() => saidSince(n).find(c => words.
     say('!stop'); await m.wait(300)
   }
 
+  { // 5b. walled into a 1x1x2 cobblestone box with a roof (chests on one side) by a player, standing about with
+    // nothing in hand (live 2026-12-17): notices on its own, digs through the cobblestone wall, steps out
+    const L0 = m.logs.length
+    // (the box comes with the terrain: built block by block, we'd step away from it before it's closed — 5d)
+    const roof = [[-1, -1], [0, -1], [1, -1], [-1, 0], [0, 0], [1, 0]]
+    await m.sendTerrain(-1, -1, 1, 1, (x, z) => {
+      const col = [{ y: 62, name: 'grass_block' }]
+      const wall = (x === -1 && z === 0) || (x === 1 && z === 0) || (x === 0 && z === -1) ? 'cobblestone' : (x === 0 && z === 1) ? 'chest' : null
+      if (wall) col.push({ y: 63, name: wall }, { y: 64, name: wall })
+      if (roof.some(([a, b]) => a === x && b === z)) col.push({ y: 65, name: 'cobblestone' })
+      return col
+    })
+    m.client.emit('move_player', { runtime_id: 1n, position: { x: 0.5, y: 63 + 1.62, z: 0.5 }, mode: 'teleport' })
+    m.client.emit('inventory_content', { window_id: 'inventory', input: Array(36).fill({ network_id: 0 }) })
+    await m.wait(300)
+    digs = 0
+    const newLogs = () => m.logs.slice(L0)
+    check('cage: counts as caged (a tiny box, no door)', !!global.__botBlocks.caged())
+    const n = m.chats().length
+    await m.waitFor(() => newLogs().some(l => l.includes('갇힌 곳에서 나왔어요') || l.includes('탈출 실패')), 40000)
+    const w = m.botState().world
+    const f = m.botState().me.pos
+    check('cage: idle, it got out by itself', newLogs().some(l => l.includes('갇힌 곳에서 나왔어요')), newLogs().filter(l => /갇|탈출|비켜/.test(l)).slice(-8).join(' | '))
+    check('cage: dug cobblestone only (2 blocks), never the chests', digs === 2 && [63, 64].every(y => w.blockAt(0, y, 1)?.name === 'chest'), `dug ${digs}`)
+    check('cage: stands outside the box now', Math.abs(f.x - 0.5) >= 1.9 || Math.abs(f.z - 0.5) >= 1.9, JSON.stringify(f))
+    check('cage: told about it (not in game chat by default)', saidSince(n).length === 0 || saidSince(n).every(c => !c.includes('tp')), saidSince(n).join(' | '))
+    m.botState().escapeFailed = null
+  }
+  { // 5c. a small room with a door is not a cage
+    await m.sendTerrain(-1, -1, 1, 1, () => [{ y: 62, name: 'grass_block' }])
+    m.client.emit('move_player', { runtime_id: 1n, position: { x: 0.5, y: 63 + 1.62, z: 0.5 }, mode: 'teleport' })
+    for (const y of [63, 64]) { m.put(-1, y, 0, 'oak_planks'); m.put(1, y, 0, 'oak_planks'); m.put(0, y, -1, 'oak_planks') }
+    m.put(0, 63, 1, 'wooden_door'); m.put(0, 64, 1, 'wooden_door')
+    for (const [x, z] of [[-1, -1], [0, -1], [1, -1], [-1, 0], [0, 0], [1, 0], [-1, 1], [0, 1], [1, 1]]) m.put(x, 65, z, 'oak_planks')
+    await m.wait(300)
+    check('a 1x1 room with a door: not a cage', !global.__botBlocks.caged())
+  }
+  { // 5d. someone starts walling us in while we stand about: step away after the second block
+    say('!stop'); await m.wait(300)
+    await m.sendTerrain(-1, -1, 1, 1, () => [{ y: 62, name: 'grass_block' }])
+    m.client.emit('move_player', { runtime_id: 1n, position: { x: 5.5, y: 63 + 1.62, z: 5.5 }, mode: 'teleport' })
+    await m.wait(300)
+    const L0 = m.logs.length
+    m.put(6, 63, 5, 'cobblestone') // (the update_block itself tells the bot)
+    await m.wait(200)
+    check('one block put next to us: stays', !m.logs.slice(L0).some(l => l.includes('갇히지 않게 비켜요')))
+    m.put(4, 63, 5, 'cobblestone')
+    await m.wait(200)
+    check('a second one within 10s: walks away to open ground', m.logs.slice(L0).some(l => l.includes('갇히지 않게 비켜요')) && !!m.botState().me.pos, m.logs.slice(L0 - 3).join(' ; ').slice(0, 1500))
+    say('!stop'); await m.wait(300)
+  }
+
   { // 6. pathfinder: a deep trench at x=3; walking from (2,0) to (2,10) keeps off its edge
     await m.sendTerrain(-1, -1, 1, 1, (x, z) => x === 3 ? [{ y: 40, name: 'stone' }] : [{ y: 63, name: 'grass_block' }])
     const pf = m.botState().pf

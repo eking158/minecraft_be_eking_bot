@@ -1384,6 +1384,7 @@ async function start () {
       return
     }
     world.handleUpdateBlock(p)
+    if ((p.layer || 0) === 0 && state.me.pos) blockPlacedNear(p.position) // (someone walling us in: step away)
   })
   client.on('update_subchunk_blocks', p => world.handleUpdateSubchunkBlocks(p))
   client.on('network_chunk_publisher_update', p => world.handlePublisherUpdate(p))
@@ -1771,7 +1772,7 @@ async function start () {
 
   const { boatSlot, boatTick, cantSteer, checkBoatTrip, isBoatType, leaveBoat, maybeBoatTrip, mountTick, onBoatAdded, onEntityLink, rideLabel, rideTick, startBoatRide, startRide, takeBoat } = require('./tasks/boat')(bot)
 
-  const { escapeMoveTick, escapeThenResume, trappedHere } = require('./tasks/escape')(bot)
+  const { escapeMoveTick, escapeThenResume, trappedHere, idleTrapCheck, blockPlacedNear } = require('./tasks/escape')(bot)
 
   const { TravelJob, onDimensionArrived, otherDim, sendStillInput, stepInTick, travelDim, walkOnto } = require('./tasks/portal')(bot)
 
@@ -1864,6 +1865,7 @@ async function start () {
     [20n, 10n, () => checkBiomes()], // (exploring: the ExploreJob's tick)
     [20n, 15n, () => tradeSchedule()], // (!trade on: the twice-a-day trading round)
     [100n, 37n, () => mapTick()], // (the whole-world map: changed chunks, every 5s)
+    [100n, 61n, () => idleTrapCheck()], // (standing about, walled into a box: dig out, every 5s)
     // (getting on a boat, crossing water by boat: the BoardJob / BoatTripJob, every tick)
     [1n, 0n, () => { if (!state.sleeping) checkEat() }]
   ]

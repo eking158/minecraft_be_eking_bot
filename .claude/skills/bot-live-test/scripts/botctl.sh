@@ -3,6 +3,7 @@
 #   botctl.sh list                      running bots: alias, pid, internal port
 #   botctl.sh cmd <alias> '<!command>'  send a terminal/console line, print replies (JSON)
 #   botctl.sh status <alias>            /api/status (JSON)
+#   botctl.sh get <alias> <path>        any GET route (e.g. /api/map?r=6)
 #   botctl.sh log <alias> [lines]       tail today's (UTC) log
 #   botctl.sh wait <alias> '<regex>' [timeout_s]   wait until a NEW log line matches
 #   botctl.sh restart <alias|all>       SIGTERM the bot process; manager respawns it
@@ -37,6 +38,7 @@ case "${1:-}" in
     [ $# -ge 3 ] || { echo "usage: botctl.sh cmd <alias> '<line>'" >&2; exit 2; }
     call "$2" POST /api/console "$(node -e 'process.stdout.write(JSON.stringify({line:process.argv[1]}))' "$3")" ;;
   status) call "$2" GET /api/status ;;
+  get) call "$2" GET "$3" ;;
   log) tail -n "${3:-60}" "$(logfile "$2")" ;;
   wait)
     f=$(logfile "$2"); t=${4:-120}; start=$(wc -l < "$f" 2>/dev/null || echo 0)

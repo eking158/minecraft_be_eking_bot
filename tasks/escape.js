@@ -38,6 +38,106 @@ module.exports = function install (bot) {
     const s = bot.state.pf.find(f0, far, { maxNodes: TRAP_AREA * 3 })
     return !!s && !s.complete && s.expanded < TRAP_AREA * 3
   }
+  // ---- shut in a cage (live 2026-12-17, 2025 Survival: a player killed Yee 158, took its cobblestone and walled it
+  // into a 1x1x2 box with a roof, a row of chests on one side; it stood there idle) ----
+  // "Caged": the walkable area is tiny (a box, a closet) and there's no door, trapdoor or gate to it. Then we dig
+  // through the wall — placed building blocks too (cobblestone, planks, glass …), never a chest, bed, door, shulker
+  // box or anything else with something in it — to open ground right behind it, and step out there.
+  const CAGE_AREA = 12
+  const CAGE_BLOCK = /^(cobblestone|mossy_cobblestone|cobbled_deepslate|stone|smooth_stone|deepslate|stone_bricks|mossy_stone_bricks|bricks|dirt|grass_block|coarse_dirt|podzol|mud|clay|netherrack|end_stone|sand|red_sand|gravel|tuff|andesite|diorite|granite|polished_\w+|blackstone|basalt|snow_block|\w+_planks|\w+_log|\w+_wood|\w+_wool|glass|\w+_stained_glass|\w+_leaves|hay_block|moss_block)$/
+  function caged () {
+    if (!bot.state.me.pos) return null
+    bot.state.pf = bot.state.pf || Object.assign(new Pathfinder(bot.state.world), { breakLeaves: true })
+    const pf = bot.state.pf
+    const f = bot.toFeet(bot.state.me.pos); const bx = Math.floor(f.x); const bz = Math.floor(f.z)
+    if (pf.isWater(bx, Math.floor(f.y + 0.05), bz) || pf.isWater(bx, Math.floor(bot.state.me.pos.y), bz)) return null
+    const r = pf.reach(f, CAGE_AREA + 1)
+    if (!r || r.capped || r.climb) return null
+    // walled in, not standing on top of something (a pillar, a ledge): beside the area, a block at feet or head height
+    const inArea = new Set(r.nodes.map(n => `${n.x},${n.z}`))
+    for (const n of r.nodes) {
+      for (const [dx, dz] of bot.DIRS4) {
+        if (inArea.has(`${n.x + dx},${n.z + dz}`)) continue
+        if (!bot.blockInfo(n.x + dx, n.y, n.z + dz)?.solid && !bot.blockInfo(n.x + dx, n.y + 1, n.z + dz)?.solid) return null
+      }
+    }
+    // a door / trapdoor / fence gate: a room we can walk out of, not a cage
+    for (const n of r.nodes) {
+      for (const [dx, dz] of bot.DIRS4) {
+        if (pf.doorIn(n.x + dx, n.F, n.z + dz)) return null
+        for (let dy = -1; dy <= 2; dy++) if (/door|fence_gate/.test(bot.blockInfo(n.x + dx, n.y + dy, n.z + dz)?.name || '')) return null
+      }
+    }
+    return r.nodes
+  }
+  // may we dig this wall block of a cage? 'air', true, or why not
+  function cageVerdict (x, y, z) {
+    const info = bot.blockInfo(x, y, z)
+    if (!info) return '모름'
+    if (info.air || (!info.solid && !/water|lava/.test(info.name))) return 'air'
+    if (!CAGE_BLOCK.test(info.name) && !bot.NATURAL.test(info.name)) return `${info.name}(캐면 안 되는 블록)`
+    if (!info.diggable || !(info.hardness >= 0) || bot.digSec(info) > 40) return `${info.name}(너무 오래 걸려요)`
+    for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, 0, 1], [0, 0, -1]]) {
+      const n = bot.blockInfo(x + dx, y + dy, z + dz)
+      if (n && /water|lava/.test(n.name)) return `${info.name}(옆에 ${n.name})`
+    }
+    const above = bot.blockInfo(x, y + 1, z)
+    if (above && FALLING.test(above.name)) return `${info.name}(위에 ${above.name})`
+    return true
+  }
+  // the way out of the cage from cell c: the wall cell w beside it (feet + head blocks dug if they're in the way)
+  // and the open cell `out` behind it, with ground under both. Fewest blocks to dig first
+  function cageWay (c, area) {
+    let best = null
+    const open = (x, y, z) => { const b = bot.blockInfo(x, y, z); return b && !b.solid && !/water|lava/.test(b.name) }
+    for (const [dx, dz] of bot.DIRS4) {
+      const w = { x: c.x + dx, y: c.y, z: c.z + dz }; const out = { x: c.x + 2 * dx, y: c.y, z: c.z + 2 * dz }
+      if (area && (area.has(`${w.x},${w.z}`) || area.has(`${out.x},${out.z}`))) continue // (out of the box, not across it)
+      if (!bot.blockInfo(w.x, w.y - 1, w.z)?.solid || !bot.blockInfo(out.x, out.y - 1, out.z)?.solid) continue
+      if (!open(out.x, out.y, out.z) || !open(out.x, out.y + 1, out.z)) continue
+      const v = [cageVerdict(w.x, w.y + 1, w.z), cageVerdict(w.x, w.y, w.z)]
+      if (v.some(x => x !== true && x !== 'air')) continue
+      const dig = [{ x: w.x, y: w.y + 1, z: w.z }, { x: w.x, y: w.y, z: w.z }].filter((p, i) => v[i] === true)
+      if (!dig.length) continue
+      if (!best || dig.length < best.dig.length) best = { w, out, dig }
+    }
+    return best
+  }
+  // a box with open ground right behind its wall (what we treat as a cage; a deep pit is left to the pit steps)
+  function cageWayOut () {
+    const nodes = caged(); if (!nodes) return false
+    const area = new Set(nodes.map(n => `${n.x},${n.z}`))
+    return nodes.some(n => cageWay(n, area))
+  }
+  // one step of getting out of a cage; false when there's no way out of it this way (then the pit steps go on)
+  function cageStep (c, e, after, dug) {
+    if (!e.cageWay) {
+      const nodes = caged()
+      if (!nodes) return false
+      const area = new Set(nodes.map(n => `${n.x},${n.z}`))
+      let way = cageWay(c, area)
+      if (!way) { // from another cell of the cage, one step over
+        for (const n of nodes) {
+          if (Math.abs(n.x - c.x) + Math.abs(n.z - c.z) !== 1 || (e.cageTried || new Set()).has(`${n.x},${n.z}`)) continue
+          if (cageWay(n, area)) { e.cageTried = e.cageTried || new Set(); e.cageTried.add(`${n.x},${n.z}`); escapeMove({ x: n.x, y: n.y, z: n.z }); return true }
+        }
+        return false
+      }
+      e.cageWay = way; e.cage = true
+      bot.log('move', `갇혔어요: 벽을 뚫고 나갈게요 (${way.dig.map(p => `${bot.blockInfo(p.x, p.y, p.z)?.name} ${p.x},${p.y},${p.z}`).join(' / ')} → ${way.out.x}, ${way.out.y}, ${way.out.z})`)
+    }
+    const way = e.cageWay
+    const next = way.dig.find(p => cageVerdict(p.x, p.y, p.z) !== 'air')
+    if (next) {
+      if (cageVerdict(next.x, next.y, next.z) !== true) { e.cageWay = null; return false }
+      bot.digBlock(next, after(dug, 400))
+      return true
+    }
+    e.cageWay = null; e.cageWalk = [way.w, way.out] // through the hole and out
+    setTimeout(escapeStep, 50)
+    return true
+  }
+
   // may we dig this block? true, 'air' (nothing to dig) or false
   // 'air' (nothing to dig), true (ok to dig), or why not (a short Korean reason)
   function digVerdict (x, y, z, maxSec = 10, below = false) {
@@ -160,14 +260,19 @@ module.exports = function install (bot) {
   }
 
   // walk: the walk that got stuck — carried on when we're out (EscapeJob.exit)
-  function startEscape ({ walk = null, toward = null } = {}) {
+  function startEscape ({ walk = null, toward = null, cage = false } = {}) {
     const f = bot.toFeet(bot.state.me.pos)
-    const e = bot.state.escape = { walk, toward, startedAt: Date.now(), from: { ...f }, dug: 0, placed: 0, fails: 0 }
+    const e = bot.state.escape = { walk, toward, cage, startedAt: Date.now(), from: { ...f }, dug: 0, placed: 0, fails: 0 }
     // on top of the job whose walk got stuck (it waits, then carries on with the same walk), or on its own
     const top = bot.brain.stack.at(-1)
     bot.brain.start(new EscapeJob(e), { parent: top || null })
-    bot.log('move', `구덩이에 갇혔어요 (${bot.fmt(f)}). 빠져나가 볼게요`)
-    bot.notify(`구덩이에 갇혔어요 (${bot.fmt(f)}). 블록을 쌓거나 계단을 파서 나가 볼게요`)
+    if (cage) {
+      bot.log('move', `좁은 곳에 갇혔어요 (${bot.fmt(f)}). 벽을 뚫고 나가 볼게요`)
+      bot.notify(`좁은 곳에 갇혔어요 (${bot.fmt(f)}). 벽을 뚫고 나가 볼게요`)
+    } else {
+      bot.log('move', `구덩이에 갇혔어요 (${bot.fmt(f)}). 빠져나가 볼게요`)
+      bot.notify(`구덩이에 갇혔어요 (${bot.fmt(f)}). 블록을 쌓거나 계단을 파서 나가 볼게요`)
+    }
     escapeStep()
   }
   // getting out of a pit as a Brain job (docs/statemachine-plan.md, step 5). The steps are still driven by the
@@ -186,7 +291,7 @@ module.exports = function install (bot) {
       if (result === 'done') { bot.gotoTarget = g; bot.state.gotoStartedAt = Date.now(); bot.log('move', '하던 이동을 계속해요') } else g.onDone?.('trapped')
     }
 
-    status () { return '구덩이에서 빠져나가는 중' }
+    status () { return this.e.cage ? '갇힌 곳에서 빠져나가는 중' : '구덩이에서 빠져나가는 중' }
   }
   function endEscape (why) {
     const e = bot.state.escape
@@ -194,13 +299,14 @@ module.exports = function install (bot) {
     bot.state.escape = null; bot.state.dig = null; bot.state.place = null
     e.result = why ? 'failed' : 'done'; e.why = why
     const f = bot.toFeet(bot.state.me.pos)
+    const what = e.cage ? '갇힌 곳' : '구덩이'
     if (!why) {
-      bot.log('move', `구덩이에서 나왔어요 (${bot.fmt(f)}, 캔 블록 ${e.dug}개, 쌓은 블록 ${e.placed}개)`)
-      bot.notify(`구덩이에서 나왔어요 (캔 블록 ${e.dug}개, 쌓은 블록 ${e.placed}개)`)
+      bot.log('move', `${what}에서 나왔어요 (${bot.fmt(f)}, 캔 블록 ${e.dug}개, 쌓은 블록 ${e.placed}개)`)
+      bot.notify(`${what}에서 나왔어요 (캔 블록 ${e.dug}개, 쌓은 블록 ${e.placed}개)`)
     } else {
       bot.state.escapeFailed = { pos: { ...f }, at: Date.now() }
-      bot.log('warn', `구덩이 탈출 실패 (${bot.fmt(f)}): ${why}`)
-      bot.say(`구덩이에서 못 나가요 (${bot.fmt(f)}): ${why}. ${bot.PREFIX}tp 로 꺼내 주세요`)
+      bot.log('warn', `${what} 탈출 실패 (${bot.fmt(f)}): ${why}`)
+      bot.say(`${what}에서 못 나가요 (${bot.fmt(f)}): ${why}. ${bot.PREFIX}tp 로 꺼내 주세요`)
     }
     if (e.job) bot.brain.end(e.job, e.result, why) // (its exit carries on with the walk, or tells it it can't)
   }
@@ -220,7 +326,8 @@ module.exports = function install (bot) {
   function escapeStep () {
     const e = bot.state.escape
     if (!e || bot.state.dead) return
-    if (!trappedHere()) return endEscape()
+    if (e.cageWalk?.length) return escapeMove(e.cageWalk.shift()) // (through the hole we dug, out of the cage)
+    if (!e.cageWay && !trappedHere() && !caged()) return endEscape() // (half through a cage wall: finish it and walk out)
     if (Date.now() - e.startedAt > ESCAPE_MAX_MS) return endEscape(`${ESCAPE_MAX_MS / 60000}분 동안 못 나왔어요`)
     if (e.dug >= ESCAPE_MAX_DIG || e.placed >= ESCAPE_MAX_PLACE) return endEscape(`블록을 ${e.dug}개 캐고 ${e.placed}개 쌓았는데도 못 나왔어요`)
     if (e.fails >= 4) return endEscape(e.lastWhy === 'refused' ? '서버가 캐기나 쌓기를 계속 받아주지 않아요' : `계속 안 돼요 (${e.lastWhy})`)
@@ -247,6 +354,8 @@ module.exports = function install (bot) {
       if (sup) return escapeMove({ x: sup.x, y: c.y, z: sup.z })
     }
     const dug = () => e.dug++
+    // a cage (a tiny closed box, built round us): dig through its wall to the open ground behind it
+    if (cageStep(c, e, after, dug)) return
     // sand/gravel fell into our head space: dig it out first (it's choking us)
     const headNow = bot.blockInfo(c.x, c.y + 1, c.z)
     if (headNow?.solid && FALLING.test(headNow.name)) return bot.digBlock({ x: c.x, y: c.y + 1, z: c.z }, after(dug, 1000))
@@ -385,13 +494,64 @@ module.exports = function install (bot) {
     if (bot.inRoad()) return false
     const ef = bot.state.escapeFailed
     if (ef && Date.now() - ef.at < 10 * 60000 && bot.dist3d(ef.pos, bot.toFeet(bot.state.me.pos)) < 3) return false
-    if (!trappedHere()) return false
+    const cage = cageWayOut()
+    if (!cage && !trappedHere()) return false
     g.escapes = (g.escapes || 0) + 1
     bot.gotoTarget = null; bot.state.nav = null; bot.state.stuckWatch = null
-    startEscape({ walk: g, toward: { x: g.x, z: g.z } })
+    startEscape({ walk: g, toward: { x: g.x, z: g.z }, cage })
     return true
   }
-  if (process.env.BOT_TEST) { global.__botBlocks.trappedHere = trappedHere; global.__botBlocks.escapeThenResume = escapeThenResume }
+  // standing about (nothing to do, not asleep, not riding): boxed in? get out on our own. Every 5s
+  function idleEscapeOk () {
+    const st = bot.state
+    if (!st.me.pos || st.dead || st.escape || st.sleeping || st.boat || st.road || st.dig || st.place || bot.gotoTarget || bot.followTarget) return false
+    if (bot.data.settings.move.escape === false || bot.brain.stack.length) return false
+    // fighting (a wither shelter we built and shut ourselves, a bow drawn …) or any other task going on: not idle
+    if (st.boss || st.bow || st.hunt || st.huntOrder || st.guard || st.eat || bot.brain.describe() !== '쉬는 중') return false
+    // (a road paused somewhere else doesn't matter here — live: Yee 158 had one paused in that world and stood in the
+    //  cage for good; only being in the road's tunnel does, or working on it: st.road)
+    if (bot.inRoad()) return false
+    const ef = st.escapeFailed
+    return !(ef && Date.now() - ef.at < 10 * 60000 && bot.dist3d(ef.pos, bot.toFeet(st.me.pos)) < 3)
+  }
+  function idleTrapCheck () {
+    if (!idleEscapeOk() || !cageWayOut()) return false
+    startEscape({ cage: true })
+    return true
+  }
+  // not getting walled in in the first place: someone puts blocks right round us (feet / head height, or over our
+  // head) while we stand about — after the second within 10s we walk a few blocks away to open ground
+  let boxing = []
+  function blockPlacedNear (pos) {
+    if (!bot.state.me.pos || bot.state.place || bot.state.escape) return false
+    const c = bot.feetCell()
+    const dx = pos.x - c.x; const dy = pos.y - c.y; const dz = pos.z - c.z
+    const beside = Math.abs(dx) + Math.abs(dz) === 1 && (dy === 0 || dy === 1)
+    const over = dx === 0 && dz === 0 && dy === 2
+    if (!beside && !over) return false
+    if (!bot.blockInfo(pos.x, pos.y, pos.z)?.solid) return false
+    const now = Date.now(); const here = `${c.x},${c.y},${c.z}`
+    boxing = boxing.filter(b => now - b.t < 10000 && b.here === here); boxing.push({ t: now, here }) // (round where we stand now)
+    if (boxing.length < 2) return false
+    if (!idleEscapeOk()) return false
+    boxing = []
+    bot.state.pf = bot.state.pf || Object.assign(new Pathfinder(bot.state.world), { breakLeaves: true })
+    const f = bot.toFeet(bot.state.me.pos)
+    const r = bot.state.pf.reach(f, 300)
+    if (!r) return false
+    // a spot 4-8 blocks away with room all round it
+    const roomy = n => bot.DIRS4.every(([ax, az]) => { const b = bot.blockInfo(n.x + ax, n.y, n.z + az); const h = bot.blockInfo(n.x + ax, n.y + 1, n.z + az); return b && !b.solid && h && !h.solid })
+    const spots = r.nodes.map(n => ({ n, d: bot.dist2d(f, { x: n.x + 0.5, z: n.z + 0.5 }) })).filter(o => o.d >= 4 && o.d <= 8 && roomy(o.n)).sort((a, b) => b.d - a.d)
+    if (!spots.length) {
+      if (cageWayOut()) { startEscape({ cage: true }); return true } // already closed: get out
+      return false
+    }
+    const to = spots[0].n
+    bot.log('move', `누가 주변에 블록을 쌓아서 갇히지 않게 비켜요 → (${to.x}, ${to.y}, ${to.z})`)
+    bot.startGoto({ x: to.x + 0.5, y: to.y, z: to.z + 0.5 }, { silent: true })
+    return true
+  }
+  if (process.env.BOT_TEST) Object.assign(global.__botBlocks, { trappedHere, escapeThenResume, caged, idleTrapCheck, blockPlacedNear })
 
-  return { escapeMoveTick, escapeThenResume, trappedHere }
+  return { escapeMoveTick, escapeThenResume, trappedHere, idleTrapCheck, blockPlacedNear }
 }
