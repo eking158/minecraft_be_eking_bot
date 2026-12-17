@@ -233,6 +233,7 @@
     border: 2px solid #000; box-shadow: inset 2px 2px 0 #fff, inset -2px -2px 0 #555; font-family: inherit; }
   .mcdlg::backdrop { background: rgba(0,0,0,.6); }
   .mcdlg [hidden] { display: none !important; }
+  #commonCard [hidden] { display: none !important; }
   .mcdlg h3 { font-size: 13px; margin: 10px 0 4px; color: #3f3f3f; }
   .dlghead { display: flex; align-items: center; gap: 10px; }
   .dlghead > div { flex: 1; min-width: 0; }
@@ -538,15 +539,19 @@
           <label for="cmDcAlerts">알림 보내기</label><input type="checkbox" id="cmDcAlerts">
           <label for="cmDcChat">게임 채팅 중계</label><input type="checkbox" id="cmDcChat">
           <label for="cmDcCmds">디스코드에서 명령어</label><input type="checkbox" id="cmDcCmds">
+          <label for="cmDcCur" class="cmcur">지금 웹 비밀번호 <span class="sub">(토큰·채널을 바꿀 때만)</span></label><input type="password" id="cmDcCur" class="cmcur" autocomplete="current-password">
         </div>
+        <div class="sub cmtunnelnote" hidden>외부 주소(터널)로 보고 있어서 토큰·채널은 바꿀 수 없어요. 이 PC나 같은 네트워크에서 열어 주세요</div>
         <div class="savebar"><button type="button" class="primary" id="cmSaveDiscord">저장</button><button type="button" id="cmDcTest">테스트 메시지</button><span id="cmDiscordMsg"></span></div>
       </div>
       <div class="cmsec">
         <h3>웹 페이지</h3>
         <div class="kv">
-          <label for="cmPass">비밀번호 바꾸기 <span class="sub">(8글자 이상)</span></label><input type="password" id="cmPass" autocomplete="new-password">
+          <label for="cmPassCur" class="cmcur">지금 비밀번호</label><input type="password" id="cmPassCur" class="cmcur" autocomplete="current-password">
+          <label for="cmPass">새 비밀번호 <span class="sub">(8글자 이상)</span></label><input type="password" id="cmPass" autocomplete="new-password">
           <span>외부 접속 (터널)</span><span class="ownrow"><button type="button" id="cmTunnelOn">켜기</button><button type="button" id="cmTunnelOff" class="danger">끄기</button></span>
         </div>
+        <div class="sub cmtunnelnote" hidden>외부 주소(터널)로 보고 있어서 비밀번호는 바꿀 수 없어요. 이 PC나 같은 네트워크에서 열어 주세요</div>
         <div class="sub" id="cmTunnelState" style="margin-top:4px"></div>
         <div class="savebar"><button type="button" class="primary" id="cmSavePass">비밀번호 저장</button><span id="cmWebMsg"></span></div>
       </div>
@@ -1357,6 +1362,12 @@ function renderCommon (only) {
     if (t.state === 'on' && t.url) { const a = el('a', null, t.url); a.href = t.url; a.target = '_blank'; a.rel = 'noopener'; box.append('켜짐: ', a) } else box.textContent = t.state === 'starting' ? '켜는 중…' : !w.password ? '꺼짐 · 먼저 비밀번호를 정해야 켤 수 있어요' : !w.tunnelAvailable ? '꺼짐 · cloudflared 프로그램이 없어요' : `꺼짐${t.error ? ' · ' + t.error : ''}`
     $('cmTunnelOn').disabled = !w.password || !w.tunnelAvailable || t.state !== 'off'; $('cmTunnelOff').disabled = t.state === 'off'
   }
+  if (!only || only === 'web' || only === 'discord') { // (password, Discord token / channel: not through the tunnel, and with the current password)
+    const g = c.guard || {}
+    document.querySelectorAll('#commonCard .cmcur').forEach(x => { x.hidden = !g.needCurrent || !!g.viaTunnel })
+    document.querySelectorAll('#commonCard .cmtunnelnote').forEach(x => { x.hidden = !g.viaTunnel })
+    for (const id of ['cmDcToken', 'cmDcChannel', 'cmPass', 'cmSavePass']) $(id).disabled = !!g.viaTunnel
+  }
   $('cmLearned').textContent = c.learned?.length ? `봇들이 함께 쓰는 서버 동작 기록: ${c.learned.length}가지 (캐기·먹기·버리기·인벤토리·보트·거래 방식 — 한 봇이 알아내면 모두 써요)` : ''
 }
 const cmMobs = () => [...document.querySelectorAll('#cmMobsHostile input, #cmMobsNeutral input')]
@@ -1370,9 +1381,15 @@ async function cmPost (body, msgId, part) {
 }
 $('cmSaveSettings').onclick = () => cmPost({ settings: { alertMobs: cmMobs().filter(x => x.checked).map(x => x.value), alertRadius: Number($('cmRadius').value), weatherAlerts: { thunder: $('cmThunder').checked, rain: $('cmRain').checked }, biomeAlerts: $('cmBiome').checked, chat: $('cmChat').value } }, 'cmSettingsMsg')
 $('cmSaveConfig').onclick = () => { const kinds = CM?.configKinds || {}; const config = {}; for (const i of $('cmConfig').querySelectorAll('input[data-k]')) config[i.dataset.k] = cfgValue(kinds[i.dataset.k], i); cmPost({ config }, 'cmConfigMsg') }
-$('cmSaveDiscord').onclick = () => cmPost({ discord: { enabled: $('cmDcOn').checked, ...($('cmDcToken').value.trim() ? { token: $('cmDcToken').value.trim() } : {}), channelId: $('cmDcChannel').value.trim(), alerts: $('cmDcAlerts').checked, chat: $('cmDcChat').checked, commands: $('cmDcCmds').checked } }, 'cmDiscordMsg')
+$('cmSaveDiscord').onclick = async () => {
+  const d = { enabled: $('cmDcOn').checked, alerts: $('cmDcAlerts').checked, chat: $('cmDcChat').checked, commands: $('cmDcCmds').checked }
+  if (!$('cmDcToken').disabled && $('cmDcToken').value.trim()) d.token = $('cmDcToken').value.trim()
+  if (!$('cmDcChannel').disabled && $('cmDcChannel').value.trim() !== (CM?.discord?.channelId || '')) d.channelId = $('cmDcChannel').value.trim()
+  const body = { discord: d }; if ((d.token || d.channelId !== undefined) && $('cmDcCur').value) body.currentPassword = $('cmDcCur').value
+  if (await cmPost(body, 'cmDiscordMsg')) $('cmDcCur').value = ''
+}
 $('cmDcTest').onclick = () => cmPost({ discord: { test: true } }, 'cmDiscordMsg')
-$('cmSavePass').onclick = async () => { if (await cmPost({ webpass: $('cmPass').value }, 'cmWebMsg')) $('cmPass').value = '' }
+$('cmSavePass').onclick = async () => { if (await cmPost({ webpass: $('cmPass').value, ...($('cmPassCur').value ? { currentPassword: $('cmPassCur').value } : {}) }, 'cmWebMsg')) { $('cmPass').value = ''; $('cmPassCur').value = '' } }
 $('cmTunnelOn').onclick = async () => { try { $('cmWebMsg').textContent = (await post('api/tunnel', { on: true })).message; loadCommon() } catch (err) { $('cmWebMsg').textContent = err.message } }
 $('cmTunnelOff').onclick = async () => { if (!confirm('외부 접속(터널)을 끌까요? 지금 바깥 주소로 보고 있다면 이 페이지도 끊겨요')) return; try { $('cmWebMsg').textContent = (await post('api/tunnel', { on: false })).message; loadCommon() } catch (err) { $('cmWebMsg').textContent = err.message } }
 setTimeout(() => { if (!MAP_ONLY) return; loadCommon(); setInterval(() => { if (!document.hidden && !$('commonCard').contains(document.activeElement)) { fetch('api/common', { cache: 'no-store' }).then(r => r.ok && r.json()).then(d => { if (!d) return; CM = { ...d }; renderCommon('discord'); renderCommon('web') }).catch(() => {}) } }, 15000) }, 600) // (MAP_ONLY is declared further down: after the whole script has run)

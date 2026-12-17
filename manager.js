@@ -694,12 +694,32 @@ async function commonInfo (req, sendJson) {
     config: Object.fromEntries(Object.keys(CONFIG_KEYS).map(k => [k, rootConfig[k] ?? null])), configKinds: CONFIG_KEYS,
     learned: Object.keys(mgr.common.learned),
     discord: { enabled: !!d.enabled, hasToken: !!d.token, channelId: d.channelId || '', alerts: d.alerts !== false, chat: d.chat !== false, commands: d.commands !== false, ...discord.info() },
-    web: webInfo(req)
+    web: webInfo(req),
+    guard: { viaTunnel: WebGuard.viaTunnel(req), needCurrent: guard.hasPassword() } // (password / Discord token / channel: see commonSet)
   })
 }
 // POST /map/api/common { settings? | config? | discord? | webpass? }
+// The web password and the Discord token / channel are guarded twice: never through the tunnel (only from this PC
+// or its network), and with the current web password again (a login left open elsewhere is not enough).
+function commonSensitive (b) {
+  const d = b.discord || {}
+  return [
+    b.webpass !== undefined && '웹 비밀번호',
+    d.token && '디스코드 토큰',
+    d.channelId !== undefined && String(d.channelId).trim() !== (mgr.discord.channelId || '') && '디스코드 채널'
+  ].filter(Boolean)
+}
 function commonSet (b, req) {
   const out = []
+  const sensitive = commonSensitive(b)
+  if (sensitive.length) {
+    if (WebGuard.viaTunnel(req)) throw new Error(`외부 주소(터널)로는 바꿀 수 없어요 (${sensitive.join(', ')}). 이 PC나 같은 네트워크에서 열어 바꿔 주세요`)
+    if (guard.hasPassword()) {
+      if (!b.currentPassword) throw new Error(`바꾸려면 지금 웹 비밀번호를 적어 주세요 (${sensitive.join(', ')})`)
+      const v = guard.verify(req, b.currentPassword)
+      if (!v.ok) throw new Error(v.error === '비밀번호가 틀렸어요' ? '지금 웹 비밀번호가 틀렸어요' : v.error)
+    }
+  }
   if (b.settings) {
     const s = b.settings; const c = {}
     if (s.alertMobs !== undefined) { if (!Array.isArray(s.alertMobs)) throw new Error('몹 목록이 이상해요'); c.alertMobs = s.alertMobs.map(String).slice(0, 200) }
