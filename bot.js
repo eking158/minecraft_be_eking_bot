@@ -404,11 +404,29 @@ data.chestWorlds = data.chestWorlds || {}
 data.chestsVersion = data.chestsVersion || 1
 // every item the server knows (from its item registry, kept after a disconnect) for the web page's item pickers
 let knownItems = []
+// the game's own creative inventory (the server's creative_content: tabs 건축 / 장비 / 아이템 / 자연, groups inside them, the
+// order items show in), by item name — so the chest editor can sort items the way the game does
+let creativeRaw = null; let creativeOf = null // name → { cat, group, ord }
+const CREATIVE_CATS = { 1: 'construction', 2: 'nature', 3: 'equipment', 4: 'items' }
+function creativeIndex (names) {
+  if (!creativeRaw || !names.size) return null
+  if (creativeOf) return creativeOf
+  const out = new Map()
+  for (const it of creativeRaw.items || []) {
+    const name = names.get(it.item?.network_id); if (!name || out.has(name)) continue
+    const g = creativeRaw.groups?.[it.group_index] || {}
+    const cat = typeof g.category === 'string' ? g.category : CREATIVE_CATS[g.category]
+    if (!['construction', 'nature', 'equipment', 'items'].includes(cat)) continue
+    out.set(name, { cat, group: String(g.name || '').replace(/^itemGroup\.name\./, ''), ord: out.size })
+  }
+  return (creativeOf = out.size ? out : null)
+}
 function itemChoices () {
   const names = new Set(knownItems.length ? knownItems : [...Object.keys(ITEM_KO), ...FOOD.keys()])
   const held = new Set((current?.status()?.inventory || []).map(it => it.name))
   for (const n of held) names.add(n)
-  return [...names].sort().map(id => ({ id, ko: itemLabel(id) !== id ? itemLabel(id) : '', en: itemEnglish(id), held: held.has(id) }))
+  const cr = creativeIndex(current?.itemNames?.() || new Map())
+  return [...names].sort().map(id => ({ id, ko: itemLabel(id) !== id ? itemLabel(id) : '', en: itemEnglish(id), held: held.has(id), icon: !!WebAssets.itemTexture(id), ...(cr?.get(id) || {}) }))
 }
 // English display names (minecraft-data), so the web picker can be searched by them too
 let itemEnNames = null
@@ -464,6 +482,20 @@ const chests = {
     delete data.chests[real]; chestsChanged()
     log('info', `상자 삭제 (${by}): ${real}`)
     return real
+  },
+  rename (oldName, newName, by) {
+    chestsReady()
+    const real = findChestName(oldName)
+    if (!real) throw new Error(`'${oldName}' 상자가 없어요`)
+    newName = String(newName || '').replace(/[\u0000-\u001f]/g, '').trim().replace(/\s+/g, ' ')
+    if (!newName) throw new Error('새 이름을 적어주세요')
+    if (newName.length > 30) throw new Error('상자 이름은 30자까지 돼요')
+    const clash = findChestName(newName)
+    if (clash && clash !== real) throw new Error(`'${clash}' 이름의 상자가 벌써 있어요`)
+    const c = data.chests[real]; delete data.chests[real]; data.chests[newName] = c
+    chestsChanged()
+    log('info', `상자 이름 변경 (${by}): ${real} → ${newName}`)
+    return { from: real, to: newName }
   },
   // put: items to put in (list; replaces it), take: { item: count } to take out (replaces it)
   rules (name, { put, take }, by) {
@@ -1061,7 +1093,12 @@ async function start () {
     if (rule) state.daylightCycle = !!rule.value
   })
 
+  client.on('creative_content', p => {
+    creativeRaw = { groups: p.groups || [], items: p.items || [] }; creativeOf = null
+    log('info', `크리에이티브 목록을 받았어요: 아이템 ${creativeRaw.items.length}개, 묶음 ${creativeRaw.groups.length}개`)
+  })
   client.on('item_registry', p => {
+    creativeOf = null
     for (const it of p.itemstates || []) state.items.set(it.runtime_id, shortName(it.name))
     knownItems = [...new Set(state.items.values())].filter(n => n && !/^(element_\d|info_update|reserved|unknown|client_request|chemistry|compound|lab_table|material_reducer|element_constructor|camera$|.*_placeholder)/.test(n)).sort()
   })
@@ -2222,6 +2259,7 @@ async function start () {
       const origin = around || (state.me.pos && toFeet(state.me.pos))
       return { names, origin, results: names.length && origin ? state.world.find(names, origin, radius).filter(b => canSeeBlock(b, radius + 64)).slice(0, 50) : [] }
     },
+    itemNames: () => state.items, // (runtime id → item name: the creative inventory's items by name)
     status: () => ({
       name: myName(),
       doing: idleText(brain.describe()),
@@ -2731,6 +2769,17 @@ if (config.webPort !== 0 || MANAGED) {
       readJson(req, res, body => {
         const { action, name, pos, put, take } = body
         switch (action) {
+          case 'copy': { // a new chest with the same rules (what to put in and take out) somewhere else
+            const src = findChestName(name)
+            if (!src) throw new Error(`'${name}' 상자가 없어요`)
+            if (findChestName(body.newName)) throw new Error(`'${String(body.newName).trim()}' 이름의 상자가 벌써 있어요`)
+            const p = cleanPos(pos); const c = data.chests[src]
+            const there = Object.entries(data.chests).find(([, o]) => o.x === Math.floor(p.x) && o.y === Math.floor(p.y) && o.z === Math.floor(p.z) && (o.dim || 'overworld') === (pos?.dim || c.dim || 'overworld'))
+            if (there) throw new Error(`그 자리(${there[1].x}, ${there[1].y}, ${there[1].z})에는 벌써 '${there[0]}' 상자가 있어요`)
+            const r = chests.save(body.newName, { ...pos, dim: pos?.dim || c.dim }, '웹')
+            chests.rules(r.name, { put: c.put || [], take: c.take || {} }, '웹')
+            return { ok: true, message: `'${src}' 규칙을 복사해 '${r.name}' 상자를 만들었어요 (${r.chest.x}, ${r.chest.y}, ${r.chest.z})` }
+          }
           case 'save': { const r = chests.save(name, { ...pos, dim: pos?.dim || current?.dimension?.() }, '웹'); return { ok: true, message: `'${r.name}' 상자를 ${r.overwritten ? '옮겼어요' : '정했어요'}` } }
           case 'savenear': { // the nearest chest the bot can see
             if (!current) throw new Error('봇이 월드에 없어요')
@@ -2740,6 +2789,7 @@ if (config.webPort !== 0 || MANAGED) {
             return { ok: true, message: `'${r.name}' 상자를 정했어요: (${r.chest.x}, ${r.chest.y}, ${r.chest.z})` }
           }
           case 'remove': return { ok: true, message: `'${chests.remove(name, '웹')}' 상자를 지웠어요` }
+          case 'rename': { const r = chests.rename(name, body.newName, '웹'); return { ok: true, message: `상자 이름: '${r.from}' → '${r.to}'` } }
           case 'rules': { const r = chests.rules(name, { put, take }, '웹'); return { ok: true, message: `'${r.name}' 규칙을 저장했어요` } }
           case 'go': {
             if (!current) throw new Error('봇이 월드에 없어요')

@@ -17,6 +17,7 @@ const server = http.createServer((req, res) => {
   req.on('end', () => {
     if (req.url === '/api/status') return json(200, { alias: ALIAS, connected: true, conn: { status: 'connected' }, places, web: { fromBot: true }, cookie: req.headers.cookie || null })
     if (req.url === '/api/received') return json(200, received)
+    if (req.url === '/api/items') return json(200, { items: [{ id: 'dirt', ko: '흙', en: 'Dirt', held: ALIAS === '봇2', icon: true }], groups: [] })
     if (req.url === '/api/echo') return json(200, { method: req.method, body })
     // the map tab's place edits come through here (as from the bot's own page); staying: '!unstay' first
     if (req.url === '/api/places' && req.method === 'POST') {

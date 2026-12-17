@@ -121,6 +121,19 @@ const api = (port, p, { body, key = process.env.BOT_WEB_KEY } = {}) => fetch(`ht
   r = await api(web.port, '/api/chests', { body: { action: 'rules', name: '창고', put: ['dirt', 'cobblestone'], take: { bread: 8 } } })
   const cset = sentOf('chestsSet', n)[0]
   check('chests: a change goes to the manager', r.status === 200 && cset && cset.worldKey === 'host friend|my world' && cset.chests.창고.put.includes('cobblestone') && cset.chests.창고.take.bread === 8, JSON.stringify(cset))
+  r = await api(web.port, '/api/chests', { body: { action: 'copy', name: '창고', newName: '창고 2', pos: { x: 3, y: 64, z: 2 } } })
+  d = await (await api(web.port, '/api/status')).json()
+  const c2 = d.chests?.['창고 2']
+  check('chests: copied — a new chest there with the same rules', r.status === 200 && c2?.x === 3 && c2.put.join() === 'dirt,cobblestone' && c2.take.bread === 8 && d.chests.창고.x === 1, JSON.stringify(d.chests))
+  r = await api(web.port, '/api/chests', { body: { action: 'copy', name: '창고', newName: '창고 3', pos: { x: 3, y: 64, z: 2 } } })
+  check('… onto a spot that has a chest already: refused', r.status !== 200 && !(await (await api(web.port, '/api/status')).json()).chests['창고 3'])
+  r = await api(web.port, '/api/chests', { body: { action: 'copy', name: '창고', newName: '창고 2', pos: { x: 9, y: 64, z: 9 } } })
+  check('… to a name in use: refused (not moved)', r.status !== 200 && (await (await api(web.port, '/api/status')).json()).chests['창고 2'].x === 3)
+  r = await api(web.port, '/api/chests', { body: { action: 'rename', name: '창고 2', newName: '곡식 창고' } })
+  d = await (await api(web.port, '/api/status')).json()
+  check('chests: renamed — the rules and place kept', r.status === 200 && !d.chests['창고 2'] && d.chests['곡식 창고']?.x === 3 && d.chests['곡식 창고'].take.bread === 8, JSON.stringify(d.chests))
+  r = await api(web.port, '/api/chests', { body: { action: 'rename', name: '곡식 창고', newName: '창고' } })
+  check('… to a name in use: refused', r.status !== 200 && (await (await api(web.port, '/api/status')).json()).chests['곡식 창고'])
 
   // Discord / terminal lines from the manager
   n = ipcOut.length

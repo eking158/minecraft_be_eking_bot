@@ -214,6 +214,48 @@
   html, body { overflow-x: hidden; }
   main { overflow-wrap: anywhere; }
   .legend img { width: 14px; height: 14px; image-rendering: pixelated; vertical-align: -3px; margin-right: 4px; }
+  /* chests (asked for 2026-12-17): one box each with its name and where; a click opens its rules in an editor like the
+     creative inventory (category tabs with icons, a grid of items to click) */
+  .chestGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; margin-bottom: 10px; }
+  button.chestTile { display: flex; align-items: center; gap: 10px; text-align: left; padding: 8px 10px; min-width: 0; cursor: pointer;
+    color: #2b2b2b; text-shadow: none; background: #b4b4b4; box-shadow: inset 2px 2px 0 #fff, inset -2px -2px 0 #555; }
+  button.chestTile:hover:not(:disabled) { background: #d2d6ee; box-shadow: inset 2px 2px 0 #fff, inset -2px -2px 0 #555; }
+  .chestTile > span:last-child { min-width: 0; display: grid; gap: 2px; }
+  .chestTile .cn { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chestTile .cc { font-size: 12px; color: #4f4f4f; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .chestIco { flex: none; width: 28px; height: 30px; display: grid; grid-template-rows: 10px 20px; }
+  .chestIco i { display: block; background: #8b5a2b url('mc/tex/entity/chest/normal.png') no-repeat; background-size: 128px 128px; image-rendering: pixelated; }
+  .chestIco i:first-child { background-position: -28px -28px; } .chestIco i:last-child { background-position: -28px -66px; }
+  .placeIco { flex: none; width: 28px; height: 28px; image-rendering: pixelated; }
+  .cdrow input.nm { flex: 1; min-width: 10em; }
+  .cdrow input.xyz { width: 6.5em; }
+  .mcdlg { width: min(600px, calc(100vw - 24px)); max-height: calc(100vh - 24px); padding: 12px 14px; color: #2b2b2b; background: #c6c6c6;
+    border: 2px solid #000; box-shadow: inset 2px 2px 0 #fff, inset -2px -2px 0 #555; font-family: inherit; }
+  .mcdlg::backdrop { background: rgba(0,0,0,.6); }
+  .mcdlg [hidden] { display: none !important; }
+  .mcdlg h3 { font-size: 13px; margin: 10px 0 4px; color: #3f3f3f; }
+  .dlghead { display: flex; align-items: center; gap: 10px; }
+  .dlghead > div { flex: 1; min-width: 0; }
+  .dlghead b { font-size: 16px; }
+  .cdtabs { display: flex; margin-top: 10px; }
+  .cdtabs button { padding: 6px 14px; }
+  .cdtabs button.on { background: #8b8b8b; outline: 2px solid #fff; outline-offset: -4px; }
+  .slots.cdslots, .slots.cdgrid { grid-template-columns: repeat(auto-fill, 40px) !important; }
+  .slots.cdslots { min-height: 40px; margin: 4px 0; }
+  .slots.cdgrid { max-height: 248px; overflow-y: auto; align-content: start; background: #8b8b8b; border: 2px solid #000; margin: 4px 0 0; }
+  .cdgrid .slot, .cdslots .slot { cursor: pointer; }
+  .cdgrid .slot:hover, .cdslots .slot.filled:hover { background: #a6a6a6; }
+  .cdgrid .slot.sel { outline: 3px solid #4f8a2b; outline-offset: -3px; }
+  .cdslots .slot.sel { outline: 3px solid #fff; outline-offset: -3px; }
+  .cdcats { display: flex; flex-wrap: wrap; gap: 2px; }
+  .cdcats button { width: 40px; height: 40px; padding: 0; display: grid; place-items: center; }
+  .cdcats button.on { background: #c6c6c6; outline: 2px solid #fff; outline-offset: -4px; }
+  .cdcats img { width: 24px; height: 24px; image-rendering: pixelated; }
+  .cdrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 6px; font-size: 13px; }
+  .cdrow input[type=number] { width: 5.5em; }
+  .cdrow input:not([type]) { flex: 1; min-width: 10em; }
+  .cdact { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 12px; }
+  .cdact .sp { flex: 1; }
 
   /* the map tab: nothing but the map, as big as the window allows (square) */
   body.maponly .grid > section:not(#mapCard):not(#placesCard):not(#chestsCard), body.maponly #botTools, body.maponly #stay { display: none !important; }
@@ -379,7 +421,21 @@
 
     <section class="card wide" id="placesCard">
       <h2>저장된 장소 <span class="sub">(게임에서 !save 이름 → 말한 사람 위치 저장)</span> <label class="maponlyshow sub">이동할 봇 <select id="placeBot"></select></label></h2>
-      <div class="ptable" id="places"></div>
+      <div class="chestGrid" id="places"></div>
+      <dialog id="placeDlg" class="mcdlg" aria-labelledby="pdTitle">
+        <div class="dlghead"><img class="placeIco" src="mc/item/filled_map.png" alt=""><div><b id="pdTitle"></b><div class="sub" id="pdPos"></div></div><button type="button" id="pdClose" title="닫기">✕</button></div>
+        <form id="pdForm" autocomplete="off">
+          <div class="cdrow"><label for="pdName">이름</label><input id="pdName" class="nm" maxlength="30" required></div>
+          <div class="cdrow"><span>좌표</span><input id="pdX" class="xyz" type="number" step="0.1" placeholder="x" required><input id="pdY" class="xyz" type="number" step="0.1" placeholder="y" required><input id="pdZ" class="xyz" type="number" step="0.1" placeholder="z" required></div>
+          <div class="cdact">
+            <button type="submit" class="primary" id="pdSave">저장</button>
+            <button type="button" id="pdGo"></button>
+            <button type="button" id="pdTp">순간이동</button>
+            <button type="button" class="danger" id="pdDel">삭제</button>
+            <span class="sp"></span><span id="pdMsg"></span>
+          </div>
+        </form>
+      </dialog>
       <div class="sub" id="stay" style="margin-top:6px"></div>
       <form class="addplace" id="addForm" autocomplete="off">
         <input id="addName" placeholder="장소 이름" maxlength="30" required>
@@ -394,7 +450,7 @@
 
     <section class="card wide" id="chestsCard">
       <h2>상자 <span class="sub">(월드마다 따로 · 같은 월드의 봇끼리 같이 써요 · 게임에서 !chest 로도 관리)</span></h2>
-      <div id="chestList"></div>
+      <div id="chestList" class="chestGrid"></div>
       <form class="addplace" id="chestForm" autocomplete="off">
         <input id="chestName" placeholder="상자 이름" maxlength="30" required>
         <input id="chestX" type="number" step="1" placeholder="x">
@@ -404,7 +460,36 @@
         <button type="button" id="chestNear">봇 근처 상자로 추가</button>
         <span id="chestMsg"></span>
       </form>
-      <div class="sub" style="margin-top:6px">넣을 것: 가지고 있으면 전부 넣어요 · 뺄 것: 봇이 그 개수만큼 갖도록 꺼내요 · 아이템은 id 일부(cobblestone, diamond)나 한국어(흙, 다이아)로 적어요</div>
+      <div class="sub" style="margin-top:6px">상자를 누르면 넣을 것·뺄 것을 정하고, 복사하거나 지울 수 있어요 · 넣을 것: 봇이 가지고 있으면 전부 넣어요 · 뺄 것: 봇이 그 개수만큼 갖도록 꺼내요</div>
+      <dialog id="chestDlg" class="mcdlg" aria-labelledby="cdName">
+        <div class="dlghead"><span class="chestIco"><i></i><i></i></span><div><b id="cdName"></b><div class="sub" id="cdPos"></div></div><button type="button" id="cdClose" title="닫기">✕</button></div>
+        <div class="cdtabs"><button type="button" data-k="put">넣을 것</button><button type="button" data-k="take">뺄 것</button></div>
+        <div class="sub" id="cdHint"></div>
+        <div class="slots cdslots" id="cdChosen"></div>
+        <div class="cdrow" id="cdCount" hidden></div>
+        <h3>아이템 고르기</h3>
+        <div class="cdcats" id="cdCats"></div>
+        <div class="cdrow"><input id="cdSearch" placeholder="검색 (한국어 · 영어 · id)" autocomplete="off"><label id="cdNewCntL">꺼낼 개수 <input id="cdNewCnt" type="number" min="1" max="2304" value="64"></label></div>
+        <div class="slots cdgrid" id="cdGrid"></div>
+        <div class="sub" id="cdGridNote"></div>
+        <div class="cdact">
+          <button type="button" class="primary" id="cdSave">저장</button>
+          <button type="button" id="cdGo" title="봇이 이 상자로 가서 넣을 것은 넣고 뺄 것은 꺼내요">지금 정리</button>
+          <button type="button" id="cdRenameBtn">이름 바꾸기…</button>
+          <button type="button" id="cdCopyBtn">복사…</button>
+          <button type="button" class="danger" id="cdDel">삭제</button>
+          <span class="sp"></span><span id="cdMsg"></span>
+        </div>
+        <form class="cdrow" id="cdRename" autocomplete="off" hidden>
+          <span>새 이름:</span><input id="cdRenameName" class="nm" maxlength="30" required><button type="submit" class="primary">바꾸기</button>
+        </form>
+        <form class="cdrow" id="cdCopy" autocomplete="off" hidden>
+          <span>규칙을 복사해 새 상자 만들기:</span>
+          <input id="cdCopyName" placeholder="새 상자 이름" maxlength="30" required>
+          <input id="cdCopyX" type="number" step="1" placeholder="x" required><input id="cdCopyY" type="number" step="1" placeholder="y" required><input id="cdCopyZ" type="number" step="1" placeholder="z" required>
+          <button type="submit" class="primary">복사하기</button>
+        </form>
+      </dialog>
     </section>
 
     <section class="card">
@@ -707,57 +792,69 @@ $('findForm').addEventListener('submit', async e => {
 })
 
 // ---- places ----
-let placesShown = null, editing = null
+// a box per place (its name and where, like the chests); a click opens it: rename, move, go there, teleport, delete
+let placesShown = null, placeEditing = false, placesData = null
 const c1 = v => (Math.round(v * 10) / 10).toString()
-async function placeApi (body) {
-  const msg = $('placeMsg'); msg.className = ''; msg.textContent = '…'
+async function placeApi (body, msg = $('placeMsg')) {
+  msg.className = ''; msg.textContent = '…'
   try {
     if (MAP_ONLY) body = { ...body, world: MV.world, bot: $('placeBot').value } // (the map tab: that world, done by the chosen bot)
     const r = await fetch('api/places', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
     const res = await r.json()
     if (!r.ok) throw new Error(res.error || '실패')
     msg.className = 'ok'; msg.textContent = res.message || '완료'
-    editing = null; placesShown = null
+    placesShown = null
     if (MAP_ONLY) await loadLists(); else await refresh()
     return true
   } catch (err) { msg.className = 'err'; msg.textContent = err.message; return false }
 }
 function renderPlaces (d, force) {
-  const key = d.placesVersion + ':' + (editing || '')
-  if (!force && (placesShown === key || (editing && placesShown !== null))) return
-  placesShown = key
+  placesData = d
+  if (!force && (placeEditing || placesShown === d.placesVersion)) return
+  placesShown = d.placesVersion
   const box = $('places'); box.replaceChildren()
   const entries = Object.entries(d.places || {}).sort((a, b) => a[0].localeCompare(b[0], 'ko'))
   if (!entries.length) { box.append(el('div', 'empty', '저장된 장소가 없어요')); return }
   for (const [name, p] of entries) {
-    if (editing === name) {
-      const n = el('input'); n.value = name; n.maxLength = 30
-      const xs = ['x', 'y', 'z'].map(k => { const i = el('input'); i.type = 'number'; i.step = '0.1'; i.value = p[k]; return i })
-      const coords = el('div', 'coords'); coords.append(...xs)
-      const save = el('button', 'primary', '저장'); const cancel = el('button', null, '취소')
-      save.type = cancel.type = 'button'
-      save.onclick = async () => {
-        const newName = n.value.trim()
-        const pos = { x: xs[0].value, y: xs[1].value, z: xs[2].value }
-        if (newName !== name && !(await placeApi({ action: 'rename', name, newName }))) return
-        await placeApi({ action: 'save', name: newName, pos })
-      }
-      cancel.onclick = () => { editing = null; renderPlaces(last, true) }
-      const act = el('div', 'pact'); act.append(save, cancel)
-      const nameCell = el('div'); nameCell.append(n)
-      box.append(nameCell, coords, act)
-      continue
-    }
-    const act = el('div', 'pact')
-    const b = (label, fn, cls) => { const x = el('button', cls, label); x.type = 'button'; x.onclick = fn; act.append(x) }
-    b(MAP_ONLY ? '이동' : '걸어가기', () => placeApi({ action: 'go', name }))
-    b('순간이동', () => placeApi({ action: 'tp', name }))
-    b('수정', () => { editing = name; renderPlaces(last, true) })
-    b('삭제', () => { if (confirm(`'${name}' 장소를 지울까요?`)) placeApi({ action: 'remove', name }) }, 'danger')
-    const nm = el('div', 'pname', name); nm.title = name
-    box.append(nm, el('div', 'pcoord', `${c1(p.x)}, ${c1(p.y)}, ${c1(p.z)}`), act)
+    const t = el('button', 'chestTile'); t.type = 'button'; t.title = `${name} — 누르면 이동·이름 바꾸기·수정`
+    const ico = el('img', 'placeIco'); ico.alt = ''; ico.src = 'mc/item/filled_map.png'
+    const txt = el('span'); txt.append(el('span', 'cn', name), el('span', 'cc', `${c1(p.x)}, ${c1(p.y)}, ${c1(p.z)}${p.dim && p.dim !== 'overworld' ? ` · ${p.dim === 'nether' ? '지옥' : '엔드'}` : ''}`))
+    t.append(ico, txt); t.onclick = () => openPlace(name)
+    box.append(t)
   }
 }
+let PD = null
+function openPlace (name) {
+  const p = placesData?.places?.[name]; if (!p) return
+  PD = { name, p }; placeEditing = true
+  $('pdTitle').textContent = name; $('pdPos').textContent = `${c1(p.x)}, ${c1(p.y)}, ${c1(p.z)}`
+  $('pdName').value = name; $('pdX').value = c1(p.x); $('pdY').value = c1(p.y); $('pdZ').value = c1(p.z)
+  $('pdGo').textContent = MAP_ONLY ? `${$('placeBot').value || '봇'} 이동` : '걸어가기'
+  $('pdTp').textContent = MAP_ONLY ? `${$('placeBot').value || '봇'} 순간이동` : '순간이동'
+  $('pdMsg').textContent = ''
+  $('placeDlg').showModal()
+}
+const pdChanged = () => PD && ($('pdName').value.trim() !== PD.name || [['pdX', 'x'], ['pdY', 'y'], ['pdZ', 'z']].some(([id, k]) => Number($(id).value) !== Number(c1(PD.p[k]))))
+function closePlace (force) {
+  if (!force && pdChanged() && !confirm('저장하지 않은 변경이 있어요. 닫을까요?')) return
+  $('placeDlg').close()
+}
+$('placeDlg').addEventListener('close', () => { PD = null; placeEditing = false; if (placesData) renderPlaces(placesData, true) })
+$('placeDlg').addEventListener('cancel', e => { if (pdChanged() && !confirm('저장하지 않은 변경이 있어요. 닫을까요?')) e.preventDefault() })
+$('placeDlg').addEventListener('click', e => { if (e.target === $('placeDlg')) { const r = $('placeDlg').getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) closePlace() } })
+$('pdClose').onclick = () => closePlace()
+$('pdForm').addEventListener('submit', async e => {
+  e.preventDefault()
+  const nn = $('pdName').value.trim(); const msg = $('pdMsg')
+  const pos = { x: $('pdX').value, y: $('pdY').value, z: $('pdZ').value }
+  const moved = [['x', pos.x], ['y', pos.y], ['z', pos.z]].some(([k, v]) => Number(v) !== Number(c1(PD.p[k])))
+  if (nn !== PD.name) { if (!(await placeApi({ action: 'rename', name: PD.name, newName: nn }, msg))) return; PD.name = nn; $('pdTitle').textContent = nn }
+  if (moved && !(await placeApi({ action: 'save', name: nn, pos: PD.p.dim ? { ...pos, dim: PD.p.dim } : pos }, msg))) return
+  closePlace(true)
+})
+$('pdGo').onclick = () => placeApi({ action: 'go', name: PD.name }, $('pdMsg'))
+$('pdTp').onclick = () => placeApi({ action: 'tp', name: PD.name }, $('pdMsg'))
+$('pdDel').onclick = async () => { if (confirm(`'${PD.name}' 장소를 지울까요?`) && await placeApi({ action: 'remove', name: PD.name }, $('pdMsg'))) closePlace(true) }
 $('addForm').addEventListener('submit', async e => {
   e.preventDefault()
   const pos = { x: $('addX').value, y: $('addY').value, z: $('addZ').value }
@@ -770,18 +867,21 @@ $('addBot').addEventListener('click', async () => {
 })
 
 // ---- item picker: chosen items as chips, plus a search box with a dropdown of every item the server knows ----
-let itemOpts = [], itemGroups = [], itemsLoadedAt = 0
+let itemOpts = [], itemGroups = [], itemsLoadedAt = 0, itemsError = ''
 async function loadItems () {
   itemsLoadedAt = Date.now()
   try {
-    const r = await fetch('api/items', { cache: 'no-store' }); if (!r.ok) return
-    const d = await r.json(); itemOpts = d.items || []; itemGroups = d.groups || []
+    const r = await fetch(MAP_ONLY ? `api/items?bot=${encodeURIComponent($('placeBot').value || '')}` : 'api/items', { cache: 'no-store' })
+    const d = await r.json().catch(() => ({}))
+    if (!r.ok) { itemsError = d.error || `아이템 목록을 못 받았어요 (${r.status})`; if ($('chestDlg').open) cdDraw(); return }
+    itemsError = ''; itemOpts = d.items || []; itemGroups = d.groups || []
     const opt = o => { const x = el('option'); x.value = o.id; x.label = [o.ko, o.en, o.held ? '가지고 있음' : ''].filter(Boolean).join(' · ') || o.id; return x }
     const held = itemOpts.filter(o => o.held); const rest = itemOpts.filter(o => !o.held)
     $('itemList').replaceChildren(...[...held, ...rest].map(opt))
     $('recList').replaceChildren(...[...itemGroups, ...held, ...rest].map(opt))
     for (const p of pickers) p.redraw()
-  } catch {}
+    if ($('chestDlg').open) cdDraw()
+  } catch (err) { itemsError = `아이템 목록을 못 받았어요: ${err.message}`; if ($('chestDlg').open) cdDraw() }
 }
 const itemText = id => { const o = itemGroups.find(x => x.id === id) || itemOpts.find(x => x.id === id); const name = o?.ko || o?.en; return name ? `${name} (${id})` : id }
 // typed text → an item id: an exact id / Korean / English name, else the one item whose name contains it; an English id
@@ -856,45 +956,172 @@ const recPick = itemPicker([], { list: 'recList', onChange: () => setDirty(true)
 $('recPicker').append(recPick.el)
 
 // ---- chests ----
-let chestsShown = null, chestEditing = false
-async function chestApi (body) {
-  const msg = $('chestMsg'); msg.className = ''; msg.textContent = '…'
+let chestsShown = null, chestEditing = false, chestsData = null
+async function chestApi (body, msg = $('chestMsg')) {
+  msg.className = ''; msg.textContent = '…'
   try {
     if (MAP_ONLY) body = { ...body, world: MV.world, bot: $('placeBot').value }
     const r = await fetch('api/chests', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
     const res = await r.json()
     if (!r.ok) throw new Error(res.error || '실패')
     msg.className = 'ok'; msg.textContent = res.message || '완료'
-    chestsShown = null; chestEditing = false
+    chestsShown = null
     if (MAP_ONLY) await loadLists(); else await refresh()
     return true
   } catch (err) { msg.className = 'err'; msg.textContent = err.message; return false }
 }
+const chestIcon = () => { const s = el('span', 'chestIco'); s.append(el('i'), el('i')); return s }
+// the list: a box per chest (its name and where); a click opens the editor
 function renderChests (d, force) {
+  chestsData = d
   if (!force && (chestEditing || chestsShown === d.chestsVersion)) return
   chestsShown = d.chestsVersion
-  for (const p of pickers) if (p.chest) pickers.delete(p)
   const box = $('chestList'); box.replaceChildren()
   const entries = Object.entries(d.chests || {}).sort((a, b) => a[0].localeCompare(b[0], 'ko'))
   if (!entries.length) { box.append(el('div', 'empty', '정해진 상자가 없어요')); return }
   for (const [name, c] of entries) {
-    const row = el('div', 'chestRow')
-    const head = el('div', 'pname', `${name} · ${c.x}, ${c.y}, ${c.z}`)
-    const touch = () => { chestEditing = true }
-    const put = itemPicker(c.put || [], { onTouch: touch, onChange: touch }); put.chest = true
-    const take = itemPicker({ ...(c.take || {}) }, { onTouch: touch, onChange: touch }); take.chest = true
-    const act = el('div', 'pact')
-    const b = (label, fn, cls) => { const x = el('button', cls, label); x.type = 'button'; x.onclick = fn; act.append(x) }
-    b('규칙 저장', async () => {
-      await chestApi({ action: 'rules', name, put: put.get(), take: take.get() })
-    }, 'primary')
-    b('지금 정리', () => chestApi({ action: 'go', name }))
-    b('삭제', () => { if (confirm(`'${name}' 상자를 지울까요?`)) chestApi({ action: 'remove', name }) }, 'danger')
-    const l1 = el('label', 'sub', '넣을 것 (전부 넣어요)'); const l2 = el('label', 'sub', '뺄 것 (봇이 이만큼 갖도록 꺼내요)')
-    row.append(head, l1, put.el, l2, take.el, act)
-    box.append(row)
+    const t = el('button', 'chestTile'); t.type = 'button'
+    const nPut = (c.put || []).length; const nTake = Object.keys(c.take || {}).length
+    t.title = `${name}: 넣을 것 ${nPut}개 · 뺄 것 ${nTake}개 — 누르면 정해요`
+    const txt = el('span'); txt.append(el('span', 'cn', name), el('span', 'cc', `${c.x}, ${c.y}, ${c.z}${c.dim && c.dim !== 'overworld' ? ` · ${c.dim === 'nether' ? '지옥' : '엔드'}` : ''}`))
+    t.append(chestIcon(), txt)
+    t.onclick = () => openChest(name)
+    box.append(t)
   }
 }
+
+// the editor: the rules of one chest. put: [id], take: [[id, count]]; tab 'put' | 'take'; the item grid below adds to
+// the tab shown (a click on a chosen one: put → out of the list, take → its count)
+const CD = { name: null, chest: null, put: [], take: [], tab: 'put', cat: 'all', sel: null, dirty: false }
+// the tabs of the game's creative inventory (the server's own list, through the bot: o.cat, o.group, o.ord), plus 전체,
+// what the bot has, and 기타 (items the creative inventory doesn't show)
+const CD_CATS = [
+  ['all', '전체', 'compass'], ['held', '봇이 가진 것', 'bundle'], ['construction', '건축', 'bricks'], ['equipment', '장비', 'iron_sword'],
+  ['items', '아이템', 'apple'], ['nature', '자연', 'oak_sapling'], ['misc', '기타 (크리에이티브에 없는 것)', 'barrier']
+]
+const cdCat = o => o.cat || 'misc'
+const cdIcon = id => { const o = itemOpts.find(x => x.id === id); return o && o.icon === false ? null : `mc/item/${encodeURIComponent(id)}.png` }
+const cdName = id => { const o = itemOpts.find(x => x.id === id); return o?.ko || o?.en || id }
+function cdSlot (id, count) {
+  const c = el('div', 'slot filled'); c.title = `${cdName(id)} (${id})${count != null ? ` × ${count}` : ''}`
+  const src = cdIcon(id)
+  if (src) { const im = el('img', 'icon'); im.alt = cdName(id); im.loading = 'lazy'; im.src = src; im.onerror = () => im.replaceWith(el('span', 'i', cdName(id))); c.append(im) } else c.append(el('span', 'i', cdName(id)))
+  if (count != null) c.append(el('span', 'c', String(count)))
+  return c
+}
+function openChest (name) {
+  const c = chestsData?.chests?.[name]; if (!c) return
+  Object.assign(CD, { name, chest: c, put: [...(c.put || [])], take: Object.entries(c.take || {}).map(([k, v]) => [k, v]), tab: 'put', sel: null, dirty: false })
+  chestEditing = true
+  $('cdName').textContent = name
+  $('cdPos').textContent = `${c.x}, ${c.y}, ${c.z}${c.dim && c.dim !== 'overworld' ? ` · ${c.dim === 'nether' ? '지옥' : '엔드'}` : ''}`
+  $('cdMsg').textContent = ''; $('cdCopy').hidden = true; $('cdRename').hidden = true; $('cdSearch').value = ''
+  if (Date.now() - itemsLoadedAt > 10000 || itemOpts.length < 50) loadItems()
+  cdDraw(); $('chestDlg').showModal()
+}
+function cdDirty () { CD.dirty = true; $('cdSave').textContent = '저장 *' }
+function cdDraw () {
+  if (!CD.chest) return
+  for (const b of $('chestDlg').querySelectorAll('.cdtabs button')) { b.className = b.dataset.k === CD.tab ? 'on' : ''; b.textContent = `${b.dataset.k === 'put' ? '넣을 것' : '뺄 것'} (${(b.dataset.k === 'put' ? CD.put : CD.take).length})` }
+  $('cdHint').textContent = CD.tab === 'put' ? '봇이 이 아이템들을 가지고 있으면 상자에 전부 넣어요. 칸을 누르면 목록에서 빠져요.' : '봇이 이 아이템을 칸의 숫자만큼 갖도록 상자에서 꺼내요. 칸을 누르면 개수를 바꾸거나 뺄 수 있어요.'
+  $('cdNewCntL').hidden = CD.tab !== 'take'
+  $('cdSave').textContent = CD.dirty ? '저장 *' : '저장'
+  // the chosen ones (at least a row of slots, like the game's)
+  const chosen = CD.tab === 'put' ? CD.put.map(id => [id, null]) : CD.take
+  const box = $('cdChosen'); box.replaceChildren()
+  chosen.forEach(([id, n]) => {
+    const c = cdSlot(id, n); if (CD.tab === 'take' && CD.sel === id) c.classList.add('sel')
+    c.onclick = () => { if (CD.tab === 'put') { CD.put = CD.put.filter(x => x !== id); cdDirty() } else CD.sel = CD.sel === id ? null : id; cdDraw() }
+    box.append(c)
+  })
+  for (let i = chosen.length; i < Math.max(9, Math.ceil(chosen.length / 9) * 9); i++) box.append(el('div', 'slot empty'))
+  // the count of the take one picked
+  const cnt = $('cdCount'); const t = CD.tab === 'take' && CD.take.find(e => e[0] === CD.sel)
+  cnt.hidden = !t; cnt.replaceChildren()
+  if (t) {
+    const n = el('input'); n.type = 'number'; n.min = '1'; n.max = '2304'; n.value = t[1]
+    n.oninput = () => { const v = Math.round(Number(n.value)); if (v >= 1 && v <= 2304) { t[1] = v; cdDirty(); const s = box.querySelector('.slot.sel .c'); if (s) s.textContent = String(v) } }
+    const rm = el('button', 'danger', '목록에서 빼기'); rm.type = 'button'; rm.onclick = () => { CD.take = CD.take.filter(e => e !== t); CD.sel = null; cdDirty(); cdDraw() }
+    for (const [label, v] of [['1묶음', 64], ['2묶음', 128], ['4묶음', 256]]) { const b = el('button', null, label); b.type = 'button'; b.onclick = () => { n.value = v; n.oninput() }; cnt.append(b) }
+    cnt.prepend(el('b', null, cdName(t[0])), ' 봇이', n, '개 갖도록 꺼내요')
+    cnt.append(rm)
+  }
+  // category tabs
+  const cats = $('cdCats'); cats.replaceChildren()
+  for (const [k, label, icon] of CD_CATS) {
+    const b = el('button', k === CD.cat ? 'on' : ''); b.type = 'button'; b.title = label
+    const im = el('img'); im.alt = label; im.src = `mc/item/${icon}.png`; im.onerror = () => im.replaceWith(label.slice(0, 2)); b.append(im)
+    b.onclick = () => { CD.cat = k; cdDraw() }
+    cats.append(b)
+  }
+  // the items: of the category, matching the search; the ones already in the list outlined
+  const q = $('cdSearch').value.trim().toLowerCase()
+  const inList = new Set(chosen.map(e => e[0]))
+  let list = itemOpts.filter(o => CD.cat === 'all' || (CD.cat === 'held' ? o.held : cdCat(o) === CD.cat))
+  if (q) list = list.filter(o => o.id.includes(q) || (o.ko || '').toLowerCase().includes(q) || (o.en || '').toLowerCase().includes(q))
+  // (ones with a picture first, easier to find by eye; 전체: in the order of the tabs, like the creative inventory)
+  // (in the creative inventory's order; then the ones it doesn't show, those with a picture first)
+  list = list.map(o => [o, o.ord != null ? o.ord : 1e6 + (o.icon === false ? 1e5 : 0)]).sort((a, b) => a[1] - b[1]).map(e => e[0])
+  const MAX = 600; const grid = $('cdGrid'); grid.replaceChildren()
+  for (const o of list.slice(0, MAX)) {
+    const c = cdSlot(o.id); if (inList.has(o.id)) c.classList.add('sel')
+    if (o.group) c.title += `\n크리에이티브: ${CD_CATS.find(e => e[0] === o.cat)?.[1] || ''} · ${o.group}`
+    c.title += inList.has(o.id) ? '\n(이미 골랐어요)' : `\n누르면 ${CD.tab === 'put' ? '넣을 것' : '뺄 것'}에 넣어요`
+    c.onclick = () => cdPick(o.id)
+    grid.append(c)
+  }
+  $('cdGridNote').textContent = !itemOpts.length ? (itemsError || '아이템 목록을 불러오는 중이에요… (봇이 하나는 켜져 있어야 해요)') : !itemOpts.some(o => o.cat) && !['all', 'held'].includes(CD.cat) ? '봇이 서버에서 크리에이티브 분류를 아직 못 받았어요 (봇이 월드에 들어가면 받아요)' : list.length > MAX ? `${list.length}개 중 ${MAX}개만 보여요. 검색으로 좁혀 주세요` : list.length ? '' : '맞는 아이템이 없어요'
+}
+function cdPick (id) {
+  if (CD.tab === 'put') {
+    if (CD.put.includes(id)) CD.put = CD.put.filter(x => x !== id); else { if (CD.put.length >= 50) { $('cdMsg').className = 'err'; $('cdMsg').textContent = '넣을 것은 50개까지예요'; return } CD.put.push(id) }
+  } else {
+    if (CD.take.some(e => e[0] === id)) CD.sel = id
+    else { const n = Math.max(1, Math.min(2304, Math.round(Number($('cdNewCnt').value)) || 64)); CD.take.push([id, n]); CD.sel = id }
+  }
+  cdDirty(); cdDraw()
+}
+function closeChest (force) {
+  if (!force && CD.dirty && !confirm('저장하지 않은 변경이 있어요. 닫을까요?')) return
+  $('chestDlg').close()
+}
+$('chestDlg').addEventListener('close', () => { CD.chest = null; chestEditing = false; if (chestsData) renderChests(chestsData, true) })
+$('chestDlg').addEventListener('cancel', e => { if (CD.dirty && !confirm('저장하지 않은 변경이 있어요. 닫을까요?')) e.preventDefault() })
+$('chestDlg').addEventListener('click', e => { if (e.target === $('chestDlg')) { const r = $('chestDlg').getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) closeChest() } })
+$('cdClose').onclick = () => closeChest()
+for (const b of $('chestDlg').querySelectorAll('.cdtabs button')) b.onclick = () => { CD.tab = b.dataset.k; CD.sel = null; cdDraw() }
+$('cdSearch').addEventListener('input', () => cdDraw())
+$('cdSave').onclick = async () => {
+  if (await chestApi({ action: 'rules', name: CD.name, put: CD.put, take: Object.fromEntries(CD.take) }, $('cdMsg'))) { CD.dirty = false; closeChest(true) }
+}
+$('cdGo').onclick = () => {
+  if (CD.dirty && !confirm('바꾼 규칙은 아직 저장하지 않았어요. 저장된 규칙대로 정리할까요?')) return
+  chestApi({ action: 'go', name: CD.name }, $('cdMsg'))
+}
+$('cdDel').onclick = async () => { if (confirm(`'${CD.name}' 상자를 지울까요?`) && await chestApi({ action: 'remove', name: CD.name }, $('cdMsg'))) closeChest(true) }
+$('cdRenameBtn').onclick = () => {
+  const f = $('cdRename'); f.hidden = !f.hidden; $('cdCopy').hidden = true; if (f.hidden) return
+  $('cdRenameName').value = CD.name; $('cdRenameName').select()
+}
+$('cdRename').addEventListener('submit', async e => {
+  e.preventDefault()
+  const nn = $('cdRenameName').value.trim(); if (!nn || nn === CD.name) { $('cdRename').hidden = true; return }
+  if (!(await chestApi({ action: 'rename', name: CD.name, newName: nn }, $('cdMsg')))) return
+  // (the rules being edited stay open, now under the new name)
+  CD.name = nn; $('cdName').textContent = nn; $('cdRename').hidden = true
+})
+$('cdCopyBtn').onclick = () => {
+  const f = $('cdCopy'); f.hidden = !f.hidden; $('cdRename').hidden = true; if (f.hidden) return
+  const names = Object.keys(chestsData?.chests || {}); let k = 2; while (names.includes(`${CD.name} ${k}`)) k++
+  $('cdCopyName').value = `${CD.name} ${k}`.slice(0, 30); $('cdCopyX').value = CD.chest.x; $('cdCopyY').value = CD.chest.y; $('cdCopyZ').value = CD.chest.z
+  $('cdCopyX').focus()
+}
+$('cdCopy').addEventListener('submit', async e => {
+  e.preventDefault()
+  if (CD.dirty && !confirm('바꾼 규칙은 아직 저장하지 않았어요. 저장된 규칙을 복사할까요?')) return
+  const pos = { x: Number($('cdCopyX').value), y: Number($('cdCopyY').value), z: Number($('cdCopyZ').value), dim: CD.chest.dim }
+  if (await chestApi({ action: 'copy', name: CD.name, newName: $('cdCopyName').value, pos }, $('cdMsg'))) { CD.dirty = false; closeChest(true) }
+})
 $('chestForm').addEventListener('submit', async e => {
   e.preventDefault()
   const pos = { x: $('chestX').value, y: $('chestY').value, z: $('chestZ').value }

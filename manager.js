@@ -446,6 +446,16 @@ function startWeb () {
       return WorldMaps.handleRequest(url, res, { maps: worldMaps, current: first?.mapWorld || null, extra: { listKeys } }) // (worlds with saved places / chests are listed too)
     }
     if (url.pathname === '/map/api/face') return faceFromAnyBot(url, res) // (a player's face: whichever bot has their skin)
+    if (url.pathname === '/map/api/items') { // (the chest editor's item list: from the bot chosen, else any running one)
+      const want = url.searchParams.get('bot') || ''
+      const ready = botList().filter(b => b.ready())
+      return (async () => {
+        for (const b of [...ready.filter(b => b.alias === want), ...ready.filter(b => b.alias !== want)]) {
+          const d = await askBot(b, '/api/items'); if (d) return sendJson(200, d)
+        }
+        sendJson(503, { error: '아이템 목록을 알려 줄 봇이 없어요' })
+      })()
+    }
     if ((url.pathname === '/map/api/places' || url.pathname === '/map/api/chests' || url.pathname === '/map/api/goto') && req.method === 'POST') return mapEdit(req, url.pathname.slice(4), sendJson)
     if (url.pathname.startsWith('/map/api/')) return sendJson(404, { error: '지도 탭에서는 쓸 수 없는 요청이에요' })
     if (url.pathname === '/' || url.pathname === '/index.html') {

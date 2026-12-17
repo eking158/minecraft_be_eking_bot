@@ -44,7 +44,8 @@ const BEDROCK_ALIAS = {
   bed: 'red_bed', banner: 'white_banner', undyed_shulker_box: 'shulker_box', yellow_flower: 'dandelion', red_flower: 'poppy',
   netherstar: 'nether_star', fireball: 'fire_charge', record_13: 'music_disc_13', web: 'cobweb', melon_block: 'melon',
   snow_layer: 'snow', grass: 'grass_block', stone_slab: 'stone_slab', brick_block: 'bricks', golden_rail: 'powered_rail',
-  emerald_block: 'emerald_block', lit_pumpkin: 'jack_o_lantern', tallgrass: 'short_grass', deadbush: 'dead_bush'
+  emerald_block: 'emerald_block', lit_pumpkin: 'jack_o_lantern', tallgrass: 'short_grass', deadbush: 'dead_bush',
+  compass: 'compass_00', clock: 'clock_00', recovery_compass: 'recovery_compass_00'
 }
 let itemMap = null
 function itemTexture (id) {
