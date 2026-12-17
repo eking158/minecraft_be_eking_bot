@@ -81,6 +81,10 @@ function itemTexture (id) {
     for (const f of [`items/${name}.png`, `blocks/${name}.png`, `blocks/${name}_top.png`, `blocks/${name}_front.png`, `blocks/${name}_side.png`]) {
       if (fs.existsSync(path.join(root, f))) { itemMap.set(name, f); return f }
     }
+    // (not in the package yet: Mojang's own Bedrock textures kept in assets/bedrock — see its SOURCE.md)
+    for (const f of [`items/${BEDROCK_FILE[name] || name}.png`, `blocks/${BEDROCK_FILE[name] || name}.png`]) {
+      if (fs.existsSync(path.join(BEDROCK_DIR, f))) { itemMap.set(name, 'bedrock:' + f); return 'bedrock:' + f }
+    }
     return null
   }
   const found = look(key); if (found) return found
@@ -93,6 +97,9 @@ function itemTexture (id) {
   }
   return null
 }
+const BEDROCK_DIR = path.join(__dirname, 'assets', 'bedrock', 'textures')
+// item id → its file name in Mojang's Bedrock pack where they differ
+const BEDROCK_FILE = { sulfur_cube_spawn_egg: 'spawn_egg_sulfur_cube', sulfur_cube_bucket: 'bucket_sulfur_cube', sulfur_spike: 'sulfur_spike_up_tip' }
 // items drawn in 3D in the game (chests, the shield, banners, statues): a 16×16 icon put together from their model's
 // texture (its front faces), made once
 const GENERATED = {
@@ -176,6 +183,13 @@ function serveAsset (rest, res) {
   const root = assetRoot()
   const send = file => {
     if (!file) { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('no icon'); return true }
+    if (file.startsWith('bedrock:')) {
+      fs.readFile(path.join(BEDROCK_DIR, file.slice(8)), (err, buf) => {
+        if (err) { res.writeHead(404); res.end(); return }
+        res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'public, max-age=86400' }); res.end(buf)
+      })
+      return true
+    }
     if (file.startsWith('gen:')) {
       const png = generated(file.slice(4))
       if (!png) { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('no icon'); return true }

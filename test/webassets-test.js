@@ -30,6 +30,9 @@ const get = rest => new Promise(resolve => { const r = fake(); r.done = () => re
   const ci = chest.code === 200 && W.decodePng(chest.body)
   check('a chest (drawn in 3D in the game): a 16×16 icon made from its model\'s front', ci && ci.width === 16 && ci.data[(8 * 16 + 8) * 4 + 3] === 255)
   check('… the shield, a banner too', (await get('/item/shield.png')).code === 200 && (await get('/item/banner.png')).code === 200)
+  const egg = await get('/item/sulfur_cube_spawn_egg.png')
+  check('the sulfur cube\'s egg (not in the package yet): Mojang\'s own Bedrock texture', W.itemTexture('sulfur_cube_spawn_egg') === 'bedrock:items/spawn_egg_sulfur_cube.png' && egg.code === 200 && W.decodePng(egg.body).width > 0)
+  check('… sulfur blocks too, and their slabs / stairs / walls from them', /bedrock:blocks\/sulfur_bricks/.test(W.itemTexture('sulfur_brick_stairs')) && /bedrock:blocks\/polished_sulfur/.test(W.itemTexture('polished_sulfur_wall')))
   check('… something with no picture anywhere: still none (its name instead)', W.itemTexture('cinnabar') === null && (await get('/item/cinnabar.png')).code === 404)
   { // the PNG reader: what the encoder wrote comes back
     const d = new Uint8Array(3 * 2 * 4).map((_, i) => i * 7 & 255)
