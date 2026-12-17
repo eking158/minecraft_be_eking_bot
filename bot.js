@@ -73,8 +73,37 @@ const HOME = process.env.BOT_HOME ? path.resolve(process.env.BOT_HOME) : ROOT
 const MANAGED = !!(process.env.BOT_MANAGED && process.send)
 const ALIAS = process.env.BOT_ALIAS || ''
 const config = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'))
-if (HOME !== ROOT) { try { Object.assign(config, JSON.parse(fs.readFileSync(path.join(HOME, 'config.json'), 'utf8'))) } catch {} }
+const OWN_CONFIG = path.join(HOME, 'config.json') // (this bot's own values over the shared ones; managed bots only)
+const readOwnConfig = () => { if (HOME === ROOT) return {}; try { return JSON.parse(fs.readFileSync(OWN_CONFIG, 'utf8')) } catch { return {} } }
+Object.assign(config, readOwnConfig())
 if (MANAGED) config.terminalInput = false // the manager's terminal forwards lines ("!이름 명령")
+// the shared config.json changed (the map tab) or this bot's own: read both again — most settings apply at once (the
+// ones read at start, like the web port or the account, need a restart and aren't offered)
+function reloadConfig () {
+  let root = {}; try { root = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8')) } catch { return }
+  Object.assign(config, root, readOwnConfig())
+  if (MANAGED) config.terminalInput = false
+}
+// the keys a bot may keep its own value of (the same list the manager offers for the shared file)
+const OWN_CONFIG_KEYS = {
+  friendGamertag: 'text', defaultFollow: 'text', followDistance: [1, 16], reconnectDelaySec: [5, 600], antiAfk: 'bool', greet: 'bool',
+  timeAlerts: 'bool', lookAtPlayers: 'bool', lookRange: [1, 64], stayUseTp: 'bool', stayTpDistance: [4, 256]
+}
+function setOwnConfig (own) {
+  if (HOME === ROOT) throw new Error('봇 하나만 쓸 때는 config.json 을 직접 고쳐요')
+  const out = {}
+  for (const [k, v] of Object.entries(own || {})) {
+    const kind = OWN_CONFIG_KEYS[k]; if (!kind || v === null || v === undefined) continue
+    if (kind === 'bool') out[k] = !!v
+    else if (kind === 'text') out[k] = String(v).trim().slice(0, 64)
+    else { const n = Math.round(Number(v)); if (!Number.isFinite(n) || n < kind[0] || n > kind[1]) throw new Error(`${k} 는 ${kind[0]}~${kind[1]} 이어야 해요`); out[k] = n }
+  }
+  const keep = Object.fromEntries(Object.entries(readOwnConfig()).filter(([k]) => !OWN_CONFIG_KEYS[k])) // (other keys in the file stay)
+  const all = { ...keep, ...out }
+  if (Object.keys(all).length) fs.writeFileSync(OWN_CONFIG, JSON.stringify(all, null, 2) + '\n'); else { try { fs.unlinkSync(OWN_CONFIG) } catch {} }
+  reloadConfig()
+  return out
+}
 const PREFIX = config.commandPrefix || '!'
 const LOG_DIR = path.join(HOME, 'logs')
 const PROFILES = path.resolve(HOME, config.authCacheDir || 'auth-cache') // Microsoft login tokens are cached here
@@ -150,6 +179,32 @@ const stayKey = () => shared.worldKey || '?' // ('?': not in a world yet — off
 const stayHere = () => data.stays[stayKey()] || null
 function saveData () {
   try { fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2)) } catch (err) { log('error', `data.json 저장 실패: ${err.message}`) }
+  shareLearned()
+}
+// how this server wants things done (found out by trying): shared with the other bots through the manager, so a new
+// bot doesn't have to find it all out again (asked for 2026-12-17)
+var LEARNED_KEYS = ['digMethod', 'eatMethod', 'invSlotStyle', 'dropMethod', 'boatPlaceMethod', 'boatSteer', 'tradeBadVer', 'tradeBadMethods', 'tradeSending']
+var learnedSent = null
+function shareLearned (first) {
+  if (!MANAGED || (learnedSent === null && !first)) return // (before the first exchange with the manager: nothing yet)
+  const now = Object.fromEntries(LEARNED_KEYS.map(k => [k, data[k] === undefined ? null : data[k]]))
+  const was = learnedSent || {}
+  const changed = Object.fromEntries(LEARNED_KEYS.filter(k => JSON.stringify(now[k]) !== JSON.stringify(was[k])).map(k => [k, now[k]]))
+  learnedSent = now
+  if (first) return ipcSend({ t: 'learned', first: true, values: Object.fromEntries(Object.entries(now).filter(([, v]) => v !== null)) })
+  if (Object.keys(changed).length) ipcSend({ t: 'learned', values: changed })
+}
+function takeLearned (values) {
+  let any = false
+  for (const k of LEARNED_KEYS) {
+    if (!(k in (values || {}))) continue
+    const v = values[k]
+    if (JSON.stringify(v ?? null) === JSON.stringify(data[k] ?? null)) continue
+    if (v === null || v === undefined) delete data[k]; else data[k] = v
+    any = true
+  }
+  learnedSent = Object.fromEntries(LEARNED_KEYS.map(k => [k, data[k] === undefined ? null : data[k]])) // (not sent back)
+  if (any) { try { fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2)) } catch {} }
 }
 
 // ---------- mob alert settings (editable by chat, terminal and web page; stored in data.json) ----------
@@ -220,8 +275,23 @@ const TIMEOUT_MAX = 3600
 data.settings.version = data.settings.version || 1
 
 // Single place that validates and applies a settings change, whoever makes it.
+// alerts and game chat can be shared by all the bots (the map tab, through the manager): the ones this bot changed
+// itself (data.settingsOwn) stay its own until it goes back to the shared ones
+const COMMON_SETTINGS = ['alertMobs', 'alertRadius', 'weatherAlerts', 'biomeAlerts', 'chat']
+data.settingsOwn = Array.isArray(data.settingsOwn) ? data.settingsOwn.filter(k => COMMON_SETTINGS.includes(k)) : []
+let commonSettings = null
+function applyCommon () {
+  if (!commonSettings) return
+  const take = Object.fromEntries(COMMON_SETTINGS.filter(k => commonSettings[k] !== undefined && !data.settingsOwn.includes(k)).map(k => [k, commonSettings[k]]))
+  if (!Object.keys(take).length) return
+  const before = JSON.stringify(COMMON_SETTINGS.map(k => data.settings[k]))
+  try { updateSettings(take, '공통') } catch (err) { log('warn', `공통 설정을 못 썼어요: ${err.message}`) }
+  if (JSON.stringify(COMMON_SETTINGS.map(k => data.settings[k])) === before) data.settings.version-- // (nothing really changed)
+}
+function useCommonSettings () { data.settingsOwn = []; saveData(); applyCommon() }
 function updateSettings ({ alertMobs, alertRadius, weatherAlerts, autoEat, biomeAlerts, move, combat, autoArmor, recover, chat }, by) {
   const s = data.settings
+  const commonBefore = Object.fromEntries(COMMON_SETTINGS.map(k => [k, JSON.stringify(s[k])]))
   if (chat !== undefined) {
     if (!['quiet', 'all'].includes(chat)) throw new Error('게임 채팅은 quiet(필요한 것만) 또는 all(전부)이에요')
     s.chat = chat
@@ -280,6 +350,7 @@ function updateSettings ({ alertMobs, alertRadius, weatherAlerts, autoEat, biome
     for (const k of ['sprint', 'swim', 'avoidMobs', 'boat', 'escape']) if (move[k] !== undefined) s.move[k] = !!move[k]
   }
   s.version++
+  if (by !== '공통') for (const k of COMMON_SETTINGS) if (JSON.stringify(s[k]) !== commonBefore[k] && !data.settingsOwn.includes(k)) data.settingsOwn.push(k)
   saveData()
   log('info', `알림 설정 변경 (${by}): 몹 ${s.alertMobs.length}종, 범위 ${s.alertRadius}블록, 뇌우 ${s.weatherAlerts.thunder ? '켬' : '끔'}, 비 ${s.weatherAlerts.rain ? '켬' : '끔'}, 자동 먹기 ${s.autoEat.enabled ? s.autoEat.below + ' 이하' : '끔'}, 전투 ${s.combat?.enabled ? '켬' : '끔'}, 동물 사냥 ${s.combat?.hunt === false ? '끔' : '켬'}, 방어구 자동 ${s.autoArmor === false ? '끔' : '켬'}, 아이템 찾으러 가기 ${s.recover?.enabled === false ? '끔' : '켬'}, 게임 채팅 ${s.chat === 'all' ? '전부' : '필요한 것만'}, ${moveSummary()}`)
 }
@@ -2428,6 +2499,7 @@ function globalCommand (line, reply) {
       disconnectBot('터미널'); reply(`접속을 끊었어요. 다시 들어가려면 ${PREFIX}connect`)
       return true
     case 'discord':
+      if (MANAGED) { reply(`디스코드는 모든 봇이 함께 써요: 웹의 지도 탭 "공통 설정"이나 관리자 터미널의 ${PREFIX}discord 로 바꿔요`); return true }
       discordCommand(args, reply)
       return true
     case 'webpass':
@@ -2566,9 +2638,13 @@ if (MANAGED) {
         data.chests = msg.chests || {}; data.chestWorlds[shared.worldKey] = data.chests; data.chestsVersion++; saveData()
       } else if (msg?.t === 'discordIn') onDiscordMessage({ author: String(msg.author || '?'), content: String(msg.content || '') })
       else if (msg?.t === 'console') terminalLine(String(msg.line || ''), text => ipcSend({ t: 'console', id: msg.id, text: String(text) }))
+      else if (msg?.t === 'common') { commonSettings = msg.settings || null; applyCommon() }
+      else if (msg?.t === 'learned') takeLearned(msg.values)
+      else if (msg?.t === 'config') reloadConfig()
     } catch (err) { log('error', `관리자 메시지 처리 실패: ${err.message}`) }
   })
   process.on('disconnect', () => shutdown()) // the manager went away
+  shareLearned(true) // (what this bot knows; the manager answers with what all of them know)
   let lastState = ''
   const report = () => {
     const st = {
@@ -2582,7 +2658,7 @@ if (MANAGED) {
   setInterval(report, 1000).unref()
 }
 
-if (process.env.BOT_TEST) global.__botGlobal = { globalCommand, connectBot, disconnectBot, shared, discord, account }
+if (process.env.BOT_TEST) global.__botGlobal = { globalCommand, connectBot, disconnectBot, shared, discord, account, saveData }
 
 // ---------- web status page ----------
 let guard = null; let tunnel = null
@@ -2724,6 +2800,9 @@ if (config.webPort !== 0 || MANAGED) {
         stay: stayHere(),
         reminders: data.reminders.map(r => ({ text: r.text, who: r.who, inMs: r.due - Date.now() })),
         settings: data.settings,
+        settingsOwn: data.settingsOwn, commonSettings: !!commonSettings, managed: MANAGED,
+        // the shared config.json values this bot uses and the ones it keeps its own (bots/<name>/config.json)
+        config: MANAGED ? { kinds: OWN_CONFIG_KEYS, values: Object.fromEntries(Object.keys(OWN_CONFIG_KEYS).map(k => [k, config[k] ?? null])), own: Object.fromEntries(Object.entries(readOwnConfig()).filter(([k]) => OWN_CONFIG_KEYS[k])) } : null,
         mobCatalog: MOB_CATALOG.map(([id, ko, hostile]) => ({ id, ko, hostile })),
         radiusRange: [RADIUS_MIN, RADIUS_MAX],
         log: recentLog
@@ -2839,7 +2918,10 @@ if (config.webPort !== 0 || MANAGED) {
       req.on('data', c => { body += c; if (body.length > 20000) req.destroy() })
       req.on('end', () => {
         try {
-          const { alertMobs, alertRadius, weatherAlerts, autoEat, biomeAlerts, move, combat, autoArmor, recover, chat } = JSON.parse(body)
+          const b = JSON.parse(body)
+          if (b.useCommon) { useCommonSettings(); return json(200, { ok: true, settings: data.settings }) } // (back to the shared alerts / chat)
+          if (b.ownConfig) { const own = setOwnConfig(b.ownConfig); return json(200, { ok: true, own }) } // (this bot's own config values)
+          const { alertMobs, alertRadius, weatherAlerts, autoEat, biomeAlerts, move, combat, autoArmor, recover, chat } = b
           updateSettings({ alertMobs, alertRadius, weatherAlerts, autoEat, biomeAlerts, move, combat, autoArmor, recover, chat }, '웹')
           json(200, { ok: true, settings: data.settings })
         } catch (err) { json(400, { error: err.message }) }

@@ -37,6 +37,7 @@ const { DiscordLink, escapeMd, discordSettingsCommand } = require('./discordlink
 
 const ROOT = __dirname
 const STATE_FILE = path.resolve(ROOT, process.env.MANAGER_FILE || 'manager.json')
+const SHARED_CONFIG = path.resolve(ROOT, process.env.MANAGER_CONFIG_FILE || 'config.json') // (the map tab writes the shared values here)
 const BOTS_DIR = path.resolve(ROOT, process.env.MANAGER_BOTS_DIR || 'bots')
 const BOT_SCRIPT = process.env.MANAGER_BOT_SCRIPT || path.join(ROOT, 'bot.js')
 const config = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'))
@@ -65,6 +66,27 @@ if (fs.existsSync(STATE_FILE)) {
   try { mgr = { ...mgr, ...JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')) } } catch (err) { log('error', `${path.basename(STATE_FILE)} 를 못 읽었어요: ${err.message}`); process.exit(1) }
 } else migrate()
 mgr.chests = mgr.chests || {}
+// shared by every bot (asked for 2026-12-17, set on the map tab): settings: the alerts and game-chat defaults (a bot that
+// changed one itself keeps its own); learned: how this server wants things done (dig, eat, drop, inventory slots, boat…),
+// found out by one bot, used by all
+mgr.common = { settings: null, learned: {}, ...(mgr.common || {}) }
+// the shared config.json keys the map tab may change (each bot can still have its own in bots/<name>/config.json)
+const CONFIG_KEYS = {
+  friendGamertag: 'text', defaultFollow: 'text', followDistance: [1, 16], reconnectDelaySec: [5, 600], antiAfk: 'bool', greet: 'bool',
+  timeAlerts: 'bool', lookAtPlayers: 'bool', lookRange: [1, 64], stayUseTp: 'bool', stayTpDistance: [4, 256]
+}
+function cleanConfig (body) {
+  const out = {}
+  for (const [k, kind] of Object.entries(CONFIG_KEYS)) {
+    if (body?.[k] === undefined) continue
+    const v = body[k]
+    if (kind === 'bool') out[k] = !!v
+    else if (kind === 'text') out[k] = String(v ?? '').trim().slice(0, 64)
+    else { const n = Math.round(Number(v)); if (!Number.isFinite(n) || n < kind[0] || n > kind[1]) throw new Error(`${k} 는 ${kind[0]}~${kind[1]} 이어야 해요`); out[k] = n }
+  }
+  return out
+}
+const LEARNED_KEYS = ['digMethod', 'eatMethod', 'invSlotStyle', 'dropMethod', 'boatPlaceMethod', 'boatSteer', 'tradeBadVer', 'tradeBadMethods', 'tradeSending']
 mgr.discord = { enabled: false, token: null, channelId: null, alerts: true, chat: true, commands: true, ...(mgr.discord || {}) }
 
 // one bot → bots/bot1/: data.json is copied (bot.js alone still has its own), the login moves (tokens in one place)
@@ -202,7 +224,23 @@ function cleanChests (chests) {
 
 function onBotMessage (bot, msg) {
   switch (msg?.t) {
-    case 'web': bot.port = Number(msg.port) || null; sendSiblings(); break
+    case 'web': // (started: what every bot shares)
+      bot.port = Number(msg.port) || null; sendSiblings()
+      bot.send({ t: 'common', settings: mgr.common.settings }); bot.send({ t: 'learned', values: mgr.common.learned })
+      break
+    case 'learned': { // a bot found out how this server wants something done (or that it stopped working): to all
+      const vals = {}
+      for (const k of LEARNED_KEYS) {
+        if (!(k in (msg.values || {}))) continue
+        if (msg.first && k in mgr.common.learned) continue // (a bot starting: what we know already wins)
+        vals[k] = msg.values[k]
+      }
+      if (!Object.keys(vals).length) { if (msg.first) bot.send({ t: 'learned', values: mgr.common.learned }); break }
+      for (const [k, v] of Object.entries(vals)) { if (v === null || v === undefined) delete mgr.common.learned[k]; else mgr.common.learned[k] = v }
+      save()
+      for (const b of botList()) if (b !== bot || msg.first) b.send({ t: 'learned', values: msg.first ? mgr.common.learned : vals })
+      break
+    }
     case 'state': {
       const before = bot.state.gamertag
       bot.state = msg
@@ -457,6 +495,16 @@ function startWeb () {
       })()
     }
     if ((url.pathname === '/map/api/places' || url.pathname === '/map/api/chests' || url.pathname === '/map/api/goto') && req.method === 'POST') return mapEdit(req, url.pathname.slice(4), sendJson)
+    // the map tab's shared settings: alerts & chat for every bot, the shared config.json, Discord, the web password, the tunnel
+    if (url.pathname === '/map/api/common' && req.method === 'GET') return commonInfo(req, sendJson)
+    if (url.pathname === '/map/api/common' && req.method === 'POST') return readJson(b => commonSet(b, req))
+    if (url.pathname === '/map/api/tunnel' && req.method === 'POST') {
+      return readJson(b => {
+        if (b.on) return { ok: true, message: startTunnel('웹') }
+        tunnel.stop(); setTunnelWanted(false)
+        return { ok: true, message: '터널을 껐어요' + (WebGuard.viaTunnel(req) ? ' (이 페이지도 곧 끊겨요)' : '') }
+      })
+    }
     if (url.pathname.startsWith('/map/api/')) return sendJson(404, { error: '지도 탭에서는 쓸 수 없는 요청이에요' })
     if (url.pathname === '/' || url.pathname === '/index.html') {
       const first = botList()[0]
@@ -628,6 +676,69 @@ function mapEdit (req, target, sendJson) {
     sendJson(r.status, { ...r.body, ...(msg ? { message: `[${b.alias}] ${msg}` } : {}) })
   })
 }
+// GET /map/api/common: what the map tab's shared settings card shows (a bot's own settings as the start when nothing is
+// shared yet; which bots keep their own alerts / chat)
+async function commonInfo (req, sendJson) {
+  const ready = botList().filter(b => b.ready())
+  let sample = null; const own = {}
+  for (const b of ready) {
+    const st = await askBot(b, '/api/status')
+    if (!st?.settings) continue
+    if (!sample) sample = { settings: st.settings, mobCatalog: st.mobCatalog, radiusRange: st.radiusRange }
+    if (st.settingsOwn?.length) own[b.alias] = st.settingsOwn
+  }
+  let rootConfig = {}; try { rootConfig = JSON.parse(fs.readFileSync(SHARED_CONFIG, 'utf8')) } catch {}
+  const d = mgr.discord
+  sendJson(200, {
+    settings: mgr.common.settings, sample, own,
+    config: Object.fromEntries(Object.keys(CONFIG_KEYS).map(k => [k, rootConfig[k] ?? null])), configKinds: CONFIG_KEYS,
+    learned: Object.keys(mgr.common.learned),
+    discord: { enabled: !!d.enabled, hasToken: !!d.token, channelId: d.channelId || '', alerts: d.alerts !== false, chat: d.chat !== false, commands: d.commands !== false, ...discord.info() },
+    web: webInfo(req)
+  })
+}
+// POST /map/api/common { settings? | config? | discord? | webpass? }
+function commonSet (b, req) {
+  const out = []
+  if (b.settings) {
+    const s = b.settings; const c = {}
+    if (s.alertMobs !== undefined) { if (!Array.isArray(s.alertMobs)) throw new Error('몹 목록이 이상해요'); c.alertMobs = s.alertMobs.map(String).slice(0, 200) }
+    if (s.alertRadius !== undefined) c.alertRadius = Number(s.alertRadius)
+    if (s.weatherAlerts !== undefined) c.weatherAlerts = { thunder: !!s.weatherAlerts.thunder, rain: !!s.weatherAlerts.rain }
+    if (s.biomeAlerts !== undefined) c.biomeAlerts = !!s.biomeAlerts
+    if (s.chat !== undefined) { if (!['quiet', 'all'].includes(s.chat)) throw new Error('게임 채팅은 quiet 또는 all 이에요'); c.chat = s.chat }
+    mgr.common.settings = { ...(mgr.common.settings || {}), ...c }; save()
+    for (const bot of botList()) bot.send({ t: 'common', settings: mgr.common.settings })
+    out.push('알림·게임 채팅 공통 설정을 모든 봇에 보냈어요 (봇 탭에서 따로 바꾼 봇은 그 값을 지켜요)')
+    log('info', `공통 설정 (웹): ${JSON.stringify(c).slice(0, 200)}`)
+  }
+  if (b.config) {
+    const c = cleanConfig(b.config)
+    const file = SHARED_CONFIG
+    const cur = JSON.parse(fs.readFileSync(file, 'utf8'))
+    fs.writeFileSync(file, JSON.stringify({ ...cur, ...c }, null, 2) + '\n')
+    for (const bot of botList()) bot.send({ t: 'config' })
+    out.push('기본 설정(config.json)을 저장했어요. 봇들이 바로 다시 읽어요')
+    log('info', `config.json (웹): ${Object.keys(c).join(', ')}`)
+  }
+  if (b.discord) {
+    const d = b.discord; const said = []; const reply = t => said.push(t)
+    const run = args => discordSettingsCommand({ args, reply, d: mgr.discord, save, link: discord, send: t => discord.send(t), prefix: PREFIX })
+    if (d.token) run(['token', String(d.token).trim()])
+    if (d.channelId !== undefined && d.channelId !== mgr.discord.channelId) run(['channel', String(d.channelId).trim()])
+    for (const k of ['alerts', 'chat', 'commands']) if (d[k] !== undefined && !!d[k] !== (mgr.discord[k] !== false)) run([k, d[k] ? 'on' : 'off'])
+    if (d.enabled !== undefined && !!d.enabled !== !!mgr.discord.enabled) run([d.enabled ? 'on' : 'off'])
+    else if (d.enabled && (d.token || d.channelId)) { discord.stop(); discord.start() } // (new token / channel: connect again)
+    if (d.test) run(['test'])
+    out.push(said.join(' · ') || '디스코드 설정은 그대로예요')
+  }
+  if (b.webpass !== undefined) {
+    const pw = String(b.webpass || '')
+    if (pw.length < 8) throw new Error('웹 비밀번호는 8글자 이상이어야 해요')
+    guard.setPassword(pw); out.push('웹 비밀번호를 바꿨어요. 로그인한 사람은 모두 다시 로그인해야 해요')
+  }
+  return { ok: true, message: out.join(' / ') || '바뀐 게 없어요' }
+}
 async function faceFromAnyBot (url, res) {
   for (const b of botList().filter(x => x.ready())) {
     const ok = await new Promise(resolve => {
@@ -756,4 +867,4 @@ if (process.stdin.isTTY && config.terminalInput !== false) {
   readline.createInterface({ input: process.stdin }).on('line', line => terminalLine(line, msg => log('console', msg)))
   log('info', `터미널: ${PREFIX}bots · ${PREFIX}<봇 이름> <명령> · ${PREFIX}all <명령> · @<봇 이름> <터미널 입력>`)
 }
-if (process.env.MANAGER_TEST) global.__manager = { mgr, bots, botList, terminalLine, onDiscordMessage, discord, addBot, removeBot, renameBot, webPort: () => webPort, guard }
+if (process.env.MANAGER_TEST) global.__manager = { mgr, bots, botList, terminalLine, onDiscordMessage, onBotMessage, discord, addBot, removeBot, renameBot, webPort: () => webPort, guard }

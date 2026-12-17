@@ -135,6 +135,25 @@ const api = (port, p, { body, key = process.env.BOT_WEB_KEY } = {}) => fetch(`ht
   r = await api(web.port, '/api/chests', { body: { action: 'rename', name: '곡식 창고', newName: '창고' } })
   check('… to a name in use: refused', r.status !== 200 && (await (await api(web.port, '/api/status')).json()).chests['곡식 창고'])
 
+  // shared alerts / chat (the map tab): followed until this bot changes one itself; back to the shared ones on asking
+  fromManager({ t: 'common', settings: { alertRadius: 20, chat: 'all' } }); await m.wait(50)
+  d = await (await api(web.port, '/api/status')).json()
+  check('common settings: followed', d.settings.alertRadius === 20 && d.settings.chat === 'all' && d.commonSettings === true && d.settingsOwn.length === 0, JSON.stringify({ r: d.settings.alertRadius, c: d.settings.chat, own: d.settingsOwn }))
+  await api(web.port, '/api/settings', { body: { alertRadius: 12, chat: 'all' } })
+  fromManager({ t: 'common', settings: { alertRadius: 30, chat: 'quiet' } }); await m.wait(50)
+  d = await (await api(web.port, '/api/status')).json()
+  check('… one changed on this bot (the range) stays its own; the untouched one (chat) still follows', d.settings.alertRadius === 12 && d.settings.chat === 'quiet' && d.settingsOwn.join() === 'alertRadius', JSON.stringify({ r: d.settings.alertRadius, c: d.settings.chat, own: d.settingsOwn }))
+  await api(web.port, '/api/settings', { body: { useCommon: true } })
+  d = await (await api(web.port, '/api/status')).json()
+  check('… back to the shared ones', d.settings.alertRadius === 30 && d.settingsOwn.length === 0)
+  // how the server wants things done: what this bot finds out goes to the manager; what another found comes in
+  n = ipcOut.length
+  global.__botData.eatMethod = 'use'; global.__botGlobal.saveData()
+  check('learned: a change goes to the manager (for the other bots)', sentOf('learned', n).some(x => x.values?.eatMethod === 'use' && !('digMethod' in x.values)), JSON.stringify(sentOf('learned', n)))
+  n = ipcOut.length
+  fromManager({ t: 'learned', values: { dropMethod: 'auth', eatMethod: null } }); await m.wait(20)
+  check('… one another bot found: taken (and not sent back)', global.__botData.dropMethod === 'auth' && global.__botData.eatMethod === undefined && sentOf('learned', n).length === 0)
+
   // Discord / terminal lines from the manager
   n = ipcOut.length
   fromManager({ t: 'discordIn', author: 'Friend', content: '!health' }); await m.wait(200)

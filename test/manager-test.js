@@ -29,11 +29,13 @@ const legacy = path.join(tmp, 'legacy'); fs.mkdirSync(path.join(legacy, 'auth-ca
 fs.writeFileSync(path.join(legacy, 'auth-cache', 'abc123_live-cache.json'), '{"token":"x"}')
 fs.writeFileSync(path.join(legacy, 'data.json'), JSON.stringify({ bookmarks: { 옛집: { x: 9, y: 9, z: 9 } }, discord: { enabled: true, token: 'a.b.c', channelId: '123456789012345678', alerts: true, chat: true, commands: true } }))
 const BOTS = path.join(tmp, 'bots')
+fs.writeFileSync(path.join(tmp, 'config.json'), JSON.stringify({ commandPrefix: '!', followDistance: 3, greet: true }))
 fs.mkdirSync(path.join(BOTS, 'bot1'), { recursive: true })
 fs.writeFileSync(path.join(BOTS, 'bot1', 'fake.json'), JSON.stringify({ world: 'W1', seed: { 옛집: { x: 9, y: 9, z: 9 } } }))
 Object.assign(process.env, {
   DISCORD_GATEWAY: 'ws://127.0.0.1:18298', DISCORD_API: 'http://127.0.0.1:18297', MANAGER_TEST: '1',
   MANAGER_FILE: path.join(tmp, 'manager.json'), MANAGER_BOTS_DIR: BOTS, MANAGER_LEGACY_DIR: legacy,
+  MANAGER_CONFIG_FILE: path.join(tmp, 'config.json'),
   MANAGER_BOT_SCRIPT: path.join(__dirname, 'fake-bot.js'), MANAGER_WEB_PORT: '18093', MANAGER_MAP_DIR: path.join(tmp, 'worldmaps')
 })
 const origLog = console.log
@@ -135,6 +137,21 @@ const term = line => { const out = []; M.terminalLine(line, x => out.push(x)); r
     check('… a spot in another dimension than the bot: refused', rr.status === 409)
     rr = await req('/map/api/goto', { body: { world: meta.current, bot: '봇2', x: 'a', z: 6 } })
     check('… not a coordinate: refused', rr.status === 400)
+    // the map tab's shared settings: alerts / chat to every bot, the shared config.json, what the bots learned
+    const cm = await (await req('/map/api/common')).json()
+    check('shared settings: shown (config values, Discord without its token)', cm.config?.followDistance === 3 && cm.discord && !('token' in cm.discord) && cm.discord.hasToken === true, JSON.stringify(cm).slice(0, 300))
+    rr = await req('/map/api/common', { body: { settings: { alertRadius: 20, chat: 'all', alertMobs: ['zombie'] } } })
+    check('… alerts / chat for all: every bot told', rr.status === 200 && (await waitFor(async () => (await received('봇2', 'common')).some(x => x.settings?.alertRadius === 20 && x.settings.chat === 'all'))))
+    rr = await req('/map/api/common', { body: { config: { followDistance: 5, greet: false } } })
+    const cfgNow = JSON.parse(fs.readFileSync(path.join(tmp, 'config.json'), 'utf8'))
+    check('… the shared config.json: written (other keys kept), the bots told to read it again', rr.status === 200 && cfgNow.followDistance === 5 && cfgNow.greet === false && cfgNow.commandPrefix === '!' && (await waitFor(async () => (await received('봇2', 'config')).length)))
+    check('… a value out of range: refused', (await req('/map/api/common', { body: { config: { followDistance: 99 } } })).status === 400)
+    check('… a short web password: refused', (await req('/map/api/common', { body: { webpass: 'short' } })).status === 400)
+    const [b1, b2] = M.botList()
+    M.onBotMessage(b1, { t: 'learned', values: { digMethod: 'stop', eatMethod: null } })
+    check('learned: one bot finds out how the server digs → kept, sent to the others', M.mgr.common.learned.digMethod === 'stop' && (await waitFor(async () => (await received(b2.alias, 'learned')).some(x => x.values?.digMethod === 'stop'))))
+    M.onBotMessage(b2, { t: 'learned', first: true, values: { digMethod: 'old', dropMethod: 'auth' } })
+    check('… a bot starting with its own: what we knew wins, what we didn\'t is added', M.mgr.common.learned.digMethod === 'stop' && M.mgr.common.learned.dropMethod === 'auth')
     // the chest editor's item list on the map tab: from the bot chosen (its own items marked)
     const its = await (await req('/map/api/items?bot=' + encodeURIComponent('봇2'))).json()
     check('map tab: the item list for the chest editor, from the bot chosen', its.items?.[0]?.id === 'dirt' && its.items[0].held === true, JSON.stringify(its))

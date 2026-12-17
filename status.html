@@ -256,9 +256,17 @@
   .cdrow input:not([type]) { flex: 1; min-width: 10em; }
   .cdact { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 12px; }
   .cdact .sp { flex: 1; }
+  /* the map tab's shared settings, a bot's own config values */
+  .cmsec { border-top: 2px solid #a8a8a8; padding-top: 8px; margin-top: 10px; }
+  .cmsec:first-of-type { border-top: 0; margin-top: 0; }
+  .cmsec h3 { font-size: 13px; margin: 0 0 6px; color: #3f3f3f; }
+  .kv { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; align-items: center; font-size: 13px; }
+  .kv input[type=number] { width: 6em; } .kv input:not([type]), .kv input[type=text], .kv input[type=password] { width: 14em; max-width: 100%; }
+  .kv .ownrow { display: flex; gap: 6px; align-items: center; justify-content: flex-end; }
+  @media (max-width: 560px) { .kv { grid-template-columns: 1fr; } .kv .ownrow { justify-content: flex-start; } }
 
   /* the map tab: nothing but the map, as big as the window allows (square) */
-  body.maponly .grid > section:not(#mapCard):not(#placesCard):not(#chestsCard), body.maponly #botTools, body.maponly #stay { display: none !important; }
+  body.maponly .grid > section:not(#mapCard):not(#placesCard):not(#chestsCard):not(#commonCard), body.maponly #botTools, body.maponly #stay { display: none !important; }
   body.managed:not(.maponly) #placesCard, body.managed:not(.maponly) #chestsCard { display: none !important; } /* (under the manager: on the map tab, per world) */
   body.maponly main { max-width: none; }
   body.maponly #mapCard { grid-column: 1 / -1; }
@@ -268,6 +276,7 @@
 
   body.managed:not(.maponly) #mapCard { display: none !important; } /* (the map has its own tab) */
   body:not(.maponly) .maponlyshow { display: none !important; }
+  body.managed .managedhide { display: none !important; } /* (under the manager these live on the map tab's shared settings) */
   body.maponly .maponlyhide { display: none !important; }
   .mapbots { max-width: 760px; margin: 8px auto 0; display: grid; gap: 4px; }
   .mapbots .mb { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 6px 10px; background: rgba(0,0,0,.78); color: #fff; border: 2px solid #000; text-shadow: 1px 1px 0 #3f3f3f; }
@@ -372,10 +381,10 @@
         <button type="button" id="disconnectBtn" class="danger">접속 끊기</button>
       </div>
       <div class="sub" id="connMsg" style="margin-top:6px"></div>
-      <div class="sub" id="discordState" style="margin-top:6px"></div>
-      <h2 style="margin-top:14px">외부 접속 (터널)</h2>
-      <div id="tunnelState" class="sub"></div>
-      <div class="addplace">
+      <div class="sub managedhide" id="discordState" style="margin-top:6px"></div>
+      <h2 class="managedhide" style="margin-top:14px">외부 접속 (터널)</h2>
+      <div id="tunnelState" class="sub managedhide"></div>
+      <div class="addplace managedhide">
         <button type="button" id="tunnelOn">터널 켜기</button>
         <button type="button" id="tunnelOff" class="danger">터널 끄기</button>
       </div>
@@ -492,6 +501,58 @@
       </dialog>
     </section>
 
+    <section class="card wide" id="ownCfgCard" hidden>
+      <h2>기본 설정 <span class="sub">(모든 봇 공통 값은 지도 탭 "공통 설정"에서 · 여기서 "이 봇만"을 켜면 이 봇은 따로)</span></h2>
+      <div class="kv" id="ownCfg"></div>
+      <div class="savebar"><button type="button" class="primary" id="ownCfgSave">저장</button><span id="ownCfgMsg"></span></div>
+    </section>
+
+    <section class="card wide maponlyshow" id="commonCard">
+      <h2>공통 설정 <span class="sub">(모든 봇이 함께 써요)</span></h2>
+      <div class="cmsec">
+        <h3>알림 · 게임 채팅 <span class="sub" id="cmOwnNote"></span></h3>
+        <div class="row">
+          <label>몹 인식 범위 <input type="number" id="cmRadius" min="1" max="64" step="1"> 블록</label>
+          <label><input type="checkbox" id="cmThunder"> 뇌우 알림</label>
+          <label><input type="checkbox" id="cmRain"> 비 알림</label>
+          <label><input type="checkbox" id="cmBiome"> 바이옴 알림</label>
+          <label>게임 채팅 <select id="cmChat"><option value="quiet">필요한 것만</option><option value="all">전부</option></select></label>
+        </div>
+        <div class="row"><span class="sub" id="cmMobSummary"></span>
+          <button type="button" id="cmSelHostile">적대적인 몹 모두</button><button type="button" id="cmSelAll">전체 선택</button><button type="button" id="cmSelNone">모두 해제</button></div>
+        <div class="group">적대적인 몹</div><div class="mobgrid" id="cmMobsHostile"></div>
+        <div class="group">중립 몹</div><div class="mobgrid" id="cmMobsNeutral"></div>
+        <div class="savebar"><button type="button" class="primary" id="cmSaveSettings">모든 봇에 적용</button><span id="cmSettingsMsg"></span></div>
+      </div>
+      <div class="cmsec">
+        <h3>기본 설정 <span class="sub">(config.json · 봇 탭에서 "이 봇만"으로 따로 정할 수 있어요)</span></h3>
+        <div class="kv" id="cmConfig"></div>
+        <div class="savebar"><button type="button" class="primary" id="cmSaveConfig">저장</button><span id="cmConfigMsg"></span></div>
+      </div>
+      <div class="cmsec">
+        <h3>디스코드 <span class="sub" id="cmDiscordState"></span></h3>
+        <div class="kv">
+          <label for="cmDcOn">연결</label><input type="checkbox" id="cmDcOn">
+          <label for="cmDcToken">봇 토큰 <span class="sub" id="cmDcTokenNote"></span></label><input type="password" id="cmDcToken" autocomplete="off" placeholder="바꿀 때만 적어요">
+          <label for="cmDcChannel">채널 ID</label><input type="text" id="cmDcChannel" autocomplete="off">
+          <label for="cmDcAlerts">알림 보내기</label><input type="checkbox" id="cmDcAlerts">
+          <label for="cmDcChat">게임 채팅 중계</label><input type="checkbox" id="cmDcChat">
+          <label for="cmDcCmds">디스코드에서 명령어</label><input type="checkbox" id="cmDcCmds">
+        </div>
+        <div class="savebar"><button type="button" class="primary" id="cmSaveDiscord">저장</button><button type="button" id="cmDcTest">테스트 메시지</button><span id="cmDiscordMsg"></span></div>
+      </div>
+      <div class="cmsec">
+        <h3>웹 페이지</h3>
+        <div class="kv">
+          <label for="cmPass">비밀번호 바꾸기 <span class="sub">(8글자 이상)</span></label><input type="password" id="cmPass" autocomplete="new-password">
+          <span>외부 접속 (터널)</span><span class="ownrow"><button type="button" id="cmTunnelOn">켜기</button><button type="button" id="cmTunnelOff" class="danger">끄기</button></span>
+        </div>
+        <div class="sub" id="cmTunnelState" style="margin-top:4px"></div>
+        <div class="savebar"><button type="button" class="primary" id="cmSavePass">비밀번호 저장</button><span id="cmWebMsg"></span></div>
+      </div>
+      <div class="sub" id="cmLearned" style="margin-top:8px"></div>
+    </section>
+
     <section class="card">
       <h2>예약된 알림</h2>
       <ul id="reminders"></ul>
@@ -535,6 +596,7 @@
 
     <section class="card settings">
       <h2>설정 <span class="sub">(게임 채팅 !mobs · !range · !weather · !move 로도 바꿀 수 있어요)</span></h2>
+      <div class="row" id="commonNote" hidden></div>
       <div class="row">
         <label>몹 인식 범위 <input type="number" id="radius" min="1" max="64" step="1"> 블록</label>
         <label><input type="checkbox" id="wThunder"> 뇌우 알림</label>
@@ -678,7 +740,7 @@ async function refresh () {
     return li
   }))
   if (atBottom) box.scrollTop = box.scrollHeight
-  renderSettings(d)
+  renderSettings(d); renderCommonNote(d); renderOwnCfg(d)
 }
 
 // ---- inventory ----
@@ -1210,6 +1272,111 @@ $('save').addEventListener('click', async () => {
     msg.className = 'ok'; msg.textContent = '저장했어요. 바로 적용돼요.'
   } catch (err) { msg.className = 'err'; msg.textContent = err.message }
 })
+// ---- shared settings (asked for 2026-12-17): on a bot's tab, whether its alerts / chat follow the shared ones and
+// which of the shared config values it keeps its own; on the map tab, the shared settings themselves ----
+const CFG_LABEL = {
+  friendGamertag: '기본으로 들어갈 친구 (게이머태그 · 비우면 열린 첫 월드)', defaultFollow: '접속하면 따라갈 플레이어', followDistance: '따라갈 때 거리 (블록)',
+  reconnectDelaySec: '끊기면 다시 접속까지 (초)', antiAfk: '잠수로 안 쫓겨나게 조금씩 움직이기', greet: '플레이어가 들어오면 인사', timeAlerts: '아침·밤 알림',
+  lookAtPlayers: '가까운 플레이어 쳐다보기', lookRange: '쳐다볼 거리 (블록)', stayUseTp: '지킬 자리에서 멀어지면 /tp 로 돌아가기', stayTpDistance: '/tp 를 쓸 거리 (블록)'
+}
+const SET_LABEL = { alertMobs: '몹 알림', alertRadius: '인식 범위', weatherAlerts: '날씨 알림', biomeAlerts: '바이옴 알림', chat: '게임 채팅' }
+const cfgInput = (kind, v) => {
+  const i = el('input')
+  if (kind === 'bool') { i.type = 'checkbox'; i.checked = !!v } else if (kind === 'text') { i.type = 'text'; i.value = v ?? ''; i.maxLength = 64 } else { i.type = 'number'; i.min = kind[0]; i.max = kind[1]; i.step = '1'; i.value = v ?? '' }
+  return i
+}
+const cfgValue = (kind, i) => kind === 'bool' ? i.checked : kind === 'text' ? i.value.trim() : Number(i.value)
+function renderCommonNote (d) {
+  const box = $('commonNote'); box.hidden = !d.managed; if (!d.managed) return
+  const own = d.settingsOwn || []
+  const key = JSON.stringify([own, d.commonSettings]); if (box.dataset.k === key) return; box.dataset.k = key
+  box.replaceChildren()
+  if (!d.commonSettings) { box.append(el('span', 'sub', '알림·게임 채팅 공통 설정이 아직 없어요 (지도 탭 "공통 설정"에서 정하면 모든 봇이 따라요)')); return }
+  if (!own.length) { box.append(el('span', 'sub', '몹 알림·인식 범위·날씨·바이옴 알림·게임 채팅: 공통 설정을 따라요 (여기서 바꾸면 이 봇만 따로)')); return }
+  const b = el('button', null, '공통 설정으로 되돌리기'); b.type = 'button'
+  b.onclick = async () => { try { await post('api/settings', { useCommon: true }); await refresh(); renderSettings(last, true) } catch (err) { alert(err.message) } }
+  box.append(el('span', 'sub', `이 봇만 따로: ${own.map(k => SET_LABEL[k] || k).join(', ')} (나머지는 공통)`), b)
+}
+let ownCfgShown = ''
+function renderOwnCfg (d) {
+  const card = $('ownCfgCard'); card.hidden = !d.config; if (!d.config) return
+  const key = JSON.stringify(d.config); if (key === ownCfgShown || card.contains(document.activeElement)) return; ownCfgShown = key
+  const box = $('ownCfg'); box.replaceChildren()
+  for (const [k, kind] of Object.entries(d.config.kinds)) {
+    const has = k in d.config.own
+    const inp = cfgInput(kind, has ? d.config.own[k] : d.config.values[k]); inp.disabled = !has; inp.dataset.k = k
+    const own = el('input'); own.type = 'checkbox'; own.checked = has; own.title = '이 봇만 다른 값 쓰기'
+    own.onchange = () => { inp.disabled = !own.checked }
+    const lab = el('label'); lab.append(own, ' 이 봇만')
+    const row = el('span', 'ownrow'); row.append(lab, inp)
+    box.append(el('span', null, CFG_LABEL[k] || k), row)
+  }
+}
+$('ownCfgSave').addEventListener('click', async () => {
+  const msg = $('ownCfgMsg'); const kinds = last?.config?.kinds || {}; const own = {}
+  for (const inp of $('ownCfg').querySelectorAll('input[data-k]')) if (!inp.disabled) own[inp.dataset.k] = cfgValue(kinds[inp.dataset.k], inp)
+  try { await post('api/settings', { ownConfig: own }); msg.className = 'ok'; msg.textContent = '저장했어요'; ownCfgShown = ''; await refresh() } catch (err) { msg.className = 'err'; msg.textContent = err.message }
+})
+
+// the map tab's card
+let CM = null
+async function loadCommon () {
+  if (!MAP_ONLY) return
+  try {
+    const r = await fetch('api/common', { cache: 'no-store' }); if (!r.ok) return
+    CM = await r.json(); renderCommon()
+  } catch {}
+}
+function renderCommon (only) {
+  const c = CM; if (!c) return
+  if (!only || only === 'settings') {
+    const s = c.settings || c.sample?.settings || {}; const cat = c.sample?.mobCatalog || []
+    const on = new Set(s.alertMobs || [])
+    for (const [box, hostile] of [[$('cmMobsHostile'), true], [$('cmMobsNeutral'), false]]) {
+      box.replaceChildren(...cat.filter(m => m.hostile === hostile).map(m => { const l = el('label'); const cb = el('input'); cb.type = 'checkbox'; cb.value = m.id; cb.dataset.hostile = m.hostile ? '1' : ''; cb.checked = on.has(m.id); cb.onchange = cmMobCount; l.append(cb, el('span', null, m.ko)); return l }))
+    }
+    if (c.sample?.radiusRange) { $('cmRadius').min = c.sample.radiusRange[0]; $('cmRadius').max = c.sample.radiusRange[1] }
+    $('cmRadius').value = s.alertRadius ?? 16; $('cmThunder').checked = !!s.weatherAlerts?.thunder; $('cmRain').checked = !!s.weatherAlerts?.rain
+    $('cmBiome').checked = s.biomeAlerts !== false; $('cmChat').value = s.chat === 'all' ? 'all' : 'quiet'
+    const own = Object.entries(c.own || {})
+    $('cmOwnNote').textContent = (!c.settings ? '(아직 공통 설정이 없어요 · 지금 보이는 건 한 봇의 값이에요) ' : '') + (own.length ? `· 따로 정한 봇: ${own.map(([b, ks]) => `${b}(${ks.map(k => SET_LABEL[k] || k).join(', ')})`).join(', ')}` : '')
+    cmMobCount()
+  }
+  if (!only || only === 'config') {
+    const box = $('cmConfig'); box.replaceChildren()
+    for (const [k, kind] of Object.entries(c.configKinds || {})) { const i = cfgInput(kind, c.config[k]); i.dataset.k = k; box.append(el('span', null, CFG_LABEL[k] || k), i) }
+  }
+  if (!only || only === 'discord') {
+    const d = c.discord || {}
+    $('cmDiscordState').textContent = `(${d.state === 'on' ? `연결됨 · ${d.user}` : d.state === 'connecting' ? '연결하는 중' : d.state === 'error' ? '오류' + (d.error ? ': ' + d.error : '') : '꺼짐'})`
+    $('cmDcOn').checked = !!d.enabled; $('cmDcTokenNote').textContent = d.hasToken ? '(저장됨)' : '(없음)'; $('cmDcToken').value = ''
+    $('cmDcChannel').value = d.channelId || ''; $('cmDcAlerts').checked = d.alerts !== false; $('cmDcChat').checked = d.chat !== false; $('cmDcCmds').checked = d.commands !== false
+  }
+  if (!only || only === 'web') {
+    const w = c.web || {}; const t = w.tunnel || {}; const box = $('cmTunnelState'); box.replaceChildren()
+    if (t.state === 'on' && t.url) { const a = el('a', null, t.url); a.href = t.url; a.target = '_blank'; a.rel = 'noopener'; box.append('켜짐: ', a) } else box.textContent = t.state === 'starting' ? '켜는 중…' : !w.password ? '꺼짐 · 먼저 비밀번호를 정해야 켤 수 있어요' : !w.tunnelAvailable ? '꺼짐 · cloudflared 프로그램이 없어요' : `꺼짐${t.error ? ' · ' + t.error : ''}`
+    $('cmTunnelOn').disabled = !w.password || !w.tunnelAvailable || t.state !== 'off'; $('cmTunnelOff').disabled = t.state === 'off'
+  }
+  $('cmLearned').textContent = c.learned?.length ? `봇들이 함께 쓰는 서버 동작 기록: ${c.learned.length}가지 (캐기·먹기·버리기·인벤토리·보트·거래 방식 — 한 봇이 알아내면 모두 써요)` : ''
+}
+const cmMobs = () => [...document.querySelectorAll('#cmMobsHostile input, #cmMobsNeutral input')]
+function cmMobCount () { $('cmMobSummary').textContent = `${cmMobs().filter(x => x.checked).length}종 선택됨` }
+$('cmSelHostile').onclick = () => { cmMobs().forEach(x => { x.checked = !!x.dataset.hostile }); cmMobCount() }
+$('cmSelAll').onclick = () => { cmMobs().forEach(x => { x.checked = true }); cmMobCount() }
+$('cmSelNone').onclick = () => { cmMobs().forEach(x => { x.checked = false }); cmMobCount() }
+async function cmPost (body, msgId, part) {
+  const msg = $(msgId); msg.className = ''; msg.textContent = '…'
+  try { const r = await post('api/common', body); msg.className = 'ok'; msg.textContent = r.message || '저장했어요'; await loadCommon(); return true } catch (err) { msg.className = 'err'; msg.textContent = err.message; return false }
+}
+$('cmSaveSettings').onclick = () => cmPost({ settings: { alertMobs: cmMobs().filter(x => x.checked).map(x => x.value), alertRadius: Number($('cmRadius').value), weatherAlerts: { thunder: $('cmThunder').checked, rain: $('cmRain').checked }, biomeAlerts: $('cmBiome').checked, chat: $('cmChat').value } }, 'cmSettingsMsg')
+$('cmSaveConfig').onclick = () => { const kinds = CM?.configKinds || {}; const config = {}; for (const i of $('cmConfig').querySelectorAll('input[data-k]')) config[i.dataset.k] = cfgValue(kinds[i.dataset.k], i); cmPost({ config }, 'cmConfigMsg') }
+$('cmSaveDiscord').onclick = () => cmPost({ discord: { enabled: $('cmDcOn').checked, ...($('cmDcToken').value.trim() ? { token: $('cmDcToken').value.trim() } : {}), channelId: $('cmDcChannel').value.trim(), alerts: $('cmDcAlerts').checked, chat: $('cmDcChat').checked, commands: $('cmDcCmds').checked } }, 'cmDiscordMsg')
+$('cmDcTest').onclick = () => cmPost({ discord: { test: true } }, 'cmDiscordMsg')
+$('cmSavePass').onclick = async () => { if (await cmPost({ webpass: $('cmPass').value }, 'cmWebMsg')) $('cmPass').value = '' }
+$('cmTunnelOn').onclick = async () => { try { $('cmWebMsg').textContent = (await post('api/tunnel', { on: true })).message; loadCommon() } catch (err) { $('cmWebMsg').textContent = err.message } }
+$('cmTunnelOff').onclick = async () => { if (!confirm('외부 접속(터널)을 끌까요? 지금 바깥 주소로 보고 있다면 이 페이지도 끊겨요')) return; try { $('cmWebMsg').textContent = (await post('api/tunnel', { on: false })).message; loadCommon() } catch (err) { $('cmWebMsg').textContent = err.message } }
+setTimeout(() => { if (!MAP_ONLY) return; loadCommon(); setInterval(() => { if (!document.hidden && !$('commonCard').contains(document.activeElement)) { fetch('api/common', { cache: 'no-store' }).then(r => r.ok && r.json()).then(d => { if (!d) return; CM = { ...d }; renderCommon('discord'); renderCommon('web') }).catch(() => {}) } }, 15000) }, 600) // (MAP_ONLY is declared further down: after the whole script has run)
+
 // ---- connection / world / tunnel ----
 async function post (url, body) {
   const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) })
