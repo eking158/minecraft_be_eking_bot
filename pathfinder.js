@@ -26,6 +26,7 @@ const CAVE_COST = 2 // already in a cave: moving through it costs more per block
 const LEAF_COST = 3 // per leaf block we'd break to get through (a moment's digging, and we'd rather walk round)
 const EDGE_COST = 3 // standing next to a drop deeper than we'd ever jump down: one slip and we're in a pit
 const EDGE_DEPTH = 3 // a drop this deep (or more) next to a node counts as a cliff edge (3: deeper than we can climb out of)
+const DROP_GAIN = 8 // a partial path ends past a drop we can't climb back up only when that gets us this much closer
 const SWIM_LIFT = 0.6 // floating at the surface: feet this far above the bottom of the top water cell
 
 const WALL = { collide: true, top: 1, tall: false, bad: false }
@@ -302,7 +303,10 @@ class Pathfinder {
     open.push(start); best.set(key(start), 0)
     // partial paths (goal not found in the budget) end at the node closest to the goal that we could still walk back
     // from: one reached by dropping down further than we can jump back up may be the bottom of a pit
+    // — unless only a drop gets us much closer (on a hill, the goal out in land we haven't loaded: every way there goes
+    // down a step we can't climb back): then the partial path may end down there (a pit is got out of by the caller)
     let closest = start; let closestH = h(start)
+    let lowest = start; let lowestH = h(start) // (the same, counting nodes past such a drop too)
     let expanded = 0
     const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]
 
@@ -314,6 +318,7 @@ class Pathfinder {
       if (done(cur)) return { path: this.unwind(cur), complete: true, expanded }
       const hc = h(cur)
       if (!cur.oneWay && hc < closestH) { closest = cur; closestH = hc }
+      if (hc < lowestH) { lowest = cur; lowestH = hc }
       // climbing: up/down one cell along ladders/vines, opening trapdoor hatches on the way
       const here = this.cell(cur.x, cur.y, cur.z)
       const vertical = []
@@ -367,8 +372,9 @@ class Pathfinder {
         open.push(n)
       }
     }
-    if (closest === start) return { path: [], complete: false, expanded }
-    return { path: this.unwind(closest), complete: false, expanded }
+    const end = closestH - lowestH >= DROP_GAIN ? lowest : closest
+    if (end === start) return { path: [], complete: false, expanded }
+    return { path: this.unwind(end), complete: false, expanded }
   }
 
   // is a column next to (x, floor F, z) a drop of EDGE_DEPTH+ blocks? (open air straight down; water or unknown

@@ -176,6 +176,11 @@ const onPath = (r, pred) => r.path.some(pred)
 { // unloaded land and speed
   const r = new Pathfinder(makeWorld(() => {})).find(feet(0, 0), { x: 200.5, y: 64, z: 0.5 })
   check('goal beyond loaded chunks: partial path toward it', !r.complete && r.path.at(-1).x >= 29)
+  // on a hill (3 blocks up, no way back up), the goal far off in unloaded land: the partial path goes down and on
+  // (it used to end on the hill: shorter and shorter paths, then "no way" — the map's black area)
+  const hill = makeWorld(set => { for (let x = -30; x <= 0; x++) for (let z = -30; z <= 30; z++) for (let y = 64; y <= 66; y++) set(x, y, z, 'stone') })
+  const rh = new Pathfinder(hill).find({ x: -3.5, y: 67, z: 0.5 }, { x: 200.5, y: 64, z: 0.5 })
+  check('goal beyond loaded chunks, from a hill: partial path down the drop toward it', !rh.complete && rh.path.at(-1)?.x >= 29, JSON.stringify(rh.path.at(-1)))
   const w = makeWorld(set => { for (let z = -29; z <= 29; z++) { set(0, 64, z, 'stone'); set(0, 65, z, 'stone') } })
   const t = Date.now(); new Pathfinder(w).find(feet(-5, 0), { x: 5.5, y: 64, z: 0.5 })
   check('big search finishes quickly', Date.now() - t < 1500, `${Date.now() - t}ms`)
