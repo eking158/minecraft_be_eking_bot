@@ -11,7 +11,7 @@ const get = rest => new Promise(resolve => { const r = fake(); r.done = () => re
   for (const [id, want] of [['diamond_sword', 'items/diamond_sword.png'], ['rotten_flesh', 'items/rotten_flesh.png'], ['gold_block', 'blocks/gold_block.png'], ['appleEnchanted', 'items/golden_apple.png']]) {
     check(`item icon: ${id}`, W.itemTexture(id) === want, W.itemTexture(id))
   }
-  check('a model-drawn item (chest) gets no plank texture: the page shows its name', W.itemTexture('chest') === null)
+  check('a model-drawn item (chest) gets no plank texture: an icon made from its model instead', W.itemTexture('chest') === 'gen:chest')
   const icon = await get('/item/diamond_sword.png')
   check('…/mc/item/<id>.png: a PNG', icon.code === 200 && icon.body?.slice(1, 4).toString() === 'PNG')
   const zombie = await get('/tex/entity/zombie/zombie.png')
@@ -23,6 +23,19 @@ const get = rest => new Promise(resolve => { const r = fake(); r.done = () => re
   const nover = await get('/tex/v9.9.9/entity/pig/pig.png')
   check('… a version we don\'t have: nothing', nover.code === 404)
   check('spawn eggs for the mobs without a face (horse, cod…)', !!W.itemTexture('horse_spawn_egg') && !!W.itemTexture('cod_spawn_egg'))
+  // fewer items shown as a name (2026-12-17): Bedrock names, slabs / stairs / walls from their block, 3D items made up
+  check('a Bedrock name: the Java texture (hardened_clay → terracotta, waterlily → lily pad)', /terracotta/.test(W.itemTexture('hardened_clay')) && /lily_pad/.test(W.itemTexture('waterlily')))
+  check('slabs, stairs, walls, cushions: their block\'s picture', /black_concrete/.test(W.itemTexture('black_concrete_slab')) && /calcite/.test(W.itemTexture('calcite_wall')) && /red_wool/.test(W.itemTexture('red_cushion')))
+  const chest = await get('/item/chest.png')
+  const ci = chest.code === 200 && W.decodePng(chest.body)
+  check('a chest (drawn in 3D in the game): a 16×16 icon made from its model\'s front', ci && ci.width === 16 && ci.data[(8 * 16 + 8) * 4 + 3] === 255)
+  check('… the shield, a banner too', (await get('/item/shield.png')).code === 200 && (await get('/item/banner.png')).code === 200)
+  check('… something with no picture anywhere: still none (its name instead)', W.itemTexture('cinnabar') === null && (await get('/item/cinnabar.png')).code === 404)
+  { // the PNG reader: what the encoder wrote comes back
+    const d = new Uint8Array(3 * 2 * 4).map((_, i) => i * 7 & 255)
+    const back = W.decodePng(W.encodePng(3, 2, d))
+    check('PNG read back: the same pixels', back.width === 3 && back.height === 2 && back.data.every((v, i) => v === d[i]))
+  }
   for (const bad of ['/tex/v1.21.4/../package.json', '/tex/../package.json', '/tex/entity/../../x.png', '/tex/sounds.json', '/item/../x.png']) {
     const r = await get(bad)
     check(`refused: ${bad}`, r.code === 404)

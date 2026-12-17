@@ -45,7 +45,16 @@ const BEDROCK_ALIAS = {
   netherstar: 'nether_star', fireball: 'fire_charge', record_13: 'music_disc_13', web: 'cobweb', melon_block: 'melon',
   snow_layer: 'snow', grass: 'grass_block', stone_slab: 'stone_slab', brick_block: 'bricks', golden_rail: 'powered_rail',
   emerald_block: 'emerald_block', lit_pumpkin: 'jack_o_lantern', tallgrass: 'short_grass', deadbush: 'dead_bush',
-  compass: 'compass_00', clock: 'clock_00', recovery_compass: 'recovery_compass_00'
+  compass: 'compass_00', clock: 'clock_00', recovery_compass: 'recovery_compass_00',
+  // (asked for 2026-12-17: fewer icons shown as a name — Bedrock ids whose Java texture has another name)
+  hardened_clay: 'terracotta', grass_path: 'dirt_path_top', mob_spawner: 'spawner', frame: 'item_frame', glow_frame: 'glow_item_frame',
+  empty_map: 'map', fence_gate: 'oak_planks', end_bricks: 'end_stone_bricks', netherbrick: 'nether_brick', red_nether_brick: 'red_nether_bricks',
+  noteblock: 'note_block', normal_stone: 'stone', prismarine_bricks: 'prismarine_bricks', quartz_ore: 'nether_quartz_ore',
+  silver_glazed_terracotta: 'light_gray_glazed_terracotta', slime: 'slime_block', small_dripleaf_block: 'small_dripleaf_top',
+  stonecutter_block: 'stonecutter_top', trapdoor: 'oak_trapdoor', waterlily: 'lily_pad', waxed_copper: 'copper_block',
+  wooden_button: 'oak_planks', wooden_pressure_plate: 'oak_planks', azalea_leaves_flowered: 'flowering_azalea_leaves',
+  dirt_with_roots: 'rooted_dirt', frog_spawn: 'frogspawn', zombie_pigman_spawn_egg: 'zombified_piglin_spawn_egg', end_brick: 'end_stone_bricks',
+  nether_brick_block: 'nether_bricks', red_shrub: 'dead_bush', chiseled_packed_ice: 'packed_ice'
 }
 let itemMap = null
 function itemTexture (id) {
@@ -65,12 +74,100 @@ function itemTexture (id) {
     } catch {}
   }
   const key = String(id || '').replace(/^minecraft:/, '').toLowerCase()
-  const name = BEDROCK_ALIAS[key] || key
-  if (itemMap.has(name)) return itemMap.get(name)
-  for (const f of [`items/${name}.png`, `blocks/${name}.png`, `blocks/${name}_top.png`, `blocks/${name}_front.png`, `blocks/${name}_side.png`]) {
-    if (fs.existsSync(path.join(root, f))) { itemMap.set(name, f); return f }
+  if (GENERATED[key]) return 'gen:' + key
+  const look = name => {
+    name = BEDROCK_ALIAS[name] || name
+    if (itemMap.has(name)) return itemMap.get(name)
+    for (const f of [`items/${name}.png`, `blocks/${name}.png`, `blocks/${name}_top.png`, `blocks/${name}_front.png`, `blocks/${name}_side.png`]) {
+      if (fs.existsSync(path.join(root, f))) { itemMap.set(name, f); return f }
+    }
+    return null
+  }
+  const found = look(key); if (found) return found
+  // slabs, stairs, walls, pillars… are drawn in 3D from their block's texture: that block's picture; a cushion: its wool
+  const base = key.replace(/^waxed_/, '').replace(/_(double_slab|slab|stairs|wall|pillar|fence|fence_gate|button|pressure_plate)$/, '').replace(/_cushion$/, '_wool')
+  // (new Bedrock blocks with no picture yet — polished / brick forms of calcite, packed ice, snow: the plain block's)
+  const plain = base.replace(/^(polished|chiseled)_/, '').replace(/_bricks?$/, '')
+  for (const b of [...new Set([base, base + 's', base.replace(/_brick$/, '_bricks'), base + '_planks', base + '_block', plain, plain + '_block'])]) {
+    const f = b !== key && look(b); if (f) { itemMap.set(key, f); return f }
   }
   return null
+}
+// items drawn in 3D in the game (chests, the shield, banners, statues): a 16×16 icon put together from their model's
+// texture (its front faces), made once
+const GENERATED = {
+  chest: { tex: 'entity/chest/normal.png', make: 'chest' }, trapped_chest: { tex: 'entity/chest/trapped.png', make: 'chest' },
+  ender_chest: { tex: 'entity/chest/ender.png', make: 'chest' }, copper_chest: { tex: 'entity/chest/copper.png', make: 'chest' },
+  exposed_copper_chest: { tex: 'entity/chest/copper_exposed.png', make: 'chest' }, weathered_copper_chest: { tex: 'entity/chest/copper_weathered.png', make: 'chest' },
+  oxidized_copper_chest: { tex: 'entity/chest/copper_oxidized.png', make: 'chest' },
+  shield: { tex: 'entity/shield/shield_base_nopattern.png', make: 'face', rect: [1, 1, 12, 22] },
+  banner: { tex: 'entity/banner/banner_base.png', make: 'face', rect: [1, 1, 20, 40] }
+}
+for (const w of ['', 'waxed_']) {
+  for (const a of ['exposed_', 'weathered_', 'oxidized_']) if (w) GENERATED[`${w}${a}copper_chest`] = GENERATED[`${a}copper_chest`]
+  // (a copper golem statue: the copper golem's spawn egg — its texture has no face that reads well at 16 pixels)
+  for (const a of ['', 'exposed_', 'weathered_', 'oxidized_']) BEDROCK_ALIAS[`${w}${a}copper_golem_statue`] = 'copper_golem_spawn_egg'
+}
+GENERATED.waxed_copper_chest = GENERATED.copper_chest
+const genCache = new Map()
+function generated (key) {
+  if (genCache.has(key)) return genCache.get(key)
+  let out = null
+  try {
+    const g = GENERATED[key]; const img = decodePng(fs.readFileSync(path.join(assetRoot(), g.tex)))
+    const s = img.width / 64 // (the textures' layouts are for 64 wide; some packs are bigger)
+    const icon = new Uint8Array(16 * 16 * 4)
+    const put = (sx, sy, sw, sh, dx, dy, dw, dh) => { // (nearest pixel, scaled)
+      for (let y = 0; y < dh; y++) for (let x = 0; x < dw; x++) {
+        const px = Math.floor((sx + (x + 0.5) * sw / dw) * s); const py = Math.floor((sy + (y + 0.5) * sh / dh) * s)
+        const i = (py * img.width + px) * 4; const o = ((dy + y) * 16 + dx + x) * 4
+        if (img.data[i + 3] === 0) continue
+        icon[o] = img.data[i]; icon[o + 1] = img.data[i + 1]; icon[o + 2] = img.data[i + 2]; icon[o + 3] = img.data[i + 3]
+      }
+    }
+    if (g.make === 'chest') { // lid front (14×5), base front (14×10), the latch (2×4) over the seam
+      put(14, 14, 14, 5, 1, 1, 14, 5); put(14, 33, 14, 10, 1, 6, 14, 10); put(1, 1, 2, 4, 7, 4, 2, 4)
+    } else { // one face, as big as fits, centred
+      const [x, y, w, h] = g.rect; const k = 16 / Math.max(w, h); const dw = Math.max(1, Math.round(w * k)); const dh = Math.max(1, Math.round(h * k))
+      put(x, y, w, h, Math.floor((16 - dw) / 2), Math.floor((16 - dh) / 2), dw, dh)
+    }
+    out = encodePng(16, 16, icon)
+  } catch {}
+  genCache.set(key, out)
+  return out
+}
+// PNG → { width, height, data: RGBA } (8-bit greyscale, RGB, palette (with transparency), grey+alpha, RGBA; palette
+// also at 1/2/4 bits — what texture packs use)
+function decodePng (buf) {
+  let p = 8; let w = 0; let h = 0; let depth = 8; let type = 6; let pal = null; let trns = null; const idat = []
+  while (p < buf.length) {
+    const len = buf.readUInt32BE(p); const t = buf.toString('ascii', p + 4, p + 8); const d = buf.subarray(p + 8, p + 8 + len)
+    if (t === 'IHDR') { w = d.readUInt32BE(0); h = d.readUInt32BE(4); depth = d[8]; type = d[9]; if (d[12]) throw new Error('interlaced') } else if (t === 'PLTE') pal = d; else if (t === 'tRNS') trns = d; else if (t === 'IDAT') idat.push(d); else if (t === 'IEND') break
+    p += 12 + len
+  }
+  const ch = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[type]
+  const bpp = Math.max(1, (ch * depth) >> 3); const stride = (w * ch * depth + 7) >> 3
+  const raw = zlib.inflateSync(Buffer.concat(idat)); const cur = Buffer.alloc(stride); let prev = Buffer.alloc(stride)
+  const data = new Uint8Array(w * h * 4)
+  for (let y = 0; y < h; y++) {
+    const f = raw[y * (stride + 1)]; const line = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1))
+    for (let i = 0; i < stride; i++) {
+      const a = i >= bpp ? cur[i - bpp] : 0; const b = prev[i]; const c = i >= bpp ? prev[i - bpp] : 0
+      let v = line[i]
+      if (f === 1) v += a; else if (f === 2) v += b; else if (f === 3) v += (a + b) >> 1
+      else if (f === 4) { const pp = a + b - c; const pa = Math.abs(pp - a); const pb = Math.abs(pp - b); const pc = Math.abs(pp - c); v += pa <= pb && pa <= pc ? a : pb <= pc ? b : c }
+      cur[i] = v & 255
+    }
+    for (let x = 0; x < w; x++) {
+      const o = (y * w + x) * 4
+      const sample = k => depth === 8 ? cur[x * ch + k] : (cur[(x * depth) >> 3] >> (8 - depth - ((x * depth) & 7))) & ((1 << depth) - 1)
+      if (type === 3) { const i = sample(0); data[o] = pal[i * 3]; data[o + 1] = pal[i * 3 + 1]; data[o + 2] = pal[i * 3 + 2]; data[o + 3] = trns && i < trns.length ? trns[i] : 255 }
+      else if (type === 0 || type === 4) { const g = sample(0); data[o] = data[o + 1] = data[o + 2] = g; data[o + 3] = type === 4 ? sample(1) : 255 }
+      else { data[o] = sample(0); data[o + 1] = sample(1); data[o + 2] = sample(2); data[o + 3] = type === 6 ? sample(3) : 255 }
+    }
+    prev = Buffer.from(cur)
+  }
+  return { width: w, height: h, data }
 }
 
 const SAFE = /^[a-z0-9_/-]+\.png$/
@@ -79,6 +176,11 @@ function serveAsset (rest, res) {
   const root = assetRoot()
   const send = file => {
     if (!file) { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('no icon'); return true }
+    if (file.startsWith('gen:')) {
+      const png = generated(file.slice(4))
+      if (!png) { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('no icon'); return true }
+      res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'public, max-age=86400' }); res.end(png); return true
+    }
     fs.readFile(path.join(root, file), (err, buf) => {
       if (err) { res.writeHead(404); res.end(); return }
       res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'public, max-age=86400' }); res.end(buf)
@@ -142,4 +244,4 @@ function faceFromSkin (skin) {
   return encodePng(8, 8, out)
 }
 
-module.exports = { assetRoot, encodePng, faceFromSkin, itemTexture, serveAsset }
+module.exports = { assetRoot, decodePng, encodePng, faceFromSkin, itemTexture, serveAsset }
