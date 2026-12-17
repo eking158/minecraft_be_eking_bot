@@ -50,6 +50,13 @@ const get = rest => new Promise(resolve => { const r = fake(); r.done = () => re
     const png = W.faceFromSkin({ width: w, height: h, data })
     check('a face cut out of a skin: an 8×8 PNG', png && png.readUInt32BE(16) === 8 && png.readUInt32BE(20) === 8)
     check('… no skin data: nothing', W.faceFromSkin({ width: 0, height: 0, data: null }) === null)
+    check('… the face pixels: from the skin (hat over it)', (() => { const f = W.decodePng(png).data; return f[0] === 0 && f[2] === 255 && f[4] === 200 })())
+    const holey = new Uint8Array(data); holey.set([0, 0, 0, 0], (9 * w + 9) * 4) // one see-through pixel
+    const fh = W.decodePng(W.faceFromSkin({ width: w, height: h, data: holey })).data
+    check('… a see-through pixel: filled with the face colour, not black', fh[(1 * 8 + 1) * 4] > 150)
+    check('… a see-through face (character-creator skins): nothing, the map shows the standard face', W.faceFromSkin({ width: w, height: h, data: new Uint8Array(w * h * 4) }) === null)
+    const flat = new Uint8Array(w * h * 4); for (let i = 3; i < flat.length; i += 4) flat[i] = 255
+    check('… one flat colour (all black): nothing either', W.faceFromSkin({ width: w, height: h, data: flat }) === null)
   }
   process.exit(done() ? 1 : 0)
 })().catch(e => { console.log(e); process.exit(1) })

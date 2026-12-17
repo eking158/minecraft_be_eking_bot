@@ -245,16 +245,25 @@ function faceFromSkin (skin) {
   const s = W / 64
   const out = new Uint8Array(8 * 8 * 4)
   const px = (x, y) => { const i = (Math.floor(y) * W + Math.floor(x)) * 4; return [d[i], d[i + 1], d[i + 2], d[i + 3]] }
+  const holes = [] // (pixels neither the face nor the hat layer covers)
   for (let y = 0; y < 8; y++) {
     for (let x = 0; x < 8; x++) {
       const base = px((8 + x + 0.5) * s, (8 + y + 0.5) * s)
       const hat = px((40 + x + 0.5) * s, (8 + y + 0.5) * s)
-      const a = hat[3] / 255
+      const a = hat[3] / 255; const b = base[3] / 255
       const o = (y * 8 + x) * 4
+      if (a + b * (1 - a) < 0.5) { holes.push(o); continue }
       for (let k = 0; k < 3; k++) out[o + k] = Math.round(hat[k] * a + base[k] * (1 - a))
       out[o + 3] = 255
     }
   }
+  // a face that is mostly see-through there (character-creator skins keep the head elsewhere, and some skins leave it
+  // empty): no face — the map shows the standard one instead of a black square
+  if (holes.length > 16) return null
+  const first = out.findIndex((v, i) => i % 4 === 3 && v) - 3
+  if (first >= 0 && holes.length < 64 && [...Array(64).keys()].every(p => !out[p * 4 + 3] || (out[p * 4] === out[first] && out[p * 4 + 1] === out[first + 1] && out[p * 4 + 2] === out[first + 2]))) return null // (one flat colour: not a face either)
+  const avg = [0, 1, 2].map(k => { let t = 0; let n = 0; for (let o = 0; o < out.length; o += 4) if (out[o + 3]) { t += out[o + k]; n++ } return n ? Math.round(t / n) : 0 })
+  for (const o of holes) { out[o] = avg[0]; out[o + 1] = avg[1]; out[o + 2] = avg[2]; out[o + 3] = 255 }
   return encodePng(8, 8, out)
 }
 
