@@ -49,6 +49,13 @@ const hills = (x, z) => [(x + z) % 7 === 0 ? 1 : 0, 64 + 63 + ((x * 3 + z) % 5)]
     check('… asked again: the cached one', again === t)
     back.merge(rec(0, 0, 0, () => [2, 100]))
     check('… a chunk under it changed: drawn anew', back.tile('overworld', 1, 0, 0) !== t)
+    // only the tiles that changed are fetched again: what changed since a rev
+    const r0 = back.rev
+    back.merge(rec(0, 40, 40, () => [2, 90]))
+    const ch = back.changesSince(r0)
+    check('changes since a rev: the changed chunk\'s tile at each scale, nothing else', Object.keys(ch).length === 6 && ch['overworld:1:2,2'] === back.rev && ch['overworld:32:0,0'] === back.rev && !ch['overworld:1:0,0'], JSON.stringify(ch))
+    check('… since now: nothing', Object.keys(back.changesSince(back.rev)).length === 0)
+    check('… since before the program started (before any change it remembers): unknown (fetch all)', back.changesSince(-1) === null)
     // the web requests
     const res = () => { const r = { code: 0, headers: null, body: null, writeHead (c, h) { r.code = c; r.headers = h }, end (b) { r.body = b } }; return r }
     const maps = new Map([[back.key, back]])
@@ -57,6 +64,12 @@ const hills = (x, z) => [(x + z) % 7 === 0 ? 1 : 0, 64 + 63 + ((x * 3 + z) % 5)]
     check('…/api/worldmap/meta: the worlds and where the bots are', meta2.current === back.key && meta2.worlds.length === 1 && meta2.bots[0].name === 'bot_1')
     const r2 = res(); handleRequest(new URL(`http://x/api/worldmap/tile?world=${encodeURIComponent(back.key)}&dim=overworld&s=1&x=0&z=0`), r2, { maps, current: back.key })
     check('…/api/worldmap/tile: a PNG', r2.code === 200 && r2.headers['content-type'] === 'image/png')
+    const r6 = res(); handleRequest(new URL(`http://x/api/worldmap/meta?world=${encodeURIComponent(back.key)}&since=${back.rev - 1}&epoch=${back.epoch}`), r6, { maps, current: back.key })
+    check('…/api/worldmap/meta?since=: the tiles changed since', Object.keys(JSON.parse(r6.body).changes || {}).length === 6)
+    const r7 = res(); handleRequest(new URL(`http://x/api/worldmap/meta?world=${encodeURIComponent(back.key)}&since=0&epoch=1`), r7, { maps, current: back.key })
+    check('… from another run of the program (epoch): unknown — all again', JSON.parse(r7.body).changes === null)
+    const r8 = res(); handleRequest(new URL(`http://x/api/worldmap/tile?world=${encodeURIComponent(back.key)}&dim=overworld&s=1&x=0&z=0&v=3&e=${back.epoch}`), r8, { maps, current: back.key })
+    check('… a tile asked for by its version: the browser may keep it', /max-age/.test(r8.headers['cache-control']) && r2.headers['cache-control'] === 'no-store')
     const r4 = res(); handleRequest(new URL('http://x/api/worldmap/block?dim=overworld&x=-1&z=-1'), r4, { maps, current: back.key })
     const blk = JSON.parse(r4.body).block
     check('…/api/worldmap/block: the top block and its height there (a click on the map)', blk && blk.name === 'grass_block' && blk.y === 63 + ((15 * 3 + 15) % 5), JSON.stringify(blk))

@@ -54,6 +54,9 @@ class WorldMap {
     this.chunks = new Map() // "d:cx,cz" → Buffer(512)
     this.bounds = {} // dim → { minX, maxX, minZ, maxZ } in chunks
     this.dirty = false; this.rev = 0 // (rev: goes up with every change — the page fetches tiles again only then)
+    // which tiles changed at which rev (the page asks "what changed since rev N" and fetches only those again, not every
+    // tile in view whenever any chunk anywhere changed); epoch: this map's start — revs restart with the program
+    this.changeLog = []; this.epoch = Date.now()
     this.tiles = new Map() // "d:s:tx,tz" → PNG (cache)
     this.colors = [] // palette index → [r, g, b]
   }
@@ -110,8 +113,24 @@ class WorldMap {
     this.setChunk(rec.d, rec.x, rec.z, buf)
     this.dirty = true; this.rev++
     // the tiles over it, at every scale, are out of date
-    for (const s of SCALES) { const span = TILE * s; this.tiles.delete(`${rec.d}:${s}:${Math.floor(rec.x * 16 / span)},${Math.floor(rec.z * 16 / span)}`) }
+    for (const s of SCALES) {
+      const span = TILE * s; const t = `${Math.floor(rec.x * 16 / span)},${Math.floor(rec.z * 16 / span)}`
+      this.tiles.delete(`${rec.d}:${s}:${t}`)
+      this.changeLog.push([this.rev, `${DIMS[rec.d] || rec.d}:${s}:${t}`])
+    }
+    if (this.changeLog.length > 20000) this.changeLog.splice(0, this.changeLog.length - 10000)
     return true
+  }
+
+  // the tiles changed after rev `since`, as { "dim:scale:tx,tz": rev } — or null when that's too far back to know (then
+  // the page fetches every tile again)
+  changesSince (since) {
+    if (!(since >= 0)) return null
+    if (since >= this.rev) return {}
+    if (!this.changeLog.length || this.changeLog[0][0] > since + 1) return null
+    const out = {}
+    for (let i = this.changeLog.length - 1; i >= 0 && this.changeLog[i][0] > since; i--) if (!(this.changeLog[i][1] in out)) out[this.changeLog[i][1]] = this.changeLog[i][0]
+    return Object.keys(out).length > 3000 ? null : out
   }
 
   save () {
@@ -139,7 +158,7 @@ class WorldMap {
       dims[DIMS[d]] = { chunks: n, minX: b.minX * 16, maxX: b.maxX * 16 + 15, minZ: b.minZ * 16, maxZ: b.maxZ * 16 + 15 }
     }
     let size = 0; try { size = fs.statSync(this.file).size } catch {}
-    return { key: this.key, name: this.name, dims, chunks: this.chunks.size, fileBytes: size, palette: this.palette.length, rev: this.rev }
+    return { key: this.key, name: this.name, dims, chunks: this.chunks.size, fileBytes: size, palette: this.palette.length, rev: this.rev, epoch: this.epoch }
   }
 
   // the top block of column x, z as last seen (the map tab's click): { name, y } or null
@@ -226,7 +245,10 @@ function handleRequest (url, res, { maps, current, extra = {} }) {
     const keep = new Set(extra.listKeys || []); const rest = { ...extra }; delete rest.listKeys
     const worlds = [...maps.values()].map(m => m.meta()).filter(w => w.chunks > 0 || w.key === current || keep.has(w.key))
     for (const k of keep) if (!worlds.some(w => w.key === k)) worlds.push({ key: k, name: '', dims: {}, chunks: 0, fileBytes: 0, palette: 0, rev: 0 })
-    return send(200, { current, worlds, ...rest })
+    // (?world=&since=: which of that world's tiles changed since the page last looked)
+    const asked = maps.get(url.searchParams.get('world') || ''); const since = url.searchParams.get('since')
+    const changes = asked && since !== null && Number(url.searchParams.get('epoch')) === asked.epoch ? asked.changesSince(Number(since)) : null
+    return send(200, { current, worlds, ...rest, changes })
   }
   if (url.pathname.endsWith('/worldmap/block')) {
     const m = maps.get(url.searchParams.get('world') || current)
@@ -240,7 +262,8 @@ function handleRequest (url, res, { maps, current, extra = {} }) {
     if (!m || !Number.isFinite(tx) || !Number.isFinite(tz)) { res.writeHead(404); return res.end() }
     const png = m.tile(url.searchParams.get('dim') || 'overworld', s, tx, tz)
     if (!png) { res.writeHead(204, { 'cache-control': 'no-store' }); return res.end() }
-    res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store' }); return res.end(png)
+    // (the page names the tile's version in its address — &v=&e=: the browser may keep it; without one, not)
+    res.writeHead(200, { 'content-type': 'image/png', 'cache-control': url.searchParams.get('e') ? 'private, max-age=86400' : 'no-store' }); return res.end(png)
   }
   send(404, { error: 'no such map request' })
 }

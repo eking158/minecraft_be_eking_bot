@@ -1482,7 +1482,7 @@ function img (src) {
 // mobs, players, items, its way, chests, places, the road and itself; the other bots where they are.
 // Cheap: tiles come only for what's in view and only again when the world map changed (its rev); this bot's
 // surroundings only while it's in view, and without the blocks when zoomed out (the tiles have them)
-const MV = { meta: null, world: null, dim: 'overworld', x: 0, z: 0, ppb: 4, follow: true, drag: null, live: null, rev: 0, centered: false }
+const MV = { meta: null, world: null, dim: 'overworld', x: 0, z: 0, ppb: 4, follow: true, drag: null, live: null, rev: 0, centered: false, tiles: { world: null, epoch: null, base: 0, ver: new Map() } }
 const PPB = [16, 12, 8, 6, 4, 3, 2, 1.5, 1, 3 / 4, 1 / 2, 3 / 8, 1 / 4, 3 / 16, 1 / 8, 1 / 16, 1 / 32] // screen pixels per block (wheel: one step each)
 const tileScale = ppb => Math.max(1, Math.min(32, 2 ** Math.floor(Math.log2(1 / ppb + 1e-9)))) // (tiles come in 1, 2, 4… blocks a pixel)
 try { const v = Number(localStorage.getItem('mapPpb')); if (v >= PPB[PPB.length - 1] && v <= PPB[0]) MV.ppb = v } catch {}
@@ -1500,16 +1500,22 @@ function viewBlocks () { const r = cvMap.getBoundingClientRect(); return { w: (r
 async function loadMeta () {
   if (document.hidden || !mapShown() || (!MAP_ONLY && noBotPage())) return
   try {
-    const r = await fetch('api/worldmap/meta', { cache: 'no-store' }); if (!r.ok) return
+    const q = MV.world && MV.tiles.world === MV.world ? `?world=${encodeURIComponent(MV.world)}&since=${MV.rev}&epoch=${MV.tiles.epoch}` : ''
+    const r = await fetch('api/worldmap/meta' + q, { cache: 'no-store' }); if (!r.ok) return
     const d = await r.json(); MV.meta = d
     const keys = d.worlds.map(w => w.key)
     if (!MV.world || !keys.includes(MV.world)) MV.world = d.current && keys.includes(d.current) ? d.current : keys[0] || d.current || null
     $('wmWorld').replaceChildren(...d.worlds.map(w => { const o = el('option', null, `${w.name || w.key} (${w.chunks ? w.chunks + '청크' : '지도 없음'})`); o.value = w.key; o.selected = w.key === MV.world; return o }))
     const w = d.worlds.find(x => x.key === MV.world)
-    MV.rev = w?.rev ?? 0
+    // tiles: fetched again only where they changed (the server's list since our rev); a new world, a restarted
+    // program or too many changes: all of them again
+    const rev = w?.rev ?? 0; const T = MV.tiles
+    if (T.world !== MV.world || T.epoch !== w?.epoch) Object.assign(MV.tiles, { world: MV.world, epoch: w?.epoch, base: rev, ver: new Map() })
+    else if (rev !== MV.rev) { if (d.changes) for (const [k, v] of Object.entries(d.changes)) T.ver.set(k, v); else { T.base = rev; T.ver.clear() } }
+    MV.rev = rev
     // (live on: the bot's position centres it)
     if (!MV.centered && !MV.live && !$('mapOn').checked) { const dm = w?.dims?.[MV.dim]; if (dm) { MV.x = (dm.minX + dm.maxX) / 2; MV.z = (dm.minZ + dm.maxZ) / 2; MV.centered = true } }
-    mapInfo(); drawMap()
+    mapInfo(); requestDraw()
   } catch {}
 }
 async function loadMap () {
@@ -1523,13 +1529,13 @@ async function loadMap () {
   try {
     const res = await fetch(`api/map?r=${r}&t=${terrain}`, { cache: 'no-store' })
     const d = await res.json()
-    if (!res.ok) { MV.live = null; $('mapInfo').textContent = d.error || '지도를 못 가져왔어요'; drawMap(); return }
+    if (!res.ok) { MV.live = null; $('mapInfo').textContent = d.error || '지도를 못 가져왔어요'; requestDraw(); return }
     MV.live = d
     if (MV.follow || !MV.centered) {
       MV.x = d.me.x; MV.z = d.me.z; MV.centered = true
       if (MV.dim !== d.dimension && ['overworld', 'nether', 'end'].includes(d.dimension)) { MV.dim = d.dimension; $('wmDim').value = d.dimension }
     }
-    mapInfo(); drawMap()
+    mapInfo(); requestDraw()
   } catch (err) { $('mapInfo').textContent = `지도를 못 가져왔어요: ${err.message}` }
   loadOthers()
 }
@@ -1549,11 +1555,16 @@ async function loadAll () {
       if (b.world && b.world !== MV.world) { MV.world = b.world; loadMeta() }
       if (b.dim && b.dim !== MV.dim && ['overworld', 'nether', 'end'].includes(b.dim)) { MV.dim = b.dim; $('wmDim').value = b.dim }
     }
-    botTable(d.bots); saveView(); drawMap()
+    botTable(d.bots); saveView(); requestDraw()
   } catch {}
 }
 // every bot's numbers under the map; a row: the map goes to that bot
+let botTableSig = ''
 function botTable (bots) {
+  // (every 2 seconds: rebuilt only when something in it changed)
+  const sig = JSON.stringify([MV.world, bots.map(b => [b.name, b.online, b.health, b.maxHealth, b.hunger, b.air, b.dim, b.world, Math.round(b.x), Math.round(b.y), Math.round(b.z)])])
+  if (sig === botTableSig) return
+  botTableSig = sig
   const sel = $('mapFollowBot'); const cur = sel.value
   if ([...sel.options].map(o => o.value).join() !== bots.map(b => b.name).join()) sel.replaceChildren(...bots.map(b => { const o = el('option', null, b.name); o.value = b.name; return o }))
   const want = cur || MV.followBot; if (want && bots.some(b => b.name === want)) sel.value = want
@@ -1573,7 +1584,7 @@ function botTable (bots) {
     w.title = `${b.worldName || b.world || ''} · ${dimKo[b.dim] || b.dim || ''}`
     w.append(di, `${b.world && b.world !== MV.world ? (b.worldName || b.world) + ' · ' : ''}${Math.round(b.x)}, ${Math.round(b.y)}, ${Math.round(b.z)}`)
     row.append(w)
-    if (b.x != null) { row.style.cursor = 'pointer'; row.title = '눌러서 지도에서 이 봇 보기'; row.onclick = () => { if (b.world) MV.world = b.world; if (b.dim) { MV.dim = b.dim; $('wmDim').value = b.dim } MV.x = b.x; MV.z = b.z; $('mapFollowBot').value = b.name; loadMeta(); drawMap() } }
+    if (b.x != null) { row.style.cursor = 'pointer'; row.title = '눌러서 지도에서 이 봇 보기'; row.onclick = () => { if (b.world) MV.world = b.world; if (b.dim) { MV.dim = b.dim; $('wmDim').value = b.dim } MV.x = b.x; MV.z = b.z; $('mapFollowBot').value = b.name; loadMeta(); requestDraw() } }
     return row
   })
   $('mapBots').replaceChildren(...rows)
@@ -1584,12 +1595,12 @@ function saveView () { try { localStorage.setItem('mapView', JSON.stringify({ wo
 async function loadOthers () {
   const v = viewBlocks(); const box = { x0: MV.x - v.w / 2, z0: MV.z - v.h / 2, x1: MV.x + v.w / 2, z1: MV.z + v.h / 2 }
   const near = (MV.meta?.bots || []).some(b => b.worldKey === MV.world && b.dim === MV.dim && b.x + 96 >= box.x0 && b.x - 96 <= box.x1 && b.z + 96 >= box.z0 && b.z - 96 <= box.z1 && !(MV.live && Math.hypot(b.x - MV.live.me.x, b.z - MV.live.me.z) < 3))
-  if (!near || !MV.world) { if (MV.others) { MV.others = null; drawMap() } return }
+  if (!near || !MV.world) { if (MV.others) { MV.others = null; requestDraw() } return }
   try {
     const q = new URLSearchParams({ world: MV.world, dim: MV.dim, x0: Math.floor(box.x0), z0: Math.floor(box.z0), x1: Math.ceil(box.x1), z1: Math.ceil(box.z1) })
     const r = await fetch(`api/worldmap/live?${q}`, { cache: 'no-store' }); if (!r.ok) return
     MV.others = { ...(await r.json()), world: MV.world, dim: MV.dim }
-    drawMap()
+    requestDraw()
   } catch {}
 }
 function mapInfo () {
@@ -1601,9 +1612,13 @@ function mapInfo () {
   if (d?.doing && d.doing !== '대기 중' && sameWorld()) parts.push('지금: ' + d.doing)
   $('mapInfo').textContent = parts.join(' · ')
 }
+let mapCssW = 0 // (the canvas's width on the page: read once, again on a resize — reading it makes the browser lay out)
+window.addEventListener('resize', () => { mapCssW = 0; requestDraw() })
 function drawMap () {
   const cv = cvMap; const ctx = cv.getContext('2d')
-  const dpr = window.devicePixelRatio || 1; const cssW = cv.clientWidth || 760; const cssH = cssW // (square, asked for)
+  // (at most 2 canvas pixels a CSS pixel: a phone's 3× is over twice the pixels to fill for no visible gain — the
+  //  map is pixel art; asked for 2026-12-17, a slow map on phones)
+  const dpr = Math.min(2, window.devicePixelRatio || 1); const cssW = mapCssW || (mapCssW = cv.clientWidth || 760); const cssH = cssW // (square, asked for)
   if (cv.width !== Math.round(cssW * dpr) || cv.height !== Math.round(cssH * dpr)) { cv.width = Math.round(cssW * dpr); cv.height = Math.round(cssH * dpr) }
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#1d1d1d'; ctx.fillRect(0, 0, cv.width, cv.height)
   ctx.imageSmoothingEnabled = false
@@ -1616,7 +1631,8 @@ function drawMap () {
     for (let tz = Math.floor(z0 / span); tz * span < z0 + cv.height / ppb; tz++) {
       for (let tx = Math.floor(x0 / span); tx * span < x0 + cv.width / ppb; tx++) {
         const key = `${MV.world}|${MV.dim}|${s}|${tx},${tz}`
-        const fresh = img(`api/worldmap/tile?world=${encodeURIComponent(MV.world)}&dim=${MV.dim}&s=${s}&x=${tx}&z=${tz}&v=${MV.rev}`)
+        const v = MV.tiles.ver.get(`${MV.dim}:${s}:${tx},${tz}`) ?? MV.tiles.base
+        const fresh = img(`api/worldmap/tile?world=${encodeURIComponent(MV.world)}&dim=${MV.dim}&s=${s}&x=${tx}&z=${tz}&v=${v}&e=${MV.tiles.epoch || 0}`)
         // (a newer version still on its way: the one we had stays on screen — no black flash every time the map changes)
         if (fresh) { tileShown.delete(key); tileShown.set(key, fresh); if (tileShown.size > 600) tileShown.delete(tileShown.keys().next().value) }
         const im = fresh || tileShown.get(key)
@@ -1631,13 +1647,18 @@ function drawMap () {
   const pic = (x, z, im, src, sz, ring) => { const px = X(x) - sz / 2; const pz = Z(z) - sz / 2; ctx.fillStyle = ring; ctx.fillRect(px - dpr, pz - dpr, sz + 2 * dpr, sz + 2 * dpr); if (src) ctx.drawImage(im, src[0], src[1], src[2], src[3], px, pz, sz, sz); else ctx.drawImage(im, px, pz, sz, sz) }
   // mobs, items, players (ours and the other bots' — each once)
   const drawn = new Set()
+  // (only what's on the canvas; while a finger or the mouse moves the map, mobs as plain coloured squares — hundreds of
+  //  faces a frame is what made dragging slow on phones next to a mob farm)
+  const W = cv.width; const H = cv.height; const on = (x, z, m = 40) => { const px = X(x); const pz = Z(z); return px > -m && pz > -m && px < W + m && pz < H + m }
+  const moving = !!(MV.drag?.moved || pinch || MV.zooming)
   const entities = e => {
     if (MV.ppb >= 1 / 2) {
-      for (const it of e.items || []) { if (it.u && drawn.has('i' + it.u)) continue; drawn.add('i' + it.u); const im = img(`mc/item/${encodeURIComponent(it.id || '')}.png`); if (im) ctx.drawImage(im, X(it.x) - face * 0.35, Z(it.z) - face * 0.35, face * 0.7, face * 0.7); else box(it.x, it.z, Math.max(3 * dpr, cell * 0.5), '#e5e7eb', '#111') }
+      for (const it of e.items || []) { if (!on(it.x, it.z) || (it.u && drawn.has('i' + it.u))) continue; drawn.add('i' + it.u); const im = img(`mc/item/${encodeURIComponent(it.id || '')}.png`); if (im) ctx.drawImage(im, X(it.x) - face * 0.35, Z(it.z) - face * 0.35, face * 0.7, face * 0.7); else box(it.x, it.z, Math.max(3 * dpr, cell * 0.5), '#e5e7eb', '#111') }
       for (const mob of e.mobs || []) {
-        if (mob.u && drawn.has('m' + mob.u)) continue; drawn.add('m' + mob.u)
-        const f = FACES[mob.type]; const im = f && img('mc/tex/' + f[0])
+        if (!on(mob.x, mob.z) || (mob.u && drawn.has('m' + mob.u))) continue; drawn.add('m' + mob.u)
         const ring = mob.named ? '#ffffff' : { hostile: '#c0261b', neutral: '#d08a10' }[mob.kind] || '#202020'
+        if (moving) { ctx.fillStyle = ring; ctx.fillRect(X(mob.x) - face / 2, Z(mob.z) - face / 2, face, face); continue }
+        const f = FACES[mob.type]; const im = f && img('mc/tex/' + f[0])
         const egg = !im && img(eggIcon(mob.type))
         if (im) pic(mob.x, mob.z, im, f.slice(1), face, ring); else if (egg) pic(mob.x, mob.z, egg, null, face, ring); else dot(mob.x, mob.z, unit * 0.6, { hostile: '#ef4444', neutral: '#f59e0b' }[mob.kind] || '#facc15', mob.named ? '#fff' : '#111')
       }
@@ -1646,7 +1667,7 @@ function drawMap () {
     //  not again with their gamertag on top of it)
     const ours = new Set((MV.others?.bots || []).map(b => String(b.gamertag || '').toLowerCase()).filter(Boolean))
     for (const p of e.players || []) {
-      if (drawn.has('p' + p.name) || ours.has(String(p.name).toLowerCase())) continue; drawn.add('p' + p.name)
+      if (!on(p.x, p.z, 200) || drawn.has('p' + p.name) || ours.has(String(p.name).toLowerCase())) continue; drawn.add('p' + p.name)
       const im = img(`api/face?name=${encodeURIComponent(p.name)}`) || img('mc/tex/' + FACES.player[0])
       const sz = Math.max(10 * dpr, face * 1.15)
       if (im) pic(p.x, p.z, im, im.naturalWidth === 8 ? null : FACES.player.slice(1), sz, '#ffffff'); else dot(p.x, p.z, unit * 0.7, '#3b82f6', '#fff')
@@ -1735,7 +1756,8 @@ const mapZoom = (dir, at) => {
   if (j === i) return
   if (at && !MV.follow) { const f = 1 / MV.ppb - 1 / PPB[j]; MV.x += at.dx * f; MV.z += at.dz * f } // (the point under the mouse stays put)
   MV.ppb = PPB[j]; try { localStorage.setItem('mapPpb', String(MV.ppb)) } catch {}
-  drawMap(); loadMap()
+  // (turning the wheel: drawn every frame, asked for the new view once it stops — not once a notch)
+  MV.zooming = true; requestDraw(); clearTimeout(MV.zoomTimer); MV.zoomTimer = setTimeout(() => { MV.zooming = false; requestDraw(); loadMap() }, 250)
 }
 $('wmIn').onclick = () => mapZoom(1); $('wmOut').onclick = () => mapZoom(-1)
 $('wmDim').onchange = () => { MV.dim = $('wmDim').value; MV.follow = false; $('mapFollow').checked = false; MV.centered = false; loadMeta() }
@@ -1743,7 +1765,7 @@ $('wmWorld').onchange = () => { MV.world = $('wmWorld').value; MV.follow = false
 $('mapFollow').onchange = () => { MV.follow = $('mapFollow').checked; saveView(); if (MV.follow) { if (!MAP_ONLY) MV.world = MV.meta?.current || MV.world; loadMap(); loadMeta() } }
 $('mapFollowBot').onchange = () => { MV.follow = true; $('mapFollow').checked = true; saveView(); loadMap() }
 $('mapOn').addEventListener('change', loadMap)
-$('mapRadius').addEventListener('change', () => { try { localStorage.setItem('mapRadius', $('mapRadius').value) } catch {} drawMap(); loadMap() })
+$('mapRadius').addEventListener('change', () => { try { localStorage.setItem('mapRadius', $('mapRadius').value) } catch {} requestDraw(); loadMap() })
 try { const v = localStorage.getItem('mapRadius'); if (v && [...$('mapRadius').options].some(o => o.value === v)) $('mapRadius').value = v } catch {}
 // the wheel: one zoom step per notch (a trackpad's many small scrolls add up to one)
 let wheelAcc = 0
@@ -1759,13 +1781,13 @@ cvMap.addEventListener('wheel', e => {
 async function mapClick (e) {
   const r = cvMap.getBoundingClientRect()
   const bx = Math.floor(MV.x + (e.clientX - r.left - r.width / 2) / MV.ppb); const bz = Math.floor(MV.z + (e.clientY - r.top - r.height / 2) / MV.ppb)
-  MV.pick = { x: bx, z: bz, world: MV.world, dim: MV.dim }; drawMap()
+  MV.pick = { x: bx, z: bz, world: MV.world, dim: MV.dim }; requestDraw()
   const box = $('mapPick'); box.hidden = false
   const near = Math.max(1.5, 8 / MV.ppb) // (the size of a face on screen, in blocks)
   const at = o => Math.abs(o.x - (bx + 0.5)) <= near && Math.abs(o.z - (bz + 0.5)) <= near
   const lists = [MV.others, sameWorld() ? MV.live : null].filter(Boolean)
   const seen = new Set(); const pick = (key, f) => { const out = []; for (const L of lists) for (const o of L[key] || []) { const id = (o.u || o.name || '') + key; if (at(o) && !seen.has(id)) { seen.add(id); out.push(f(o)) } } return out }
-  const count = arr => { const c = new Map(); for (const a of arr) c.set(a, (c.get(a) || 0) + 1); return [...c].map(([n, k]) => k > 1 ? `${n} ${k}` : n).join(', ') }
+  const count = arr => { const c = new Map(); for (const a of arr) c.set(a, (c.get(a) || 0) + 1); return [...c].map(([n, k]) => k > 1 ? `${n} ×${k}마리` : n).join(', ') } // ('말 ×2마리': two horses there — not a mob called 말2)
   const mobs = count(pick('mobs', o => o.ko || o.type)); const players = pick('players', o => o.name).join(', ')
   const items = pick('items', o => `${o.name} x${o.count}`).join(', ')
   const bots = (MV.others?.bots || []).filter(b => b.online && b.world === MV.world && b.dim === MV.dim && at(b)).map(b => b.name).join(', ')
@@ -1837,13 +1859,13 @@ cvMap.addEventListener('pointermove', e => {
     const p = pinchState(); const r = cvMap.getBoundingClientRect()
     MV.ppb = Math.max(PPB_MIN, Math.min(PPB_MAX, pinch.ppb0 * p.d / pinch.d0))
     MV.x = pinch.wx - (p.mx - r.left - r.width / 2) / MV.ppb; MV.z = pinch.wz - (p.my - r.top - r.height / 2) / MV.ppb
-    drawMap(); return
+    requestDraw(); return
   }
   const r = cvMap.getBoundingClientRect()
   const bx = Math.floor(MV.x + (e.clientX - r.left - r.width / 2) / MV.ppb); const bz = Math.floor(MV.z + (e.clientY - r.top - r.height / 2) / MV.ppb)
   if (MV.drag) {
     if (Math.hypot(e.clientX - MV.drag.x, e.clientY - MV.drag.z) > 3 && !MV.drag.moved) { MV.drag.moved = true; MV.follow = false; $('mapFollow').checked = false }
-    if (MV.drag.moved) { MV.x = MV.drag.cx - (e.clientX - MV.drag.x) / MV.ppb; MV.z = MV.drag.cz - (e.clientY - MV.drag.z) / MV.ppb; drawMap() }
+    if (MV.drag.moved) { MV.x = MV.drag.cx - (e.clientX - MV.drag.x) / MV.ppb; MV.z = MV.drag.cz - (e.clientY - MV.drag.z) / MV.ppb; requestDraw() }
     return
   }
   const m = MV.live; const extra = []; let block = ''
@@ -1856,7 +1878,7 @@ cvMap.addEventListener('pointermove', e => {
   $('mapTip').textContent = `(${bx}, ${bz})${block}${extra.length ? ' · ' + extra.join(', ') : ''} · ${MV.ppb >= 1 ? `1블록 ${+MV.ppb.toFixed(1)}칸` : `1칸 ${+(1 / MV.ppb).toFixed(1)}블록`}`
 })
 const mapDragEnd = e => {
-  touches.delete(e.pointerId)
+  touches.delete(e.pointerId); requestDraw() // (stopped moving: the mobs' faces again)
   if (pinch) { // (a finger lifted off a pinch: no click; the other one, if still down, drags from here)
     if (touches.size < 2) {
       pinch = null; try { localStorage.setItem('mapPpb', String(MV.ppb)) } catch {}
