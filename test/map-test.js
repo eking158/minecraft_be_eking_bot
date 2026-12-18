@@ -33,6 +33,7 @@ const cellAt = (d, x, z) => { const size = 2 * d.r + 1; const i = (z - d.center.
   mob(914, 'zombie_nautilus', { properties: { ints: [{ index: 0, value: 1 }], floats: [] } })
   mob(915, 'sheep', { metadata: [{ key: 'color', value: 14 }] })
   mob(916, 'wolf', { metadata: [{ key: 'variant', value: 99 }] }) // (a number we don't know: just 늑대)
+  mob(917, 'villager_v2', { metadata: [{ key: 'variant', value: 5 }, { key: 'mark_variant', value: 1 }] }) // (a desert librarian)
   m.say('Eking The God', '!chest add 창고 -6 64 -6'); await m.wait(300)
 
   let { d } = await map(16)
@@ -52,6 +53,7 @@ const cellAt = (d, x, z) => { const size = 2 * d.r + 1; const i = (z - d.center.
   check('… kinds: cold pig (property), siamese cat, brown horse with white dots, coral zombie nautilus, red sheep',
     kindOf(911)?.ko === '한대 돼지' && kindOf(911).variant === 'cold' && kindOf(912)?.ko === '샴 고양이' && kindOf(912).variant === 'siamese' &&
     kindOf(913)?.ko === '갈색 말 (흰 점)' && kindOf(914)?.ko === '산호 좀비 앵무조개' && kindOf(915)?.ko === '빨간 양', JSON.stringify([911, 912, 913, 914, 915].map(kindOf)))
+  check('… a villager: biome and job in the name, the biome for the face badge', kindOf(917)?.ko === '사막 사서 주민' && kindOf(917).biome === 'desert' && kindOf(917).variant === 'librarian', JSON.stringify(kindOf(917)))
   check('… an unknown kind number: the plain name, no kind', kindOf(916)?.ko === '늑대' && !('variant' in kindOf(916)) && kindOf(902)?.ko === '소' && !('variant' in kindOf(902)), JSON.stringify([kindOf(916), kindOf(902)]))
   check('… an arrow is no mob', !d.mobs.some(x => x.type === 'arrow'), JSON.stringify(d.mobs.map(x => x.type)))
   check('… the player', d.players.some(p => p.name === 'Steve' && p.x === 2.5), JSON.stringify(d.players))

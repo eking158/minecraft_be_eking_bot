@@ -268,6 +268,9 @@ const VARIANT_KO = {
 }
 VARIANT_KO.trader_llama = VARIANT_KO.llama
 const HORSE_MARKS = ['', '흰 발', '흰 얼룩', '흰 점', '검은 점']
+// a villager's clothes (mark_variant, Mojang villager_v2.json): the map puts a small badge for it on the face
+const VILLAGER_BIOMES = ['plains', 'desert', 'jungle', 'savanna', 'snow', 'swamp', 'taiga']
+const VILLAGER_BIOME_KO = { plains: '평원', desert: '사막', jungle: '정글', savanna: '사바나', snow: '눈', swamp: '늪', taiga: '타이가' }
 const WOOL = ['흰', '주황', '자홍', '하늘색', '노란', '연두', '분홍', '회색', '회백색', '청록', '보라', '파란', '갈색', '초록', '빨간', '검은']
 // a mob's kind: { key, ko } (key: for the web map's picture; ko: its whole name) or null when it has no kinds / not known yet
 function mobVariant (mob) {
@@ -278,10 +281,12 @@ function mobVariant (mob) {
   else if (VARIANT_OF[t] && Number.isInteger(mob.variant)) key = VARIANT_OF[t][mob.variant] || null
   let word = key != null ? VARIANT_KO[t]?.[key] : null
   if (t === 'sheep' && Number.isInteger(mob.color)) { key = String(mob.color); word = WOOL[mob.color] }
-  if (key == null || word == null) return null
+  const biome = t === 'villager_v2' ? VILLAGER_BIOMES[mob.markVariant] || null : null
+  if ((key == null || word == null) && !biome) return null
   let ko = word ? `${word} ${base}` : base
+  if (biome) ko = `${VILLAGER_BIOME_KO[biome]} ${ko}` // ("사막 사서 주민")
   if (t === 'horse' && HORSE_MARKS[mob.markVariant]) ko += ` (${HORSE_MARKS[mob.markVariant]})`
-  return { key, ko }
+  return { key: word == null ? null : key, ko, ...(biome ? { biome } : {}) }
 }
 // accepts "크리퍼", "creeper", "minecraft:creeper", "좀비 주민"
 function resolveMob (text) {
@@ -2383,7 +2388,7 @@ async function start () {
         r, center: { x: bx, z: bz }, dimension: dim, palette, cells: terrain ? cells : [], heights: terrain ? heights : [],
         me: { ...at(me), y: fy, yaw: state.me.yaw || 0, health: state.me.health ?? null, maxHealth: state.me.maxHealth ?? 20, hunger: state.me.hunger ?? null, air: airBubbles(), name: myName() }, // (the map tab's table: every bot's numbers)
         players: [...state.entities.values()].filter(e => near(e.pos)).map(e => ({ name: e.name, ...at(e.pos) })),
-        mobs: [...state.mobs.values()].filter(m => near(m.pos) && !NOT_A_MOB.test(shortName(m.type))).map(m => { const t = shortName(m.type); const v = mobVariant(m); return { u: m.uid, type: t, ko: v?.ko || MOB_KO.get(t) || OTHER_MOB_KO[t] || t, ...(v ? { variant: v.key } : {}), kind: HOSTILE_IDS.includes(t) ? 'hostile' : MOB_KO.has(t) ? 'neutral' : 'animal', named: !!m.named, ...at(m.pos) } }),
+        mobs: [...state.mobs.values()].filter(m => near(m.pos) && !NOT_A_MOB.test(shortName(m.type))).map(m => { const t = shortName(m.type); const v = mobVariant(m); return { u: m.uid, type: t, ko: v?.ko || MOB_KO.get(t) || OTHER_MOB_KO[t] || t, ...(v?.key != null ? { variant: v.key } : {}), ...(v?.biome ? { biome: v.biome } : {}), kind: HOSTILE_IDS.includes(t) ? 'hostile' : MOB_KO.has(t) ? 'neutral' : 'animal', named: !!m.named, ...at(m.pos) } }),
         items: [...state.droppedItems.values()].filter(it => near(it.pos)).slice(0, 100).map(it => ({ u: it.uid, id: it.name, name: itemLabel(it.name), count: it.count, ...at(it.pos) })),
         path: state.nav?.path ? state.nav.path.slice(state.nav.i || 0, (state.nav.i || 0) + 300).map(p => ({ x: p.x + 0.5, z: p.z + 0.5 })) : [],
         goto: gotoTarget ? { x: gotoTarget.x, z: gotoTarget.z } : null,

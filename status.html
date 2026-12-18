@@ -358,6 +358,7 @@
         <span><i style="background:#d08a10;border-radius:0"></i>중립 몹 (주황 테두리)</span>
         <span><i style="background:#202020;border-radius:0"></i>동물 (검은 테두리)</span>
         <span><i style="background:#ffffff;border-radius:0;border:1px solid #111"></i>이름표 붙은 몹 (흰 테두리)</span>
+        <span><img src="mc/item/cactus.png" alt="">주민 얼굴 위 작은 그림 = 사는 바이옴 (밀 평원, 선인장 사막, 코코아콩 정글, 아카시아 묘목 사바나, 눈덩이 눈, 파란 난초 늪, 달콤한 열매 타이가)</span>
         <span><img src="mc/item/apple.png" alt="">떨어진 아이템</span>
         <span><i style="background:#22d3ee;border-radius:0;height:3px"></i>걷는 경로</span>
         <span><b style="color:#ef4444;font-size:14px;margin-right:4px">✕</b>봇이 가는 곳 (걸어가는 목적지)</span>
@@ -1656,6 +1657,8 @@ const VARIANT_TEX = {
   panda: k => ['v1.21.4/entity/panda/' + (k === 'normal' ? 'panda' : k + '_panda') + '.png', 9, 15, 13, 10]
 }
 VARIANT_TEX.trader_llama = VARIANT_TEX.llama
+// villager clothes → the badge on its face (평원 밀, 사막 선인장, 정글 코코아콩, 사바나 아카시아 묘목, 눈 눈덩이, 늪 파란 난초, 타이가 달콤한 열매)
+const BIOME_BADGE = { plains: 'wheat', desert: 'cactus', jungle: 'cocoa_beans', savanna: 'acacia_sapling', snow: 'snowball', swamp: 'blue_orchid', taiga: 'sweet_berries' }
 const faceOf = mob => (mob.variant != null && VARIANT_TEX[mob.type]?.(mob.variant)) || FACES[mob.type]
 // no face for it (horses, rabbits, fish, frogs… — or one we couldn't crop well): its spawn egg's icon
 const EGG = { villager_v2: 'villager', zombie_villager_v2: 'zombie_villager', zombie_pigman: 'zombified_piglin', evocation_illager: 'evoker', tropicalfish: 'tropical_fish' }
@@ -1842,6 +1845,11 @@ function drawMap () {
   const box = (x, z, sz, fill, stroke) => { ctx.fillStyle = fill; ctx.fillRect(X(x) - sz / 2, Z(z) - sz / 2, sz, sz); if (stroke) { ctx.lineWidth = 2 * dpr; ctx.strokeStyle = stroke; ctx.strokeRect(X(x) - sz / 2, Z(z) - sz / 2, sz, sz) } }
   const label = (x, z, text, color) => { ctx.font = `${11 * dpr}px Galmuri11, system-ui, sans-serif`; ctx.lineWidth = 3 * dpr; ctx.strokeStyle = 'rgba(0,0,0,.75)'; ctx.strokeText(text, X(x) + 6 * dpr, Z(z) - 6 * dpr); ctx.fillStyle = color; ctx.fillText(text, X(x) + 6 * dpr, Z(z) - 6 * dpr) }
   const pic = (x, z, im, src, sz, ring) => { const px = X(x) - sz / 2; const pz = Z(z) - sz / 2; ctx.fillStyle = ring; ctx.fillRect(px - dpr, pz - dpr, sz + 2 * dpr, sz + 2 * dpr); if (src) ctx.drawImage(im, src[0], src[1], src[2], src[3], px, pz, sz, sz); else ctx.drawImage(im, px, pz, sz, sz) }
+  // a villager's biome clothes: a small item icon, no background, on the bottom-right of its face
+  const biomeBadge = (x, z, biome, sz) => {
+    const bi = BIOME_BADGE[biome] && img(`mc/item/${BIOME_BADGE[biome]}.png`); if (!bi) return
+    const b = Math.max(6 * dpr, sz * 0.42); ctx.drawImage(bi, X(x) + sz / 2 - b, Z(z) + sz / 2 - b, b, b)
+  }
   // mobs, items, players (ours and the other bots' — each once)
   const drawn = new Set()
   // (only what's on the canvas; while a finger or the mouse moves the map, mobs as plain coloured squares — hundreds of
@@ -1858,7 +1866,7 @@ function drawMap () {
         let f = faceOf(mob); let im = f && img('mc/tex/' + f[0])
         if (!im && f && f !== FACES[mob.type] && FACES[mob.type]) { f = FACES[mob.type]; im = img('mc/tex/' + f[0]) } // (that kind's picture not there yet / missing: the plain one)
         const egg = !im && img(eggIcon(mob.type))
-        if (im) pic(mob.x, mob.z, im, f.slice(1), face, ring); else if (egg) pic(mob.x, mob.z, egg, null, face, ring); else dot(mob.x, mob.z, unit * 0.6, { hostile: '#ef4444', neutral: '#f59e0b' }[mob.kind] || '#facc15', mob.named ? '#fff' : '#111')
+        if (im) { pic(mob.x, mob.z, im, f.slice(1), face, ring); if (mob.biome) biomeBadge(mob.x, mob.z, mob.biome, face) } else if (egg) pic(mob.x, mob.z, egg, null, face, ring); else dot(mob.x, mob.z, unit * 0.6, { hostile: '#ef4444', neutral: '#f59e0b' }[mob.kind] || '#facc15', mob.named ? '#fff' : '#111')
       }
     }
     // (our own bots are players too, seen by the others: they're drawn as their arrow with the manager's name —
