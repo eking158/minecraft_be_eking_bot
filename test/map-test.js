@@ -20,6 +20,19 @@ const cellAt = (d, x, z) => { const size = 2 * d.r + 1; const i = (z - d.center.
   m.client.emit('add_entity', { runtime_id: 902n, unique_id: -902n, entity_type: 'minecraft:cow', position: { x: -2.5, y: 64, z: 4.5 }, metadata: [] })
   m.client.emit('add_entity', { runtime_id: 903n, unique_id: -903n, entity_type: 'minecraft:arrow', position: { x: 1.5, y: 64, z: 1.5 }, metadata: [] })
   m.client.emit('add_player', { runtime_id: 990n, username: 'Steve', position: { x: 2.5, y: 65.62, z: 2.5 } })
+  // kinds of one mob: a cold pig (property, by the list the server sent first), a siamese cat, a horse with white dots,
+  // a coral zombie nautilus, a red sheep
+  const nbt = require('prismarine-nbt')
+  const propList = (type, props) => ({ nbt: nbt.comp({ type: nbt.string(type), properties: nbt.list(nbt.comp(props.map(([name, en]) => ({ name: nbt.string(name), type: nbt.int(3), enum: nbt.list(nbt.string(en)) })))) }) })
+  m.client.emit('sync_entity_property', propList('minecraft:pig', [['minecraft:climate_variant', ['temperate', 'warm', 'cold']], ['minecraft:sound_variant', ['default', 'big']]]))
+  m.client.emit('sync_entity_property', propList('minecraft:zombie_nautilus', [['minecraft:variant', ['default', 'coral']]]))
+  const mob = (id, type, extra) => m.client.emit('add_entity', { runtime_id: BigInt(id), unique_id: BigInt(-id), entity_type: 'minecraft:' + type, position: { x: -12.5, y: 64, z: 12.5 }, metadata: [], ...extra })
+  mob(911, 'pig', { properties: { ints: [{ index: 0, value: 2 }, { index: 1, value: 1 }], floats: [] } })
+  mob(912, 'cat', { metadata: [{ key: 'variant', value: 3 }] })
+  mob(913, 'horse', { metadata: [{ key: 'variant', value: 3 }, { key: 'mark_variant', value: 3 }] })
+  mob(914, 'zombie_nautilus', { properties: { ints: [{ index: 0, value: 1 }], floats: [] } })
+  mob(915, 'sheep', { metadata: [{ key: 'color', value: 14 }] })
+  mob(916, 'wolf', { metadata: [{ key: 'variant', value: 99 }] }) // (a number we don't know: just 늑대)
   m.say('Eking The God', '!chest add 창고 -6 64 -6'); await m.wait(300)
 
   let { d } = await map(16)
@@ -35,6 +48,11 @@ const cellAt = (d, x, z) => { const size = 2 * d.r + 1; const i = (z - d.center.
     check('api/map?t=0: no blocks (cells empty) but the mobs, players and us', res.status === 200 && e.cells.every(c => c === -1) && e.palette.length === 0 && e.mobs.length >= 1 && e.players.length === 1 && !!e.me, `cells ${e.cells.filter(c => c !== -1).length}, mobs ${e.mobs.length}`)
   }
   check('… zombie hostile, cow an animal', d.mobs.some(x => x.type === 'zombie' && x.kind === 'hostile') && d.mobs.some(x => x.type === 'cow' && x.kind === 'animal' && x.ko === '소'), JSON.stringify(d.mobs))
+  const kindOf = id => d.mobs.find(x => x.u === String(-id))
+  check('… kinds: cold pig (property), siamese cat, brown horse with white dots, coral zombie nautilus, red sheep',
+    kindOf(911)?.ko === '한대 돼지' && kindOf(911).variant === 'cold' && kindOf(912)?.ko === '샴 고양이' && kindOf(912).variant === 'siamese' &&
+    kindOf(913)?.ko === '갈색 말 (흰 점)' && kindOf(914)?.ko === '산호 좀비 앵무조개' && kindOf(915)?.ko === '빨간 양', JSON.stringify([911, 912, 913, 914, 915].map(kindOf)))
+  check('… an unknown kind number: the plain name, no kind', kindOf(916)?.ko === '늑대' && !('variant' in kindOf(916)) && kindOf(902)?.ko === '소' && !('variant' in kindOf(902)), JSON.stringify([kindOf(916), kindOf(902)]))
   check('… an arrow is no mob', !d.mobs.some(x => x.type === 'arrow'), JSON.stringify(d.mobs.map(x => x.type)))
   check('… the player', d.players.some(p => p.name === 'Steve' && p.x === 2.5), JSON.stringify(d.players))
   check('… the chest', d.chests.some(c => c.name === '창고' && c.x === -5.5), JSON.stringify(d.chests))

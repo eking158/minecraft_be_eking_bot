@@ -1644,6 +1644,19 @@ const FACES = {
   snow_golem: ['entity/snow_golem/snow_golem.png', 8, 8, 8, 8], wither: ['entity/wither/wither.png', 8, 8, 8, 8], npc: ['entity/villager/villager.png', 8, 8, 8, 10],
   player: ['entity/player/wide/steve.png', 8, 8, 8, 8]
 }
+// kinds of one mob (the bot sends mob.variant: see VARIANT_OF in bot.js): the same crop as FACES, from that kind's texture
+// (pig / cow / chicken: the newest textures, which have the climate kinds; the crops checked by eye, 2026-12-18)
+const VARIANT_TEX = {
+  pig: k => ['entity/pig/pig_' + k + '.png', 8, 8, 8, 8], cow: k => ['entity/cow/cow_' + k + '.png', 6, 6, 8, 8],
+  chicken: k => ['entity/chicken/chicken_' + k + '.png', 3, 3, 4, 6],
+  cat: k => ['v1.21.4/entity/cat/' + ({ tuxedo: 'black', british: 'british_shorthair', black: 'all_black' }[k] || k) + '.png', 5, 5, 5, 4],
+  wolf: k => ['v1.21.4/entity/wolf/wolf' + (k === 'pale' ? '' : '_' + k) + '.png', 4, 4, 6, 6],
+  llama: k => ['v1.21.4/entity/llama/' + k + '.png', 6, 20, 8, 8], fox: k => ['v1.21.4/entity/fox/' + (k === 'arctic' ? 'snow_fox' : 'fox') + '.png', 7, 11, 8, 6],
+  mooshroom: k => ['v1.21.4/entity/cow/' + k + '_mooshroom.png', 6, 6, 8, 8],
+  panda: k => ['v1.21.4/entity/panda/' + (k === 'normal' ? 'panda' : k + '_panda') + '.png', 9, 15, 13, 10]
+}
+VARIANT_TEX.trader_llama = VARIANT_TEX.llama
+const faceOf = mob => (mob.variant != null && VARIANT_TEX[mob.type]?.(mob.variant)) || FACES[mob.type]
 // no face for it (horses, rabbits, fish, frogs… — or one we couldn't crop well): its spawn egg's icon
 const EGG = { villager_v2: 'villager', zombie_villager_v2: 'zombie_villager', zombie_pigman: 'zombified_piglin', evocation_illager: 'evoker', tropicalfish: 'tropical_fish' }
 const eggIcon = type => `mc/item/${EGG[type] || type}_spawn_egg.png`
@@ -1842,7 +1855,8 @@ function drawMap () {
         if (!on(mob.x, mob.z) || (mob.u && drawn.has('m' + mob.u))) continue; drawn.add('m' + mob.u)
         const ring = mob.named ? '#ffffff' : { hostile: '#c0261b', neutral: '#d08a10' }[mob.kind] || '#202020'
         if (moving) { ctx.fillStyle = ring; ctx.fillRect(X(mob.x) - face / 2, Z(mob.z) - face / 2, face, face); continue }
-        const f = FACES[mob.type]; const im = f && img('mc/tex/' + f[0])
+        let f = faceOf(mob); let im = f && img('mc/tex/' + f[0])
+        if (!im && f && f !== FACES[mob.type] && FACES[mob.type]) { f = FACES[mob.type]; im = img('mc/tex/' + f[0]) } // (that kind's picture not there yet / missing: the plain one)
         const egg = !im && img(eggIcon(mob.type))
         if (im) pic(mob.x, mob.z, im, f.slice(1), face, ring); else if (egg) pic(mob.x, mob.z, egg, null, face, ring); else dot(mob.x, mob.z, unit * 0.6, { hostile: '#ef4444', neutral: '#f59e0b' }[mob.kind] || '#facc15', mob.named ? '#fff' : '#111')
       }

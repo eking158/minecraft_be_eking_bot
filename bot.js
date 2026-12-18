@@ -234,6 +234,55 @@ const OTHER_MOB_KO = { cow: '소', pig: '돼지', sheep: '양', chicken: '닭', 
   camel: '낙타', strider: '스트라이더', villager_v2: '주민', villager: '주민', cat: '고양이', parrot: '앵무새', fox: '여우', squid: '오징어', glow_squid: '발광 오징어',
   cod: '대구', salmon: '연어', tropicalfish: '열대어', pufferfish: '복어', turtle: '거북', axolotl: '아홀로틀', frog: '개구리', armadillo: '아르마딜로', sniffer: '스니퍼' }
 const mobLabel = id => MOB_KO.get(id) || OTHER_MOB_KO[id] || id
+// kinds of one mob (the web map's icon and name): what the server sends → [key, Korean word in front of the name].
+// Sources: live (2026-12-18, 2025 Survival: pig/cow/chicken climate, cat 0–10, wolf, horse, llama, fox, mooshroom,
+// panda) and Mojang's bedrock-samples behavior_pack/entities/*.json for the numbers (wolf, horse markings,
+// parrot, rabbit, axolotl, frog, villager, sheep wool = dye order, zombie nautilus) — see docs/mob-variants.md
+const CLIMATE = { temperate: '온대', warm: '열대', cold: '한대' }
+const VARIANT_OF = {
+  cat: ['white', 'tuxedo', 'red', 'siamese', 'british', 'calico', 'persian', 'ragdoll', 'tabby', 'black', 'jellie'],
+  wolf: ['pale', 'ashen', 'black', 'chestnut', 'rusty', 'snowy', 'spotted', 'striped', 'woods'],
+  horse: ['white', 'creamy', 'chestnut', 'brown', 'black', 'gray', 'darkbrown'],
+  llama: ['creamy', 'white', 'brown', 'gray'], trader_llama: ['creamy', 'white', 'brown', 'gray'],
+  fox: ['red', 'arctic'], mooshroom: ['red', 'brown'],
+  panda: ['normal', 'lazy', 'worried', 'playful', 'brown', 'weak', 'aggressive'],
+  parrot: ['red', 'blue', 'green', 'cyan', 'silver'],
+  rabbit: ['brown', 'white', 'black', 'splotched', 'desert', 'salt'],
+  axolotl: ['lucy', 'cyan', 'gold', 'wild', 'blue'],
+  frog: ['temperate', 'cold', 'warm'],
+  villager_v2: ['unskilled', 'farmer', 'fisherman', 'shepherd', 'fletcher', 'librarian', 'cartographer', 'cleric', 'armorer', 'weaponsmith', 'toolsmith', 'butcher', 'leatherworker', 'mason', 'nitwit']
+}
+const VARIANT_KO = {
+  cat: { white: '흰', tuxedo: '턱시도', red: '주황', siamese: '샴', british: '브리티시 쇼트헤어', calico: '삼색', persian: '페르시안', ragdoll: '랙돌', tabby: '얼룩', black: '검은', jellie: '젤리' },
+  wolf: { pale: '창백한', ashen: '잿빛', black: '검은', chestnut: '밤색', rusty: '적갈색', snowy: '눈', spotted: '점박이', striped: '줄무늬', woods: '숲' },
+  horse: { white: '흰', creamy: '크림색', chestnut: '밤색', brown: '갈색', black: '검은', gray: '회색', darkbrown: '진갈색' },
+  llama: { creamy: '크림색', white: '흰', brown: '갈색', gray: '회색' },
+  fox: { red: '', arctic: '흰' }, mooshroom: { red: '빨간', brown: '갈색' },
+  panda: { normal: '', lazy: '게으른', worried: '걱정 많은', playful: '장난꾸러기', brown: '갈색', weak: '약한', aggressive: '공격적인' },
+  parrot: { red: '빨간', blue: '파란', green: '초록', cyan: '하늘색', silver: '회색' },
+  rabbit: { brown: '갈색', white: '흰', black: '검은', splotched: '흰 얼룩', desert: '금색', salt: '소금후추' },
+  axolotl: { lucy: '분홍', cyan: '청록', gold: '금색', wild: '야생', blue: '파란' },
+  frog: CLIMATE, pig: CLIMATE, cow: CLIMATE, chicken: CLIMATE,
+  villager_v2: { unskilled: '직업 없는', farmer: '농부', fisherman: '어부', shepherd: '양치기', fletcher: '화살 제조인', librarian: '사서', cartographer: '지도 제작자', cleric: '성직자', armorer: '갑옷 제조인', weaponsmith: '무기 대장장이', toolsmith: '도구 대장장이', butcher: '도살업자', leatherworker: '가죽 세공인', mason: '석공', nitwit: '멍청이' },
+  zombie_nautilus: { default: '', coral: '산호' }
+}
+VARIANT_KO.trader_llama = VARIANT_KO.llama
+const HORSE_MARKS = ['', '흰 발', '흰 얼룩', '흰 점', '검은 점']
+const WOOL = ['흰', '주황', '자홍', '하늘색', '노란', '연두', '분홍', '회색', '회백색', '청록', '보라', '파란', '갈색', '초록', '빨간', '검은']
+// a mob's kind: { key, ko } (key: for the web map's picture; ko: its whole name) or null when it has no kinds / not known yet
+function mobVariant (mob) {
+  const t = shortName(mob.type); const base = mobLabel(t)
+  let key = null
+  if (mob.props?.climate_variant && CLIMATE[mob.props.climate_variant]) key = mob.props.climate_variant // pig, cow, chicken
+  else if (t === 'zombie_nautilus' && mob.props?.variant) key = String(mob.props.variant)
+  else if (VARIANT_OF[t] && Number.isInteger(mob.variant)) key = VARIANT_OF[t][mob.variant] || null
+  let word = key != null ? VARIANT_KO[t]?.[key] : null
+  if (t === 'sheep' && Number.isInteger(mob.color)) { key = String(mob.color); word = WOOL[mob.color] }
+  if (key == null || word == null) return null
+  let ko = word ? `${word} ${base}` : base
+  if (t === 'horse' && HORSE_MARKS[mob.markVariant]) ko += ` (${HORSE_MARKS[mob.markVariant]})`
+  return { key, ko }
+}
 // accepts "크리퍼", "creeper", "minecraft:creeper", "좀비 주민"
 function resolveMob (text) {
   const t = String(text || '').trim().toLowerCase().replace(/^minecraft:/, '').replace(/\s+/g, ' ')
@@ -1102,7 +1151,7 @@ async function start () {
   client.on('set_player_game_type', p => log('move', `게임 모드 변경: ${p.gamemode}`))
   client.on('set_entity_data', p => {
     const mob = state.mobs.get(String(p.runtime_entity_id))
-    if (mob) noteMobData(mob, p.metadata)
+    if (mob) { noteMobProps(mob, p.properties); noteMobData(mob, p.metadata) }
     if (String(p.runtime_entity_id) !== state.me.runtimeId) return
     // air supply (in ticks; 300 = 10 bubbles): shown by !health / !air and on the web page
     for (const m of p.metadata || []) {
@@ -1506,9 +1555,20 @@ async function start () {
     if (p.unique_id !== undefined) state.uniqueToRuntime.set(String(p.unique_id), id)
   })
 
+  // mob properties (a pig's climate variant, ...): the server lists each kind's properties once (sync_entity_property,
+  // their names and enum values), then sends a mob's values by number in add_entity / set_entity_data
+  client.on('sync_entity_property', p => {
+    try {
+      const v = require('prismarine-nbt').simplify(p.nbt)
+      const type = shortName(v.type); if (!type) return
+      state.entityProps = state.entityProps || new Map()
+      state.entityProps.set(type, (v.properties || []).map(d => ({ name: shortName(d.name), type: d.type, enum: d.enum || null })))
+    } catch (err) { log('event', `sync_entity_property 읽기 실패: ${err.message}`) }
+  })
   client.on('add_entity', p => {
     const id = String(p.runtime_id)
     state.mobs.set(id, { type: p.entity_type, pos: { ...p.position }, uid: String(p.unique_id), seenAddAt: Date.now() })
+    noteMobProps(state.mobs.get(id), p.properties)
     if (/wither(?!_skeleton)/.test(p.entity_type) && state.me.pos) log('boss', `나타남: ${p.entity_type} (${fmt(p.position)}, ${dist3d(p.position, state.me.pos).toFixed(1)}블록)`) // (the wither and its skulls)
     noteMobData(state.mobs.get(id), p.metadata)
     state.uniqueToRuntime.set(String(p.unique_id), id)
@@ -1735,6 +1795,22 @@ async function start () {
     })
     return best
   }
+  // { ints: [{index, value}], floats: [...] } → mob.props { climate_variant: 'cold', ... } (by the kind's list)
+  function noteMobProps (mob, props) {
+    if (!mob || !props) return
+    const defs = state.entityProps?.get(shortName(mob.type)) || []
+    for (const e of [...(props.ints || []), ...(props.floats || [])]) {
+      const d = defs[e.index]; const name = d?.name || `#${e.index}`
+      mob.props = mob.props || {}
+      mob.props[name] = d?.enum && Number.isInteger(e.value) ? d.enum[e.value] ?? e.value : d?.type === 2 ? !!e.value : e.value
+    }
+  }
+  function noteMobVariantSeen (mob) { // (one log line per kind and variant combination: what the server really sends)
+    const k = `${shortName(mob.type)} v=${mob.variant ?? '-'} m=${mob.markVariant ?? '-'}${mob.color != null ? ` c=${mob.color}` : ''} ${JSON.stringify(mob.props || {})} → ${mobVariant(mob)?.ko || '-'}`
+    state.variantsSeen = state.variantsSeen || new Set()
+    if (state.variantsSeen.has(k) || state.variantsSeen.size > 400) return
+    state.variantsSeen.add(k); log('mob', `몹 종류 값: ${k}`)
+  }
   function noteMobData (mob, metadata) {
     for (const m of metadata || []) {
       if (m.key === 'flags' && m.value && typeof m.value === 'object') {
@@ -1743,10 +1819,12 @@ async function start () {
       if (m.key === 'nametag') mob.named = !!String(m.value || '').trim()
       if (m.key === 'variant') mob.variant = Number(m.value) // (a villager's profession)
       if (m.key === 'mark_variant') mob.markVariant = Number(m.value)
+      if (m.key === 'color') mob.color = Number(m.value) // (a sheep's wool)
       if (m.key === 'boundingbox_width' && Number(m.value) > 0) mob.width = Number(m.value) // (slimes, magma cubes: their size)
       if (m.key === 'boundingbox_height' && Number(m.value) > 0) mob.height = Number(m.value)
       if (m.key === 'owner_eid') mob.owned = m.value !== undefined && String(m.value) !== '-1' && String(m.value) !== '0'
     }
+    if (mob.type && !HOSTILE_IDS.includes(shortName(mob.type)) || /nautilus/.test(mob.type || '')) noteMobVariantSeen(mob)
     // seen once as someone's (tamed, leashed, named, bred / fed into love mode, born as a baby, saddled...): it stays
     // someone's for good, even after the leash comes off or the baby grows up (remembered across restarts)
     if (mob.uid && !HOSTILE_IDS.includes(shortName(mob.type)) && (mob.baby || mob.tamed || mob.leashed || mob.saddled || mob.chested || mob.inlove || mob.named || mob.owned || mob.sitting) && !keptMob(mob)) {
@@ -2305,7 +2383,7 @@ async function start () {
         r, center: { x: bx, z: bz }, dimension: dim, palette, cells: terrain ? cells : [], heights: terrain ? heights : [],
         me: { ...at(me), y: fy, yaw: state.me.yaw || 0, health: state.me.health ?? null, maxHealth: state.me.maxHealth ?? 20, hunger: state.me.hunger ?? null, air: airBubbles(), name: myName() }, // (the map tab's table: every bot's numbers)
         players: [...state.entities.values()].filter(e => near(e.pos)).map(e => ({ name: e.name, ...at(e.pos) })),
-        mobs: [...state.mobs.values()].filter(m => near(m.pos) && !NOT_A_MOB.test(shortName(m.type))).map(m => { const t = shortName(m.type); return { u: m.uid, type: t, ko: MOB_KO.get(t) || OTHER_MOB_KO[t] || t, kind: HOSTILE_IDS.includes(t) ? 'hostile' : MOB_KO.has(t) ? 'neutral' : 'animal', named: !!m.named, ...at(m.pos) } }),
+        mobs: [...state.mobs.values()].filter(m => near(m.pos) && !NOT_A_MOB.test(shortName(m.type))).map(m => { const t = shortName(m.type); const v = mobVariant(m); return { u: m.uid, type: t, ko: v?.ko || MOB_KO.get(t) || OTHER_MOB_KO[t] || t, ...(v ? { variant: v.key } : {}), kind: HOSTILE_IDS.includes(t) ? 'hostile' : MOB_KO.has(t) ? 'neutral' : 'animal', named: !!m.named, ...at(m.pos) } }),
         items: [...state.droppedItems.values()].filter(it => near(it.pos)).slice(0, 100).map(it => ({ u: it.uid, id: it.name, name: itemLabel(it.name), count: it.count, ...at(it.pos) })),
         path: state.nav?.path ? state.nav.path.slice(state.nav.i || 0, (state.nav.i || 0) + 300).map(p => ({ x: p.x + 0.5, z: p.z + 0.5 })) : [],
         goto: gotoTarget ? { x: gotoTarget.x, z: gotoTarget.z } : null,
