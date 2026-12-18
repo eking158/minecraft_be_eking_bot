@@ -58,6 +58,14 @@
   .ptable .coords input { width: 33%; }
   .ptable button, .addplace button { font-size: 12px; padding: 3px 8px; }
   button.danger { color: var(--bad); }
+  .maphead { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-bottom: 8px; font-size: 13px; color: var(--muted); }
+  .maphead h2 { margin: 0; }
+  .maphead select { font: inherit; padding: 2px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); }
+  .mapwrap { position: relative; width: 100%; max-width: 640px; }
+  #map { display: block; width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--line); background: var(--line); image-rendering: pixelated; cursor: crosshair; touch-action: manipulation; }
+  #mapTip { min-height: 1.5em; font-size: 13px; font-variant-numeric: tabular-nums; margin-top: 6px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
   .addplace { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 12px; }
   .addplace input { padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; width: 80px; }
   .addplace #addName { width: 150px; }
@@ -66,6 +74,15 @@
   .slot { border: 1px solid var(--line); border-radius: 6px; min-height: 48px; padding: 3px 4px; font-size: 11px; line-height: 1.25;
           display: flex; flex-direction: column; justify-content: space-between; background: var(--bg); min-width: 0; }
   .slot .n { color: var(--muted); font-size: 10px; }
+  .slots.armorSlots { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .picker { display: grid; gap: 6px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); font-size: 13px; }
+  .chip button { border: 0; background: none; color: var(--muted, inherit); padding: 0 4px; font-size: 14px; line-height: 1; cursor: pointer; }
+  .chip input.cnt, .pickadd input.cnt { width: 4.2em; padding: 1px 4px; }
+  .pickadd { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+  .pickadd input[list] { flex: 1; min-width: 140px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; }
+  .chestRow { display: grid; gap: 4px; padding: 8px 0; border-bottom: 1px solid var(--line); }
   .slot .i { overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; word-break: keep-all; }
   .slot .c { font-variant-numeric: tabular-nums; text-align: right; font-weight: 600; }
   .slot.empty { opacity: .45; }
@@ -76,6 +93,8 @@
   .slot.sel { outline: 2px solid var(--accent); outline-offset: -1px; }
   .invlog { list-style: none; margin: 6px 0 0; padding: 0; font-size: 12px; max-height: 220px; overflow-y: auto; }
   .invlog li { display: block; padding: 3px 0; }
+  .slot .dur { height: 3px; background: var(--line); border-radius: 2px; margin-top: 2px; overflow: hidden; }
+  .slot .durFill { height: 100%; }
   @media (max-width: 560px) { .slot { min-height: 40px; font-size: 10px; } }
   #placeMsg.ok { color: var(--ok); } #placeMsg.err { color: var(--bad); }
   #blockMsg { font-size: 13px; }
@@ -94,6 +113,192 @@
   .savebar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   #saveMsg { font-size: 13px; }
   #saveMsg.ok { color: var(--ok); } #saveMsg.err { color: var(--bad); }
+  .acct-name { font-size: 18px; font-weight: 600; overflow-wrap: anywhere; }
+  .codebox { margin-top: 10px; padding: 10px 12px; border: 1px dashed var(--accent); border-radius: 8px; background: var(--bg); }
+  .codebox ol { list-style: decimal; padding-left: 20px; margin: 0 0 8px; font-size: 13px; word-break: keep-all; overflow-wrap: anywhere; }
+  .codebox ol li { display: list-item; border: 0; padding: 1px 0; }
+  .code { font: 600 clamp(20px, 7vw, 28px)/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .08em; overflow-wrap: anywhere; user-select: all; }
+  .botbar { display: flex; gap: 6px; overflow-x: auto; margin: -4px 0 14px; padding-bottom: 4px; align-items: stretch; scrollbar-width: thin; }
+  .bot-tab { flex: 0 0 auto; display: flex; flex-direction: column; justify-content: center; gap: 1px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px;
+             background: var(--card); color: var(--text); text-decoration: none; font-size: 14px; line-height: 1.25; max-width: 180px; }
+  .bot-tab.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .bot-tab .nm { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bot-tab .gt { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); margin-right: 6px; vertical-align: 1px; }
+  .dot.ok { background: var(--ok); } .dot.mid { background: var(--warn); } .dot.bad { background: var(--bad); }
+  .botbar button { flex: 0 0 auto; }
+  .linkbtn { display: inline-block; font-size: 13px; padding: 5px 12px; border-radius: 6px; background: var(--accent); color: #fff; text-decoration: none; font-weight: 600; }
+
+  /* ---- Minecraft look (asked for 2026-12-14): the game's grey GUI panels with bevels, a dirt background, slots
+     like the inventory, stone buttons, the Galmuri pixel font (Korean included) ---- */
+  @font-face { font-family: 'Galmuri11'; src: url('https://cdn.jsdelivr.net/npm/galmuri@2.40.3/dist/Galmuri11.woff2') format('woff2'); font-display: swap; }
+  @font-face { font-family: 'Galmuri11'; font-weight: 700; src: url('https://cdn.jsdelivr.net/npm/galmuri@2.40.3/dist/Galmuri11-Bold.woff2') format('woff2'); font-display: swap; }
+  :root, :root[data-theme] {
+    --bg: #8b8b8b; --card: #c6c6c6; --text: #2b2b2b; --muted: #4f4f4f; --line: #8b8b8b;
+    --ok: #2f7d1e; --bad: #b3261e; --warn: #9a6a00; --accent: #3a56b8; --chip: #b4b4b4;
+    --hi: #ffffff; --lo: #555555; --slot: #8b8b8b; --slotHi: #ffffff; --slotLo: #373737;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #8b8b8b; --card: #c6c6c6; --text: #2b2b2b; --muted: #4f4f4f; --line: #8b8b8b; --ok: #2f7d1e; --bad: #b3261e; --warn: #9a6a00; --accent: #3a56b8; --chip: #b4b4b4; }
+  }
+  body {
+    font-family: 'Galmuri11', system-ui, "Noto Sans KR", sans-serif; font-size: 14px; color: var(--text);
+    background-color: #3b2a1e;
+    background-image: linear-gradient(rgba(0,0,0,.55), rgba(0,0,0,.55)), url('mc/tex/blocks/dirt.png');
+    background-size: auto, 64px 64px; image-rendering: pixelated;
+  }
+  header h1, header .sub, header .status { text-shadow: 2px 2px 0 #3f3f3f; }
+  header h1 { color: #ffffff; font-size: 22px; letter-spacing: .02em; }
+  header .sub { color: #d0d0d0; }
+  .status.on { color: #7cfc5a; } .status.off { color: #ff6b5a; }
+  .card {
+    background: var(--card); border: 2px solid #000; border-radius: 0;
+    box-shadow: inset 2px 2px 0 var(--hi), inset -2px -2px 0 var(--lo);
+    padding: 12px 14px;
+  }
+  .card h2 { color: #3f3f3f; font-size: 14px; font-weight: 700; }
+  li, .ptable > div, .chestRow { border-bottom-color: #a8a8a8; }
+  .chip { background: #b4b4b4; border: 2px solid #000; border-radius: 0; box-shadow: inset 1px 1px 0 #fff, inset -1px -1px 0 #555; color: #2b2b2b; }
+  button, .linkbtn, .bot-tab {
+    font-family: inherit; color: #ffffff; text-shadow: 1px 1px 0 #3f3f3f;
+    background: #6f6f6f; border: 2px solid #000; border-radius: 0;
+    box-shadow: inset 2px 2px 0 #aaaaaa, inset -2px -2px 0 #3f3f3f;
+  }
+  button:hover:not(:disabled), .bot-tab:hover, .linkbtn:hover { background: #7a83b8; box-shadow: inset 2px 2px 0 #b5bdf0, inset -2px -2px 0 #3c4270; }
+  button.primary { background: #4f8a2b; box-shadow: inset 2px 2px 0 #8fd067, inset -2px -2px 0 #2c4f17; border-color: #000; }
+  button.danger { color: #ffb4a8; }
+  .bot-tab { color: #fff; }
+  .bot-tab .gt { color: #d8d8d8; }
+  .bot-tab.on { background: #8b8b8b; box-shadow: inset 2px 2px 0 #fff, inset -2px -2px 0 #3f3f3f; outline: 2px solid #fff; outline-offset: -4px; }
+  input, select, textarea, .ptable input, .addplace input, .pickadd input[list], input[type=number], .maphead select, #worldSel {
+    font-family: inherit; background: #000 !important; color: #e0e0e0 !important; border: 2px solid #a0a0a0 !important; border-radius: 0 !important;
+  }
+  input:focus, select:focus { outline: none; border-color: #ffffff !important; }
+  input[type=checkbox] { accent-color: #4f8a2b; }
+  .num { color: #4f4f4f; }
+  .log ol, .invlog { background: rgba(0,0,0,.78); color: #e8e8e8; padding: 6px 8px; border: 2px solid #000; box-shadow: inset 2px 2px 0 #373737; }
+  .log .t { color: #a8a8a8; } .log li, .invlog li { border-bottom-color: #2b2b2b; }
+  .log .k-chat { color: #7fd0ff; } .log .k-join { color: #7cfc5a; } .log .k-leave, .log .k-warn, .log .k-error, .log .k-alert { color: #ff7b6b; }
+  .log .empty, .invlog .empty { color: #a8a8a8; }
+  #map { border: 2px solid #000; border-radius: 0; box-shadow: 0 0 0 2px #8b8b8b; }
+  .codebox { background: #000; color: #e0e0e0; border: 2px solid #a0a0a0; border-radius: 0; }
+  /* inventory slots: the game's dark-inset squares, the item's icon, the count in the corner */
+  .slots { gap: 0; grid-template-columns: repeat(9, minmax(0, 46px)); }
+  .slots.armorSlots { grid-template-columns: repeat(4, minmax(0, 46px)); }
+  .slot {
+    position: relative; aspect-ratio: 1; min-height: 0; padding: 0; border-radius: 0; background: var(--slot); border: 0;
+    box-shadow: inset 2px 2px 0 var(--slotLo), inset -2px -2px 0 var(--slotHi); align-items: center; justify-content: center;
+  }
+  .slot.empty { opacity: 1; }
+  .slot .icon { width: 72%; height: 72%; image-rendering: pixelated; pointer-events: none; }
+  .slot .i { position: absolute; inset: 3px; display: flex; align-items: center; justify-content: center; text-align: center; font-size: 9px; line-height: 1.1; color: #1f1f1f; overflow: hidden; }
+  .slot .c { position: absolute; right: 3px; bottom: 1px; font-size: 12px; font-weight: 700; color: #fff; text-shadow: 1px 1px 0 #3f3f3f; }
+  .slot .n { position: absolute; left: 3px; top: 1px; font-size: 8px; color: #d8d8d8; text-shadow: 1px 1px 0 #3f3f3f; }
+  .slot .dur { position: absolute; left: 4px; right: 4px; bottom: 4px; height: 3px; background: #000; border-radius: 0; margin: 0; }
+  .slot.sel { outline: 3px solid #fff; outline-offset: -3px; }
+  .slot.filled:hover { background: #a6a6a6; }
+  .slot.ench .icon { filter: drop-shadow(0 0 2px #c48cff) drop-shadow(0 0 1px #c48cff); }
+  .slot.food { box-shadow: inset 2px 2px 0 var(--slotLo), inset -2px -2px 0 var(--slotHi), inset 0 0 0 3px rgba(79,138,43,.5); }
+  @media (max-width: 560px) { .slots { grid-template-columns: repeat(9, minmax(0, 1fr)); } }
+  /* hearts, hunger, air: the game's HUD icons */
+  .icons { display: flex; flex-wrap: wrap; gap: 1px; margin: 4px 0 10px; min-height: 18px; }
+  .icons i { width: 18px; height: 18px; background-size: 18px 18px; image-rendering: pixelated; }
+  .hearts i { background-image: url('mc/tex/gui/sprites/hud/heart/container.png'); }
+  .hearts i.full { background-image: url('mc/tex/gui/sprites/hud/heart/full.png'), url('mc/tex/gui/sprites/hud/heart/container.png'); }
+  .hearts i.half { background-image: url('mc/tex/gui/sprites/hud/heart/half.png'), url('mc/tex/gui/sprites/hud/heart/container.png'); }
+  .foods i { background-image: url('mc/tex/gui/sprites/hud/food_empty.png'); }
+  .foods i.full { background-image: url('mc/tex/gui/sprites/hud/food_full.png'), url('mc/tex/gui/sprites/hud/food_empty.png'); }
+  .foods i.half { background-image: url('mc/tex/gui/sprites/hud/food_half.png'), url('mc/tex/gui/sprites/hud/food_empty.png'); }
+  .airs i { background-image: url('mc/tex/gui/sprites/hud/air_empty.png'); }
+  .airs i.full { background-image: url('mc/tex/gui/sprites/hud/air.png'); }
+  html, body { overflow-x: hidden; }
+  main { overflow-wrap: anywhere; }
+  .legend img { width: 14px; height: 14px; image-rendering: pixelated; vertical-align: -3px; margin-right: 4px; }
+  /* chests (asked for 2026-12-17): one box each with its name and where; a click opens its rules in an editor like the
+     creative inventory (category tabs with icons, a grid of items to click) */
+  .chestGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; margin-bottom: 10px; }
+  button.chestTile { display: flex; align-items: center; gap: 10px; text-align: left; padding: 8px 10px; min-width: 0; cursor: pointer;
+    color: #2b2b2b; text-shadow: none; background: #b4b4b4; box-shadow: inset 2px 2px 0 #fff, inset -2px -2px 0 #555; }
+  button.chestTile:hover:not(:disabled) { background: #d2d6ee; box-shadow: inset 2px 2px 0 #fff, inset -2px -2px 0 #555; }
+  .chestTile > span:last-child { min-width: 0; display: grid; gap: 2px; }
+  .chestTile .cn { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chestTile .cc { font-size: 12px; color: #4f4f4f; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .chestIco { flex: none; width: 28px; height: 30px; display: grid; grid-template-rows: 10px 20px; }
+  .chestIco i { display: block; background: #8b5a2b url('mc/tex/entity/chest/normal.png') no-repeat; background-size: 128px 128px; image-rendering: pixelated; }
+  .chestIco i:first-child { background-position: -28px -28px; } .chestIco i:last-child { background-position: -28px -66px; }
+  .placeIco { flex: none; width: 28px; height: 28px; image-rendering: pixelated; }
+  .cdrow input.nm { flex: 1; min-width: 10em; }
+  .cdrow input.xyz { width: 6.5em; }
+  .mcdlg { width: min(600px, calc(100vw - 24px)); max-height: calc(100vh - 24px); padding: 12px 14px; color: #2b2b2b; background: #c6c6c6;
+    border: 2px solid #000; box-shadow: inset 2px 2px 0 #fff, inset -2px -2px 0 #555; font-family: inherit; }
+  .mcdlg::backdrop { background: rgba(0,0,0,.6); }
+  .mcdlg [hidden] { display: none !important; }
+  #commonCard [hidden] { display: none !important; }
+  .mcdlg h3 { font-size: 13px; margin: 10px 0 4px; color: #3f3f3f; }
+  .dlghead { display: flex; align-items: center; gap: 10px; }
+  .dlghead > div { flex: 1; min-width: 0; }
+  .dlghead b { font-size: 16px; }
+  .cdtabs { display: flex; margin-top: 10px; }
+  .cdtabs button { padding: 6px 14px; }
+  .cdtabs button.on { background: #8b8b8b; outline: 2px solid #fff; outline-offset: -4px; }
+  .watchpick { display: flex; flex-wrap: wrap; gap: 4px; width: 100%; }
+  .watchpick button.on { background: #4f8a2b; color: #fff; outline: 2px solid #fff; outline-offset: -4px; }
+  .slots.cdslots, .slots.cdgrid { grid-template-columns: repeat(auto-fill, 40px) !important; }
+  .slots.cdslots { min-height: 40px; margin: 4px 0; }
+  .slots.cdgrid { max-height: 248px; overflow-y: auto; align-content: start; background: #8b8b8b; border: 2px solid #000; margin: 4px 0 0; }
+  .cdgrid .slot, .cdslots .slot { cursor: pointer; }
+  .cdgrid .slot:hover, .cdslots .slot.filled:hover { background: #a6a6a6; }
+  .cdgrid .slot.sel { outline: 3px solid #4f8a2b; outline-offset: -3px; }
+  .cdslots .slot.sel { outline: 3px solid #fff; outline-offset: -3px; }
+  .cdcats { display: flex; flex-wrap: wrap; gap: 2px; }
+  .cdcats button { width: 40px; height: 40px; padding: 0; display: grid; place-items: center; }
+  .cdcats button.on { background: #c6c6c6; outline: 2px solid #fff; outline-offset: -4px; }
+  .cdcats img { width: 24px; height: 24px; image-rendering: pixelated; }
+  .cdrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 6px; font-size: 13px; }
+  .cdrow input[type=number] { width: 5.5em; }
+  .cdrow input:not([type]) { flex: 1; min-width: 10em; }
+  .cdact { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 12px; }
+  .cdact .sp { flex: 1; }
+  /* the map tab's shared settings, a bot's own config values */
+  .cmsec { border-top: 2px solid #a8a8a8; padding-top: 8px; margin-top: 10px; }
+  .cmsec:first-of-type { border-top: 0; margin-top: 0; }
+  .cmsec h3 { font-size: 13px; margin: 0 0 6px; color: #3f3f3f; }
+  .kv { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; align-items: center; font-size: 13px; }
+  .kv input[type=number] { width: 6em; } .kv input:not([type]), .kv input[type=text], .kv input[type=password] { width: 14em; max-width: 100%; }
+  .kv .ownrow { display: flex; gap: 6px; align-items: center; justify-content: flex-end; }
+  @media (max-width: 560px) { .kv { grid-template-columns: 1fr; } .kv .ownrow { justify-content: flex-start; } }
+
+  /* the map tab: nothing but the map, as big as the window allows (square) */
+  body.maponly .grid > section:not(#mapCard):not(#placesCard):not(#chestsCard):not(#commonCard), body.maponly #botTools, body.maponly #stay { display: none !important; }
+  body.managed:not(.maponly) #placesCard, body.managed:not(.maponly) #chestsCard { display: none !important; } /* (under the manager: on the map tab, per world) */
+  body.maponly main { max-width: none; }
+  body.maponly #mapCard { grid-column: 1 / -1; }
+  body.maponly #map { max-width: min(100%, calc(100vh - 230px)) !important; margin: 0 auto; }
+  body.maponly #mapCard .legend { justify-content: center; }
+  .maptab .nm { color: #ffe27a; }
+
+  body.managed:not(.maponly) #mapCard { display: none !important; } /* (the map has its own tab) */
+  body:not(.maponly) .maponlyshow { display: none !important; }
+  body.managed .managedhide { display: none !important; } /* (under the manager these live on the map tab's shared settings) */
+  body.maponly .maponlyhide { display: none !important; }
+  .mapbots { max-width: 760px; margin: 8px auto 0; display: grid; gap: 4px; }
+  .mapbots .mb { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 6px 10px; background: rgba(0,0,0,.78); color: #fff; border: 2px solid #000; text-shadow: 1px 1px 0 #3f3f3f; }
+  .mapbots .mb:hover { background: rgba(40,40,60,.85); }
+  .mapbots .nm { color: #ffe27a; min-width: 64px; font-weight: 700; }
+  .mapbots .st { display: inline-flex; align-items: center; gap: 4px; font-size: 15px; font-variant-numeric: tabular-nums; }
+  .mapbots .st img, .mapbots .where img { width: 18px; height: 18px; image-rendering: pixelated; }
+  .mapbots .st b { min-width: 2ch; text-align: right; }
+  .mapbots .st small { color: #a8a8a8; font-size: 12px; margin-left: -2px; }
+  .mapbots .st.low b { color: #ff6b5a; }
+  .mapbots .where { display: inline-flex; align-items: center; gap: 5px; color: #d0d0d0; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .mapbots .mb.off { color: #8a8a8a; } .mapbots .mb.off .nm { color: #9a9a7a; }
+  .mappick { display: flex; flex-wrap: wrap; gap: 4px 12px; max-width: 760px; margin: 6px auto 0; padding: 6px 10px; background: rgba(0,0,0,.78); color: #fff; border: 2px solid #ffe27a; font-size: 13px; text-shadow: 1px 1px 0 #3f3f3f; }
+  .mappick .xyz { color: #ffe27a; font-variant-numeric: tabular-nums; }
+  .mappick[hidden] { display: none; }
+  .mappick .picksave { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; }
+  .mappick .picksave input { width: 120px; padding: 3px 6px; }
+  .mappick .picksave input[type=number] { width: 110px; }
+  .mappick .picksave .sub { color: #d0d0d0; }
 </style>
 </head>
 <body>
@@ -104,6 +309,16 @@
     <span id="since" class="sub"></span>
     <button type="button" id="logout" hidden style="margin-left:auto">로그아웃</button>
   </header>
+  <nav id="botbar" class="botbar" hidden aria-label="봇 목록"></nav>
+  <div id="botTools" class="addplace" hidden style="margin:-6px 0 14px">
+    <span class="sub" id="botToolsMsg"></span>
+    <button type="button" id="botStay" title="지금 봇이 있는 자리를 지켜요 (!stay)">여기 지키기 (stay)</button>
+    <button type="button" id="botUnstay" title="자리 지키기를 꺼요 (!unstay)">지키기 끄기 (unstay)</button>
+    <span class="sub" id="stayState"></span>
+    <button type="button" id="botRestart">이 봇 다시 켜기</button>
+    <button type="button" id="botRename">이 봇 이름 바꾸기</button>
+    <button type="button" id="botRemove" class="danger">이 봇 삭제</button>
+  </div>
 
   <div class="grid">
     <section class="card">
@@ -111,13 +326,51 @@
       <div class="big" id="pos">–</div>
       <div class="sub" id="moving"></div>
       <div style="margin-top:10px">체력 <span id="hpText" class="num"></span></div>
-      <div class="bar"><span id="hp" style="width:0"></span></div>
+      <div class="icons hearts" id="hpIcons"></div>
       <div>배고픔 <span id="foodText" class="num"></span></div>
-      <div class="bar food"><span id="food" style="width:0"></span></div>
+      <div class="icons foods" id="foodIcons"></div>
       <div>공기 <span id="airText" class="num"></span></div>
-      <div class="bar air"><span id="air" style="width:0"></span></div>
+      <div class="icons airs" id="airIcons"></div>
       <div class="sub" id="time"></div>
       <div class="sub" id="biome"></div>
+      <div class="sub" id="combatLine"></div>
+    </section>
+
+    <section class="card wide" id="mapCard">
+      <div class="maphead">
+        <h2>지도</h2>
+        <select id="wmWorld" title="서버 월드"></select>
+        <select id="wmDim" title="차원"><option value="overworld">지상</option><option value="nether">지옥</option><option value="end">엔드</option></select>
+        <button type="button" id="wmOut" title="멀리 보기">－</button><button type="button" id="wmIn" title="가까이 보기">＋</button>
+        <label title="봇이 움직이면 지도도 따라가요"><input type="checkbox" id="mapFollow" checked> 봇 따라가기</label>
+        <select id="mapFollowBot" class="maponlyshow" title="따라갈 봇"></select>
+        <label title="봇 주변의 몹·플레이어·아이템·경로를 2초마다 새로 받아요"><input type="checkbox" id="mapOn" checked> 실시간</label>
+        <label title="봇 주변 몇 블록까지 볼지 (지도에 점선 네모로 표시). 서버가 봇에게 약 160블록(10청크)까지 알려 줘요. 봇 페이지의 최신 블록은 64블록까지">반경 <select id="mapRadius"><option>16</option><option>32</option><option>48</option><option selected>64</option><option>96</option><option>128</option><option>160</option></select> 블록</label>
+        <span id="mapInfo"></span>
+      </div>
+      <canvas id="map" width="760" height="760" aria-label="지도: 봇들이 다녀간 곳과 이 봇 주변" style="display:block;width:100%;max-width:760px;aspect-ratio:1/1;height:auto;border:2px solid #000;background:#1d1d1d;image-rendering:pixelated;cursor:grab;touch-action:none"></canvas>
+      <div id="mapPick" class="mappick" hidden></div>
+      <div class="mapbots maponlyshow" id="mapBots"></div>
+      <div id="mapTip" class="sub"><span class="maponlyshow">끌어서 옮기고, 휠·두 손가락·－/＋로 크게·작게 봐요 (위가 북쪽). 땅은 봇들이 다녀가며 본 청크를 모은 전체 지도라서, 봇이 다시 가 보기 전까지는 예전 모습이에요. 봇·몹·플레이어·아이템·경로는 2초마다 새로 받아요. 지도를 클릭하면 그 자리의 정보, 장소로 저장, 봇 이동이 나와요</span><span class="maponlyhide">끌어서 옮기고, 휠·두 손가락·－/＋로 크게·작게 봐요 (위가 북쪽). 땅은 봇들이 본 청크를 모은 전체 지도, 이 봇 주변(점선 네모 안)은 지금 이 순간이에요. 지도를 클릭하면 그 자리의 정보가 나와요</span></div>
+      <div class="legend">
+        <span><svg width="12" height="12" viewBox="0 0 12 12" style="vertical-align:-1px;margin-right:4px"><path d="M6 1 L11 11 L6 8 L1 11 Z" fill="#ffffff" stroke="#111" stroke-width="1.5"/></svg><span class="maponlyshow">봇 (화살표가 보는 방향, 옆에 이름)</span><span class="maponlyhide">이 봇 (화살표가 보는 방향)</span></span>
+        <span class="maponlyhide"><svg width="12" height="12" viewBox="0 0 12 12" style="vertical-align:-1px;margin-right:4px"><path d="M6 1 L11 11 L6 8 L1 11 Z" fill="#facc15" stroke="#111" stroke-width="1.5"/></svg>다른 봇 (멀면 얼굴)</span>
+        <span><img src="mc/tex/entity/player/wide/steve.png" alt="" style="object-fit:none;object-position:-8px -8px;width:8px;height:8px;transform:scale(1.75);margin:0 8px 0 3px">플레이어 (스킨 얼굴)</span>
+        <span><i style="background:#c0261b;border-radius:0"></i>적대 몹 (빨간 테두리 얼굴)</span>
+        <span><i style="background:#d08a10;border-radius:0"></i>중립 몹 (주황 테두리)</span>
+        <span><i style="background:#202020;border-radius:0"></i>동물 (검은 테두리)</span>
+        <span><i style="background:#ffffff;border-radius:0;border:1px solid #111"></i>이름표 붙은 몹 (흰 테두리)</span>
+        <span><img src="mc/item/cactus.png" alt="">주민 얼굴 위 작은 그림 = 사는 바이옴 (밀 평원, 선인장 사막, 코코아콩 정글, 아카시아 묘목 사바나, 눈덩이 눈, 파란 난초 늪, 달콤한 열매 타이가)</span>
+        <span><img src="mc/item/apple.png" alt="">떨어진 아이템</span>
+        <span><i style="background:#22d3ee;border-radius:0;height:3px"></i>걷는 경로</span>
+        <span><b style="color:#ef4444;font-size:14px;margin-right:4px">✕</b>봇이 가는 곳 (걸어가는 목적지)</span>
+        <span><i style="background:#16a34a;border-radius:0"></i>지킬 자리</span>
+        <span><i style="background:#a0522d;border-radius:0;outline:1px solid #fff"></i>상자</span>
+        <span><i style="background:#a855f7;border-radius:0"></i>장소</span>
+        <span><i style="background:transparent;border:2px dashed #fff;border-radius:0;box-sizing:border-box"></i>봇이 보는 범위 (반경)</span>
+        <span><i style="background:transparent;border:2px solid #ffe27a;border-radius:0;box-sizing:border-box"></i>클릭한 곳</span>
+        <span class="maponlyhide"><i style="background:rgba(34,197,94,.6);border-radius:0"></i>지옥 도로 (초록 다 깔림, 노랑 파기만, 회색 남음)</span>
+      </div>
     </section>
 
     <section class="card">
@@ -132,13 +385,38 @@
         <button type="button" id="disconnectBtn" class="danger">접속 끊기</button>
       </div>
       <div class="sub" id="connMsg" style="margin-top:6px"></div>
-      <div class="sub" id="discordState" style="margin-top:6px"></div>
-      <h2 style="margin-top:14px">외부 접속 (터널)</h2>
-      <div id="tunnelState" class="sub"></div>
-      <div class="addplace">
+      <div class="sub managedhide" id="discordState" style="margin-top:6px"></div>
+      <h2 class="managedhide" style="margin-top:14px">외부 접속 (터널)</h2>
+      <div id="tunnelState" class="sub managedhide"></div>
+      <div class="addplace managedhide">
         <button type="button" id="tunnelOn">터널 켜기</button>
         <button type="button" id="tunnelOff" class="danger">터널 끄기</button>
       </div>
+    </section>
+
+    <section class="card" id="acctCard">
+      <h2>Xbox 계정 <span class="sub">(봇이 이 계정으로 접속해요)</span></h2>
+      <div id="acctState" class="acct-name">–</div>
+      <div id="acctSub" class="sub"></div>
+      <div id="acctCode" class="codebox" hidden>
+        <ol>
+          <li>아래 버튼으로 Microsoft 페이지를 열어요 (다른 기기에서 <b>microsoft.com/link</b> 를 직접 열어도 돼요)</li>
+          <li>코드를 입력하고 봇에 쓸 Microsoft 계정으로 로그인해요</li>
+          <li>끝나면 여기 화면이 저절로 바뀌고, 봇이 그 계정으로 다시 접속해요</li>
+        </ol>
+        <div class="code" id="acctCodeText"></div>
+        <div class="addplace" style="margin-top:8px">
+          <a id="acctLink" class="linkbtn" target="_blank" rel="noopener noreferrer" href="https://www.microsoft.com/link">microsoft.com/link 열기</a>
+          <button type="button" id="acctCopy">코드 복사</button>
+        </div>
+        <div class="sub" id="acctExpire" style="margin-top:6px"></div>
+      </div>
+      <div class="addplace">
+        <button type="button" id="acctLogin" class="primary">로그인</button>
+        <button type="button" id="acctCancel" hidden>로그인 취소</button>
+        <button type="button" id="acctLogout" class="danger">로그아웃</button>
+      </div>
+      <div class="sub" id="acctMsg" style="margin-top:6px"></div>
     </section>
 
     <section class="card">
@@ -154,9 +432,23 @@
       <div class="sub" id="mobCount" style="margin-top:6px"></div>
     </section>
 
-    <section class="card wide">
-      <h2>저장된 장소 <span class="sub">(게임에서 !save 이름 → 말한 사람 위치 저장)</span></h2>
-      <div class="ptable" id="places"></div>
+    <section class="card wide" id="placesCard">
+      <h2>저장된 장소 <span class="sub">(게임에서 !save 이름 → 말한 사람 위치 저장)</span> <label class="maponlyshow sub">이동할 봇 <select id="placeBot"></select></label></h2>
+      <div class="chestGrid" id="places"></div>
+      <dialog id="placeDlg" class="mcdlg" aria-labelledby="pdTitle">
+        <div class="dlghead"><img class="placeIco" src="mc/item/filled_map.png" alt=""><div><b id="pdTitle"></b><div class="sub" id="pdPos"></div></div><button type="button" id="pdClose" title="닫기">✕</button></div>
+        <form id="pdForm" autocomplete="off">
+          <div class="cdrow"><label for="pdName">이름</label><input id="pdName" class="nm" maxlength="30" required></div>
+          <div class="cdrow"><span>좌표</span><input id="pdX" class="xyz" type="number" step="0.1" placeholder="x" required><input id="pdY" class="xyz" type="number" step="0.1" placeholder="y" required><input id="pdZ" class="xyz" type="number" step="0.1" placeholder="z" required></div>
+          <div class="cdact">
+            <button type="submit" class="primary" id="pdSave">저장</button>
+            <button type="button" id="pdGo"></button>
+            <button type="button" id="pdTp">순간이동</button>
+            <button type="button" class="danger" id="pdDel">삭제</button>
+            <span class="sp"></span><span id="pdMsg"></span>
+          </div>
+        </form>
+      </dialog>
       <div class="sub" id="stay" style="margin-top:6px"></div>
       <form class="addplace" id="addForm" autocomplete="off">
         <input id="addName" placeholder="장소 이름" maxlength="30" required>
@@ -167,6 +459,114 @@
         <button type="button" id="addBot">봇 위치로 추가</button>
         <span id="placeMsg"></span>
       </form>
+    </section>
+
+    <section class="card wide" id="chestsCard">
+      <h2>상자 <span class="sub">(월드마다 따로 · 같은 월드의 봇끼리 같이 써요 · 게임에서 !chest 로도 관리)</span></h2>
+      <div id="chestList" class="chestGrid"></div>
+      <form class="addplace" id="chestForm" autocomplete="off">
+        <input id="chestName" placeholder="상자 이름" maxlength="30" required>
+        <input id="chestX" type="number" step="1" placeholder="x">
+        <input id="chestY" type="number" step="1" placeholder="y">
+        <input id="chestZ" type="number" step="1" placeholder="z">
+        <button type="submit" class="primary">좌표로 추가</button>
+        <button type="button" id="chestNear">봇 근처 상자로 추가</button>
+        <span id="chestMsg"></span>
+      </form>
+      <div class="sub" style="margin-top:6px">상자를 누르면 넣을 것·뺄 것을 정하고, 복사하거나 지울 수 있어요 · 넣을 것: 봇이 가지고 있으면 전부 넣어요 · 뺄 것: 봇이 그 개수만큼 갖도록 꺼내요</div>
+      <dialog id="chestDlg" class="mcdlg" aria-labelledby="cdName">
+        <div class="dlghead"><span class="chestIco"><i></i><i></i></span><div><b id="cdName"></b><div class="sub" id="cdPos"></div></div><button type="button" id="cdClose" title="닫기">✕</button></div>
+        <div class="cdtabs"><button type="button" data-k="put">넣을 것</button><button type="button" data-k="take">뺄 것</button></div>
+        <div class="sub" id="cdHint"></div>
+        <div class="slots cdslots" id="cdChosen"></div>
+        <div class="cdrow" id="cdCount" hidden></div>
+        <h3>아이템 고르기</h3>
+        <div class="cdcats" id="cdCats"></div>
+        <div class="cdrow"><input id="cdSearch" placeholder="검색 (한국어 · 영어 · id)" autocomplete="off"><label id="cdNewCntL">꺼낼 개수 <input id="cdNewCnt" type="number" min="1" max="2304" value="64"></label></div>
+        <div class="slots cdgrid" id="cdGrid"></div>
+        <div class="sub" id="cdGridNote"></div>
+        <div class="cdact">
+          <button type="button" class="primary" id="cdSave">저장</button>
+          <button type="button" id="cdGo" title="봇이 이 상자로 가서 넣을 것은 넣고 뺄 것은 꺼내요">지금 정리</button>
+          <button type="button" id="cdRenameBtn">이름 바꾸기…</button>
+          <button type="button" id="cdCopyBtn">복사…</button>
+          <button type="button" class="danger" id="cdDel">삭제</button>
+          <span class="sp"></span><span id="cdMsg"></span>
+        </div>
+        <form class="cdrow" id="cdRename" autocomplete="off" hidden>
+          <span>새 이름:</span><input id="cdRenameName" class="nm" maxlength="30" required><button type="submit" class="primary">바꾸기</button>
+        </form>
+        <form class="cdrow" id="cdCopy" autocomplete="off" hidden>
+          <span>규칙을 복사해 새 상자 만들기:</span>
+          <input id="cdCopyName" placeholder="새 상자 이름" maxlength="30" required>
+          <input id="cdCopyX" type="number" step="1" placeholder="x" required><input id="cdCopyY" type="number" step="1" placeholder="y" required><input id="cdCopyZ" type="number" step="1" placeholder="z" required>
+          <button type="submit" class="primary">복사하기</button>
+        </form>
+      </dialog>
+    </section>
+
+    <section class="card wide" id="ownCfgCard" hidden>
+      <h2>기본 설정 <span class="sub">(모든 봇 공통 값은 지도 탭 "공통 설정"에서 · 여기서 "이 봇만"을 켜면 이 봇은 따로)</span></h2>
+      <div class="kv" id="ownCfg"></div>
+      <div class="savebar"><button type="button" class="primary" id="ownCfgSave">저장</button><span id="ownCfgMsg"></span></div>
+    </section>
+
+    <section class="card wide maponlyshow" id="commonCard">
+      <h2>공통 설정 <span class="sub">(모든 봇이 함께 써요)</span></h2>
+      <div class="cmsec">
+        <h3>알림 · 게임 채팅 <span class="sub" id="cmOwnNote"></span></h3>
+        <div class="row">
+          <label>몹 인식 범위 <input type="number" id="cmRadius" min="1" max="64" step="1"> 블록</label>
+          <label><input type="checkbox" id="cmThunder"> 뇌우 알림</label>
+          <label><input type="checkbox" id="cmRain"> 비 알림</label>
+          <label><input type="checkbox" id="cmBiome"> 바이옴 알림</label>
+          <label>게임 채팅 <select id="cmChat"><option value="quiet">필요한 것만</option><option value="all">전부</option></select></label>
+        </div>
+        <div class="row"><span class="sub" id="cmMobSummary"></span>
+          <button type="button" id="cmSelHostile">적대적인 몹 모두</button><button type="button" id="cmSelAll">전체 선택</button><button type="button" id="cmSelNone">모두 해제</button></div>
+        <div class="group">적대적인 몹</div><div class="mobgrid" id="cmMobsHostile"></div>
+        <div class="group">중립 몹</div><div class="mobgrid" id="cmMobsNeutral"></div>
+        <div class="savebar"><button type="button" class="primary" id="cmSaveSettings">모든 봇에 적용</button><span id="cmSettingsMsg"></span></div>
+      </div>
+      <div class="cmsec" id="cmWatch">
+        <h3>모을 몹 알림 <span class="sub">(봇 주변 반경 안에 보이면 게임 채팅과 디스코드 @everyone 으로 한 마리마다 한 번 알려요 · 길들인·이름표 붙은·끈에 묶인 몹은 빼요)</span></h3>
+        <div class="row" id="cmWatchList"></div>
+        <div class="row"><input id="cmWatchName" placeholder="몹 이름 (예: 샴 고양이, 한대 돼지, 사서 주민, 늑대)" maxlength="40" autocomplete="off">
+          <label>반경 <input type="number" id="cmWatchRadius" min="1" max="128" step="1" value="32"> 블록</label><button type="button" class="primary" id="cmWatchAdd">넣기</button></div>
+        <div class="watchpick" id="cmWatchSug"></div>
+        <div class="savebar"><span class="sub">넣기·✕·반경을 바꾸면 바로 모든 봇에 저장돼요</span><button type="button" id="cmWatchAgain">이미 알린 몹도 다시 알리기</button><span id="cmWatchMsg"></span></div>
+      </div>
+      <div class="cmsec">
+        <h3>기본 설정 <span class="sub">(config.json · 봇 탭에서 "이 봇만"으로 따로 정할 수 있어요)</span></h3>
+        <div class="kv" id="cmConfig"></div>
+        <div class="savebar"><button type="button" class="primary" id="cmSaveConfig">저장</button><span id="cmConfigMsg"></span></div>
+      </div>
+      <div class="cmsec">
+        <h3>디스코드 <span class="sub" id="cmDiscordState"></span></h3>
+        <div class="kv">
+          <label for="cmDcOn">연결</label><input type="checkbox" id="cmDcOn">
+          <label for="cmDcToken">봇 토큰 <span class="sub" id="cmDcTokenNote"></span></label><input type="password" id="cmDcToken" autocomplete="off" placeholder="바꿀 때만 적어요">
+          <label for="cmDcChannel">채널 ID</label><input type="text" id="cmDcChannel" autocomplete="off">
+          <label for="cmDcAlerts">알림 보내기</label><input type="checkbox" id="cmDcAlerts">
+          <label for="cmDcChat">게임 채팅 중계</label><input type="checkbox" id="cmDcChat">
+          <label for="cmDcCmds">디스코드에서 명령어</label><input type="checkbox" id="cmDcCmds">
+          <label for="cmDcCur" class="cmcur">지금 웹 비밀번호 <span class="sub">(토큰·채널을 바꿀 때만)</span></label><input type="password" id="cmDcCur" class="cmcur" autocomplete="current-password">
+        </div>
+        <div class="sub cmtunnelnote" hidden>외부 주소(터널)로 보고 있어서 토큰·채널은 바꿀 수 없어요. 이 PC나 같은 네트워크에서 열어 주세요</div>
+        <div class="savebar"><button type="button" class="primary" id="cmSaveDiscord">저장</button><button type="button" id="cmDcTest">테스트 메시지</button><span id="cmDiscordMsg"></span></div>
+      </div>
+      <div class="cmsec">
+        <h3>웹 페이지</h3>
+        <div class="kv">
+          <label for="cmPassCur" class="cmcur">지금 비밀번호</label><input type="password" id="cmPassCur" class="cmcur" autocomplete="current-password">
+          <label for="cmPass">새 비밀번호 <span class="sub">(8글자 이상)</span></label><input type="password" id="cmPass" autocomplete="new-password">
+          <span>외부 접속 (터널)</span><span class="ownrow"><button type="button" id="cmTunnelOn">켜기</button><button type="button" id="cmTunnelOff" class="danger">끄기</button></span>
+        </div>
+        <div class="sub cmtunnelnote" hidden>외부 주소(터널)로 보고 있어서 비밀번호는 바꿀 수 없어요. 이 PC나 같은 네트워크에서 열어 주세요</div>
+        <div class="sub" id="cmTunnelState" style="margin-top:4px"></div>
+        <div class="savebar"><button type="button" class="primary" id="cmSavePass">비밀번호 저장</button><span id="cmWebMsg"></span></div>
+      </div>
+      <div class="sub" id="cmLearned" style="margin-top:8px"></div>
     </section>
 
     <section class="card">
@@ -201,6 +601,8 @@
       <div class="slots" id="hotbar"></div>
       <div class="group">가방</div>
       <div class="slots" id="backpack"></div>
+      <div class="group">갑옷 <span class="sub">· 더 좋은 방어구를 받으면 알아서 입어요 (설정에서 끌 수 있어요)</span></div>
+      <div class="slots armorSlots" id="armorSlots"></div>
       <div class="sub" id="gear" style="margin-top:6px"></div>
       <details style="margin-top:10px">
         <summary class="sub">최근 인벤토리 기록 (서버가 보낸 인벤토리 정보 · 근처에 떨어진 아이템 · 주운 아이템)</summary>
@@ -210,6 +612,7 @@
 
     <section class="card settings">
       <h2>설정 <span class="sub">(게임 채팅 !mobs · !range · !weather · !move 로도 바꿀 수 있어요)</span></h2>
+      <div class="row" id="commonNote" hidden></div>
       <div class="row">
         <label>몹 인식 범위 <input type="number" id="radius" min="1" max="64" step="1"> 블록</label>
         <label><input type="checkbox" id="wThunder"> 뇌우 알림</label>
@@ -228,6 +631,20 @@
         <label><input type="checkbox" id="mvSwim"> 수영</label>
         <label><input type="checkbox" id="mvAvoid"> 위험한 몹 피하기</label>
         <label title="넓은 물을 건널 때 단축바의 보트를 꺼내 타고, 건넌 뒤 다시 주워요"><input type="checkbox" id="mvBoat"> 넓은 물은 보트로</label>
+        <label title="걸어 나갈 수 없는 구덩이에 갇히면 흙을 캐서 쌓거나 계단을 파서 빠져나와요 (자연 블록만 캐요)"><input type="checkbox" id="mvEscape"> 구덩이에 갇히면 파서 나오기</label>
+      </div>
+      <div class="row">
+        <label title="다이아몬드 이상 검·도끼가 있으면 적대적인 몹을 잡아요 (가만히 있을 땐 주변을 돌며 사냥, 이동 중엔 가까이 온 몹만). 없으면 달라고 해요"><input type="checkbox" id="cbOn"> 전투 모드</label>
+        <label title="원거리: 활과 화살이 있으면 떨어져서 쏘고, 바짝 붙으면 검으로 · 근접: 검·도끼로 싸우고 근접 무기가 없을 때만 활">선호 <select id="cbStyle"><option value="melee">근접</option><option value="ranged">원거리 (활)</option></select></label>
+        <label title="방패가 있으면 왼손에 들고, 적대적인 몹이 가까이 오거나 스켈레톤이 노리면 웅크려서 막아요"><input type="checkbox" id="cbShield"> 방패 쓰기</label>
+        <label title="전투 모드가 아니어도, 돌 검 이상이 있고 음식이 정한 개수 이하일 때 야생 동물(소·돼지·양·닭·토끼)을 잡아 음식을 모아요. 길들인·끈 묶은·번식시킨·이름 붙인 동물, 새끼와 그 근처, 사람 16블록 안, 울타리 안, 저장된 장소 100블록 안 동물은 건드리지 않아요"><input type="checkbox" id="cbHunt"> 동물 사냥</label>
+        <label>음식 <input type="number" id="cbHuntBelow" min="0" max="256" step="1" style="width:4em"> 개 이하일 때만</label>
+        <label title="더 좋은 방어구(재질 → 인챈트 → 내구도)를 받으면 알아서 입어요"><input type="checkbox" id="armorOn"> 방어구 알아서 입기</label>
+        <label title="귀한 아이템을 가진 채 죽으면 리스폰 뒤 죽은 자리로 먼저 가서 주워요"><input type="checkbox" id="recOn"> 죽으면 아이템 찾으러 가기</label>
+        <label title="필요한 것만: 명령어 답, 아이템 요청(무기·음식), 아침·밤 알림만 게임 채팅에 쓰고 나머지(도착·바이옴·방어구·피하기·죽음 등)는 디스코드로 보내요">게임 채팅 <select id="chatMode"><option value="quiet">필요한 것만</option><option value="all">전부</option></select></label>
+      </div>
+      <div class="row">
+        <div style="flex:1"><span>귀한 아이템</span> <span class="sub">(목록에서 고르거나 검색 · '다이아몬드로 된 모든 것'처럼 묶음도 골라요)</span><div id="recPicker"></div></div>
       </div>
       <div class="row">
         <span class="sub" id="mobSummary"></span>
@@ -255,6 +672,7 @@
     </section>
   </div>
 </main>
+<datalist id="itemList"></datalist><datalist id="recList"></datalist>
 <script>
 const $ = id => document.getElementById(id)
 const fmt = p => p ? `${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}` : '–'
@@ -276,9 +694,15 @@ $('onlyChat').addEventListener('change', () => { try { localStorage.setItem('onl
 let last = null
 async function refresh () {
   try {
-    const r = await fetch('/api/status', { cache: 'no-store' })
+    const r = await fetch('api/status', { cache: 'no-store' })
     if (r.status === 401) { location.reload(); return } // logged out / session expired: the login page
+    if (!r.ok) { // several bots: this one isn't running (or there is none yet)
+      const e = await r.json().catch(() => ({}))
+      $('conn').textContent = e.error || '봇 프로그램에 연결할 수 없어요'; $('conn').className = 'status off'
+      return
+    }
     last = await r.json()
+    if (Date.now() - itemsLoadedAt > (itemOpts.length < 50 ? 10000 : 300000)) loadItems()
   } catch {
     $('conn').textContent = '봇 프로그램에 연결할 수 없어요'; $('conn').className = 'status off'
     return
@@ -288,20 +712,20 @@ async function refresh () {
   const cs = d.conn?.status
   $('conn').textContent = d.connected ? `접속 중${b ? ' · ' + b.name : ''}` : cs === 'offline' ? '접속 끊음 (직접 끊었어요)' : cs === 'connecting' ? '접속하는 중…' : '접속 끊김 (재접속 시도 중)'
   renderConn(d)
+  renderAccount(d.account)
   $('conn').className = 'status ' + (d.connected ? 'on' : 'off')
   $('since').textContent = d.connected && d.since ? `${dur(Date.now() - d.since)} 동안 접속` : ''
 
   $('pos').textContent = fmt(b?.pos)
-  $('moving').textContent = b?.dead ? '죽음 · 리스폰 기다리는 중' : b?.sleeping ? '침대에서 자는 중' : b?.eating ? `${b.eating} 먹는 중` : b?.fleeing ? '크리퍼를 피하는 중!' : b?.boat?.trip ? (b.boat.riding ? '보트로 물을 건너는 중' : '보트 꺼내는/줍는 중') : b?.boat?.riding ? (b.boat.target ? `보트로 (${b.boat.target.x}, ${b.boat.target.z}) 가는 중` : '보트에 타 있어요') : b?.boat ? '보트 타는 중…' : b?.explore ? `탐험 중 (${b.explore.chunks}개 청크, 반경 ${b.explore.radius})` : b?.route ? `경로 이동 중 ${b.route.i + 1}/${b.route.stops.length}: ${b.route.stops[b.route.i]}${b.route.loop ? ' (반복)' : ''}` : b?.follow ? `${b.follow} 님 따라가는 중` : b?.goto ? `(${Math.round(b.goto.x)}, ${Math.round(b.goto.z)}) 로 이동 중` : '대기 중'
+  $('moving').textContent = b?.doing || '대기 중' // what the bot is doing (bot.js: brain.describe, the task table)
   const hp = b?.health, max = b?.maxHealth || 20, food = b?.hunger
   $('hpText').textContent = hp == null ? '?' : `${Math.round(hp)} / ${Math.round(max)}`
-  $('hp').style.width = hp == null ? '0' : `${Math.max(0, Math.min(100, hp / max * 100))}%`
+  hudIcons('hpIcons', hp == null ? null : hp / max * 20, 10)
   $('foodText').textContent = (food == null ? '?' : `${Math.round(food)} / 20`) + (b ? ` · 음식: ${b.food?.length ? b.food.join(', ') : '없음'}` : '')
-  $('food').style.width = food == null ? '0' : `${Math.max(0, Math.min(100, food / 20 * 100))}%`
+  hudIcons('foodIcons', food, 10)
   const air = b?.air
-  $('airText').textContent = air == null ? '?' : `${'●'.repeat(air)}${'○'.repeat(10 - air)} ${air} / 10${air < 10 ? ' · 물속' : ''}`
-  $('air').style.width = air == null ? '0' : `${air * 10}%`
-  $('air').parentElement.classList.toggle('low', air != null && air <= 3)
+  $('airText').textContent = air == null ? '?' : `${air} / 10${air < 10 ? ' · 물속' : ''}`
+  hudIcons('airIcons', air == null ? null : air * 2, 10, true)
   if (b?.gameTime != null) {
     const t = b.gameTime, h = Math.floor((t / 1000 + 6) % 24), m = Math.floor(t % 1000 * 60 / 1000)
     $('time').textContent = `${b.gameDay}일째 ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')} · ${b.phase === 'night' ? '밤' : '낮'} · ${b.weather}`
@@ -310,10 +734,14 @@ async function refresh () {
   $('online').replaceChildren(...(b?.online?.length ? b.online.map(n => el('span', 'chip', n)) : [el('span', 'empty', '없음')]))
   list($('nearby'), (b?.nearby || []).sort((x, y) => x.distance - y.distance).map(p => [p.name, `${p.biome ? p.biome + ' · ' : ''}${p.distance}m`]), '근처에 아무도 없어요')
   $('biome').textContent = b?.biome ? `바이옴: ${b.biome.ko}` : ''
+  const cb = b?.combat, st = d.settings || {}
+  $('combatLine').textContent = !b ? '' : `전투 ${st.combat?.enabled ? '켜짐' : '꺼짐'} (${st.combat?.style === 'ranged' ? '원거리' : '근접'}) · 무기 ${cb?.weapon || '없음'}${st.combat?.enabled && cb && !cb.canFight ? ' (다이아몬드 이상 검·도끼나 활 필요)' : ''} · 활 ${cb?.bow ? `화살 ${cb.arrows}개` : '없음'} · 방패 ${cb?.shield === 'offhand' ? (cb.shieldUp ? '막는 중' : '왼손') : cb?.shield ? '가방에 있음' : '없음'}${cb?.drawing ? ' · 활 당기는 중' : ''}${cb?.target ? ` · 지금 ${cb.target.kind === 'food' ? '사냥' : '싸우는'} 상대: ${cb.target.mob} (${cb.target.hits}번 때림)` : ''} · 음식 ${cb?.food ?? '?'}개`
   list($('mobs'), (b?.alertMobs || []).sort((x, y) => x.distance - y.distance).map(m => [m.type, `${m.distance}m`, m.distance < 12 ? 'alert' : '']), '없어요')
   $('mobCount').textContent = b ? `보이는 엔티티 ${b.mobCount}개` : ''
   renderPlaces(d)
+  renderChests(d)
   $('stay').textContent = d.stay ? `자리 지키는 중: ${fmt(d.stay)}` : ''
+  $('stayState').textContent = d.stay ? `지키는 자리: ${fmt(d.stay)}` : '지키는 자리 없음'
   list($('reminders'), (d.reminders || []).sort((x, y) => x.inMs - y.inMs).map(r => [r.text, `${dur(r.inMs)} 뒤`]), '예약된 알림이 없어요')
   renderInventory(b)
   const w = b?.world
@@ -328,7 +756,7 @@ async function refresh () {
     return li
   }))
   if (atBottom) box.scrollTop = box.scrollHeight
-  renderSettings(d)
+  renderSettings(d); renderCommonNote(d); renderOwnCfg(d)
 }
 
 // ---- inventory ----
@@ -339,18 +767,50 @@ async function dropFromSlot (slot, it) {
   if (count !== 'all' && (!Number.isInteger(count) || count < 1)) { alert('1 이상의 숫자를 적어주세요'); return }
   const m = $('dropMsg'); m.className = ''; m.textContent = '떨어뜨리는 중…'
   try {
-    const r = await fetch('/api/drop', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ slot, count }) })
+    const r = await fetch('api/drop', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ slot, count }) })
     const d = await r.json()
     if (!r.ok) throw new Error(d.error || '실패')
     m.className = 'ok'; m.textContent = d.message
     refresh()
   } catch (err) { m.className = 'err'; m.textContent = err.message }
 }
+// enchantments and durability for the hover text, and a small bar under worn-out tools / armor
+function detailText (it) {
+  let t = ''
+  if (it?.ench?.length) t += `\n인챈트: ${it.ench.join(', ')}`
+  if (it?.dur) t += `\n내구도: ${it.dur.left}/${it.dur.max} (${it.dur.pct}%)`
+  return t
+}
+function durBar (d) {
+  const b = el('div', 'dur'); const f = el('div', 'durFill')
+  f.style.width = Math.max(2, d.pct) + '%'
+  f.style.background = d.pct > 50 ? 'var(--ok, #3a3)' : d.pct > 15 ? '#d9a400' : '#d33'
+  b.append(f); return b
+}
+// a row of the game's HUD icons: 10 of them, 2 points each (a half icon for an odd point) — hearts, hunger, air
+function hudIcons (id, points, n, wholeOnly) {
+  const box = $(id); if (!box) return
+  const icons = []
+  for (let i = 0; i < n; i++) {
+    const v = points == null ? 0 : Math.max(0, Math.min(2, Math.round(points) - i * 2))
+    icons.push(el('i', v >= 2 ? 'full' : v === 1 && !wholeOnly ? 'half' : v === 1 ? 'full' : ''))
+  }
+  box.replaceChildren(...icons)
+}
+// the item's icon (the game's texture, from minecraft-assets via …/mc/item/<id>.png); no icon: the name
+function itemIcon (it) {
+  const img = el('img', 'icon'); img.alt = it.name; img.loading = 'lazy'; img.src = `mc/item/${encodeURIComponent(it.id || '')}.png`
+  img.onerror = () => { img.replaceWith(el('span', 'i', it.name)) }
+  return img
+}
 function slotCell (it, num, selected) {
-  const c = el('div', 'slot' + (it ? ' filled' : ' empty') + (it?.food ? ' food' : '') + (selected ? ' sel' : ''))
-  c.title = it ? `${num}번 칸: ${it.name} (minecraft:${it.id}) x${it.count}${it.food ? ' · 먹을 수 있음' : ''} · 누르면 떨어뜨리기` : `${num}번 칸: 비어 있음`
+  const c = el('div', 'slot' + (it ? ' filled' : ' empty') + (it?.food ? ' food' : '') + (it?.ench?.length ? ' ench' : '') + (selected ? ' sel' : ''))
+  c.title = it ? `${num}번 칸: ${it.name} (minecraft:${it.id}) x${it.count}${detailText(it)}${it.food ? '\n먹을 수 있음' : ''}\n누르면 떨어뜨리기` : `${num}번 칸: 비어 있음`
   if (it) c.addEventListener('click', () => dropFromSlot(num - 1, it))
-  c.append(el('span', 'n', String(num)), el('span', 'i', it ? it.name : ''), el('span', 'c', it ? `x${it.count}` : ''))
+  c.append(el('span', 'n', String(num)))
+  if (it) c.append(itemIcon(it))
+  if (it && it.count > 1) c.append(el('span', 'c', String(it.count)))
+  if (it?.dur && it.dur.pct < 100) c.append(durBar(it.dur))
   return c
 }
 function renderInventory (b) {
@@ -358,8 +818,17 @@ function renderInventory (b) {
   $('invNote').textContent = !b ? '' : !s?.received ? '(서버에서 인벤토리 정보를 아직 못 받았어요)' : `(먹을 음식: ${b.food?.length ? b.food.join(', ') : '단축바에 없음'})`
   $('hotbar').replaceChildren(...(s?.hotbar || Array(9).fill(null)).map((it, i) => slotCell(it, i + 1, s?.selected === i)))
   $('backpack').replaceChildren(...(s?.backpack || Array(27).fill(null)).map((it, i) => slotCell(it, i + 10)))
+  const armorNames = ['머리', '몸통', '다리', '발']
+  $('armorSlots').replaceChildren(...armorNames.map((label, i) => {
+    const a = s?.armorInfo?.[i]
+    const c = el('div', 'slot' + (a ? ' filled' : ' empty') + (a?.ench?.length ? ' ench' : ''))
+    c.title = a ? `${label}: ${a.name}${a.why ? ' · ' + a.why : ''}${detailText(a)}` : `${label}: 없음`
+    c.append(el('span', 'n', label))
+    if (a) c.append(itemIcon(a)); else { const ghost = el('img', 'icon'); ghost.src = `mc/tex/gui/sprites/container/slot/${['helmet', 'chestplate', 'leggings', 'boots'][i]}.png`; ghost.style.opacity = '.55'; ghost.onerror = () => ghost.remove(); c.append(ghost) }
+    if (a?.dur && a.dur.pct < 100) c.append(durBar(a.dur))
+    return c
+  }))
   const gear = []
-  if (s?.armor?.some(Boolean)) gear.push('갑옷: ' + s.armor.filter(Boolean).map(x => x.name).join(', '))
   if (s?.offhand?.some(Boolean)) gear.push('왼손: ' + s.offhand.filter(Boolean).map(x => x.name).join(', '))
   $('gear').textContent = gear.join(' · ')
   const ev = b?.invEvents || []
@@ -373,7 +842,7 @@ $('blockForm').addEventListener('submit', async e => {
   e.preventDefault()
   const m = $('blockMsg'); m.className = ''; m.textContent = '…'
   try {
-    const r = await fetch(`/api/block?x=${encodeURIComponent($('bx').value)}&y=${encodeURIComponent($('by').value)}&z=${encodeURIComponent($('bz').value)}`)
+    const r = await fetch(`api/block?x=${encodeURIComponent($('bx').value)}&y=${encodeURIComponent($('by').value)}&z=${encodeURIComponent($('bz').value)}`)
     const d = await r.json()
     if (!r.ok || d.error) throw new Error(d.error || '실패')
     const props = Object.entries(d.properties || {}).slice(0, 4).map(([k, v]) => `${k}=${v}`).join(', ')
@@ -384,7 +853,7 @@ $('findForm').addEventListener('submit', async e => {
   e.preventDefault()
   const box = $('findResults'); box.replaceChildren(el('div', 'sub', '찾는 중…'))
   try {
-    const r = await fetch(`/api/find?q=${encodeURIComponent($('fq').value)}&r=${encodeURIComponent($('fr').value)}`)
+    const r = await fetch(`api/find?q=${encodeURIComponent($('fq').value)}&r=${encodeURIComponent($('fr').value)}`)
     const d = await r.json()
     if (!r.ok || d.error) throw new Error(d.error || '실패')
     box.replaceChildren()
@@ -401,56 +870,69 @@ $('findForm').addEventListener('submit', async e => {
 })
 
 // ---- places ----
-let placesShown = null, editing = null
+// a box per place (its name and where, like the chests); a click opens it: rename, move, go there, teleport, delete
+let placesShown = null, placeEditing = false, placesData = null
 const c1 = v => (Math.round(v * 10) / 10).toString()
-async function placeApi (body) {
-  const msg = $('placeMsg'); msg.className = ''; msg.textContent = '…'
+async function placeApi (body, msg = $('placeMsg')) {
+  msg.className = ''; msg.textContent = '…'
   try {
-    const r = await fetch('/api/places', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    if (MAP_ONLY) body = { ...body, world: MV.world, bot: $('placeBot').value } // (the map tab: that world, done by the chosen bot)
+    const r = await fetch('api/places', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
     const res = await r.json()
     if (!r.ok) throw new Error(res.error || '실패')
     msg.className = 'ok'; msg.textContent = res.message || '완료'
-    editing = null; placesShown = null
-    await refresh()
+    placesShown = null
+    if (MAP_ONLY) await loadLists(); else await refresh()
     return true
   } catch (err) { msg.className = 'err'; msg.textContent = err.message; return false }
 }
 function renderPlaces (d, force) {
-  const key = d.placesVersion + ':' + (editing || '')
-  if (!force && (placesShown === key || (editing && placesShown !== null))) return
-  placesShown = key
+  placesData = d
+  if (!force && (placeEditing || placesShown === d.placesVersion)) return
+  placesShown = d.placesVersion
   const box = $('places'); box.replaceChildren()
   const entries = Object.entries(d.places || {}).sort((a, b) => a[0].localeCompare(b[0], 'ko'))
   if (!entries.length) { box.append(el('div', 'empty', '저장된 장소가 없어요')); return }
   for (const [name, p] of entries) {
-    if (editing === name) {
-      const n = el('input'); n.value = name; n.maxLength = 30
-      const xs = ['x', 'y', 'z'].map(k => { const i = el('input'); i.type = 'number'; i.step = '0.1'; i.value = p[k]; return i })
-      const coords = el('div', 'coords'); coords.append(...xs)
-      const save = el('button', 'primary', '저장'); const cancel = el('button', null, '취소')
-      save.type = cancel.type = 'button'
-      save.onclick = async () => {
-        const newName = n.value.trim()
-        const pos = { x: xs[0].value, y: xs[1].value, z: xs[2].value }
-        if (newName !== name && !(await placeApi({ action: 'rename', name, newName }))) return
-        await placeApi({ action: 'save', name: newName, pos })
-      }
-      cancel.onclick = () => { editing = null; renderPlaces(last, true) }
-      const act = el('div', 'pact'); act.append(save, cancel)
-      const nameCell = el('div'); nameCell.append(n)
-      box.append(nameCell, coords, act)
-      continue
-    }
-    const act = el('div', 'pact')
-    const b = (label, fn, cls) => { const x = el('button', cls, label); x.type = 'button'; x.onclick = fn; act.append(x) }
-    b('걸어가기', () => placeApi({ action: 'go', name }))
-    b('순간이동', () => placeApi({ action: 'tp', name }))
-    b('수정', () => { editing = name; renderPlaces(last, true) })
-    b('삭제', () => { if (confirm(`'${name}' 장소를 지울까요?`)) placeApi({ action: 'remove', name }) }, 'danger')
-    const nm = el('div', 'pname', name); nm.title = name
-    box.append(nm, el('div', 'pcoord', `${c1(p.x)}, ${c1(p.y)}, ${c1(p.z)}`), act)
+    const t = el('button', 'chestTile'); t.type = 'button'; t.title = `${name} — 누르면 이동·이름 바꾸기·수정`
+    const ico = el('img', 'placeIco'); ico.alt = ''; ico.src = 'mc/item/filled_map.png'
+    const txt = el('span'); txt.append(el('span', 'cn', name), el('span', 'cc', `${c1(p.x)}, ${c1(p.y)}, ${c1(p.z)}${p.dim && p.dim !== 'overworld' ? ` · ${p.dim === 'nether' ? '지옥' : '엔드'}` : ''}`))
+    t.append(ico, txt); t.onclick = () => openPlace(name)
+    box.append(t)
   }
 }
+let PD = null
+function openPlace (name) {
+  const p = placesData?.places?.[name]; if (!p) return
+  PD = { name, p }; placeEditing = true
+  $('pdTitle').textContent = name; $('pdPos').textContent = `${c1(p.x)}, ${c1(p.y)}, ${c1(p.z)}`
+  $('pdName').value = name; $('pdX').value = c1(p.x); $('pdY').value = c1(p.y); $('pdZ').value = c1(p.z)
+  $('pdGo').textContent = MAP_ONLY ? `${$('placeBot').value || '봇'} 이동` : '걸어가기'
+  $('pdTp').textContent = MAP_ONLY ? `${$('placeBot').value || '봇'} 순간이동` : '순간이동'
+  $('pdMsg').textContent = ''
+  $('placeDlg').showModal()
+}
+const pdChanged = () => PD && ($('pdName').value.trim() !== PD.name || [['pdX', 'x'], ['pdY', 'y'], ['pdZ', 'z']].some(([id, k]) => Number($(id).value) !== Number(c1(PD.p[k]))))
+function closePlace (force) {
+  if (!force && pdChanged() && !confirm('저장하지 않은 변경이 있어요. 닫을까요?')) return
+  $('placeDlg').close()
+}
+$('placeDlg').addEventListener('close', () => { PD = null; placeEditing = false; if (placesData) renderPlaces(placesData, true) })
+$('placeDlg').addEventListener('cancel', e => { if (pdChanged() && !confirm('저장하지 않은 변경이 있어요. 닫을까요?')) e.preventDefault() })
+$('placeDlg').addEventListener('click', e => { if (e.target === $('placeDlg')) { const r = $('placeDlg').getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) closePlace() } })
+$('pdClose').onclick = () => closePlace()
+$('pdForm').addEventListener('submit', async e => {
+  e.preventDefault()
+  const nn = $('pdName').value.trim(); const msg = $('pdMsg')
+  const pos = { x: $('pdX').value, y: $('pdY').value, z: $('pdZ').value }
+  const moved = [['x', pos.x], ['y', pos.y], ['z', pos.z]].some(([k, v]) => Number(v) !== Number(c1(PD.p[k])))
+  if (nn !== PD.name) { if (!(await placeApi({ action: 'rename', name: PD.name, newName: nn }, msg))) return; PD.name = nn; $('pdTitle').textContent = nn }
+  if (moved && !(await placeApi({ action: 'save', name: nn, pos: PD.p.dim ? { ...pos, dim: PD.p.dim } : pos }, msg))) return
+  closePlace(true)
+})
+$('pdGo').onclick = () => placeApi({ action: 'go', name: PD.name }, $('pdMsg'))
+$('pdTp').onclick = () => placeApi({ action: 'tp', name: PD.name }, $('pdMsg'))
+$('pdDel').onclick = async () => { if (confirm(`'${PD.name}' 장소를 지울까요?`) && await placeApi({ action: 'remove', name: PD.name }, $('pdMsg'))) closePlace(true) }
 $('addForm').addEventListener('submit', async e => {
   e.preventDefault()
   const pos = { x: $('addX').value, y: $('addY').value, z: $('addZ').value }
@@ -460,6 +942,273 @@ $('addForm').addEventListener('submit', async e => {
 $('addBot').addEventListener('click', async () => {
   if (!$('addName').value.trim()) { $('placeMsg').className = 'err'; $('placeMsg').textContent = '장소 이름을 적어주세요'; return }
   if (await placeApi({ action: 'savebot', name: $('addName').value })) $('addForm').reset()
+})
+
+// ---- item picker: chosen items as chips, plus a search box with a dropdown of every item the server knows ----
+let itemOpts = [], itemGroups = [], itemsLoadedAt = 0, itemsError = ''
+async function loadItems () {
+  itemsLoadedAt = Date.now()
+  try {
+    const r = await fetch(MAP_ONLY ? `api/items?bot=${encodeURIComponent($('placeBot').value || '')}` : 'api/items', { cache: 'no-store' })
+    const d = await r.json().catch(() => ({}))
+    if (!r.ok) { itemsError = d.error || `아이템 목록을 못 받았어요 (${r.status})`; if ($('chestDlg').open) cdDraw(); return }
+    itemsError = ''; itemOpts = d.items || []; itemGroups = d.groups || []
+    const opt = o => { const x = el('option'); x.value = o.id; x.label = [o.ko, o.en, o.held ? '가지고 있음' : ''].filter(Boolean).join(' · ') || o.id; return x }
+    const held = itemOpts.filter(o => o.held); const rest = itemOpts.filter(o => !o.held)
+    $('itemList').replaceChildren(...[...held, ...rest].map(opt))
+    $('recList').replaceChildren(...[...itemGroups, ...held, ...rest].map(opt))
+    for (const p of pickers) p.redraw()
+    if ($('chestDlg').open) cdDraw()
+  } catch (err) { itemsError = `아이템 목록을 못 받았어요: ${err.message}`; if ($('chestDlg').open) cdDraw() }
+}
+const itemText = id => { const o = itemGroups.find(x => x.id === id) || itemOpts.find(x => x.id === id); const name = o?.ko || o?.en; return name ? `${name} (${id})` : id }
+// typed text → an item id: an exact id / Korean / English name, else the one item whose name contains it; an English id
+// fragment matching several (e.g. 'log') stays as it is (the bot matches parts of ids). { id } or { error }
+function resolveItem (text) {
+  const t = text.trim(); if (!t) return {}
+  const m = /\(([^()]+)\)\s*$/.exec(t); if (m) return { id: m[1].trim() }
+  const norm = x => String(x || '').toLowerCase().replace(/[\s_]+/g, '')
+  const q = norm(t.replace(/^minecraft:/i, ''))
+  const all = [...itemGroups, ...itemOpts]
+  const exact = all.find(o => norm(o.id) === q || norm(o.ko) === q || norm(o.en) === q)
+  if (exact) return { id: exact.id }
+  const hits = all.filter(o => norm(o.id).includes(q) || norm(o.ko).includes(q) || norm(o.en).includes(q))
+  if (hits.length === 1) return { id: hits[0].id }
+  if (/^[a-z0-9_ ]+$/i.test(t) && hits.length) return { id: t.toLowerCase().replace(/\s+/g, '_') }
+  if (!hits.length) return itemOpts.length ? { error: `'${t}' 이름의 아이템이 없어요` } : { id: t }
+  return { error: `'${t}' 에 맞는 게 ${hits.length}개예요: ${hits.slice(0, 5).map(o => o.ko || o.en || o.id).join(', ')}${hits.length > 5 ? ' …' : ''} — 목록에서 골라 주세요` }
+}
+const pickers = new Set()
+// initial: an array of items, or { item: count } for a picker with counts
+function itemPicker (initial, { list = 'itemList', onChange, onTouch } = {}) {
+  let withCount = !Array.isArray(initial); let items = []
+  const wrap = el('div', 'picker'); const chips = el('div', 'chips'); const addRow = el('div', 'pickadd')
+  const input = el('input'); input.setAttribute('list', list); input.placeholder = '아이템 검색 · 목록에서 고르기'; input.autocomplete = 'off'
+  const cnt = el('input'); cnt.type = 'number'; cnt.min = '1'; cnt.max = '2304'; cnt.value = '16'; cnt.className = 'cnt'; cnt.title = '개수'
+  const add = el('button', null, '추가'); add.type = 'button'
+  const changed = () => { draw(); onChange?.() }
+  function draw () {
+    chips.replaceChildren()
+    if (!items.length) chips.append(el('span', 'sub', '(없음)'))
+    items.forEach((e, i) => {
+      const c = el('span', 'chip'); c.append(itemText(e[0]))
+      if (withCount) {
+        const n = el('input'); n.type = 'number'; n.min = '1'; n.max = '2304'; n.value = e[1]; n.className = 'cnt'; n.title = '개수'
+        n.addEventListener('input', () => { e[1] = Math.max(1, Math.round(Number(n.value)) || 1); onChange?.() })
+        c.append('×', n)
+      }
+      const x = el('button', null, '✕'); x.type = 'button'; x.title = '빼기'; x.onclick = () => { items.splice(i, 1); changed() }
+      c.append(x); chips.append(c)
+    })
+  }
+  const note = el('span', 'sub')
+  function doAdd () {
+    const r = resolveItem(input.value); note.textContent = r.error || ''; note.className = r.error ? 'err' : 'sub'
+    const id = r.id; if (!id) return
+    const n = Math.max(1, Math.round(Number(cnt.value)) || 1)
+    const k = items.findIndex(e => e[0] === id)
+    if (k >= 0) items[k][1] = n; else items.push([id, n])
+    input.value = ''; changed()
+  }
+  add.onclick = doAdd
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); doAdd() } })
+  // picked from the dropdown (not typed): add it right away (with counts: wait for the count and 추가)
+  input.addEventListener('input', e => {
+    if (withCount || (e.inputType && e.inputType !== 'insertReplacementText')) return
+    if ([...$(list).options].some(o => o.value === input.value)) doAdd()
+  })
+  wrap.addEventListener('focusin', () => onTouch?.())
+  addRow.append(input); if (withCount) addRow.append('×', cnt); addRow.append(add)
+  addRow.append(note)
+  wrap.append(chips, addRow)
+  const api = {
+    el: wrap,
+    set (v) { withCount = !Array.isArray(v); items = withCount ? Object.entries(v || {}) : (v || []).map(x => [x, null]); draw() },
+    get: () => withCount ? Object.fromEntries(items) : items.map(e => e[0]),
+    redraw: draw
+  }
+  api.set(initial); pickers.add(api)
+  return api
+}
+const recPick = itemPicker([], { list: 'recList', onChange: () => setDirty(true) })
+$('recPicker').append(recPick.el)
+
+// ---- chests ----
+let chestsShown = null, chestEditing = false, chestsData = null
+async function chestApi (body, msg = $('chestMsg')) {
+  msg.className = ''; msg.textContent = '…'
+  try {
+    if (MAP_ONLY) body = { ...body, world: MV.world, bot: $('placeBot').value }
+    const r = await fetch('api/chests', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    const res = await r.json()
+    if (!r.ok) throw new Error(res.error || '실패')
+    msg.className = 'ok'; msg.textContent = res.message || '완료'
+    chestsShown = null
+    if (MAP_ONLY) await loadLists(); else await refresh()
+    return true
+  } catch (err) { msg.className = 'err'; msg.textContent = err.message; return false }
+}
+const chestIcon = () => { const s = el('span', 'chestIco'); s.append(el('i'), el('i')); return s }
+// the list: a box per chest (its name and where); a click opens the editor
+function renderChests (d, force) {
+  chestsData = d
+  if (!force && (chestEditing || chestsShown === d.chestsVersion)) return
+  chestsShown = d.chestsVersion
+  const box = $('chestList'); box.replaceChildren()
+  const entries = Object.entries(d.chests || {}).sort((a, b) => a[0].localeCompare(b[0], 'ko'))
+  if (!entries.length) { box.append(el('div', 'empty', '정해진 상자가 없어요')); return }
+  for (const [name, c] of entries) {
+    const t = el('button', 'chestTile'); t.type = 'button'
+    const nPut = (c.put || []).length; const nTake = Object.keys(c.take || {}).length
+    t.title = `${name}: 넣을 것 ${nPut}개 · 뺄 것 ${nTake}개 — 누르면 정해요`
+    const txt = el('span'); txt.append(el('span', 'cn', name), el('span', 'cc', `${c.x}, ${c.y}, ${c.z}${c.dim && c.dim !== 'overworld' ? ` · ${c.dim === 'nether' ? '지옥' : '엔드'}` : ''}`))
+    t.append(chestIcon(), txt)
+    t.onclick = () => openChest(name)
+    box.append(t)
+  }
+}
+
+// the editor: the rules of one chest. put: [id], take: [[id, count]]; tab 'put' | 'take'; the item grid below adds to
+// the tab shown (a click on a chosen one: put → out of the list, take → its count)
+const CD = { name: null, chest: null, put: [], take: [], tab: 'put', cat: 'all', sel: null, dirty: false }
+// the tabs of the game's creative inventory (the server's own list, through the bot: o.cat, o.group, o.ord), plus 전체,
+// what the bot has, and 기타 (items the creative inventory doesn't show)
+const CD_CATS = [
+  ['all', '전체', 'compass'], ['held', '봇이 가진 것', 'bundle'], ['construction', '건축', 'bricks'], ['equipment', '장비', 'iron_sword'],
+  ['items', '아이템', 'apple'], ['nature', '자연', 'oak_sapling'], ['misc', '기타 (크리에이티브에 없는 것)', 'barrier']
+]
+const cdCat = o => o.cat || 'misc'
+const cdIcon = id => { const o = itemOpts.find(x => x.id === id); return o && o.icon === false ? null : `mc/item/${encodeURIComponent(id)}.png` }
+const cdName = id => { const o = itemOpts.find(x => x.id === id); return o?.ko || o?.en || id }
+function cdSlot (id, count) {
+  const c = el('div', 'slot filled'); c.title = `${cdName(id)} (${id})${count != null ? ` × ${count}` : ''}`
+  const src = cdIcon(id)
+  if (src) { const im = el('img', 'icon'); im.alt = cdName(id); im.loading = 'lazy'; im.src = src; im.onerror = () => im.replaceWith(el('span', 'i', cdName(id))); c.append(im) } else c.append(el('span', 'i', cdName(id)))
+  if (count != null) c.append(el('span', 'c', String(count)))
+  return c
+}
+function openChest (name) {
+  const c = chestsData?.chests?.[name]; if (!c) return
+  Object.assign(CD, { name, chest: c, put: [...(c.put || [])], take: Object.entries(c.take || {}).map(([k, v]) => [k, v]), tab: 'put', sel: null, dirty: false })
+  chestEditing = true
+  $('cdName').textContent = name
+  $('cdPos').textContent = `${c.x}, ${c.y}, ${c.z}${c.dim && c.dim !== 'overworld' ? ` · ${c.dim === 'nether' ? '지옥' : '엔드'}` : ''}`
+  $('cdMsg').textContent = ''; $('cdCopy').hidden = true; $('cdRename').hidden = true; $('cdSearch').value = ''
+  if (Date.now() - itemsLoadedAt > 10000 || itemOpts.length < 50) loadItems()
+  cdDraw(); $('chestDlg').showModal()
+}
+function cdDirty () { CD.dirty = true; $('cdSave').textContent = '저장 *' }
+function cdDraw () {
+  if (!CD.chest) return
+  for (const b of $('chestDlg').querySelectorAll('.cdtabs button')) { b.className = b.dataset.k === CD.tab ? 'on' : ''; b.textContent = `${b.dataset.k === 'put' ? '넣을 것' : '뺄 것'} (${(b.dataset.k === 'put' ? CD.put : CD.take).length})` }
+  $('cdHint').textContent = CD.tab === 'put' ? '봇이 이 아이템들을 가지고 있으면 상자에 전부 넣어요. 칸을 누르면 목록에서 빠져요.' : '봇이 이 아이템을 칸의 숫자만큼 갖도록 상자에서 꺼내요. 칸을 누르면 개수를 바꾸거나 뺄 수 있어요.'
+  $('cdNewCntL').hidden = CD.tab !== 'take'
+  $('cdSave').textContent = CD.dirty ? '저장 *' : '저장'
+  // the chosen ones (at least a row of slots, like the game's)
+  const chosen = CD.tab === 'put' ? CD.put.map(id => [id, null]) : CD.take
+  const box = $('cdChosen'); box.replaceChildren()
+  chosen.forEach(([id, n]) => {
+    const c = cdSlot(id, n); if (CD.tab === 'take' && CD.sel === id) c.classList.add('sel')
+    c.onclick = () => { if (CD.tab === 'put') { CD.put = CD.put.filter(x => x !== id); cdDirty() } else CD.sel = CD.sel === id ? null : id; cdDraw() }
+    box.append(c)
+  })
+  for (let i = chosen.length; i < Math.max(9, Math.ceil(chosen.length / 9) * 9); i++) box.append(el('div', 'slot empty'))
+  // the count of the take one picked
+  const cnt = $('cdCount'); const t = CD.tab === 'take' && CD.take.find(e => e[0] === CD.sel)
+  cnt.hidden = !t; cnt.replaceChildren()
+  if (t) {
+    const n = el('input'); n.type = 'number'; n.min = '1'; n.max = '2304'; n.value = t[1]
+    n.oninput = () => { const v = Math.round(Number(n.value)); if (v >= 1 && v <= 2304) { t[1] = v; cdDirty(); const s = box.querySelector('.slot.sel .c'); if (s) s.textContent = String(v) } }
+    const rm = el('button', 'danger', '목록에서 빼기'); rm.type = 'button'; rm.onclick = () => { CD.take = CD.take.filter(e => e !== t); CD.sel = null; cdDirty(); cdDraw() }
+    for (const [label, v] of [['1묶음', 64], ['2묶음', 128], ['4묶음', 256]]) { const b = el('button', null, label); b.type = 'button'; b.onclick = () => { n.value = v; n.oninput() }; cnt.append(b) }
+    cnt.prepend(el('b', null, cdName(t[0])), ' 봇이', n, '개 갖도록 꺼내요')
+    cnt.append(rm)
+  }
+  // category tabs
+  const cats = $('cdCats'); cats.replaceChildren()
+  for (const [k, label, icon] of CD_CATS) {
+    const b = el('button', k === CD.cat ? 'on' : ''); b.type = 'button'; b.title = label
+    const im = el('img'); im.alt = label; im.src = `mc/item/${icon}.png`; im.onerror = () => im.replaceWith(label.slice(0, 2)); b.append(im)
+    b.onclick = () => { CD.cat = k; cdDraw() }
+    cats.append(b)
+  }
+  // the items: of the category, matching the search; the ones already in the list outlined
+  const q = $('cdSearch').value.trim().toLowerCase()
+  const inList = new Set(chosen.map(e => e[0]))
+  let list = itemOpts.filter(o => CD.cat === 'all' || (CD.cat === 'held' ? o.held : cdCat(o) === CD.cat))
+  if (q) list = list.filter(o => o.id.includes(q) || (o.ko || '').toLowerCase().includes(q) || (o.en || '').toLowerCase().includes(q))
+  // (ones with a picture first, easier to find by eye; 전체: in the order of the tabs, like the creative inventory)
+  // (in the creative inventory's order; then the ones it doesn't show, those with a picture first)
+  list = list.map(o => [o, o.ord != null ? o.ord : 1e6 + (o.icon === false ? 1e5 : 0)]).sort((a, b) => a[1] - b[1]).map(e => e[0])
+  const MAX = 600; const grid = $('cdGrid'); grid.replaceChildren()
+  for (const o of list.slice(0, MAX)) {
+    const c = cdSlot(o.id); if (inList.has(o.id)) c.classList.add('sel')
+    if (o.group) c.title += `\n크리에이티브: ${CD_CATS.find(e => e[0] === o.cat)?.[1] || ''} · ${o.group}`
+    c.title += inList.has(o.id) ? '\n(이미 골랐어요)' : `\n누르면 ${CD.tab === 'put' ? '넣을 것' : '뺄 것'}에 넣어요`
+    c.onclick = () => cdPick(o.id)
+    grid.append(c)
+  }
+  $('cdGridNote').textContent = !itemOpts.length ? (itemsError || '아이템 목록을 불러오는 중이에요… (봇이 하나는 켜져 있어야 해요)') : !itemOpts.some(o => o.cat) && !['all', 'held'].includes(CD.cat) ? '봇이 서버에서 크리에이티브 분류를 아직 못 받았어요 (봇이 월드에 들어가면 받아요)' : list.length > MAX ? `${list.length}개 중 ${MAX}개만 보여요. 검색으로 좁혀 주세요` : list.length ? '' : '맞는 아이템이 없어요'
+}
+function cdPick (id) {
+  if (CD.tab === 'put') {
+    if (CD.put.includes(id)) CD.put = CD.put.filter(x => x !== id); else { if (CD.put.length >= 50) { $('cdMsg').className = 'err'; $('cdMsg').textContent = '넣을 것은 50개까지예요'; return } CD.put.push(id) }
+  } else {
+    if (CD.take.some(e => e[0] === id)) CD.sel = id
+    else { const n = Math.max(1, Math.min(2304, Math.round(Number($('cdNewCnt').value)) || 64)); CD.take.push([id, n]); CD.sel = id }
+  }
+  cdDirty(); cdDraw()
+}
+function closeChest (force) {
+  if (!force && CD.dirty && !confirm('저장하지 않은 변경이 있어요. 닫을까요?')) return
+  $('chestDlg').close()
+}
+$('chestDlg').addEventListener('close', () => { CD.chest = null; chestEditing = false; if (chestsData) renderChests(chestsData, true) })
+$('chestDlg').addEventListener('cancel', e => { if (CD.dirty && !confirm('저장하지 않은 변경이 있어요. 닫을까요?')) e.preventDefault() })
+$('chestDlg').addEventListener('click', e => { if (e.target === $('chestDlg')) { const r = $('chestDlg').getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) closeChest() } })
+$('cdClose').onclick = () => closeChest()
+for (const b of $('chestDlg').querySelectorAll('.cdtabs button')) b.onclick = () => { CD.tab = b.dataset.k; CD.sel = null; cdDraw() }
+$('cdSearch').addEventListener('input', () => cdDraw())
+$('cdSave').onclick = async () => {
+  if (await chestApi({ action: 'rules', name: CD.name, put: CD.put, take: Object.fromEntries(CD.take) }, $('cdMsg'))) { CD.dirty = false; closeChest(true) }
+}
+$('cdGo').onclick = () => {
+  if (CD.dirty && !confirm('바꾼 규칙은 아직 저장하지 않았어요. 저장된 규칙대로 정리할까요?')) return
+  chestApi({ action: 'go', name: CD.name }, $('cdMsg'))
+}
+$('cdDel').onclick = async () => { if (confirm(`'${CD.name}' 상자를 지울까요?`) && await chestApi({ action: 'remove', name: CD.name }, $('cdMsg'))) closeChest(true) }
+$('cdRenameBtn').onclick = () => {
+  const f = $('cdRename'); f.hidden = !f.hidden; $('cdCopy').hidden = true; if (f.hidden) return
+  $('cdRenameName').value = CD.name; $('cdRenameName').select()
+}
+$('cdRename').addEventListener('submit', async e => {
+  e.preventDefault()
+  const nn = $('cdRenameName').value.trim(); if (!nn || nn === CD.name) { $('cdRename').hidden = true; return }
+  if (!(await chestApi({ action: 'rename', name: CD.name, newName: nn }, $('cdMsg')))) return
+  // (the rules being edited stay open, now under the new name)
+  CD.name = nn; $('cdName').textContent = nn; $('cdRename').hidden = true
+})
+$('cdCopyBtn').onclick = () => {
+  const f = $('cdCopy'); f.hidden = !f.hidden; $('cdRename').hidden = true; if (f.hidden) return
+  const names = Object.keys(chestsData?.chests || {}); let k = 2; while (names.includes(`${CD.name} ${k}`)) k++
+  $('cdCopyName').value = `${CD.name} ${k}`.slice(0, 30); $('cdCopyX').value = CD.chest.x; $('cdCopyY').value = CD.chest.y; $('cdCopyZ').value = CD.chest.z
+  $('cdCopyX').focus()
+}
+$('cdCopy').addEventListener('submit', async e => {
+  e.preventDefault()
+  if (CD.dirty && !confirm('바꾼 규칙은 아직 저장하지 않았어요. 저장된 규칙을 복사할까요?')) return
+  const pos = { x: Number($('cdCopyX').value), y: Number($('cdCopyY').value), z: Number($('cdCopyZ').value), dim: CD.chest.dim }
+  if (await chestApi({ action: 'copy', name: CD.name, newName: $('cdCopyName').value, pos }, $('cdMsg'))) { CD.dirty = false; closeChest(true) }
+})
+$('chestForm').addEventListener('submit', async e => {
+  e.preventDefault()
+  const pos = { x: $('chestX').value, y: $('chestY').value, z: $('chestZ').value }
+  if ([pos.x, pos.y, pos.z].some(v => v === '')) { $('chestMsg').className = 'err'; $('chestMsg').textContent = '좌표 x, y, z 를 모두 적어주세요'; return }
+  if (await chestApi({ action: 'save', name: $('chestName').value, pos })) $('chestForm').reset()
+})
+$('chestNear').addEventListener('click', async () => {
+  if (!$('chestName').value.trim()) { $('chestMsg').className = 'err'; $('chestMsg').textContent = '상자 이름을 적어주세요'; return }
+  if (await chestApi({ action: 'savenear', name: $('chestName').value })) $('chestForm').reset()
 })
 
 // ---- settings form ----
@@ -495,9 +1244,19 @@ function renderSettings (d, force) {
   $('mvSwim').checked = mv.swim !== false
   $('mvAvoid').checked = mv.avoidMobs !== false
   $('mvBoat').checked = mv.boat !== false
+  $('mvEscape').checked = mv.escape !== false
+  $('cbOn').checked = !!d.settings.combat?.enabled
+  $('cbStyle').value = d.settings.combat?.style === 'ranged' ? 'ranged' : 'melee'
+  $('cbShield').checked = d.settings.combat?.shield !== false
+  $('cbHunt').checked = d.settings.combat?.hunt !== false
+  $('cbHuntBelow').value = d.settings.combat?.huntBelow ?? 8
+  $('armorOn').checked = d.settings.autoArmor !== false
+  $('recOn').checked = d.settings.recover?.enabled !== false
+  $('chatMode').value = d.settings.chat === 'all' ? 'all' : 'quiet'
+  recPick.set(d.settings.recover?.items || [])
   setDirty(false)
 }
-for (const id of ['radius', 'wThunder', 'wRain', 'bAlert', 'eatOn', 'eatBelow', 'mvTime', 'mvSprint', 'mvSwim', 'mvAvoid', 'mvBoat']) $(id).addEventListener('input', () => setDirty(true))
+for (const id of ['radius', 'wThunder', 'wRain', 'bAlert', 'eatOn', 'eatBelow', 'mvTime', 'mvSprint', 'mvSwim', 'mvAvoid', 'mvBoat', 'mvEscape', 'cbOn', 'cbStyle', 'cbShield', 'cbHunt', 'cbHuntBelow', 'armorOn', 'recOn', 'chatMode']) $(id).addEventListener('input', () => setDirty(true))
 $('selHostile').addEventListener('click', () => { allMobBoxes().forEach(x => { x.checked = !!x.dataset.hostile }); setDirty(true) })
 $('selAll').addEventListener('click', () => { allMobBoxes().forEach(x => { x.checked = true }); setDirty(true) })
 $('selNone').addEventListener('click', () => { allMobBoxes().forEach(x => { x.checked = false }); setDirty(true) })
@@ -505,7 +1264,7 @@ $('revert').addEventListener('click', () => { if (last) renderSettings(last, tru
 $('save').addEventListener('click', async () => {
   const msg = $('saveMsg'); msg.className = ''; msg.textContent = '저장 중…'
   try {
-    const r = await fetch('/api/settings', {
+    const r = await fetch('api/settings', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
@@ -514,7 +1273,11 @@ $('save').addEventListener('click', async () => {
         weatherAlerts: { thunder: $('wThunder').checked, rain: $('wRain').checked },
         biomeAlerts: $('bAlert').checked,
         autoEat: { enabled: $('eatOn').checked, below: Number($('eatBelow').value) },
-        move: { timeoutSec: Number($('mvTime').value), sprint: $('mvSprint').checked, swim: $('mvSwim').checked, avoidMobs: $('mvAvoid').checked, boat: $('mvBoat').checked }
+        move: { timeoutSec: Number($('mvTime').value), sprint: $('mvSprint').checked, swim: $('mvSwim').checked, avoidMobs: $('mvAvoid').checked, boat: $('mvBoat').checked, escape: $('mvEscape').checked },
+        combat: { enabled: $('cbOn').checked, style: $('cbStyle').value, shield: $('cbShield').checked, hunt: $('cbHunt').checked, huntBelow: Number($('cbHuntBelow').value) },
+        autoArmor: $('armorOn').checked,
+        recover: { enabled: $('recOn').checked, items: recPick.get() },
+        chat: $('chatMode').value
       })
     })
     const res = await r.json()
@@ -525,6 +1288,174 @@ $('save').addEventListener('click', async () => {
     msg.className = 'ok'; msg.textContent = '저장했어요. 바로 적용돼요.'
   } catch (err) { msg.className = 'err'; msg.textContent = err.message }
 })
+// ---- shared settings (asked for 2026-12-17): on a bot's tab, whether its alerts / chat follow the shared ones and
+// which of the shared config values it keeps its own; on the map tab, the shared settings themselves ----
+const CFG_LABEL = {
+  friendGamertag: '기본으로 들어갈 친구 (게이머태그 · 비우면 열린 첫 월드)', defaultFollow: '접속하면 따라갈 플레이어', followDistance: '따라갈 때 거리 (블록)',
+  reconnectDelaySec: '끊기면 다시 접속까지 (초)', antiAfk: '잠수로 안 쫓겨나게 조금씩 움직이기', greet: '플레이어가 들어오면 인사', timeAlerts: '아침·밤 알림',
+  lookAtPlayers: '가까운 플레이어 쳐다보기', lookRange: '쳐다볼 거리 (블록)', stayUseTp: '지킬 자리에서 멀어지면 /tp 로 돌아가기', stayTpDistance: '/tp 를 쓸 거리 (블록)'
+}
+const SET_LABEL = { alertMobs: '몹 알림', alertRadius: '인식 범위', weatherAlerts: '날씨 알림', biomeAlerts: '바이옴 알림', chat: '게임 채팅' }
+const cfgInput = (kind, v) => {
+  const i = el('input')
+  if (kind === 'bool') { i.type = 'checkbox'; i.checked = !!v } else if (kind === 'text') { i.type = 'text'; i.value = v ?? ''; i.maxLength = 64 } else { i.type = 'number'; i.min = kind[0]; i.max = kind[1]; i.step = '1'; i.value = v ?? '' }
+  return i
+}
+const cfgValue = (kind, i) => kind === 'bool' ? i.checked : kind === 'text' ? i.value.trim() : Number(i.value)
+function renderCommonNote (d) {
+  const box = $('commonNote'); box.hidden = !d.managed; if (!d.managed) return
+  const own = d.settingsOwn || []
+  const key = JSON.stringify([own, d.commonSettings]); if (box.dataset.k === key) return; box.dataset.k = key
+  box.replaceChildren()
+  if (!d.commonSettings) { box.append(el('span', 'sub', '알림·게임 채팅 공통 설정이 아직 없어요 (지도 탭 "공통 설정"에서 정하면 모든 봇이 따라요)')); return }
+  if (!own.length) { box.append(el('span', 'sub', '몹 알림·인식 범위·날씨·바이옴 알림·게임 채팅: 공통 설정을 따라요 (여기서 바꾸면 이 봇만 따로)')); return }
+  const b = el('button', null, '공통 설정으로 되돌리기'); b.type = 'button'
+  b.onclick = async () => { try { await post('api/settings', { useCommon: true }); await refresh(); renderSettings(last, true) } catch (err) { alert(err.message) } }
+  box.append(el('span', 'sub', `이 봇만 따로: ${own.map(k => SET_LABEL[k] || k).join(', ')} (나머지는 공통)`), b)
+}
+let ownCfgShown = ''
+function renderOwnCfg (d) {
+  const card = $('ownCfgCard'); card.hidden = !d.config; if (!d.config) return
+  const key = JSON.stringify(d.config); if (key === ownCfgShown || card.contains(document.activeElement)) return; ownCfgShown = key
+  const box = $('ownCfg'); box.replaceChildren()
+  for (const [k, kind] of Object.entries(d.config.kinds)) {
+    const has = k in d.config.own
+    const inp = cfgInput(kind, has ? d.config.own[k] : d.config.values[k]); inp.disabled = !has; inp.dataset.k = k
+    const own = el('input'); own.type = 'checkbox'; own.checked = has; own.title = '이 봇만 다른 값 쓰기'
+    own.onchange = () => { inp.disabled = !own.checked }
+    const lab = el('label'); lab.append(own, ' 이 봇만')
+    const row = el('span', 'ownrow'); row.append(lab, inp)
+    box.append(el('span', null, CFG_LABEL[k] || k), row)
+  }
+}
+$('ownCfgSave').addEventListener('click', async () => {
+  const msg = $('ownCfgMsg'); const kinds = last?.config?.kinds || {}; const own = {}
+  for (const inp of $('ownCfg').querySelectorAll('input[data-k]')) if (!inp.disabled) own[inp.dataset.k] = cfgValue(kinds[inp.dataset.k], inp)
+  try { await post('api/settings', { ownConfig: own }); msg.className = 'ok'; msg.textContent = '저장했어요'; ownCfgShown = ''; await refresh() } catch (err) { msg.className = 'err'; msg.textContent = err.message }
+})
+
+// the map tab's card
+let CM = null
+async function loadCommon () {
+  if (!MAP_ONLY) return
+  try {
+    const r = await fetch('api/common', { cache: 'no-store' }); if (!r.ok) return
+    CM = await r.json(); renderCommon()
+  } catch {}
+}
+function renderCommon (only) {
+  const c = CM; if (!c) return
+  if (!only || only === 'settings') {
+    const s = c.settings || c.sample?.settings || {}; const cat = c.sample?.mobCatalog || []
+    const on = new Set(s.alertMobs || [])
+    for (const [box, hostile] of [[$('cmMobsHostile'), true], [$('cmMobsNeutral'), false]]) {
+      box.replaceChildren(...cat.filter(m => m.hostile === hostile).map(m => { const l = el('label'); const cb = el('input'); cb.type = 'checkbox'; cb.value = m.id; cb.dataset.hostile = m.hostile ? '1' : ''; cb.checked = on.has(m.id); cb.onchange = cmMobCount; l.append(cb, el('span', null, m.ko)); return l }))
+    }
+    if (c.sample?.radiusRange) { $('cmRadius').min = c.sample.radiusRange[0]; $('cmRadius').max = c.sample.radiusRange[1] }
+    $('cmRadius').value = s.alertRadius ?? 16; $('cmThunder').checked = !!s.weatherAlerts?.thunder; $('cmRain').checked = !!s.weatherAlerts?.rain
+    $('cmBiome').checked = s.biomeAlerts !== false; $('cmChat').value = s.chat === 'all' ? 'all' : 'quiet'
+    const own = Object.entries(c.own || {})
+    $('cmOwnNote').textContent = (!c.settings ? '(아직 공통 설정이 없어요 · 지금 보이는 건 한 봇의 값이에요) ' : '') + (own.length ? `· 따로 정한 봇: ${own.map(([b, ks]) => `${b}(${ks.map(k => SET_LABEL[k] || k).join(', ')})`).join(', ')}` : '')
+    cmMobCount()
+  }
+  if (!only || only === 'config') {
+    const box = $('cmConfig'); box.replaceChildren()
+    for (const [k, kind] of Object.entries(c.configKinds || {})) { const i = cfgInput(kind, c.config[k]); i.dataset.k = k; box.append(el('span', null, CFG_LABEL[k] || k), i) }
+  }
+  if (!only || only === 'discord') {
+    const d = c.discord || {}
+    $('cmDiscordState').textContent = `(${d.state === 'on' ? `연결됨 · ${d.user}` : d.state === 'connecting' ? '연결하는 중' : d.state === 'error' ? '오류' + (d.error ? ': ' + d.error : '') : '꺼짐'})`
+    $('cmDcOn').checked = !!d.enabled; $('cmDcTokenNote').textContent = d.hasToken ? '(저장됨)' : '(없음)'; $('cmDcToken').value = ''
+    $('cmDcChannel').value = d.channelId || ''; $('cmDcAlerts').checked = d.alerts !== false; $('cmDcChat').checked = d.chat !== false; $('cmDcCmds').checked = d.commands !== false
+  }
+  if (!only || only === 'web') {
+    const w = c.web || {}; const t = w.tunnel || {}; const box = $('cmTunnelState'); box.replaceChildren()
+    if (t.state === 'on' && t.url) { const a = el('a', null, t.url); a.href = t.url; a.target = '_blank'; a.rel = 'noopener'; box.append('켜짐: ', a) } else box.textContent = t.state === 'starting' ? '켜는 중…' : !w.password ? '꺼짐 · 먼저 비밀번호를 정해야 켤 수 있어요' : !w.tunnelAvailable ? '꺼짐 · cloudflared 프로그램이 없어요' : `꺼짐${t.error ? ' · ' + t.error : ''}`
+    $('cmTunnelOn').disabled = !w.password || !w.tunnelAvailable || t.state !== 'off'; $('cmTunnelOff').disabled = t.state === 'off'
+  }
+  if (!only || only === 'web' || only === 'discord') { // (password, Discord token / channel: not through the tunnel, and with the current password)
+    const g = c.guard || {}
+    document.querySelectorAll('#commonCard .cmcur').forEach(x => { x.hidden = !g.needCurrent || !!g.viaTunnel })
+    document.querySelectorAll('#commonCard .cmtunnelnote').forEach(x => { x.hidden = !g.viaTunnel })
+    for (const id of ['cmDcToken', 'cmDcChannel', 'cmPass', 'cmSavePass']) $(id).disabled = !!g.viaTunnel
+  }
+  if (!only || only === 'settings') {
+    const w = c.mobWatch || {}; CMW = (w.list || []).map(x => ({ ...x }))
+    if (w.radiusMax) $('cmWatchRadius').max = w.radiusMax
+    cmWatchDraw(); cmWatchSuggest()
+  }
+  $('cmLearned').textContent = c.learned?.length ? `봇들이 함께 쓰는 서버 동작 기록: ${c.learned.length}가지 (캐기·먹기·버리기·인벤토리·보트·거래 방식 — 한 봇이 알아내면 모두 써요)` : ''
+}
+// 모을 몹 알림: the shared list; every change is saved at once (no dropdowns: the map tab redraws every 2 s, which
+// closed a native <select> / <datalist> popup before the choice landed — suggestions are plain buttons)
+let CMW = []
+async function cmWatchSave (list, reset = false) {
+  const msg = $('cmWatchMsg'); msg.className = ''; msg.textContent = '…'
+  try {
+    await post('api/common', { mobWatch: { list, ...(reset ? { reset: true } : {}) } })
+    CMW = list; cmWatchDraw()
+    msg.className = 'ok'; msg.textContent = reset ? '이미 알린 몹도 다시 알릴게요' : `모든 봇에 저장했어요: ${list.length ? list.map(x => `${x.name} ${x.radius}블록`).join(', ') : '없음'}`
+    return true
+  } catch (err) { msg.className = 'err'; msg.textContent = err.message; cmWatchDraw(); return false }
+}
+function cmWatchSuggest () {
+  const box = $('cmWatchSug'); const d = t => String(t || '').toLowerCase().replace(/\s+/g, '')
+  const q = d($('cmWatchName').value)
+  if (!q) { box.replaceChildren(); return }
+  const have = new Set(CMW.map(x => x.name))
+  const hits = (CM?.sample?.watchSuggest || []).filter(n => d(n).includes(q) && !have.has(n)).sort((a, b) => (d(a).startsWith(q) ? 0 : 1) - (d(b).startsWith(q) ? 0 : 1) || a.length - b.length).slice(0, 12)
+  box.replaceChildren(...hits.map(n => { const b = el('button', null, `＋ ${n}`); b.type = 'button'; b.onclick = () => { $('cmWatchName').value = n; cmWatchAdd() }; return b }))
+}
+function cmWatchDraw () {
+  const box = $('cmWatchList')
+  if (!CMW.length) { box.replaceChildren(el('span', 'sub', '아직 없어요')); return }
+  box.replaceChildren(...CMW.map((x, i) => {
+    const chip = el('span', 'chip'); const r = el('input', 'cnt'); r.type = 'number'; r.min = 1; r.max = $('cmWatchRadius').max; r.value = x.radius; r.title = '반경 (블록)'
+    r.onchange = () => cmWatchSave(CMW.map((y, j) => j === i ? { ...y, radius: Number(r.value) } : y))
+    const del = el('button', null, '✕'); del.type = 'button'; del.title = '빼기'; del.onclick = () => cmWatchSave(CMW.filter((_, j) => j !== i))
+    chip.append(el('span', null, x.name), r, el('span', 'sub', '블록'), del); return chip
+  }))
+}
+function cmWatchKnown (name) { // (the same rule as mobwatch.js: ends with a mob's Korean name, or is its id)
+  const d = s => String(s || '').toLowerCase().replace(/^minecraft:/, '').replace(/[\s()]/g, '')
+  return (CM?.sample?.watchCatalog || []).some(m => d(name) === m.id || (m.ko && d(name).endsWith(d(m.ko))))
+}
+async function cmWatchAdd () {
+  const name = $('cmWatchName').value.trim().toLowerCase().replace(/\s+/g, ' '); const radius = Number($('cmWatchRadius').value) || 32
+  const msg = $('cmWatchMsg'); msg.className = ''
+  if (!name) return
+  if (CM?.sample?.watchCatalog && !cmWatchKnown(name)) { msg.className = 'err'; msg.textContent = `'${name}': 모르는 몹이에요 (몹 이름으로 끝나게: 샴 고양이, 사서 주민…)`; return }
+  const list = CMW.some(x => x.name === name) ? CMW.map(x => x.name === name ? { name, radius } : x) : [...CMW, { name, radius }]
+  if (await cmWatchSave(list)) { $('cmWatchName').value = ''; cmWatchSuggest() }
+}
+$('cmWatchAdd').onclick = cmWatchAdd
+$('cmWatchName').addEventListener('input', cmWatchSuggest)
+$('cmWatchName').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); cmWatchAdd() } })
+$('cmWatchAgain').onclick = () => { if (confirm('이미 알린 몹도 다시 알릴까요? 지금 봇 주변에 있는 것들이 다시 알림으로 가요')) cmWatchSave(CMW, true) }
+const cmMobs = () => [...document.querySelectorAll('#cmMobsHostile input, #cmMobsNeutral input')]
+function cmMobCount () { $('cmMobSummary').textContent = `${cmMobs().filter(x => x.checked).length}종 선택됨` }
+$('cmSelHostile').onclick = () => { cmMobs().forEach(x => { x.checked = !!x.dataset.hostile }); cmMobCount() }
+$('cmSelAll').onclick = () => { cmMobs().forEach(x => { x.checked = true }); cmMobCount() }
+$('cmSelNone').onclick = () => { cmMobs().forEach(x => { x.checked = false }); cmMobCount() }
+async function cmPost (body, msgId, part) {
+  const msg = $(msgId); msg.className = ''; msg.textContent = '…'
+  try { const r = await post('api/common', body); msg.className = 'ok'; msg.textContent = r.message || '저장했어요'; await loadCommon(); return true } catch (err) { msg.className = 'err'; msg.textContent = err.message; return false }
+}
+$('cmSaveSettings').onclick = () => cmPost({ settings: { alertMobs: cmMobs().filter(x => x.checked).map(x => x.value), alertRadius: Number($('cmRadius').value), weatherAlerts: { thunder: $('cmThunder').checked, rain: $('cmRain').checked }, biomeAlerts: $('cmBiome').checked, chat: $('cmChat').value } }, 'cmSettingsMsg')
+$('cmSaveConfig').onclick = () => { const kinds = CM?.configKinds || {}; const config = {}; for (const i of $('cmConfig').querySelectorAll('input[data-k]')) config[i.dataset.k] = cfgValue(kinds[i.dataset.k], i); cmPost({ config }, 'cmConfigMsg') }
+$('cmSaveDiscord').onclick = async () => {
+  const d = { enabled: $('cmDcOn').checked, alerts: $('cmDcAlerts').checked, chat: $('cmDcChat').checked, commands: $('cmDcCmds').checked }
+  if (!$('cmDcToken').disabled && $('cmDcToken').value.trim()) d.token = $('cmDcToken').value.trim()
+  if (!$('cmDcChannel').disabled && $('cmDcChannel').value.trim() !== (CM?.discord?.channelId || '')) d.channelId = $('cmDcChannel').value.trim()
+  const body = { discord: d }; if ((d.token || d.channelId !== undefined) && $('cmDcCur').value) body.currentPassword = $('cmDcCur').value
+  if (await cmPost(body, 'cmDiscordMsg')) $('cmDcCur').value = ''
+}
+$('cmDcTest').onclick = () => cmPost({ discord: { test: true } }, 'cmDiscordMsg')
+$('cmSavePass').onclick = async () => { if (await cmPost({ webpass: $('cmPass').value, ...($('cmPassCur').value ? { currentPassword: $('cmPassCur').value } : {}) }, 'cmWebMsg')) { $('cmPass').value = ''; $('cmPassCur').value = '' } }
+$('cmTunnelOn').onclick = async () => { try { $('cmWebMsg').textContent = (await post('api/tunnel', { on: true })).message; loadCommon() } catch (err) { $('cmWebMsg').textContent = err.message } }
+$('cmTunnelOff').onclick = async () => { if (!confirm('외부 접속(터널)을 끌까요? 지금 바깥 주소로 보고 있다면 이 페이지도 끊겨요')) return; try { $('cmWebMsg').textContent = (await post('api/tunnel', { on: false })).message; loadCommon() } catch (err) { $('cmWebMsg').textContent = err.message } }
+setTimeout(() => { if (!MAP_ONLY) return; loadCommon(); setInterval(() => { if (!document.hidden && !$('commonCard').contains(document.activeElement)) { fetch('api/common', { cache: 'no-store' }).then(r => r.ok && r.json()).then(d => { if (!d) return; CM = { ...d }; renderCommon('discord'); renderCommon('web') }).catch(() => {}) } }, 15000) }, 600) // (MAP_ONLY is declared further down: after the whole script has run)
+
 // ---- connection / world / tunnel ----
 async function post (url, body) {
   const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) })
@@ -557,7 +1488,7 @@ async function loadWorlds (force) {
   const sel = $('worldSel'); const msg = $('connMsg')
   if (force) msg.textContent = '목록 가져오는 중…'
   try {
-    const r = await fetch('/api/worlds', { cache: 'no-store' })
+    const r = await fetch('api/worlds', { cache: 'no-store' })
     const d = await r.json()
     if (!r.ok) throw new Error(d.error)
     const opts = [el('option', null, '(자동: 열려 있는 첫 월드)')]; opts[0].value = ''
@@ -576,20 +1507,694 @@ async function loadWorlds (force) {
 }
 $('worldsRefresh').addEventListener('click', () => loadWorlds(true))
 $('connectBtn').addEventListener('click', async () => {
-  try { $('connMsg').textContent = (await post('/api/connect', { host: $('worldSel').value })).message; refresh() } catch (err) { $('connMsg').textContent = err.message }
+  try { $('connMsg').textContent = (await post('api/connect', { host: $('worldSel').value })).message; refresh() } catch (err) { $('connMsg').textContent = err.message }
 })
 $('disconnectBtn').addEventListener('click', async () => {
   if (!confirm('봇을 월드에서 내보낼까요? (다시 접속 버튼을 누를 때까지 안 들어가요)')) return
-  try { $('connMsg').textContent = (await post('/api/disconnect')).message; refresh() } catch (err) { $('connMsg').textContent = err.message }
+  try { $('connMsg').textContent = (await post('api/disconnect')).message; refresh() } catch (err) { $('connMsg').textContent = err.message }
 })
 $('tunnelOn').addEventListener('click', async () => { try { $('connMsg').textContent = (await post('/api/tunnel', { on: true })).message; refresh() } catch (err) { $('connMsg').textContent = err.message } })
 $('tunnelOff').addEventListener('click', async () => {
   if (last?.web?.viaTunnel && !confirm('지금 터널로 보고 있어요. 끄면 이 페이지도 끊겨요. 끌까요?')) return
   try { $('connMsg').textContent = (await post('/api/tunnel', { on: false })).message; refresh() } catch (err) { $('connMsg').textContent = err.message }
 })
+// ---- Xbox account (device-code login: code + microsoft.com/link) ----
+function renderAccount (a) {
+  if (!a) return
+  const l = a.login || {}
+  const pending = l.state === 'waiting' || l.state === 'code'
+  $('acctState').textContent = a.loggedIn ? (a.gamertag || '로그인됨 (게이머태그 확인 중…)') : '로그인 안 됨'
+  $('acctSub').textContent = a.loggedIn ? '' : '봇이 접속하려면 Microsoft(Xbox) 계정 로그인이 필요해요'
+  $('acctCode').hidden = l.state !== 'code'
+  if (l.state === 'code') {
+    $('acctCodeText').textContent = l.code
+    const u = new URL(/^https:\/\/([a-z0-9-]+\.)*microsoft\.com\//i.test(l.url || '') ? l.url : 'https://www.microsoft.com/link')
+    u.searchParams.set('otc', l.code) // fills the code in on the Microsoft page
+    $('acctLink').href = u.href
+    $('acctExpire').textContent = l.expiresInSec != null ? `코드 유효 시간: ${dur(l.expiresInSec * 1000)} 남음${l.source === 'bot' ? ' · 봇이 접속하려고 요청한 로그인이에요' : ''}` : ''
+  }
+  $('acctLogin').textContent = a.loggedIn ? '다른 계정으로 바꾸기' : '로그인'
+  $('acctLogin').hidden = pending
+  $('acctCancel').hidden = !pending
+  $('acctLogout').disabled = !a.loggedIn && !pending
+  const msg = $('acctMsg')
+  if (l.state === 'waiting') msg.textContent = 'Microsoft 에서 코드를 받는 중…'
+  else if (l.state === 'code') msg.textContent = '코드 입력을 기다리는 중…'
+  else if (l.state === 'done' && acctShown !== 'done') msg.textContent = `로그인했어요${l.gamertag ? ': ' + l.gamertag : ''}. 이 계정으로 접속해요`
+  else if (l.state === 'error' && acctShown !== 'error') msg.textContent = `로그인 실패: ${l.error || '알 수 없는 오류'}`
+  acctShown = l.state
+}
+let acctShown = null
+async function accountAction (action, busyText) {
+  const msg = $('acctMsg')
+  msg.textContent = busyText
+  for (const id of ['acctLogin', 'acctCancel', 'acctLogout']) $(id).disabled = true
+  try {
+    const res = await post('api/account', { action })
+    acctShown = null
+    renderAccount(res.account)
+    msg.textContent = res.message
+  } catch (err) { msg.textContent = err.message }
+  for (const id of ['acctLogin', 'acctCancel']) $(id).disabled = false
+  refresh()
+}
+$('acctLogin').addEventListener('click', () => {
+  if (last?.account?.loggedIn && !confirm(`지금 계정(${last.account.gamertag || '?'})을 다른 Microsoft 계정으로 바꿀까요?\n새 계정 로그인이 끝나면 예전 계정 로그인 정보는 지워지고, 봇이 새 계정으로 다시 접속해요.`)) return
+  accountAction('login', 'Microsoft 에서 코드를 받는 중…')
+})
+$('acctCancel').addEventListener('click', () => accountAction('cancel', '취소하는 중…'))
+$('acctLogout').addEventListener('click', () => {
+  if (!confirm('Xbox 계정에서 로그아웃할까요?\n봇이 월드에서 나가고, 저장된 로그인 정보가 지워져요. 다시 로그인할 때까지 접속하지 않아요.')) return
+  accountAction('logout', '로그아웃하는 중…')
+})
+$('acctCopy').addEventListener('click', async () => {
+  const code = $('acctCodeText').textContent
+  try { await navigator.clipboard.writeText(code); $('acctMsg').textContent = '코드를 복사했어요' } catch { $('acctMsg').textContent = `코드: ${code} (직접 복사하세요)` }
+})
 $('logout').addEventListener('click', async () => { await post('/api/logout').catch(() => {}); location.reload() })
-refresh()
-setInterval(refresh, 2000)
+// ---- several bots (manager.js): tabs to switch, add / restart / rename / remove ----
+const botMatch = /^\/b\/([^/]+)\//.exec(location.pathname)
+const currentBot = botMatch ? decodeURIComponent(botMatch[1]) : null
+// the map tab (asked for 2026-12-16): the same page with nothing but the map, filling the window (…/?map=1)
+const MAP_ONLY = location.pathname.startsWith('/map/') || new URLSearchParams(location.search).has('map')
+if (MAP_ONLY) { document.body.classList.add('maponly'); document.title = '지도'; $('title').textContent = '지도 · 모든 봇'; $('conn').textContent = ''; $('since').textContent = '' }
+const BOT_STATUS = { connected: ['ok', '접속 중'], connecting: ['mid', '접속하는 중'], waiting: ['mid', '재접속 대기'], offline: ['bad', '끊음'], stopped: ['bad', '꺼짐'], starting: ['mid', '켜는 중'] }
+async function loadBots () {
+  let d
+  try { const r = await fetch('/api/bots', { cache: 'no-store' }); if (!r.ok) return; d = await r.json() } catch { return }
+  const bar = $('botbar')
+  bar.hidden = false; $('botTools').hidden = !currentBot
+  const tabs = d.bots.map(b => {
+    const [cls, label] = BOT_STATUS[b.status] || ['', b.status]
+    const a = el('a', 'bot-tab' + (b.alias === currentBot && !MAP_ONLY ? ' on' : ''))
+    a.href = `/b/${encodeURIComponent(b.alias)}/`
+    if (b.alias === currentBot && !MAP_ONLY) a.setAttribute('aria-current', 'page')
+    const nm = el('span', 'nm'); nm.append(el('span', 'dot ' + cls), b.alias)
+    a.append(nm, el('span', 'gt', b.loggedIn === false ? 'Xbox 로그인 필요' : `${b.gamertag || '–'} · ${label}`))
+    a.title = `${b.alias}${b.gamertag ? ' (' + b.gamertag + ')' : ''} · ${label}${b.world ? ' · ' + b.world : ''}`
+    return a
+  })
+  const add = el('button', null, '+ 봇 추가'); add.type = 'button'
+  add.addEventListener('click', async () => {
+    const name = (prompt('새 봇 이름 (짧게, 예: 봇2). 디스코드·채팅에서 !이름 명령 으로 불러요') || '').trim()
+    if (!name) return
+    try { await post('/api/bots', { action: 'add', alias: name }); location.href = `/b/${encodeURIComponent(name)}/` } catch (err) { alert(err.message) }
+  })
+  // first: the map (every bot's chunks and surroundings; through this bot's address, or the first bot's)
+  document.body.classList.add('managed') // (under the manager: the map is its own tab, not on each bot's page)
+  const mapTab = el('a', 'bot-tab maptab' + (MAP_ONLY ? ' on' : ''))
+  mapTab.href = '/map/'
+  if (MAP_ONLY) mapTab.setAttribute('aria-current', 'page')
+  const mn = el('span', 'nm'); mn.append('🗺 지도'); mapTab.append(mn, el('span', 'gt', `봇 ${d.bots.length}개 · 전체 지도`))
+  bar.replaceChildren(mapTab, ...tabs, add)
+  if (MAP_ONLY) $('botTools').hidden = true
+  if (!currentBot && !MAP_ONLY) { $('conn').textContent = d.bots.length ? '위에서 봇을 고르세요' : '봇이 없어요. + 봇 추가 를 눌러 만드세요'; $('conn').className = 'status off' }
+}
+$('botRestart').addEventListener('click', async () => {
+  try { $('botToolsMsg').textContent = (await post('/api/bots', { action: 'restart', alias: currentBot })).message; loadBots() } catch (err) { $('botToolsMsg').textContent = err.message }
+})
+$('botRename').addEventListener('click', async () => {
+  const to = (prompt(`'${currentBot}' 봇의 새 이름 (1~16글자: 한글·영문·숫자·_·-)\n봇을 잠깐 껐다가 다시 켜요. Xbox 로그인과 데이터는 그대로예요`, currentBot) || '').trim()
+  if (!to || to === currentBot) return
+  try { await post('/api/bots', { action: 'rename', alias: currentBot, to }); location.href = `/b/${encodeURIComponent(to)}/` } catch (err) { $('botToolsMsg').textContent = err.message }
+})
+$('botRemove').addEventListener('click', async () => {
+  if (!confirm(`'${currentBot}' 봇을 끄고 목록에서 뺄까요?\n(로그인 정보와 데이터 폴더는 bots/${currentBot}/ 에 남아요)`)) return
+  try { await post('/api/bots', { action: 'remove', alias: currentBot }); location.href = '/' } catch (err) { $('botToolsMsg').textContent = err.message }
+})
+loadBots()
+setInterval(loadBots, 3000)
+const noBotPage = () => !currentBot && !$('botbar').hidden // several bots but none chosen: no bot to ask
+if (!MAP_ONLY) refresh()
+setInterval(() => { if (!noBotPage() && !MAP_ONLY) refresh() }, 2000)
+
+// ---- the map tab: the chosen world's places and chests (the manager keeps them per world; changes go through a bot
+// of ours in that world — the one chosen under "이동할 봇", which is also the one that walks / teleports there) ----
+async function loadLists () {
+  if (!MAP_ONLY || !MV.world || document.hidden) return
+  try {
+    const d = await (await fetch(`api/worldmap/lists?world=${encodeURIComponent(MV.world)}`, { cache: 'no-store' })).json()
+    if (d.world !== MV.world) return
+    last = d // (the cards' edit/cancel redraw from it)
+    const sel = $('placeBot'); const cur = sel.value
+    if ([...sel.options].map(o => o.value).join() !== d.bots.join()) sel.replaceChildren(...(d.bots.length ? d.bots.map(n => { const o = el('option', null, n); o.value = n; return o }) : [el('option', null, '(이 월드에 봇 없음)')]))
+    if (d.bots.includes(cur)) sel.value = cur
+    renderPlaces(d); renderChests(d)
+  } catch {}
+}
+if (MAP_ONLY) { setInterval(loadLists, 3000); setTimeout(loadLists, 800) }
+// each bot's tab: stay / unstay
+const stayCmd = async line => { try { const r = await post('api/console', { line }); $('botToolsMsg').textContent = (r.replies || []).join(' ') || '보냈어요'; refresh() } catch (err) { $('botToolsMsg').textContent = err.message } }
+$('botStay').addEventListener('click', () => stayCmd('!stay'))
+$('botUnstay').addEventListener('click', () => stayCmd('!unstay'))
+
+// ---- map: what's around the bot, seen from above (api/map) ----
+const BLOCK_COLORS = [
+  [/^water|bubble_column|kelp|seagrass/, '#3f76e4'], [/lava/, '#e8601c'], [/^ice$|packed_ice|blue_ice|frosted_ice/, '#9cc8f0'],
+  [/snow/, '#f2f5f8'], [/diamond/, '#4ee6e6'], [/emerald/, '#3bd16f'], [/gold/, '#f3d34a'], [/iron_ore|raw_iron|iron_block/, '#d8af93'],
+  [/redstone/, '#c81e1e'], [/lapis/, '#2a52be'], [/coal/, '#2b2b2b'], [/copper/, '#c06a3c'], [/ancient_debris/, '#6b3e2e'],
+  [/leaves/, '#3d7a2b'], [/(_log|_wood|_stem|hyphae)$|^bamboo/, '#6b4f2a'], [/grass_block|moss|azalea|lily_pad/, '#6aa84f'],
+  [/short_grass|tall_grass|fern|flower|tulip|dandelion|poppy|orchid|allium|bluet|daisy|bush|sapling|vine/, '#5f9a46'],
+  [/planks|door|fence|trapdoor|crafting|bookshelf|ladder|sign|stairs|slab/, '#a07a45'], [/chest|barrel/, '#a0522d'],
+  [/sandstone|^sand$|suspicious_sand/, '#dccf8f'], [/red_sand/, '#c0703a'], [/gravel/, '#8b8680'], [/clay|terracotta/, '#b0705a'],
+  [/dirt|farmland|path|mud|podzol|mycelium|rooted/, '#7a5536'], [/netherrack|nether_wart|crimson_nylium/, '#6e2b2b'],
+  [/crimson/, '#8a2433'], [/warped/, '#167e86'], [/nether_brick/, '#3b1b1f'], [/basalt|blackstone/, '#3c3c44'],
+  [/soul_sand|soul_soil/, '#5a4636'], [/magma/, '#b04a10'], [/glowstone|shroomlight|lantern|torch|lamp|froglight/, '#f7d774'],
+  [/obsidian/, '#1b1330'], [/bedrock/, '#333333'], [/end_stone/, '#dbde9e'], [/glass/, '#c4e3ea'],
+  [/stone|cobble|andesite|diorite|granite|deepslate|tuff|calcite|ore|brick/, '#808080']
+]
+const blockColorCache = new Map()
+function blockColor (name) {
+  let c = blockColorCache.get(name)
+  if (c) return c
+  const hit = BLOCK_COLORS.find(([re]) => re.test(name))
+  if (hit) c = hit[1]
+  else { let h = 0; for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) % 360; c = `hsl(${h} 35% 55%)` } // something else: a muted colour of its own
+  blockColorCache.set(name, c)
+  return c
+}
+const shade = (hex, h) => { // higher than us: lighter, lower: darker
+  const f = 1 + Math.max(-16, Math.min(12, h)) * 0.03
+  if (!hex.startsWith('#')) return hex
+  const n = parseInt(hex.slice(1), 16)
+  const ch = s => Math.max(0, Math.min(255, Math.round(((n >> s) & 255) * f)))
+  return `rgb(${ch(16)},${ch(8)},${ch(0)})`
+}
+// mob faces: the texture and the face's rectangle on it (x, y, w, h — the model's front-of-head UV)
+const FACES = {
+  zombie: ['entity/zombie/zombie.png', 8, 8, 8, 8], husk: ['entity/zombie/husk.png', 8, 8, 8, 8], drowned: ['entity/zombie/drowned.png', 8, 8, 8, 8],
+  zombie_villager: ['entity/zombie_villager/zombie_villager.png', 8, 8, 8, 10], zombie_villager_v2: ['entity/zombie_villager/zombie_villager.png', 8, 8, 8, 10],
+  skeleton: ['entity/skeleton/skeleton.png', 8, 8, 8, 8], stray: ['entity/skeleton/stray.png', 8, 8, 8, 8], wither_skeleton: ['entity/skeleton/wither_skeleton.png', 8, 8, 8, 8],
+  creeper: ['entity/creeper/creeper.png', 8, 8, 8, 8], enderman: ['entity/enderman/enderman.png', 8, 8, 8, 8],
+  spider: ['entity/spider/spider.png', 40, 12, 8, 8], cave_spider: ['entity/spider/cave_spider.png', 40, 12, 8, 8],
+  villager: ['entity/villager/villager.png', 8, 8, 8, 10], villager_v2: ['entity/villager/villager.png', 8, 8, 8, 10], witch: ['entity/witch.png', 8, 8, 8, 10],
+  slime: ['entity/slime/slime.png', 8, 8, 8, 8], iron_golem: ['entity/iron_golem/iron_golem.png', 8, 8, 8, 10],
+  blaze: ['entity/blaze.png', 8, 8, 8, 8], ghast: ['entity/ghast/ghast.png', 16, 16, 16, 16],
+  piglin: ['entity/piglin/piglin.png', 8, 8, 10, 8], zombie_pigman: ['entity/piglin/zombified_piglin.png', 8, 8, 10, 8],
+  // animals: the 1.21.4 textures (the newest remodelled pigs, cows, chickens…; checked crop by crop)
+  pig: ['v1.21.4/entity/pig/pig.png', 8, 8, 8, 8], cow: ['v1.21.4/entity/cow/cow.png', 6, 6, 8, 8], mooshroom: ['v1.21.4/entity/cow/red_mooshroom.png', 6, 6, 8, 8],
+  chicken: ['v1.21.4/entity/chicken.png', 3, 3, 4, 6], sheep: ['v1.21.4/entity/sheep/sheep.png', 8, 8, 6, 6], wolf: ['v1.21.4/entity/wolf/wolf.png', 4, 4, 6, 6],
+  cat: ['v1.21.4/entity/cat/tabby.png', 5, 5, 5, 4], ocelot: ['v1.21.4/entity/cat/ocelot.png', 5, 5, 5, 4], fox: ['v1.21.4/entity/fox/fox.png', 7, 11, 8, 6],
+  llama: ['v1.21.4/entity/llama/brown.png', 6, 20, 8, 8], trader_llama: ['v1.21.4/entity/llama/brown.png', 6, 20, 8, 8], bee: ['v1.21.4/entity/bee/bee.png', 10, 10, 7, 7],
+  panda: ['v1.21.4/entity/panda/panda.png', 9, 15, 13, 10], polar_bear: ['v1.21.4/entity/bear/polarbear.png', 7, 7, 7, 7],
+  squid: ['v1.21.4/entity/squid/squid.png', 12, 12, 12, 16], glow_squid: ['v1.21.4/entity/squid/glow_squid.png', 12, 12, 12, 16], strider: ['v1.21.4/entity/strider/strider.png', 16, 16, 16, 14],
+  // (added 2026-12-17, checked crop by crop: illagers, the trader, the brute, bogged / parched, the snow golem, the wither;
+  //  npc = Education Edition's villager-looking NPC)
+  vindicator: ['entity/illager/vindicator.png', 8, 8, 8, 10], evoker: ['entity/illager/evoker.png', 8, 8, 8, 10], evocation_illager: ['entity/illager/evoker.png', 8, 8, 8, 10],
+  pillager: ['entity/illager/pillager.png', 8, 8, 8, 10], wandering_trader: ['entity/wandering_trader/wandering_trader.png', 8, 8, 8, 10],
+  piglin_brute: ['entity/piglin/piglin_brute.png', 8, 8, 10, 8], bogged: ['entity/skeleton/bogged.png', 8, 8, 8, 8], parched: ['entity/skeleton/parched.png', 8, 8, 8, 8],
+  snow_golem: ['entity/snow_golem/snow_golem.png', 8, 8, 8, 8], wither: ['entity/wither/wither.png', 8, 8, 8, 8], npc: ['entity/villager/villager.png', 8, 8, 8, 10],
+  player: ['entity/player/wide/steve.png', 8, 8, 8, 8]
+}
+// kinds of one mob (the bot sends mob.variant: see VARIANT_OF in bot.js): the same crop as FACES, from that kind's texture
+// (pig / cow / chicken: the newest textures, which have the climate kinds; the crops checked by eye, 2026-12-18)
+const VARIANT_TEX = {
+  pig: k => ['entity/pig/pig_' + k + '.png', 8, 8, 8, 8], cow: k => ['entity/cow/cow_' + k + '.png', 6, 6, 8, 8],
+  chicken: k => ['entity/chicken/chicken_' + k + '.png', 3, 3, 4, 6],
+  cat: k => ['v1.21.4/entity/cat/' + ({ tuxedo: 'black', british: 'british_shorthair', black: 'all_black' }[k] || k) + '.png', 5, 5, 5, 4],
+  wolf: k => ['v1.21.4/entity/wolf/wolf' + (k === 'pale' ? '' : '_' + k) + '.png', 4, 4, 6, 6],
+  llama: k => ['v1.21.4/entity/llama/' + k + '.png', 6, 20, 8, 8], fox: k => ['v1.21.4/entity/fox/' + (k === 'arctic' ? 'snow_fox' : 'fox') + '.png', 7, 11, 8, 6],
+  mooshroom: k => ['v1.21.4/entity/cow/' + k + '_mooshroom.png', 6, 6, 8, 8],
+  panda: k => ['v1.21.4/entity/panda/' + (k === 'normal' ? 'panda' : k + '_panda') + '.png', 9, 15, 13, 10]
+}
+VARIANT_TEX.trader_llama = VARIANT_TEX.llama
+// villager clothes → the badge on its face (평원 밀, 사막 선인장, 정글 코코아콩, 사바나 아카시아 묘목, 눈 눈덩이, 늪 파란 난초, 타이가 달콤한 열매)
+const BIOME_BADGE = { plains: 'wheat', desert: 'cactus', jungle: 'cocoa_beans', savanna: 'acacia_sapling', snow: 'snowball', swamp: 'blue_orchid', taiga: 'sweet_berries' }
+const faceOf = mob => (mob.variant != null && VARIANT_TEX[mob.type]?.(mob.variant)) || FACES[mob.type]
+// no face for it (horses, rabbits, fish, frogs… — or one we couldn't crop well): its spawn egg's icon
+const EGG = { villager_v2: 'villager', zombie_villager_v2: 'zombie_villager', zombie_pigman: 'zombified_piglin', evocation_illager: 'evoker', tropicalfish: 'tropical_fish' }
+const eggIcon = type => `mc/item/${EGG[type] || type}_spawn_egg.png`
+// images by url, redrawn when one arrives; null until it's there (or when it never comes)
+const imgCache = new Map()
+const tileShown = new Map() // world map tile (world|dim|scale|x,z) → the last image drawn there
+// (many tiles and faces arriving at once: one redraw a frame, not one each)
+let drawQueued = false
+const requestDraw = () => { if (drawQueued) return; drawQueued = true; requestAnimationFrame(() => { drawQueued = false; drawMap() }) }
+function img (src) {
+  let e = imgCache.get(src)
+  if (!e) {
+    e = { im: new Image(), ok: false }; e.im.onload = () => { e.ok = true; requestDraw() }; e.im.src = src; imgCache.set(src, e)
+    if (imgCache.size > 800) { let n = 0; for (const k of imgCache.keys()) { if (n++ >= 200) break; imgCache.delete(k) } } // (old tiles out)
+  }
+  return e.ok ? e.im : null
+}
+// ---- the map: one view. Underneath, the whole-world map's tiles (every chunk any of our bots saw; the manager keeps
+// one file per server world); on top, round this bot, what it knows this moment — the newest blocks when zoomed in,
+// mobs, players, items, its way, chests, places, the road and itself; the other bots where they are.
+// Cheap: tiles come only for what's in view and only again when the world map changed (its rev); this bot's
+// surroundings only while it's in view, and without the blocks when zoomed out (the tiles have them)
+const MV = { meta: null, world: null, dim: 'overworld', x: 0, z: 0, ppb: 4, follow: true, drag: null, live: null, rev: 0, centered: false, tiles: { world: null, epoch: null, base: 0, ver: new Map() } }
+const PPB = [16, 12, 8, 6, 4, 3, 2, 1.5, 1, 3 / 4, 1 / 2, 3 / 8, 1 / 4, 3 / 16, 1 / 8, 1 / 16, 1 / 32] // screen pixels per block (wheel: one step each)
+const tileScale = ppb => Math.max(1, Math.min(32, 2 ** Math.floor(Math.log2(1 / ppb + 1e-9)))) // (tiles come in 1, 2, 4… blocks a pixel)
+try { const v = Number(localStorage.getItem('mapPpb')); if (v >= PPB[PPB.length - 1] && v <= PPB[0]) MV.ppb = v } catch {}
+const cvMap = $('map')
+if (MAP_ONLY) {
+  MV.follow = false
+  try { const v = JSON.parse(localStorage.getItem('mapView') || 'null'); if (v) { Object.assign(MV, { world: v.world || null, dim: v.dim || 'overworld', x: Number(v.x) || 0, z: Number(v.z) || 0, follow: !!v.follow, centered: Number.isFinite(Number(v.x)) }); $('wmDim').value = MV.dim; MV.followBot = v.bot } } catch {}
+  $('mapFollow').checked = MV.follow
+}
+// the map is drawn on the map tab, or on a bot's own page when there's no manager (no tabs); otherwise not at all
+const mapShown = () => MAP_ONLY || !document.body.classList.contains('managed')
+const sameWorld = () => !!MV.live && MV.live.dimension === MV.dim && (!MV.meta?.current || MV.world === MV.meta.current)
+const mapRadius = () => Number($('mapRadius').value) || 64 // (how far round each bot we look: chosen above the map)
+function viewBlocks () { const r = cvMap.getBoundingClientRect(); return { w: (r.width || 760) / MV.ppb, h: (r.height || r.width || 760) / MV.ppb } }
+async function loadMeta () {
+  if (document.hidden || !mapShown() || (!MAP_ONLY && noBotPage())) return
+  try {
+    const q = MV.world && MV.tiles.world === MV.world ? `?world=${encodeURIComponent(MV.world)}&since=${MV.rev}&epoch=${MV.tiles.epoch}` : ''
+    const r = await fetch('api/worldmap/meta' + q, { cache: 'no-store' }); if (!r.ok) return
+    const d = await r.json(); MV.meta = d
+    const keys = d.worlds.map(w => w.key)
+    if (!MV.world || !keys.includes(MV.world)) MV.world = d.current && keys.includes(d.current) ? d.current : keys[0] || d.current || null
+    $('wmWorld').replaceChildren(...d.worlds.map(w => { const o = el('option', null, `${w.name || w.key} (${w.chunks ? w.chunks + '청크' : '지도 없음'})`); o.value = w.key; o.selected = w.key === MV.world; return o }))
+    const w = d.worlds.find(x => x.key === MV.world)
+    // tiles: fetched again only where they changed (the server's list since our rev); a new world, a restarted
+    // program or too many changes: all of them again
+    const rev = w?.rev ?? 0; const T = MV.tiles
+    if (T.world !== MV.world || T.epoch !== w?.epoch) Object.assign(MV.tiles, { world: MV.world, epoch: w?.epoch, base: rev, ver: new Map() })
+    else if (rev !== MV.rev) { if (d.changes) for (const [k, v] of Object.entries(d.changes)) T.ver.set(k, v); else { T.base = rev; T.ver.clear() } }
+    MV.rev = rev
+    // (live on: the bot's position centres it)
+    if (!MV.centered && !MV.live && !$('mapOn').checked) { const dm = w?.dims?.[MV.dim]; if (dm) { MV.x = (dm.minX + dm.maxX) / 2; MV.z = (dm.minZ + dm.maxZ) / 2; MV.centered = true } }
+    mapInfo(); requestDraw()
+  } catch {}
+}
+async function loadMap () {
+  if (!$('mapOn').checked || document.hidden || !mapShown() || (!MAP_ONLY && noBotPage())) return
+  if (MAP_ONLY) return loadAll()
+  // in view? (following: always) — else only where it is (a few blocks round it, nothing else)
+  const v = viewBlocks(); const L = MV.live?.me
+  const inView = MV.follow || !L || (Math.abs(L.x - MV.x) < v.w / 2 + 64 && Math.abs(L.z - MV.z) < v.h / 2 + 64)
+  const r = inView ? mapRadius() : 8
+  const terrain = inView && MV.ppb >= 1 ? 1 : 0
+  try {
+    const res = await fetch(`api/map?r=${r}&t=${terrain}`, { cache: 'no-store' })
+    const d = await res.json()
+    if (!res.ok) { MV.live = null; $('mapInfo').textContent = d.error || '지도를 못 가져왔어요'; requestDraw(); return }
+    MV.live = d
+    if (MV.follow || !MV.centered) {
+      MV.x = d.me.x; MV.z = d.me.z; MV.centered = true
+      if (MV.dim !== d.dimension && ['overworld', 'nether', 'end'].includes(d.dimension)) { MV.dim = d.dimension; $('wmDim').value = d.dimension }
+    }
+    mapInfo(); requestDraw()
+  } catch (err) { $('mapInfo').textContent = `지도를 못 가져왔어요: ${err.message}` }
+  loadOthers()
+}
+// the map tab: every bot (numbers, where) and what's round those near the view — one request to the manager
+async function loadAll () {
+  const v = viewBlocks(); const box = { x0: MV.x - v.w / 2, z0: MV.z - v.h / 2, x1: MV.x + v.w / 2, z1: MV.z + v.h / 2 }
+  try {
+    const q = new URLSearchParams({ r: mapRadius(), world: MV.world || '', dim: MV.dim, x0: Math.floor(box.x0), z0: Math.floor(box.z0), x1: Math.ceil(box.x1), z1: Math.ceil(box.z1) })
+    const r = await fetch(`api/worldmap/all?${q}`, { cache: 'no-store' }); if (!r.ok) return
+    const d = await r.json()
+    MV.others = { ...d, world: MV.world, dim: MV.dim }
+    const fb = $('mapFollowBot').value
+    const follow = MV.follow && d.bots.find(b => b.name === fb && b.online && b.x != null)
+    const first = d.bots.find(b => b.online && b.x != null && (!MV.world || b.world === MV.world))
+    if (follow || (!MV.centered && first)) {
+      const b = follow || first; MV.x = b.x; MV.z = b.z; MV.centered = true
+      if (b.world && b.world !== MV.world) { MV.world = b.world; loadMeta() }
+      if (b.dim && b.dim !== MV.dim && ['overworld', 'nether', 'end'].includes(b.dim)) { MV.dim = b.dim; $('wmDim').value = b.dim }
+    }
+    botTable(d.bots); saveView(); requestDraw()
+  } catch {}
+}
+// every bot's numbers under the map; a row: the map goes to that bot
+let botTableSig = ''
+function botTable (bots) {
+  // (every 2 seconds: rebuilt only when something in it changed)
+  const sig = JSON.stringify([MV.world, bots.map(b => [b.name, b.online, b.health, b.maxHealth, b.hunger, b.air, b.dim, b.world, Math.round(b.x), Math.round(b.y), Math.round(b.z)])])
+  if (sig === botTableSig) return
+  botTableSig = sig
+  const sel = $('mapFollowBot'); const cur = sel.value
+  if ([...sel.options].map(o => o.value).join() !== bots.map(b => b.name).join()) sel.replaceChildren(...bots.map(b => { const o = el('option', null, b.name); o.value = b.name; return o }))
+  const want = cur || MV.followBot; if (want && bots.some(b => b.name === want)) sel.value = want
+  const dimKo = { overworld: '지상', nether: '지옥', end: '엔드', the_end: '엔드' }
+  const DIM_ICON = { overworld: 'mc/item/oak_sapling.png', nether: 'mc/item/netherrack.png', end: 'mc/item/end_stone.png', the_end: 'mc/item/end_stone.png' }
+  // [icon number]: the game's HUD icons; low numbers in red
+  const stat = (src, v, max, title, low) => { const c = el('span', 'st' + (v != null && v <= low ? ' low' : '')); c.title = title; const i = el('img'); i.src = src; i.alt = ''; c.append(i, el('b', null, v == null ? '–' : String(Math.round(v))), el('small', null, `/${max}`)); return c } // (how many of how many)
+  const rows = bots.map(b => {
+    const row = el('div', 'mb' + (b.online ? '' : ' off'))
+    row.append(el('span', 'nm', b.name))
+    if (!b.online) { row.append(el('span', 'where', '접속 안 함')); return row }
+    row.append(
+      stat('mc/tex/gui/sprites/hud/heart/full.png', b.health, Math.round(b.maxHealth || 20), `체력 ${Math.round(b.health ?? 0)} / ${Math.round(b.maxHealth || 20)}`, 6),
+      stat('mc/tex/gui/sprites/hud/food_full.png', b.hunger, 20, `배고픔 ${Math.round(b.hunger ?? 0)} / 20`, 6),
+      stat('mc/tex/gui/sprites/hud/air.png', b.air, 10, `공기 ${Math.round(b.air ?? 0)} / 10`, 3))
+    const w = el('span', 'where'); const di = el('img'); di.src = DIM_ICON[b.dim] || DIM_ICON.overworld; di.alt = ''
+    w.title = `${b.worldName || b.world || ''} · ${dimKo[b.dim] || b.dim || ''}`
+    w.append(di, `${b.world && b.world !== MV.world ? (b.worldName || b.world) + ' · ' : ''}${Math.round(b.x)}, ${Math.round(b.y)}, ${Math.round(b.z)}`)
+    row.append(w)
+    if (b.x != null) { row.style.cursor = 'pointer'; row.title = '눌러서 지도에서 이 봇 보기'; row.onclick = () => { if (b.world) MV.world = b.world; if (b.dim) { MV.dim = b.dim; $('wmDim').value = b.dim } MV.x = b.x; MV.z = b.z; $('mapFollowBot').value = b.name; loadMeta(); requestDraw() } }
+    return row
+  })
+  $('mapBots').replaceChildren(...rows)
+}
+function saveView () { try { localStorage.setItem('mapView', JSON.stringify({ world: MV.world, dim: MV.dim, x: MV.x, z: MV.z, follow: MV.follow, bot: $('mapFollowBot').value })) } catch {} }
+// the other bots' surroundings, in one request to the manager — only when another of our bots is in this world and
+// dimension and near the view (the manager asks just those, without the blocks)
+async function loadOthers () {
+  const v = viewBlocks(); const box = { x0: MV.x - v.w / 2, z0: MV.z - v.h / 2, x1: MV.x + v.w / 2, z1: MV.z + v.h / 2 }
+  const near = (MV.meta?.bots || []).some(b => b.worldKey === MV.world && b.dim === MV.dim && b.x + 96 >= box.x0 && b.x - 96 <= box.x1 && b.z + 96 >= box.z0 && b.z - 96 <= box.z1 && !(MV.live && Math.hypot(b.x - MV.live.me.x, b.z - MV.live.me.z) < 3))
+  if (!near || !MV.world) { if (MV.others) { MV.others = null; requestDraw() } return }
+  try {
+    const q = new URLSearchParams({ world: MV.world, dim: MV.dim, x0: Math.floor(box.x0), z0: Math.floor(box.z0), x1: Math.ceil(box.x1), z1: Math.ceil(box.z1) })
+    const r = await fetch(`api/worldmap/live?${q}`, { cache: 'no-store' }); if (!r.ok) return
+    MV.others = { ...(await r.json()), world: MV.world, dim: MV.dim }
+    requestDraw()
+  } catch {}
+}
+function mapInfo () {
+  const d = MV.live; const w = MV.meta?.worlds?.find(x => x.key === MV.world)
+  const dimKo = { overworld: '지상', nether: '지옥', end: '엔드', the_end: '엔드' }[MV.dim] || MV.dim
+  const parts = [dimKo]
+  if (d && sameWorld()) parts.push(`봇 (${Math.round(d.me.x)}, ${Math.round(d.me.z)}) 높이 ${d.me.y}`, `플레이어 ${d.players.length}`, `몹 ${d.mobs.length}`)
+  if (w) parts.push(`전체 ${w.dims?.[MV.dim]?.chunks || 0}청크 · 파일 ${(w.fileBytes / 1024).toFixed(0)}KB`)
+  if (d?.doing && d.doing !== '대기 중' && sameWorld()) parts.push('지금: ' + d.doing)
+  $('mapInfo').textContent = parts.join(' · ')
+}
+let mapCssW = 0 // (the canvas's width on the page: read once, again on a resize — reading it makes the browser lay out)
+window.addEventListener('resize', () => { mapCssW = 0; requestDraw() })
+function drawMap () {
+  const cv = cvMap; const ctx = cv.getContext('2d')
+  // (at most 2 canvas pixels a CSS pixel: a phone's 3× is over twice the pixels to fill for no visible gain — the
+  //  map is pixel art; asked for 2026-12-17, a slow map on phones)
+  const dpr = Math.min(2, window.devicePixelRatio || 1); const cssW = mapCssW || (mapCssW = cv.clientWidth || 760); const cssH = cssW // (square, asked for)
+  if (cv.width !== Math.round(cssW * dpr) || cv.height !== Math.round(cssH * dpr)) { cv.width = Math.round(cssW * dpr); cv.height = Math.round(cssH * dpr) }
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#1d1d1d'; ctx.fillRect(0, 0, cv.width, cv.height)
+  ctx.imageSmoothingEnabled = false
+  const ppb = MV.ppb * dpr
+  const x0 = MV.x - cv.width / 2 / ppb; const z0 = MV.z - cv.height / 2 / ppb
+  const X = x => (x - x0) * ppb; const Z = z => (z - z0) * ppb
+  // 1. the world map's tiles
+  if (MV.world) {
+    const s = tileScale(MV.ppb); const span = 256 * s
+    for (let tz = Math.floor(z0 / span); tz * span < z0 + cv.height / ppb; tz++) {
+      for (let tx = Math.floor(x0 / span); tx * span < x0 + cv.width / ppb; tx++) {
+        const key = `${MV.world}|${MV.dim}|${s}|${tx},${tz}`
+        const v = MV.tiles.ver.get(`${MV.dim}:${s}:${tx},${tz}`) ?? MV.tiles.base
+        const fresh = img(`api/worldmap/tile?world=${encodeURIComponent(MV.world)}&dim=${MV.dim}&s=${s}&x=${tx}&z=${tz}&v=${v}&e=${MV.tiles.epoch || 0}`)
+        // (a newer version still on its way: the one we had stays on screen — no black flash every time the map changes)
+        if (fresh) { tileShown.delete(key); tileShown.set(key, fresh); if (tileShown.size > 600) tileShown.delete(tileShown.keys().next().value) }
+        const im = fresh || tileShown.get(key)
+        if (im) ctx.drawImage(im, Math.floor(X(tx * span)), Math.floor(Z(tz * span)), Math.ceil(span * ppb) + 1, Math.ceil(span * ppb) + 1)
+      }
+    }
+  }
+  const cell = ppb; const unit = Math.max(4 * dpr, cell * 0.9); const face = Math.max(8 * dpr, cell * 1.0)
+  const dot = (x, z, r, fill, stroke) => { ctx.beginPath(); ctx.arc(X(x), Z(z), r, 0, Math.PI * 2); ctx.fillStyle = fill; ctx.fill(); if (stroke) { ctx.lineWidth = 2 * dpr; ctx.strokeStyle = stroke; ctx.stroke() } }
+  const box = (x, z, sz, fill, stroke) => { ctx.fillStyle = fill; ctx.fillRect(X(x) - sz / 2, Z(z) - sz / 2, sz, sz); if (stroke) { ctx.lineWidth = 2 * dpr; ctx.strokeStyle = stroke; ctx.strokeRect(X(x) - sz / 2, Z(z) - sz / 2, sz, sz) } }
+  const label = (x, z, text, color) => { ctx.font = `${11 * dpr}px Galmuri11, system-ui, sans-serif`; ctx.lineWidth = 3 * dpr; ctx.strokeStyle = 'rgba(0,0,0,.75)'; ctx.strokeText(text, X(x) + 6 * dpr, Z(z) - 6 * dpr); ctx.fillStyle = color; ctx.fillText(text, X(x) + 6 * dpr, Z(z) - 6 * dpr) }
+  const pic = (x, z, im, src, sz, ring) => { const px = X(x) - sz / 2; const pz = Z(z) - sz / 2; ctx.fillStyle = ring; ctx.fillRect(px - dpr, pz - dpr, sz + 2 * dpr, sz + 2 * dpr); if (src) ctx.drawImage(im, src[0], src[1], src[2], src[3], px, pz, sz, sz); else ctx.drawImage(im, px, pz, sz, sz) }
+  // a villager's biome clothes: a small item icon, no background, on the bottom-right of its face
+  const biomeBadge = (x, z, biome, sz) => {
+    const bi = BIOME_BADGE[biome] && img(`mc/item/${BIOME_BADGE[biome]}.png`); if (!bi) return
+    const b = Math.max(6 * dpr, sz * 0.42); ctx.drawImage(bi, X(x) + sz / 2 - b, Z(z) + sz / 2 - b, b, b)
+  }
+  // mobs, items, players (ours and the other bots' — each once)
+  const drawn = new Set()
+  // (only what's on the canvas; while a finger or the mouse moves the map, mobs as plain coloured squares — hundreds of
+  //  faces a frame is what made dragging slow on phones next to a mob farm)
+  const W = cv.width; const H = cv.height; const on = (x, z, m = 40) => { const px = X(x); const pz = Z(z); return px > -m && pz > -m && px < W + m && pz < H + m }
+  const moving = !!(MV.drag?.moved || pinch || MV.zooming)
+  const entities = e => {
+    if (MV.ppb >= 1 / 2) {
+      for (const it of e.items || []) { if (!on(it.x, it.z) || (it.u && drawn.has('i' + it.u))) continue; drawn.add('i' + it.u); const im = img(`mc/item/${encodeURIComponent(it.id || '')}.png`); if (im) ctx.drawImage(im, X(it.x) - face * 0.35, Z(it.z) - face * 0.35, face * 0.7, face * 0.7); else box(it.x, it.z, Math.max(3 * dpr, cell * 0.5), '#e5e7eb', '#111') }
+      for (const mob of e.mobs || []) {
+        if (!on(mob.x, mob.z) || (mob.u && drawn.has('m' + mob.u))) continue; drawn.add('m' + mob.u)
+        const ring = mob.named ? '#ffffff' : { hostile: '#c0261b', neutral: '#d08a10' }[mob.kind] || '#202020'
+        if (moving) { ctx.fillStyle = ring; ctx.fillRect(X(mob.x) - face / 2, Z(mob.z) - face / 2, face, face); continue }
+        let f = faceOf(mob); let im = f && img('mc/tex/' + f[0])
+        if (!im && f && f !== FACES[mob.type] && FACES[mob.type]) { f = FACES[mob.type]; im = img('mc/tex/' + f[0]) } // (that kind's picture not there yet / missing: the plain one)
+        const egg = !im && img(eggIcon(mob.type))
+        if (im) { pic(mob.x, mob.z, im, f.slice(1), face, ring); if (mob.biome) biomeBadge(mob.x, mob.z, mob.biome, face) } else if (egg) pic(mob.x, mob.z, egg, null, face, ring); else dot(mob.x, mob.z, unit * 0.6, { hostile: '#ef4444', neutral: '#f59e0b' }[mob.kind] || '#facc15', mob.named ? '#fff' : '#111')
+      }
+    }
+    // (our own bots are players too, seen by the others: they're drawn as their arrow with the manager's name —
+    //  not again with their gamertag on top of it)
+    const ours = new Set((MV.others?.bots || []).map(b => String(b.gamertag || '').toLowerCase()).filter(Boolean))
+    for (const p of e.players || []) {
+      if (!on(p.x, p.z, 200) || drawn.has('p' + p.name) || ours.has(String(p.name).toLowerCase())) continue; drawn.add('p' + p.name)
+      const im = img(`api/face?name=${encodeURIComponent(p.name)}`) || img('mc/tex/' + FACES.player[0])
+      const sz = Math.max(10 * dpr, face * 1.15)
+      if (im) pic(p.x, p.z, im, im.naturalWidth === 8 ? null : FACES.player.slice(1), sz, '#ffffff'); else dot(p.x, p.z, unit * 0.7, '#3b82f6', '#fff')
+      label(p.x, p.z, p.name, '#ffffff')
+    }
+  }
+  // a bot: an arrow the way it faces (yaw 0 = south, 90 = west); ours white, the others yellow with their name
+  const arrow = (x, z, yaw, fill, name) => {
+    const a = yaw * Math.PI / 180; const fx = -Math.sin(a); const fz = Math.cos(a); const Ln = Math.max(9 * dpr, Math.min(cell * 1.4, 24 * dpr))
+    ctx.beginPath(); ctx.moveTo(X(x) + fx * Ln, Z(z) + fz * Ln); ctx.lineTo(X(x) - fz * Ln * 0.55 - fx * Ln * 0.5, Z(z) + fx * Ln * 0.55 - fz * Ln * 0.5); ctx.lineTo(X(x) + fz * Ln * 0.55 - fx * Ln * 0.5, Z(z) - fx * Ln * 0.55 - fz * Ln * 0.5); ctx.closePath()
+    ctx.fillStyle = fill; ctx.fill(); ctx.lineWidth = 2 * dpr; ctx.strokeStyle = '#111'; ctx.stroke()
+    if (name) label(x, z, name, fill)
+  }
+  const m = MV.live
+  if (m && sameWorld()) {
+    // 2. the newest blocks round the bot (zoomed in: one block is a few pixels)
+    if (m.cells?.length && MV.ppb >= 1) {
+      const size = 2 * m.r + 1
+      for (let i = 0; i < m.cells.length; i++) {
+        const pi = m.cells[i]; if (pi < 0) continue
+        const bx = m.center.x - m.r + (i % size); const bz = m.center.z - m.r + Math.floor(i / size)
+        ctx.fillStyle = shade(blockColor(m.palette[pi]), m.heights[i])
+        const px = Math.floor(X(bx)); const pz = Math.floor(Z(bz))
+        ctx.fillRect(px, pz, Math.floor(X(bx + 1)) - px, Math.floor(Z(bz + 1)) - pz)
+      }
+    }
+    // 3. what's round it
+    if (m.road) {
+      const R = m.road; const band = (from, to, color) => {
+        if (to <= from) return
+        ctx.fillStyle = color
+        if (R.axis === 'x') { const a = R.sx + R.dir * from; const b = R.sx + R.dir * to; ctx.fillRect(X(Math.min(a, b)), Z(R.lat - 2), Math.abs(b - a) * cell, 5 * cell) } else { const a = R.sz + R.dir * from; const b = R.sz + R.dir * to; ctx.fillRect(X(R.lat - 2), Z(Math.min(a, b)), 5 * cell, Math.abs(b - a) * cell) }
+      }
+      band(0, R.len, 'rgba(255,255,255,.12)'); band(0, R.dug, 'rgba(250,204,21,.25)'); band(0, R.done, 'rgba(34,197,94,.35)')
+    }
+    if (m.path.length) { ctx.beginPath(); ctx.moveTo(X(m.me.x), Z(m.me.z)); for (const p of m.path) ctx.lineTo(X(p.x), Z(p.z)); ctx.lineWidth = Math.max(2 * dpr, cell * 0.25); ctx.strokeStyle = '#22d3ee'; ctx.stroke() }
+    if (m.goto) { const sz = unit; ctx.lineWidth = 3 * dpr; ctx.strokeStyle = '#ef4444'; ctx.beginPath(); ctx.moveTo(X(m.goto.x) - sz, Z(m.goto.z) - sz); ctx.lineTo(X(m.goto.x) + sz, Z(m.goto.z) + sz); ctx.moveTo(X(m.goto.x) + sz, Z(m.goto.z) - sz); ctx.lineTo(X(m.goto.x) - sz, Z(m.goto.z) + sz); ctx.stroke() }
+    if (m.stay) box(m.stay.x, m.stay.z, unit * 1.6, 'rgba(22,163,74,.25)', '#16a34a')
+    for (const c of m.chests) { box(c.x, c.z, unit, '#a0522d', '#fff'); if (MV.ppb >= 1) label(c.x, c.z, c.name, '#fcd9b6') }
+    for (const p of m.places) { box(p.x, p.z, unit, '#a855f7'); label(p.x, p.z, p.name, '#e9d5ff') }
+    entities(m)
+    arrow(m.me.x, m.me.z, m.me.yaw, '#ffffff')
+  }
+  // the map tab: each bot's way (the path it's walking, cyan) and where it's going (a red X)
+  if (MAP_ONLY && MV.others) {
+    for (const b of MV.others.bots || []) {
+      if (!b.online || b.x == null || b.world !== MV.world || b.dim !== MV.dim) continue
+      if (b.path?.length) { ctx.beginPath(); ctx.moveTo(X(b.x), Z(b.z)); for (const p of b.path) ctx.lineTo(X(p.x), Z(p.z)); ctx.lineWidth = Math.max(2 * dpr, cell * 0.25); ctx.strokeStyle = '#22d3ee'; ctx.stroke() }
+      if (b.goto && Number.isFinite(b.goto.x)) { const sz = Math.max(unit, 6 * dpr); ctx.lineWidth = 3 * dpr; ctx.strokeStyle = '#ef4444'; ctx.beginPath(); ctx.moveTo(X(b.goto.x) - sz, Z(b.goto.z) - sz); ctx.lineTo(X(b.goto.x) + sz, Z(b.goto.z) + sz); ctx.moveTo(X(b.goto.x) + sz, Z(b.goto.z) - sz); ctx.lineTo(X(b.goto.x) - sz, Z(b.goto.z) + sz); ctx.stroke() }
+    }
+  }
+  // the map tab: the world's saved places and chests, every bot's spot to keep (!stay) — names once zoomed in a little
+  if (MAP_ONLY && MV.others) {
+    const named = MV.ppb >= 1 / 2
+    for (const b of MV.others.bots || []) if (b.stay && b.world === MV.world && b.dim === MV.dim) { box(b.stay.x, b.stay.z, unit * 1.6, 'rgba(22,163,74,.25)', '#16a34a'); if (named) label(b.stay.x, b.stay.z, `${b.name} 지킬 자리`, '#86efac') }
+    for (const c of MV.others.chests || []) { box(c.x, c.z, Math.max(unit, 6 * dpr), '#a0522d', '#fff'); if (MV.ppb >= 1) label(c.x, c.z, c.name, '#fcd9b6') }
+    for (const p of MV.others.places || []) { box(p.x, p.z, Math.max(unit, 7 * dpr), '#a855f7', '#fff'); if (named) label(p.x, p.z, p.name, '#e9d5ff') }
+  }
+  // the area each bot is looking at (the chosen radius): a dashed square
+  const R = mapRadius()
+  const ring = (x, z) => { ctx.save(); ctx.setLineDash([6 * dpr, 4 * dpr]); ctx.lineWidth = 2 * dpr; ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.strokeRect(X(x - R), Z(z - R), 2 * R * ppb, 2 * R * ppb); ctx.restore() }
+  if (MAP_ONLY) { for (const b of MV.others?.bots || []) if (b.online && b.x != null && b.world === MV.world && b.dim === MV.dim) ring(b.x, b.z) } else if (m && sameWorld()) ring(m.me.x, m.me.z)
+  // the spot clicked: a yellow square
+  if (MV.pick && MV.pick.world === MV.world && MV.pick.dim === MV.dim) { ctx.lineWidth = 3 * dpr; ctx.strokeStyle = '#ffe27a'; const sz = Math.max(ppb, 10 * dpr); ctx.strokeRect(X(MV.pick.x + 0.5) - sz / 2, Z(MV.pick.z + 0.5) - sz / 2, sz, sz) }
+  // 4. the other bots: what's round them (the manager asked them — only those in view), and where they are
+  const others = MV.others && MV.others.world === MV.world && MV.others.dim === MV.dim ? MV.others : null
+  if (others) { entities(others); for (const b of others.bots) if (!MAP_ONLY || (b.online && b.x != null && b.world === MV.world && b.dim === MV.dim)) arrow(b.x, b.z, b.yaw, MAP_ONLY ? '#ffffff' : '#facc15', b.name) }
+  if (MAP_ONLY) return // (every bot is in others there)
+  const steve = img('mc/tex/' + FACES.player[0])
+  for (const b of MV.meta?.bots || []) {
+    if (b.worldKey !== MV.world || b.dim !== MV.dim) continue
+    if (m && sameWorld() && Math.hypot(b.x - m.me.x, b.z - m.me.z) < 3) continue // (this bot: its arrow)
+    if (others?.bots.some(o => o.name === b.name)) continue // (drawn: its arrow)
+    const sz = 14 * dpr; const px = X(b.x) - sz / 2; const pz = Z(b.z) - sz / 2
+    if (px < -50 || pz < -50 || px > cv.width + 50 || pz > cv.height + 50) continue
+    ctx.fillStyle = '#fff'; ctx.fillRect(px - dpr, pz - dpr, sz + 2 * dpr, sz + 2 * dpr)
+    if (steve) ctx.drawImage(steve, 8, 8, 8, 8, px, pz, sz, sz)
+    ctx.font = `${11 * dpr}px Galmuri11, sans-serif`; ctx.lineWidth = 3 * dpr; ctx.strokeStyle = 'rgba(0,0,0,.8)'; ctx.strokeText(b.name, px + sz + 4 * dpr, pz + sz); ctx.fillStyle = '#fff'; ctx.fillText(b.name, px + sz + 4 * dpr, pz + sz)
+  }
+}
+const PPB_MIN = PPB[PPB.length - 1]; const PPB_MAX = PPB[0]
+const mapZoom = (dir, at) => {
+  // (after a pinch the zoom can be anywhere between two steps: from the nearest one)
+  const i = PPB.reduce((best, v, k) => Math.abs(Math.log(v / MV.ppb)) < Math.abs(Math.log(PPB[best] / MV.ppb)) ? k : best, 0)
+  const j = Math.max(0, Math.min(PPB.length - 1, i - dir))
+  if (j === i) return
+  if (at && !MV.follow) { const f = 1 / MV.ppb - 1 / PPB[j]; MV.x += at.dx * f; MV.z += at.dz * f } // (the point under the mouse stays put)
+  MV.ppb = PPB[j]; try { localStorage.setItem('mapPpb', String(MV.ppb)) } catch {}
+  // (turning the wheel: drawn every frame, asked for the new view once it stops — not once a notch)
+  MV.zooming = true; requestDraw(); clearTimeout(MV.zoomTimer); MV.zoomTimer = setTimeout(() => { MV.zooming = false; requestDraw(); loadMap() }, 250)
+}
+$('wmIn').onclick = () => mapZoom(1); $('wmOut').onclick = () => mapZoom(-1)
+$('wmDim').onchange = () => { MV.dim = $('wmDim').value; MV.follow = false; $('mapFollow').checked = false; MV.centered = false; loadMeta() }
+$('wmWorld').onchange = () => { MV.world = $('wmWorld').value; MV.follow = false; $('mapFollow').checked = false; MV.centered = false; placesShown = null; chestsShown = null; loadMeta(); loadLists(); if (MAP_ONLY) saveView() }
+$('mapFollow').onchange = () => { MV.follow = $('mapFollow').checked; saveView(); if (MV.follow) { if (!MAP_ONLY) MV.world = MV.meta?.current || MV.world; loadMap(); loadMeta() } }
+$('mapFollowBot').onchange = () => { MV.follow = true; $('mapFollow').checked = true; saveView(); loadMap() }
+$('mapOn').addEventListener('change', loadMap)
+$('mapRadius').addEventListener('change', () => { try { localStorage.setItem('mapRadius', $('mapRadius').value) } catch {} requestDraw(); loadMap() })
+try { const v = localStorage.getItem('mapRadius'); if (v && [...$('mapRadius').options].some(o => o.value === v)) $('mapRadius').value = v } catch {}
+// the wheel: one zoom step per notch (a trackpad's many small scrolls add up to one)
+let wheelAcc = 0
+cvMap.addEventListener('wheel', e => {
+  e.preventDefault()
+  wheelAcc += e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY
+  if (Math.abs(wheelAcc) < 50) return
+  const r = cvMap.getBoundingClientRect(); const dir = wheelAcc < 0 ? 1 : -1; wheelAcc = 0
+  mapZoom(dir, { dx: e.clientX - r.left - r.width / 2, dz: e.clientY - r.top - r.height / 2 })
+}, { passive: false })
+// a click (not a drag): what's at that spot — its coordinates, the top block (the world map; the newest blocks round this
+// bot when it has them), and the mobs, players, items and bots right there
+async function mapClick (e) {
+  const r = cvMap.getBoundingClientRect()
+  const bx = Math.floor(MV.x + (e.clientX - r.left - r.width / 2) / MV.ppb); const bz = Math.floor(MV.z + (e.clientY - r.top - r.height / 2) / MV.ppb)
+  MV.pick = { x: bx, z: bz, world: MV.world, dim: MV.dim }; requestDraw()
+  const box = $('mapPick'); box.hidden = false
+  const near = Math.max(1.5, 8 / MV.ppb) // (the size of a face on screen, in blocks)
+  const at = o => Math.abs(o.x - (bx + 0.5)) <= near && Math.abs(o.z - (bz + 0.5)) <= near
+  const lists = [MV.others, sameWorld() ? MV.live : null].filter(Boolean)
+  const seen = new Set(); const pick = (key, f) => { const out = []; for (const L of lists) for (const o of L[key] || []) { const id = (o.u || o.name || '') + key; if (at(o) && !seen.has(id)) { seen.add(id); out.push(f(o)) } } return out }
+  const count = arr => { const c = new Map(); for (const a of arr) c.set(a, (c.get(a) || 0) + 1); return [...c].map(([n, k]) => k > 1 ? `${n} ×${k}마리` : n).join(', ') } // ('말 ×2마리': two horses there — not a mob called 말2)
+  const mobs = count(pick('mobs', o => o.ko || o.type)); const players = pick('players', o => o.name).join(', ')
+  const items = pick('items', o => `${o.name} x${o.count}`).join(', ')
+  const bots = (MV.others?.bots || []).filter(b => b.online && b.world === MV.world && b.dim === MV.dim && at(b)).map(b => b.name).join(', ')
+  // the newest block round this bot, else the world map's
+  let block = null
+  const m = MV.live
+  if (m && sameWorld() && m.cells?.length) { const size = 2 * m.r + 1; const cx = bx - (m.center.x - m.r); const cz = bz - (m.center.z - m.r); if (cx >= 0 && cz >= 0 && cx < size && cz < size) { const pi = m.cells[cz * size + cx]; if (pi >= 0) block = { name: m.palette[pi], y: m.me.y + m.heights[cz * size + cx] } } }
+  if (!block && MV.world) { try { const d = await (await fetch(`api/worldmap/block?${new URLSearchParams({ world: MV.world, dim: MV.dim, x: bx, z: bz })}`, { cache: 'no-store' })).json(); block = d.block } catch {} }
+  const parts = [`📍 ${bx}${block ? `, ${block.y}` : ''}, ${bz}`, block ? `블록 ${block.name} (높이 ${block.y})` : '블록: 아직 아무 봇도 못 본 곳']
+  const saved = []
+  for (const p of MV.others?.places || []) if (at(p)) saved.push(`장소 '${p.name}'`)
+  for (const c of MV.others?.chests || []) if (at(c)) saved.push(`상자 '${c.name}'`)
+  for (const b of MV.others?.bots || []) if (b.stay && b.world === MV.world && b.dim === MV.dim && at(b.stay)) saved.push(`${b.name} 지킬 자리`)
+  if (saved.length) parts.push(saved.join(', '))
+  if (bots) parts.push(`봇: ${bots}`); if (players) parts.push(`플레이어: ${players}`); if (mobs) parts.push(`몹: ${mobs}`); if (items) parts.push(`아이템: ${items}`)
+  if (!bots && !players && !mobs && !items) parts.push('엔티티 없음')
+  box.replaceChildren(...parts.map((t, i) => el('span', i ? '' : 'xyz', t)))
+  // save this spot as a place (!save): the name and the height are typed in (the height under it as a hint only)
+  const form = el('form', 'picksave'); form.autocomplete = 'off'
+  const nm = el('input'); nm.placeholder = '장소 이름'; nm.maxLength = 30; nm.required = true
+  const y = el('input'); y.type = 'number'; y.step = '1'; y.required = true; y.placeholder = block ? `높이 (예: ${block.y + 1})` : '높이 y'; y.title = '저장할 높이(y)를 직접 적어요'
+  const go = el('button', 'primary', '이 위치 저장'); go.type = 'submit'
+  const msg = el('span', 'sub')
+  form.append(nm, y, go, msg)
+  form.onsubmit = async ev => {
+    ev.preventDefault()
+    if (y.value === '') { msg.textContent = '높이(y)를 적어주세요'; return }
+    msg.textContent = '…'
+    const ok = await placeApi({ action: 'save', name: nm.value.trim(), pos: { x: bx + 0.5, y: Number(y.value), z: bz + 0.5 } })
+    msg.textContent = ok ? `'${nm.value.trim()}' 저장했어요 (${bx + 0.5}, ${y.value}, ${bz + 0.5})` : ($('placeMsg').textContent || '저장하지 못했어요')
+    if (ok) { nm.value = ''; y.value = '' }
+  }
+  box.append(form)
+  if (!MAP_ONLY) return // (a bot's own page has no manager to pick a bot through)
+  // send the bot chosen under "이동할 봇" here (!goto; it stops staying first). The height is optional: empty → it finds the ground
+  const mv = el('form', 'picksave'); mv.autocomplete = 'off'
+  const my = el('input'); my.type = 'number'; my.step = '1'; my.placeholder = '높이 (비우면 자동)'; my.title = '비워 두면 봇이 그 x,z 의 땅을 찾아가요'
+  const mgo = el('button', 'primary', ''); mgo.type = 'submit'
+  mgo.textContent = `${$('placeBot').value || '봇'} 여기로 이동`
+  const mmsg = el('span', 'sub')
+  mv.append(my, mgo, mmsg)
+  mv.onsubmit = async ev => {
+    ev.preventDefault(); mmsg.textContent = '…'
+    try {
+      const r = await fetch('api/goto', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ world: MV.world, bot: $('placeBot').value, dim: MV.dim, x: bx, z: bz, y: my.value === '' ? null : Number(my.value) }) })
+      const res = await r.json()
+      mmsg.className = r.ok ? 'ok' : 'err'; mmsg.textContent = r.ok ? (res.message || '보냈어요') : (res.error || '실패')
+    } catch (err) { mmsg.className = 'err'; mmsg.textContent = err.message }
+  }
+  box.append(mv)
+  // 모을 몹 알림 from here: the kinds of mob at this spot (its whole name, or the whole kind: "샴 고양이" / "고양이")
+  const kinds = new Map()
+  for (const L of lists) for (const o of L.mobs || []) if (at(o) && o.ko) kinds.set(o.ko, o.type)
+  if (!kinds.size) return
+  const base = id => (CM?.sample?.watchCatalog || []).find(c => c.id === id)?.ko
+  const names = [...new Set([...kinds].flatMap(([ko, t]) => [ko, base(t)].filter(Boolean)))]
+  const wf = el('form', 'picksave'); wf.autocomplete = 'off'
+  // (buttons, not a <select>: the map tab redraws every 2 s and a phone's / Chrome's dropdown closed before a choice was made)
+  let chosen = names[0]
+  const sel = el('span', 'watchpick'); sel.title = '알릴 몹'
+  for (const n of names) {
+    const b = el('button', n === chosen ? 'on' : '', n); b.type = 'button'; b.setAttribute('aria-pressed', String(n === chosen))
+    b.onclick = () => { chosen = n; for (const x of sel.children) { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-pressed', String(on)) } }
+    sel.append(b)
+  }
+  const wr = el('input'); wr.type = 'number'; wr.min = 1; wr.max = CM?.mobWatch?.radiusMax || 128; wr.step = 1; wr.value = CM?.mobWatch?.radiusDefault || 32; wr.title = '봇 주변 몇 블록 안에 보이면 알릴지'
+  const wgo = el('button', 'primary', '🔔 모을 몹 알림에 넣기'); wgo.type = 'submit'
+  const wmsg = el('span', 'sub')
+  const wlab = el('label', 'sub'); wlab.append('반경 ', wr, ' 블록'); wr.style.width = '4.5em'
+  wf.append(sel, wlab, wgo, wmsg)
+  wf.onsubmit = async ev => {
+    ev.preventDefault(); wmsg.className = 'sub'; wmsg.textContent = '…'
+    try {
+      const cur = (await (await fetch('api/common', { cache: 'no-store' })).json()).mobWatch?.list || [] // (the list as it is now, not as the card last showed it)
+      const name = chosen.toLowerCase(); const radius = Number(wr.value) || 32
+      const list = cur.some(x => x.name === name) ? cur.map(x => x.name === name ? { name, radius } : x) : [...cur, { name, radius }]
+      await post('api/common', { mobWatch: { list } })
+      wmsg.className = 'ok'; wmsg.textContent = `'${name}' ${radius}블록 · 모든 봇에 넣었어요 (공통 설정 → 모을 몹 알림에서 고치거나 빼요)`
+      loadCommon()
+    } catch (err) { wmsg.className = 'err'; wmsg.textContent = err.message }
+  }
+  box.append(wf)
+}
+// touch: one finger drags, two fingers pinch (zoom smoothly, the point between them stays under the fingers)
+const touches = new Map(); let pinch = null
+const pinchState = () => { const [a, b] = [...touches.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 } }
+cvMap.addEventListener('pointerdown', e => {
+  touches.set(e.pointerId, { x: e.clientX, y: e.clientY }); cvMap.setPointerCapture(e.pointerId)
+  if (touches.size === 2) { // a second finger: from dragging to pinching
+    const p = pinchState(); const r = cvMap.getBoundingClientRect()
+    pinch = { d0: p.d, ppb0: MV.ppb, wx: MV.x + (p.mx - r.left - r.width / 2) / MV.ppb, wz: MV.z + (p.my - r.top - r.height / 2) / MV.ppb }
+    MV.drag = null; MV.follow = false; $('mapFollow').checked = false
+    return
+  }
+  if (touches.size > 2) return
+  MV.drag = { x: e.clientX, z: e.clientY, cx: MV.x, cz: MV.z, moved: false }; cvMap.style.cursor = 'grabbing'
+})
+cvMap.addEventListener('pointermove', e => {
+  if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY })
+  if (pinch && touches.size === 2) {
+    const p = pinchState(); const r = cvMap.getBoundingClientRect()
+    MV.ppb = Math.max(PPB_MIN, Math.min(PPB_MAX, pinch.ppb0 * p.d / pinch.d0))
+    MV.x = pinch.wx - (p.mx - r.left - r.width / 2) / MV.ppb; MV.z = pinch.wz - (p.my - r.top - r.height / 2) / MV.ppb
+    requestDraw(); return
+  }
+  const r = cvMap.getBoundingClientRect()
+  const bx = Math.floor(MV.x + (e.clientX - r.left - r.width / 2) / MV.ppb); const bz = Math.floor(MV.z + (e.clientY - r.top - r.height / 2) / MV.ppb)
+  if (MV.drag) {
+    if (Math.hypot(e.clientX - MV.drag.x, e.clientY - MV.drag.z) > 3 && !MV.drag.moved) { MV.drag.moved = true; MV.follow = false; $('mapFollow').checked = false }
+    if (MV.drag.moved) { MV.x = MV.drag.cx - (e.clientX - MV.drag.x) / MV.ppb; MV.z = MV.drag.cz - (e.clientY - MV.drag.z) / MV.ppb; requestDraw() }
+    return
+  }
+  const m = MV.live; const extra = []; let block = ''
+  if (m && sameWorld()) {
+    const size = 2 * m.r + 1; const cx = bx - (m.center.x - m.r); const cz = bz - (m.center.z - m.r)
+    if (m.cells?.length && cx >= 0 && cz >= 0 && cx < size && cz < size) { const i = cz * size + cx; const pi = m.cells[i]; if (pi >= 0) block = ` ${m.palette[pi]} · 높이 ${m.me.y + m.heights[i]}` }
+    const near = (list, f) => list.filter(o => Math.floor(o.x) === bx && Math.floor(o.z) === bz).map(f)
+    extra.push(...near(m.players, p => p.name), ...near(m.mobs, mb => mb.ko + (mb.named ? ' (이름표)' : '')), ...near(m.items, it => `${it.name} x${it.count}`), ...near(m.chests, c => `상자 '${c.name}'`), ...near(m.places, p => `장소 '${p.name}'`))
+  }
+  $('mapTip').textContent = `(${bx}, ${bz})${block}${extra.length ? ' · ' + extra.join(', ') : ''} · ${MV.ppb >= 1 ? `1블록 ${+MV.ppb.toFixed(1)}칸` : `1칸 ${+(1 / MV.ppb).toFixed(1)}블록`}`
+})
+const mapDragEnd = e => {
+  touches.delete(e.pointerId); requestDraw() // (stopped moving: the mobs' faces again)
+  if (pinch) { // (a finger lifted off a pinch: no click; the other one, if still down, drags from here)
+    if (touches.size < 2) {
+      pinch = null; try { localStorage.setItem('mapPpb', String(MV.ppb)) } catch {}
+      const [rest] = [...touches.values()]
+      MV.drag = rest ? { x: rest.x, z: rest.y, cx: MV.x, cz: MV.z, moved: true } : null
+      if (MAP_ONLY) saveView(); loadMap()
+    }
+    return
+  }
+  const click = MV.drag && !MV.drag.moved; MV.drag = null; cvMap.style.cursor = 'grab'
+  if (click && e?.type === 'pointerup') { mapClick(e); return }
+  if (MAP_ONLY) saveView(); loadMap()
+}
+cvMap.addEventListener('pointerup', mapDragEnd); cvMap.addEventListener('pointercancel', mapDragEnd)
+window.addEventListener('resize', drawMap)
+loadMeta(); loadMap()
+setInterval(loadMap, 2000); setInterval(loadMeta, 10000)
 </script>
 </body>
 </html>

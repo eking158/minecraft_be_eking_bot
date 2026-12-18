@@ -17,6 +17,16 @@ const AVOID = new Set([
 const WATER = new Set(['water', 'flowing_water'])
 const SWIM_COST = 2.5 // swimming is about half walking speed, and we'd rather keep dry
 const HIGH_EXIT_COST = 25 // swim up to 10 more blocks to find a low bank rather than try a high one
+// natural ground: a column with this somewhere over our head means we're under the ground (a cave), not under a
+// tree or a roof. Logs, leaves and building blocks don't count
+const GROUND = /^(stone|deepslate|tuff|andesite|diorite|granite|calcite|dripstone_block|smooth_basalt|dirt|coarse_dirt|rooted_dirt|dirt_with_roots|grass_block|podzol|mycelium|mud|clay|gravel|sand|red_sand|sandstone|red_sandstone|moss_block|bedrock|netherrack|\w+_ore|\w*terracotta|amethyst_block|budding_amethyst|packed_ice|blue_ice|snow_block|powder_snow)$/
+const CAVE_SCAN = 80 // how far up we look for ground over a spot
+const CAVE_ROOF = 3 // this many ground blocks over us: a cave (a stone lintel over a door or a thin overhang isn't)
+const CAVE_COST = 2 // already in a cave: moving through it costs more per block, so we head for the way out
+const LEAF_COST = 3 // per leaf block we'd break to get through (a moment's digging, and we'd rather walk round)
+const EDGE_COST = 3 // standing next to a drop deeper than we'd ever jump down: one slip and we're in a pit
+const EDGE_DEPTH = 3 // a drop this deep (or more) next to a node counts as a cliff edge (3: deeper than we can climb out of)
+const DROP_GAIN = 8 // a partial path ends past a drop we can't climb back up only when that gets us this much closer
 const SWIM_LIFT = 0.6 // floating at the surface: feet this far above the bottom of the top water cell
 
 const WALL = { collide: true, top: 1, tall: false, bad: false }
@@ -64,9 +74,11 @@ class Pathfinder {
     // climbing out of water onto a bank higher than ~1 block above the water: allowed (at a high cost) until the
     // bot has failed at it once; then the bot switches this off for a while
     this.highWaterExit = true
+    this.breakLeaves = false // leaves in the way count as passable: the bot breaks them as it goes
     this.locked = new Set() // "x,y,z" of doors that wouldn't open: treated as walls
     this.avoid = new Map() // "x,y,z" node -> until (ms): spots the bot got stuck trying to reach; not used until then
     this.infoCache = new Map() // stateId -> { collide, top, tall, bad, door }
+    this.caveCache = new Map() // "x,z" -> { from, ground, at }: lowest y scanned from, and the first ground y found (or null)
   }
 
   // what a block state means for walking
@@ -111,7 +123,7 @@ class Pathfinder {
       return info
     }
     const top = boxes.reduce((m, b) => Math.max(m, b[4]), 0)
-    info = { collide: boxes.length > 0, top, tall: top > 1.05, bad: AVOID.has(name) || /_campfire$/.test(name), water: WATER.has(name) }
+    info = { collide: boxes.length > 0, top, tall: top > 1.05, bad: AVOID.has(name) || /_campfire$/.test(name), water: WATER.has(name), leaves: /leaves\d?$/.test(name) }
     this.infoCache.set(sid, info)
     return info
   }
@@ -137,9 +149,41 @@ class Pathfinder {
     return info
   }
 
+  // a spot under the ground (CAVE_ROOF+ natural ground blocks over our head): a cave. Unloaded terrain above: not a cave
+  underground (x, F, z) {
+    const y0 = Math.floor(F + 0.01) + 2
+    const k = `${x},${z}`; const now = Date.now()
+    let c = this.caveCache.get(k)
+    if (!c || now - c.at > 60000 || y0 < c.from || (c.ground == null && y0 > c.from)) {
+      let ground = null; let n = 0
+      const reg = this.world.registry
+      for (let y = y0; y < y0 + CAVE_SCAN; y++) {
+        const sid = this.world.stateIdAt(x, y, z)
+        if (sid === null) break
+        const name = reg.blocksByStateId[sid]?.name
+        if (name && GROUND.test(name) && ++n >= CAVE_ROOF) { ground = y; break }
+      }
+      c = { from: y0, ground, at: now }
+      if (this.caveCache.size > 200000) this.caveCache.clear()
+      this.caveCache.set(k, c)
+    }
+    return c.ground != null && c.ground >= y0
+  }
+
+  // the body can be in this cell: nothing solid (or only leaves, when we break those)
+  passable (h) { return !!h && !h.bad && (!h.collide || (this.breakLeaves && !!h.leaves)) }
+  // leaf blocks in column x,z from y0 to y1 that we'd have to break (only when breakLeaves)
+  leafCells (x, y0, y1, z) {
+    const out = []
+    if (!this.breakLeaves) return out
+    for (let y = y0; y <= y1; y++) if (this.cell(x, y, z)?.leaves) out.push({ x, y, z })
+    return out
+  }
+
   // floor height if a bot can stand with its feet in cell (x, y, z), else null
   floorAt (x, y, z) {
-    const c = this.cell(x, y, z)
+    let c = this.cell(x, y, z)
+    if (c?.leaves && this.breakLeaves) c = OPEN // leaves where our feet go: broken on the way
     if (c?.water && this.swim) return this.waterFloor(x, y, z)
     if (!c || c.bad) return null
     let F
@@ -156,8 +200,7 @@ class Pathfinder {
     // is a bit lower than a full block, so F sits inside the block below; that block is the floor, not an obstacle)
     for (let cy = y; cy <= Math.floor(F + 1.79); cy++) {
       if (cy === y && c.collide) continue
-      const h = this.cell(x, cy, z)
-      if (!h || h.collide || h.bad) return null
+      if (!this.passable(this.cell(x, cy, z))) return null
     }
     return F
   }
@@ -179,7 +222,7 @@ class Pathfinder {
   isWater (x, y, z) { return !!this.cell(x, y, z)?.water }
 
   clear (x, y0, y1, z) { // every cell in [y0, y1] free of collision and hazards
-    for (let y = y0; y <= y1; y++) { const h = this.cell(x, y, z); if (!h || h.collide || h.bad) return false }
+    for (let y = y0; y <= y1; y++) if (!this.passable(this.cell(x, y, z))) return false
     return true
   }
 
@@ -192,7 +235,7 @@ class Pathfinder {
       if (F2 === null) continue
       const dh = F2 - F1
       // out of water: an easy step (bank at about water level) is fine; a higher bank only if allowed
-      if (dh > (fromWater ? (this.highWaterExit ? 1.5 : 0.9) : 1.25) || dh < -3.2) continue
+      if (dh > (fromWater ? (this.highWaterExit ? 1.5 : 0.9) : 1.25) || dh < -(this.maxDrop ?? 3.2)) continue // (maxDrop: e.g. only drops we can climb back up)
       // headroom to jump up: above our head, room up to where our head will be on the higher step (not a full
       // 1.25 jump on top of that — a staircase under a low ceiling is still climbable)
       if (dh > 0.6 && !this.clear(x, Math.floor(F1 + 1.8), Math.floor(F2 + 1.79), z)) continue
@@ -209,7 +252,14 @@ class Pathfinder {
   // don't plan through this spot for a while (the bot couldn't get onto it in the real world)
   avoidNode (x, y, z, ms = 120000) { this.avoid.set(`${x},${y},${z}`, Date.now() + ms) }
 
-  find (from, goal, { radius = 1, maxNodes = 12000, danger = [] } = {}) {
+  // A* to the goal; returns { path, complete, expanded } or null (start unknown). Runs to the end in one go.
+  find (from, goal, opts = {}) {
+    const it = this.search(from, goal, opts)
+    for (;;) { const r = it.next(); if (r.done) return r.value }
+  }
+  // the same search, a slice at a time: a generator that yields after every `slice` expanded nodes, and returns the
+  // result (as find) at the end. Lets the bot spread a long search over several ticks instead of freezing.
+  * search (from, goal, { radius = 1, maxNodes = 12000, danger = [], slice = Infinity, caves = true } = {}) {
     const now = Date.now()
     for (const [k, t] of this.avoid) if (t < now) this.avoid.delete(k)
     const avoided = n => this.avoid.size > 0 && this.avoid.has(`${n.x},${n.y},${n.z}`)
@@ -219,12 +269,25 @@ class Pathfinder {
       for (const d of danger) { const dist = Math.hypot(x + 0.5 - d.x, z + 0.5 - d.z); if (dist < d.r) c += (d.r - dist) * d.w }
       return c
     }
+    const edges = new Map() // cache: node key -> cliff edge next to it?
+    const edgeCost = n => {
+      const k = `${n.x},${n.y},${n.z}`
+      if (!edges.has(k)) edges.set(k, this.nearCliff(n.x, n.F, n.z))
+      return edges.get(k) ? EDGE_COST : 0
+    }
     const sx = Math.floor(from.x); const sz = Math.floor(from.z)
     const fy = Math.floor(from.y + 0.01)
     let start = null
     for (const y of [fy, fy + 1, fy - 1]) { const F = this.floorAt(sx, y, sz); if (F !== null) { start = { x: sx, y, z: sz, F }; break } }
     if (!start) { if (this.world.stateIdAt(sx, fy, sz) === null) return null; start = { x: sx, y: fy, z: sz, F: from.y } }
 
+    // caves = false: stay out from under the ground. Already in a cave: it's allowed (we have to get out), but every
+    // underground step costs more, so the path heads for the open
+    const startUnder = !caves && this.underground(start.x, start.F, start.z)
+    const caveCost = n => {
+      if (caves || !this.underground(n.x, n.F, n.z)) return 0
+      return startUnder ? CAVE_COST : Infinity
+    }
     const gx = goal.x; const gz = goal.z; const gy = goal.y
     const h = n => {
       const dx = n.x + 0.5 - gx; const dz = n.z + 0.5 - gz
@@ -238,7 +301,12 @@ class Pathfinder {
     const best = new Map()
     start.g = 0; start.f = h(start); start.parent = null
     open.push(start); best.set(key(start), 0)
+    // partial paths (goal not found in the budget) end at the node closest to the goal that we could still walk back
+    // from: one reached by dropping down further than we can jump back up may be the bottom of a pit
+    // — unless only a drop gets us much closer (on a hill, the goal out in land we haven't loaded: every way there goes
+    // down a step we can't climb back): then the partial path may end down there (a pit is got out of by the caller)
     let closest = start; let closestH = h(start)
+    let lowest = start; let lowestH = h(start) // (the same, counting nodes past such a drop too)
     let expanded = 0
     const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]
 
@@ -246,8 +314,11 @@ class Pathfinder {
       const cur = open.pop()
       if (cur.g > (best.get(key(cur)) ?? Infinity)) continue
       expanded++
+      if (expanded % slice === 0) yield expanded
       if (done(cur)) return { path: this.unwind(cur), complete: true, expanded }
-      const hc = h(cur); if (hc < closestH) { closest = cur; closestH = hc }
+      const hc = h(cur)
+      if (!cur.oneWay && hc < closestH) { closest = cur; closestH = hc }
+      if (hc < lowestH) { lowest = cur; lowestH = hc }
       // climbing: up/down one cell along ladders/vines, opening trapdoor hatches on the way
       const here = this.cell(cur.x, cur.y, cur.z)
       const vertical = []
@@ -263,7 +334,8 @@ class Pathfinder {
       if (below?.climb || (below?.hatch && below2?.climb)) vertical.push({ dy: -1, climb: 'down', door: here?.hatch ? cur.y : below.hatch ? cur.y - 1 : null })
       for (const v of vertical) {
         const n = { x: cur.x, y: cur.y + v.dy, z: cur.z, F: cur.y + v.dy, climb: v.climb, door: v.door != null ? { x: cur.x, y: v.door, z: cur.z } : null }
-        n.g = cur.g + 1.3 + (n.door ? 2 : 0); n.parent = cur
+        n.g = cur.g + 1.3 + (n.door ? 2 : 0) + caveCost(n); n.parent = cur; n.oneWay = cur.oneWay
+        if (n.g === Infinity) continue
         const k = key(n)
         if (avoided(n) || n.g >= (best.get(k) ?? Infinity)) continue
         best.set(k, n.g); n.f = n.g + h(n); open.push(n)
@@ -283,7 +355,16 @@ class Pathfinder {
         const swim = this.swim && this.isWater(nx, step.y, nz)
         const highExit = step.dh > 0.9 && !swim && this.swim && this.isWater(cur.x, cur.y, cur.z)
         const cost = (dx && dz ? 1.414 : 1) * (swim ? SWIM_COST : 1) + (step.dh > 0.6 ? 0.8 : 0) + (highExit ? HIGH_EXIT_COST : 0) + (step.dh < -0.6 ? -step.dh * 0.2 : 0) + (door ? 2 : 0) + (danger.length ? dangerCost(nx, nz) : 0)
-        const n = { x: nx, y: step.y, z: nz, F: step.F, g: cur.g + cost, parent: cur, swim }
+        const n = { x: nx, y: step.y, z: nz, F: step.F, g: cur.g + cost, parent: cur, swim, oneWay: cur.oneWay || (!swim && step.dh < -1.3) }
+        if (this.breakLeaves) { // leaves in the way (where our body goes, or the room to jump up / drop down): break them
+          const lv = [...this.leafCells(nx, Math.floor(step.F + 0.01), Math.floor(step.F + 1.79), nz),
+            ...(step.dh > 0.6 ? this.leafCells(cur.x, Math.floor(cur.F + 1.8), Math.floor(step.F + 1.79), cur.z) : []),
+            ...(step.dh < -0.6 ? this.leafCells(nx, Math.floor(step.F + 1.8), Math.floor(cur.F + 1.79), nz) : [])]
+          if (lv.length) { if (dx && dz) continue; n.leaves = lv; n.g += lv.length * LEAF_COST } // through leaves only straight
+        }
+        if (!swim) n.g += edgeCost(n)
+        n.g += caveCost(n)
+        if (n.g === Infinity) continue
         const k = key(n)
         if (avoided(n) || n.g >= (best.get(k) ?? Infinity)) continue
         best.set(k, n.g)
@@ -291,8 +372,56 @@ class Pathfinder {
         open.push(n)
       }
     }
-    if (closest === start) return { path: [], complete: false, expanded }
-    return { path: this.unwind(closest), complete: false, expanded }
+    const end = closestH - lowestH >= DROP_GAIN ? lowest : closest
+    if (end === start) return { path: [], complete: false, expanded }
+    return { path: this.unwind(end), complete: false, expanded }
+  }
+
+  // is a column next to (x, floor F, z) a drop of EDGE_DEPTH+ blocks? (open air straight down; water or unknown
+  // chunks don't count)
+  nearCliff (x, F, z) {
+    const fy = Math.floor(F + 0.01)
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const top = this.cell(x + dx, fy, z + dz)
+      if (!top || top.collide || top.water) continue // a wall, or water, or not loaded
+      let deep = true
+      for (let y = fy - 1; y >= fy - EDGE_DEPTH; y--) {
+        const c = this.cell(x + dx, y, z + dz)
+        if (!c || c.collide || c.water || c.climb) { deep = false; break }
+      }
+      if (deep) return true
+    }
+    return false
+  }
+
+  // every spot we can walk to from `from` (feet), flood-filled with the same moves as find(); stops after maxNodes.
+  // returns { nodes, capped } or null when the start isn't known. An area that isn't capped (closed all round, no
+  // unloaded terrain at its edge) is a pit / cave we're shut in, however big.
+  // full: keep going past ladders and unloaded terrain (to list everything we can walk to, not to judge "shut in")
+  reach (from, maxNodes = 400, { full = false } = {}) {
+    const sx = Math.floor(from.x); const sz = Math.floor(from.z); const fy = Math.floor(from.y + 0.01)
+    let start = null
+    for (const y of [fy, fy + 1, fy - 1]) { const F = this.floorAt(sx, y, sz); if (F !== null) { start = { x: sx, y, z: sz, F }; break } }
+    if (!start) { if (this.world.stateIdAt(sx, fy, sz) === null) return null; start = { x: sx, y: fy, z: sz, F: from.y } }
+    const key = n => `${n.x},${n.y},${n.z}`
+    const seen = new Set([key(start)]); const nodes = [start]; const queue = [start]
+    let climb = false
+    while (queue.length) {
+      const cur = queue.shift()
+      // a ladder / vine here: find() may climb it (only find() knows where it leads): the caller checks with find()
+      if (this.cell(cur.x, cur.y, cur.z)?.climb || this.cell(cur.x, cur.y - 1, cur.z)?.climb) climb = true
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        // terrain we haven't got yet next to the area: it may well go on there, so we can't call it closed
+        if (this.world.stateIdAt(cur.x + dx, cur.y, cur.z + dz) === null) { if (full) continue; return { nodes, capped: true } }
+        const step = this.stepTo(cur.x, cur.z, cur.y, cur.F, cur.x + dx, cur.z + dz)
+        if (!step) continue
+        const n = { x: cur.x + dx, y: step.y, z: cur.z + dz, F: step.F }
+        if (seen.has(key(n))) continue
+        seen.add(key(n)); nodes.push(n); queue.push(n)
+        if (nodes.length >= maxNodes) return { nodes, capped: true, climb }
+      }
+    }
+    return { nodes, capped: false, climb }
   }
 
   // the closed door (lower block position) standing in the space of a node at floor F, or null
@@ -309,7 +438,7 @@ class Pathfinder {
 
   unwind (n) {
     const out = []
-    for (let c = n; c; c = c.parent) out.push({ x: c.x, y: c.y, z: c.z, F: c.F, climb: c.climb || null, door: c.door || null, swim: !!c.swim })
+    for (let c = n; c; c = c.parent) out.push({ x: c.x, y: c.y, z: c.z, F: c.F, climb: c.climb || null, door: c.door || null, swim: !!c.swim, ...(c.leaves ? { leaves: c.leaves } : {}) })
     out.reverse()
     out.shift() // drop the start node: we're already there
     return out

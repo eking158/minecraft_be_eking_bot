@@ -190,6 +190,7 @@ class World {
       this.fail(`청크 (${p.x}, ${p.z}) 해석 실패: ${err.message}`)
       if (!requestMode) return null
     }
+    col.mapRev = 1
     this.columns.set(`${p.x},${p.z}`, col)
     this.stats.columns = this.columns.size
     if (!requestMode) { this.stats.sections += count; return null }
@@ -217,6 +218,7 @@ class World {
       try {
         await col.networkDecodeSubChunkNoCache(cy, e.payload)
         this.stats.sections++
+        col.mapRev = (col.mapRev || 0) + 1 // (the whole-world map looks at it again)
       } catch (err) {
         this.fail(`섹션 (${cx}, ${cy}, ${cz}) 해석 실패: ${err.message}`)
       }
@@ -228,7 +230,7 @@ class World {
     const col = this.columns.get(`${pos.x >> 4},${pos.z >> 4}`)
     const stateId = this.runtimeToState[runtimeId]
     if (!col || stateId === undefined) return
-    try { col.setBlockStateId({ x: pos.x & 15, y: pos.y, z: pos.z & 15, l: layer }, stateId) } catch {}
+    try { col.setBlockStateId({ x: pos.x & 15, y: pos.y, z: pos.z & 15, l: layer }, stateId); col.mapRev = (col.mapRev || 0) + 1 } catch {}
   }
 
   handleUpdateBlock (p) { this.setRuntime(p.position, p.block_runtime_id, p.layer || 0) }
@@ -264,6 +266,15 @@ class World {
       const b = col.getBlock({ x: x & 15, y, z: z & 15, l: 0 }, false)
       return { name: b.name, displayName: b.displayName, stateId: b.stateId, properties: b.getProperties?.() || {} }
     } catch { return null }
+  }
+
+  // names in both block layers at a position (layer 1 holds the water of waterlogged blocks), for diagnostics
+  layersAt (x, y, z) {
+    x = Math.floor(x); y = Math.floor(y); z = Math.floor(z)
+    const col = this.columns.get(`${x >> 4},${z >> 4}`)
+    if (!col) return null
+    const one = l => { try { return col.getBlock({ x: x & 15, y, z: z & 15, l }, false)?.name || '?' } catch { return '?' } }
+    return [one(0), one(1)]
   }
 
   // first non-air block at or below y (e.g. what someone is standing on)

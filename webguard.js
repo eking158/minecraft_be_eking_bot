@@ -49,8 +49,21 @@ class WebGuard {
 
   static viaTunnel (req) { return !!(req.headers['cf-connecting-ip'] || req.headers['cf-ray']) }
 
+  // the current password again, before a sensitive change (same wrong-password limits as the login):
+  // { ok } or { error, retryAfterSec }
+  verify (req, pw) { return this.passwordTry(req, pw, '비밀번호 확인') }
+
   // { ok, cookie } or { error, retryAfterSec }
   login (req, pw) {
+    const r = this.passwordTry(req, pw, '웹 로그인')
+    if (!r.ok) return r
+    const sid = crypto.randomBytes(32).toString('hex')
+    this.sessions.set(sid, Date.now() + SESSION_MS)
+    this.log('info', `웹 로그인 (${WebGuard.clientIp(req)})`)
+    return { ok: true, cookie: `botsid=${sid}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_MS / 1000}` }
+  }
+
+  passwordTry (req, pw, what) {
     const ip = WebGuard.clientIp(req)
     const now = Date.now()
     const f = this.fails.get(ip)
@@ -63,14 +76,11 @@ class WebGuard {
       const n = (f?.count || 0) + 1
       this.fails.set(ip, { count: n, until: n >= 5 ? now + 5 * 60e3 : 0 })
       this.recentFails.push(now)
-      this.log('warn', `웹 로그인 실패 (${ip}, ${n}번째)`)
+      this.log('warn', `${what} 실패 (${ip}, ${n}번째)`)
       return { error: '비밀번호가 틀렸어요' }
     }
     this.fails.delete(ip)
-    const sid = crypto.randomBytes(32).toString('hex')
-    this.sessions.set(sid, now + SESSION_MS)
-    this.log('info', `웹 로그인 (${ip})`)
-    return { ok: true, cookie: `botsid=${sid}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_MS / 1000}` }
+    return { ok: true }
   }
 
   sid (req) {

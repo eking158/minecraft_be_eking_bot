@@ -1,0 +1,142 @@
+// !portal against a fake server: walk to a nether portal, step in, get sent to the nether (change_dimension), ack it,
+// step out of the portal there — run by the Brain as a PortalJob. Also !stop on the way. Run: node test/portal-test.js
+const { loadBot, tester } = require('./mock')
+const m = loadBot({ port: 18117 })
+const { check, done } = tester(m.print)
+const ask = async (cmd, words, ms = 30000) => { const n = m.chats().length; m.say('Eking The God', cmd); return (await m.waitFor(() => m.chats().slice(n).find(c => words.some(w => c.includes(w))), ms)) || '(답 없음)' }
+// a portal 2 wide × 3 high at x 6, z 0..1, y 64..66, in an obsidian frame; grass floor at y 63
+const PORTAL = (x, z) => x === 6 && (z === 0 || z === 1)
+const FRAME = (x, z) => x === 6 && (z === -1 || z === 2)
+const world = (x, z) => [
+  { y: 63, name: x === 6 && z >= -1 && z <= 2 ? 'obsidian' : 'grass_block' },
+  ...(PORTAL(x, z) ? [64, 65, 66].map(y => ({ y, name: 'portal' })) : []),
+  ...(FRAME(x, z) ? [64, 65, 66].map(y => ({ y, name: 'obsidian' })) : []),
+  ...(x === 6 && z >= -1 && z <= 2 ? [{ y: 67, name: 'obsidian' }] : [])
+]
+let inPortalSince = 0; let acks = 0; let serverDim = 0; let waitOut = false; let portalOff = false
+// items lying in the nether (they come back into view when we arrive there): { id, x, z, it }
+const netherGround = []; let nextId = 2000n
+const IDS = { diamond_sword: 801 }
+const EMPTY = { network_id: 0 }
+let inv = Array(36).fill(EMPTY)
+const sendInv = () => m.client.emit('inventory_content', { window_id: 'inventory', input: inv })
+const sword = () => ({ network_id: IDS.diamond_sword, count: 1, metadata: 0, has_stack_id: true, stack_id: 77, block_runtime_id: 0, extra: { has_nbt: false, can_place_on: [], can_destroy: [] } })
+const showItems = () => { for (const g of netherGround) m.client.emit('add_item_entity', { entity_id_self: -g.id, runtime_entity_id: g.id, item: g.it, position: { x: g.x, y: 64, z: g.z }, velocity: { x: 0, y: 0, z: 0 }, metadata: [], is_from_fishing: false }) }
+// the server: standing in the portal for 1s sends us to the other dimension (live: ~4s); the other side has a portal
+// in the same place; walking onto an item in the nether picks it up
+function sendOver (dim, at = { x: 6.5, y: 64, z: 0.5 }, extra = { loading_screen_id: 7 }) {
+  serverDim = dim
+  m.client.emit('change_dimension', { dimension: dim, position: at, respawn: false, ...extra })
+  setTimeout(async () => { await m.sendTerrain(-1, -1, 0, 0, world); if (dim === 1) showItems() }, 50)
+}
+m.hooks.push((name, p) => {
+  if (name === 'player_auth_input') {
+    const inside = Math.floor(p.position.x) === 6 && [0, 1].includes(Math.floor(p.position.z))
+    if (!inside || portalOff) { inPortalSince = 0; waitOut = false } else if (!waitOut) {
+      if (!inPortalSince) inPortalSince = Date.now()
+      if (Date.now() - inPortalSince > 1000) { waitOut = true; sendOver(serverDim === 0 ? 1 : 0) } // (not again until we leave it)
+    }
+    if (serverDim === 1 && !m.botState().dead) { // (a dead player picks nothing up)
+      for (const g of [...netherGround]) {
+        if (Math.hypot(p.position.x - g.x, p.position.z - g.z) < 1.3) {
+          netherGround.splice(netherGround.indexOf(g), 1)
+          inv[inv.findIndex(x => !x.network_id)] = g.it
+          m.client.emit('take_item_entity', { runtime_entity_id: g.id, target: 1n }); setTimeout(sendInv, 50)
+        }
+      }
+    }
+  }
+  if (name === 'player_action' && p.action === 'dimension_change_ack') acks++
+})
+
+;(async () => {
+  await m.spawn()
+  await m.chatAll()
+  m.client.emit('item_registry', { itemstates: Object.entries(IDS).map(([name, id]) => ({ runtime_id: id, name: `minecraft:${name}`, component_based: false, version: 0, nbt: { type: 'compound', name: '', value: {} } })) })
+  await m.sendTerrain(-1, -1, 0, 0, world)
+  m.client.opts.world.pickSession([{ customProperties: { hostName: 'Host', worldName: 'World' } }])
+
+  { // !stop on the way: the job is cancelled, nothing left behind
+    const r = await ask('!portal', ['갈게요'], 3000)
+    await m.waitFor(() => m.botState().portalTrip, 2000)
+    const had = !!m.botState().portalTrip
+    await ask('!stop', ['멈췄어요'], 3000)
+    check('!portal then !stop: trip gone', had && r.includes('지옥') && !m.botState().portalTrip && !m.botState().stepIn)
+    check('… the Brain cancelled it', m.logs.some(l => l.includes('[brain] 작업 취소: 지옥문 이동')) && m.logs.some(l => l.includes('지옥문 이동 중지')))
+    m.client.emit('move_player', { runtime_id: 1n, position: { x: 0.5, y: 65.62, z: 0.5 }, mode: 'teleport' }); await m.wait(300)
+  }
+
+  { // the whole trip
+    const r = await ask('!portal', ['에 왔어요', '못 갔어요'], 40000)
+    check('!portal: in the nether', r.startsWith('지옥에 왔어요') && m.botState().world.dimension === 'nether', r)
+    check('… the server was told we arrived (dimension_change_ack)', acks === 1, `acks ${acks}`)
+    const f = m.botState().me.pos
+    check('… stepped out of the portal on the other side', !(Math.floor(f.x) === 6 && [0, 1].includes(Math.floor(f.z))), JSON.stringify(f))
+    const steps = m.logs.filter(l => l.includes('[brain]') && l.includes('지옥문'))
+    check('… run by the Brain: walk → in → out, ended done', ['작업 시작: 다른 차원으로 가기 > 지옥문 이동', 'walk → in', 'in → out', '작업 끝: 지옥문 이동', '작업 이어서: 다른 차원으로 가기 (지옥문 이동 done)'].every(w => steps.some(l => l.includes(w))), steps.map(l => l.split('] ').pop()).join(' | '))
+    check('… nothing left running', !m.botState().portalTrip && !m.botState().stepIn)
+  }
+
+  { // died in the nether with a diamond sword, respawned in the overworld: back through the portal first (a portal
+    // trip on top of the recover job), then to the spot, pick it up
+    inv[0] = sword(); sendInv(); await m.wait(300)
+    m.client.emit('move_player', { runtime_id: 1n, position: { x: 2.5, y: 65.62, z: -3.5 }, mode: 'teleport' }); await m.wait(300)
+    m.client.emit('set_health', { health: 0 })
+    m.client.emit('death_info', { cause: 'death.attack.mob', messages: ['Yee 158', 'Zombie'] })
+    await m.wait(100)
+    netherGround.push({ id: nextId++, x: 3.5, z: -1.5, it: inv[0] }); showItems() // (dropped a little off where we died)
+    inv = Array(36).fill(EMPTY); sendInv()
+    await m.waitFor(() => m.botState().respawnRequestedAt, 8000)
+    sendOver(0, { x: 0.5, y: 64, z: 0.5 }, {}) // respawn at the overworld spawn (no loading screen id, like live)
+    await m.wait(2600)
+    m.client.emit('set_health', { health: 20 })
+    const n = m.chats().length
+    // (!!: state.recover has a then() callback — returned as is, await would treat it as a promise and hang)
+    const sawChain = await m.waitFor(() => !!(m.botState().portalTrip && m.botState().recover), 15000)
+    const got = await m.waitFor(() => m.chats().slice(n).find(c => c.includes('되찾았어요') || c.includes('못 찾은')), 60000)
+    const log = m.logs.filter(l => l.includes('[brain]'))
+    check('died in the nether: goes back through the portal while recovering', !!sawChain)
+    check('… the trip there sat on top of the recover job and handed back', log.some(l => l.includes('작업 시작: 아이템 찾으러 가기 > 다른 차원으로 가기 > 지옥문 이동')) && log.some(l => l.includes('작업 끝: 지옥문 이동')) && log.some(l => l.includes('작업 이어서: 아이템 찾으러 가기 (다른 차원으로 가기 done)')), log.slice(-12).map(l => l.split('] ').pop()).join(' | '))
+    check('… and got the sword back', (got || '').includes('되찾았어요') && inv.some(x => x.network_id === IDS.diamond_sword), got || '(답 없음)')
+    check('… nothing left running', !m.botState().recover && !m.botState().portalTrip)
+  }
+
+  { // far from any portal: walks to the one it used (6, 64, 0); the portal comes into view on the way (live,
+    // 2026-12-12: the picked one was out of reach, another was close) → switches to the portal trip, gets through
+    const flat = () => [{ y: 63, name: 'grass_block' }]
+    serverDim = 0
+    m.client.emit('change_dimension', { dimension: 0, position: { x: 0.5, y: 64, z: -60.5 }, respawn: false })
+    await m.sendTerrain(-1, -4, 0, 0, (x, z) => (x >> 4 === 0 && z >> 4 === 0 ? flat() : world(x, z))) // (portal chunk not yet)
+    await m.waitFor(() => !m.botState().dimChange, 20000)
+    const n = m.logs.length
+    const pending = ask('!portal', ['에 왔어요', '못 갔어요'], 60000)
+    await m.waitFor(() => m.logs.slice(n).some(l => l.includes('작업 시작: 다른 차원으로 가기')), 3000)
+    await m.wait(1500)
+    await m.sendTerrain(0, 0, 0, 0, world) // (now the chunk with the portal)
+    const r = await pending
+    const log = m.logs.slice(n)
+    check('far from a portal: walked toward the one it used, switched to the portal it saw on the way', log.some(l => l.includes('가는 길에 들어갈 수 있는 지옥문이 보여서')) && log.some(l => l.includes('작업 시작: 다른 차원으로 가기 > 지옥문 이동')), log.filter(l => /brain|지옥문/.test(l)).slice(-8).map(l => l.split('] ').pop()).join(' | '))
+    check('… and got through', r.startsWith('지옥에 왔어요') && m.botState().world.dimension === 'nether', r)
+  }
+
+  { // walked to the portal it used and it's gone: fails once (it used to walk to the same spot again, forever)
+    portalOff = true; serverDim = 0
+    m.client.emit('change_dimension', { dimension: 0, position: { x: 0.5, y: 64, z: -20.5 }, respawn: false })
+    await m.sendTerrain(-1, -2, 0, 0, () => [{ y: 63, name: 'grass_block' }])
+    await m.waitFor(() => !m.botState().dimChange, 20000)
+    const r = await ask('!portal', ['에 왔어요', '못 갔어요'], 30000)
+    check('portal gone where it was: says so, stops', r.includes('들어갈 지옥문이 없어요'), r)
+    portalOff = false
+  }
+
+  { // no portal close by
+    m.client.emit('change_dimension', { dimension: 0, position: { x: 40.5, y: 64, z: 40.5 }, respawn: false })
+    await m.sendTerrain(2, 2, 3, 3, () => [{ y: 63, name: 'grass_block' }])
+    await m.waitFor(() => !m.botState().dimChange, 20000)
+    const r = await ask('!portal', ['못 갔어요', '에 왔어요'], 5000)
+    check('no portal near: says so', r.includes('못 갔어요'), r)
+  }
+
+  m.cleanup()
+  process.exit(done() ? 1 : 0)
+})().catch(e => { m.print(e); process.exit(1) })

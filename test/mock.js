@@ -10,12 +10,13 @@ function loadBot ({ port = 18090, config = {} } = {}) {
   const { createSerializer, createDeserializer } = require(r('bedrock-protocol/src/transforms/serializer'))
   const ser = createSerializer('1.26.60'); const des = createDeserializer('1.26.60')
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'botmock-'))
+  process.env.BOT_MAP_DIR = path.join(tmp, 'worldmaps') // (the whole-world map: not into the real worldmaps/)
   const DATA = path.join(BOT, 'data.json'); const CONF = path.join(BOT, 'config.json')
   const oR = fs.readFileSync; const oW = fs.writeFileSync; const oA = fs.appendFileSync
   fs.readFileSync = (f, ...a) => {
     if (f === DATA) f = path.join(tmp, 'data.json')
     const out = oR(f, ...a)
-    if (f === CONF) return JSON.stringify({ ...JSON.parse(out), webPort: port, saveChunkSamples: false, timeAlerts: false, terminalInput: false, ...config })
+    if (f === CONF) return JSON.stringify({ ...JSON.parse(out), webPort: port, saveChunkSamples: false, timeAlerts: false, terminalInput: false, authCacheDir: path.join(tmp, 'auth-cache'), ...config })
     return out
   }
   fs.writeFileSync = (f, ...a) => oW(f === DATA ? path.join(tmp, 'data.json') : f, ...a)
@@ -25,8 +26,9 @@ function loadBot ({ port = 18090, config = {} } = {}) {
   require.cache[r('bedrock-protocol')] = {
     loaded: true,
     exports: {
-      createClient () {
+      createClient (opts) {
         const c = new EventEmitter()
+        c.opts = opts
         c.profile = { name: 'Yee 158' }; c.options = { version: '1.26.60' }; c.close = () => {}; c.disconnect = () => c.emit('close')
         c.queue = (name, params) => { ser.createPacketBuffer({ name, params }); m.sent.push({ name, params }); for (const h of m.hooks) h(name, params) }
         m.client = c
@@ -34,7 +36,43 @@ function loadBot ({ port = 18090, config = {} } = {}) {
       }
     }
   }
-  require.cache[r('prismarine-auth')] = { loaded: true, exports: { Authflow: class { async getXboxToken () {} }, Titles: {} } }
+  // Microsoft login: an account counts as logged in when its cache file exists in the temp auth-cache/ (the configured
+  // account starts logged in). Otherwise getXboxToken() shows a device code and waits for m.approveLogin(gamertag).
+  const AUTH = path.join(tmp, 'auth-cache'); fs.mkdirSync(AUTH, { recursive: true })
+  const { cacheHash } = require(path.join(BOT, 'xboxaccount.js'))
+  const cacheFile = name => path.join(AUTH, `${cacheHash(name)}_live-cache.json`)
+  m.gamertags = {} // cache name -> gamertag
+  m.pendingAuth = [] // authflows waiting for a device-code login
+  m.approveLogin = gamertag => { const a = m.pendingAuth.shift(); if (a) { m.gamertags[a.username] = gamertag; a.approve() } return !!a }
+  class Authflow {
+    constructor (username, dir, opts, onCode) { this.username = username; this.onCode = onCode; this.msa = { polling: false } }
+    async getXboxToken () {
+      if (fs.existsSync(cacheFile(this.username))) return { userXUID: '1', XSTSToken: 'SECRET-XSTS-TOKEN' }
+      this.onCode?.({ user_code: 'TEST-CODE', verification_uri: 'https://www.microsoft.com/link', expires_in: 900, interval: 5 })
+      this.msa.polling = true
+      let ok = false
+      this.approve = () => { ok = true }
+      m.pendingAuth.push(this)
+      while (this.msa.polling && !ok) await new Promise(resolve => setTimeout(resolve, 20))
+      m.pendingAuth = m.pendingAuth.filter(a => a !== this)
+      if (!ok) throw new Error('Authentication failed, timed out')
+      this.msa.polling = false
+      oW(cacheFile(this.username), JSON.stringify({ token: 'SECRET-LIVE-TOKEN' }))
+      return { userXUID: '1', XSTSToken: 'SECRET-XSTS-TOKEN' }
+    }
+  }
+  oW(cacheFile(JSON.parse(fs.readFileSync(CONF, 'utf8')).account || 'bot'), JSON.stringify({ token: 'SECRET-LIVE-TOKEN' }))
+  require.cache[r('prismarine-auth')] = { loaded: true, exports: { Authflow, Titles: {} } }
+  require.cache[r('prismarine-xbox-services')] = {
+    loaded: true,
+    exports: {
+      XboxClient: class {
+        constructor (authflow) { this.authflow = authflow }
+        async getProfile () { return { xuid: '2535400000000001', gamertag: m.gamertags[this.authflow.username] || 'Yee 158' } }
+        async getActivityHandles () { return [] }
+      }
+    }
+  }
   const origLog = console.log
   console.log = (...a) => m.logs.push(a.join(' '))
   m.print = (...a) => origLog(...a)
@@ -44,6 +82,9 @@ function loadBot ({ port = 18090, config = {} } = {}) {
 
   m.wait = ms => new Promise(res => setTimeout(res, ms))
   m.chats = () => m.sent.filter(p => p.name === 'text').map(p => p.params.message)
+  // the bot's own progress messages (arrived, put armor on, running from a mob...) go to Discord only by default:
+  // tests that check them in the game chat turn them on
+  m.chatAll = async () => { m.say('Eking The God', '!chat all'); await m.wait(200) }
   m.lastChat = () => m.chats().at(-1)
   m.say = (from, message) => m.client.emit('text', { type: 'chat', source_name: from, message })
   m.realDecode = (name, params) => des.parsePacketBuffer(ser.createPacketBuffer({ name, params })).data.params

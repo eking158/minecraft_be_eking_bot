@@ -1,0 +1,923 @@
+// Several bots at once: `node manager.js` (npm run manager).
+//
+// - Every bot is its own bot.js process with its own folder bots/<name>/ (data.json, logs/, auth-cache/, and an
+//   optional config.json that overrides the shared config.json). One crashing doesn't take the others down.
+// - This process owns what there is only one of: the web page (one address, one password, one tunnel) and Discord
+//   (one bot token, one channel). It forwards the web page's API calls to the chosen bot, and routes commands:
+//     !<이름> 명령   → that bot only (the bot's name here, or its gamertag)
+//     !all 명령 / !명령 → every bot
+//   Game chat → Discord comes from one bot per world (no duplicates); Discord chat → the game goes in through one
+//   bot per world.
+// - Saved places belong to the world: every bot in the same world sees and edits the same list (manager.json).
+//   So do chests (!chest: where they are and what to put in / take out).
+// - First start: the single bot's data.json / auth-cache/ move into bots/bot1/ (data.json is copied).
+const fs = require('fs')
+const path = require('path')
+const http = require('http')
+const crypto = require('crypto')
+const readline = require('readline')
+const { fork } = require('child_process')
+const { WebGuard, Tunnel, LOGIN_PAGE } = require('./webguard')
+const WebAssets = require('./webassets')
+const WorldMaps = require('./worldmap')
+// the whole-world maps: one per server world, fed by every bot (IPC 'worldmap'), saved to worldmaps/<world>.wmap
+const worldMaps = new Map() // world key → WorldMap
+const MAP_DIR = process.env.MANAGER_MAP_DIR || require('path').join(__dirname, 'worldmaps') // (tests: their own folder)
+function worldMapFor (key, name) {
+  let m = worldMaps.get(key)
+  if (!m) { m = WorldMaps.WorldMap.load(key, MAP_DIR, name); worldMaps.set(key, m) }
+  if (name && !m.name) m.name = name
+  return m
+}
+// (the files already there: listed on the page even before a bot of ours is in that world again)
+try { for (const f of require('fs').readdirSync(MAP_DIR)) if (f.endsWith('.wmap')) { const m = WorldMaps.WorldMap.loadFile(require('path').join(MAP_DIR, f)); if (m && !worldMaps.has(m.key)) worldMaps.set(m.key, m) } } catch {}
+const saveWorldMaps = () => { for (const m of worldMaps.values()) { try { m.save() } catch (err) { console.log(`전체 지도 저장 실패: ${err.message}`) } } }
+setInterval(saveWorldMaps, 60000).unref()
+const { DiscordLink, escapeMd, discordSettingsCommand } = require('./discordlink')
+const MobWatch = require('./mobwatch')
+
+const ROOT = __dirname
+const STATE_FILE = path.resolve(ROOT, process.env.MANAGER_FILE || 'manager.json')
+const SHARED_CONFIG = path.resolve(ROOT, process.env.MANAGER_CONFIG_FILE || 'config.json') // (the map tab writes the shared values here)
+const BOTS_DIR = path.resolve(ROOT, process.env.MANAGER_BOTS_DIR || 'bots')
+const BOT_SCRIPT = process.env.MANAGER_BOT_SCRIPT || path.join(ROOT, 'bot.js')
+const config = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'))
+const PREFIX = config.commandPrefix || '!'
+const LEGACY_DIR = path.resolve(process.env.MANAGER_LEGACY_DIR || ROOT) // where the single bot kept its files
+
+// names a bot can't have: they'd clash with commands ("!follow" must not mean a bot called follow)
+const RESERVED = new Set(('all 모두 bots 봇 use web 웹 webpass tunnel discord worlds connect disconnect help 상태 내리기 add air autoeat chat 채팅 ' +
+  'biome block boat del delplace drop eat explore find follow go goto health inv leave list mobs move none off on place places players ' +
+  'pos range remind reminders remove rename ride route save sleep status stay stop take time timeout tp unstay wake weather where world say ' +
+  'chest 상자 combat armor recover suicide road 도로 지옥도로 portal 지옥문 포탈').split(' '))
+const ALIAS_RE = /^[A-Za-z0-9가-힣_-]{1,16}$/
+
+// ---------- logging ----------
+function log (kind, msg) {
+  const line = `[${new Date().toLocaleString('ko-KR')}] [관리자] [${kind}] ${msg}`
+  console.log(line)
+}
+
+// ---------- saved state ----------
+let mgr = { bots: [], web: {}, discord: {}, places: {}, chests: {} }
+function save () {
+  try { fs.writeFileSync(STATE_FILE, JSON.stringify(mgr, null, 2)) } catch (err) { log('error', `${path.basename(STATE_FILE)} 저장 실패: ${err.message}`) }
+}
+if (fs.existsSync(STATE_FILE)) {
+  try { mgr = { ...mgr, ...JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')) } } catch (err) { log('error', `${path.basename(STATE_FILE)} 를 못 읽었어요: ${err.message}`); process.exit(1) }
+} else migrate()
+mgr.chests = mgr.chests || {}
+// shared by every bot (asked for 2026-12-17, set on the map tab): settings: the alerts and game-chat defaults (a bot that
+// changed one itself keeps its own); learned: how this server wants things done (dig, eat, drop, inventory slots, boat…),
+// found out by one bot, used by all
+mgr.common = { settings: null, learned: {}, ...(mgr.common || {}) }
+// 모을 몹 알림 (mobwatch.js, asked for 2026-12-18): one list for all bots; seen: per world, which mobs were told already
+mgr.mobWatch = { list: [], seen: {}, ...(mgr.mobWatch || {}) }
+try { mgr.mobWatch.list = MobWatch.cleanList(mgr.mobWatch.list) } catch { mgr.mobWatch.list = [] }
+function setMobWatch (list, reset, by) {
+  mgr.mobWatch.list = MobWatch.cleanList(list)
+  if (reset) mgr.mobWatch.seen = {}
+  save()
+  for (const b of botList()) b.send({ t: 'mobWatch', list: mgr.mobWatch.list, reset: !!reset })
+  log('info', `모을 몹 알림 (${by}): ${MobWatch.listText(mgr.mobWatch.list)}${reset ? ' (이미 알린 몹도 다시 알리기)' : ''}`)
+}
+// the shared config.json keys the map tab may change (each bot can still have its own in bots/<name>/config.json)
+const CONFIG_KEYS = {
+  friendGamertag: 'text', defaultFollow: 'text', followDistance: [1, 16], reconnectDelaySec: [5, 600], antiAfk: 'bool', greet: 'bool',
+  timeAlerts: 'bool', lookAtPlayers: 'bool', lookRange: [1, 64], stayUseTp: 'bool', stayTpDistance: [4, 256]
+}
+function cleanConfig (body) {
+  const out = {}
+  for (const [k, kind] of Object.entries(CONFIG_KEYS)) {
+    if (body?.[k] === undefined) continue
+    const v = body[k]
+    if (kind === 'bool') out[k] = !!v
+    else if (kind === 'text') out[k] = String(v ?? '').trim().slice(0, 64)
+    else { const n = Math.round(Number(v)); if (!Number.isFinite(n) || n < kind[0] || n > kind[1]) throw new Error(`${k} 는 ${kind[0]}~${kind[1]} 이어야 해요`); out[k] = n }
+  }
+  return out
+}
+const LEARNED_KEYS = ['digMethod', 'eatMethod', 'invSlotStyle', 'dropMethod', 'boatPlaceMethod', 'boatSteer', 'tradeBadVer', 'tradeBadMethods', 'tradeSending']
+mgr.discord = { enabled: false, token: null, channelId: null, alerts: true, chat: true, commands: true, ...(mgr.discord || {}) }
+
+// one bot → bots/bot1/: data.json is copied (bot.js alone still has its own), the login moves (tokens in one place)
+function migrate () {
+  const alias = 'bot1'
+  const dir = path.join(BOTS_DIR, alias)
+  fs.mkdirSync(dir, { recursive: true })
+  const oldData = path.join(LEGACY_DIR, 'data.json')
+  if (fs.existsSync(oldData) && !fs.existsSync(path.join(dir, 'data.json'))) {
+    try {
+      const d = JSON.parse(fs.readFileSync(oldData, 'utf8'))
+      fs.copyFileSync(oldData, path.join(dir, 'data.json'))
+      mgr.web = d.web || {}
+      mgr.discord = d.discord || {}
+      log('info', `기존 data.json 을 bots/${alias}/ 로 복사했어요 (웹 비밀번호·터널·디스코드 설정은 관리자가 가져가요)`)
+    } catch (err) { log('warn', `기존 data.json 을 못 읽었어요: ${err.message}`) }
+  }
+  const oldAuth = path.resolve(LEGACY_DIR, config.authCacheDir || 'auth-cache')
+  const newAuth = path.join(dir, 'auth-cache')
+  if (fs.existsSync(oldAuth) && !fs.existsSync(newAuth)) {
+    try { fs.renameSync(oldAuth, newAuth); log('info', `Xbox 로그인 정보(auth-cache/)를 bots/${alias}/ 로 옮겼어요`) } catch (err) { log('warn', `auth-cache 를 못 옮겼어요: ${err.message}`) }
+  }
+  mgr.bots = [{ alias }]
+  save()
+}
+
+// ---------- bot processes ----------
+const bots = new Map() // alias -> Bot
+class Bot {
+  constructor (alias) {
+    this.alias = alias
+    this.dir = path.join(BOTS_DIR, alias)
+    this.proc = null; this.port = null; this.key = null; this.want = false
+    this.state = {}; this.joinedKey = null; this.restarts = 0; this.timer = null
+  }
+
+  running () { return !!this.proc }
+  ready () { return !!(this.proc && this.port) }
+
+  start () {
+    if (this.proc) return
+    this.want = true
+    fs.mkdirSync(this.dir, { recursive: true })
+    this.key = crypto.randomBytes(24).toString('hex')
+    this.port = null
+    const env = { ...process.env, BOT_HOME: this.dir, BOT_MANAGED: '1', BOT_ALIAS: this.alias, BOT_WEB_KEY: this.key, BOT_WEB_PORT: '0' }
+    const p = this.proc = fork(BOT_SCRIPT, [], { env, stdio: ['ignore', 'inherit', 'inherit', 'ipc'] })
+    this.startedAt = Date.now()
+    p.on('message', msg => { try { onBotMessage(this, msg) } catch (err) { log('error', `[${this.alias}] 메시지 처리 실패: ${err.message}`) } })
+    p.on('exit', code => {
+      if (this.proc !== p) return
+      this.proc = null; this.port = null; this.state = { ...this.state, connected: false, status: 'stopped', worldKey: null }
+      sendSiblings()
+      if (!this.want || shuttingDown) return
+      this.restarts = Date.now() - this.startedAt > 60e3 ? 1 : this.restarts + 1 // ran a while: start counting again
+      const sec = Math.min(60, 5 * this.restarts)
+      log('warn', `[${this.alias}] 봇 프로그램이 꺼졌어요 (코드 ${code}). ${sec}초 후 다시 켜요`)
+      this.timer = setTimeout(() => { this.timer = null; if (this.want && !this.proc) this.start() }, sec * 1000)
+    })
+  }
+
+  stop () {
+    this.want = false
+    if (this.timer) { clearTimeout(this.timer); this.timer = null }
+    if (this.proc) { try { this.proc.kill('SIGTERM') } catch {} }
+  }
+
+  send (msg) { if (this.proc?.connected) { try { this.proc.send(msg) } catch {} } }
+
+  info () {
+    const s = this.state
+    return { alias: this.alias, running: this.running(), connected: !!s.connected, status: this.running() ? s.status || 'starting' : 'stopped', world: s.world || null, host: s.host || null, gamertag: s.gamertag || null, loggedIn: s.loggedIn ?? null }
+  }
+}
+
+const botList = () => mgr.bots.map(b => bots.get(b.alias)).filter(Boolean)
+const findBot = name => {
+  const t = String(name || '').trim().toLowerCase()
+  return botList().find(b => b.alias.toLowerCase() === t) || botList().find(b => b.state.gamertag && b.state.gamertag.toLowerCase() === t) || null
+}
+// "봇1 follow Steve" → { targets: [봇1], line: 'follow Steve' }; "all stop" / "stop" → every bot.
+// Bot names and gamertags (which can have spaces) are matched longest first.
+function parseTarget (line) {
+  const names = botList().flatMap(b => [[b.alias, b], [b.state.gamertag, b]]).filter(([n]) => n)
+    .concat([['all', null], ['모두', null]]).sort((a, b) => b[0].length - a[0].length)
+  const low = line.toLowerCase()
+  for (const [n, b] of names) {
+    const k = n.toLowerCase()
+    if (low === k || low.startsWith(k + ' ')) return oneForHelp({ targets: b ? [b] : botList(), line: line.slice(n.length).trim(), named: !!b, all: !b })
+  }
+  return oneForHelp({ targets: botList(), line, named: false, all: false })
+}
+// "!help" / "!remind" / "!reminders" with no name: one bot takes it (the same help everywhere, one reminder not one per
+// bot); "!all help" still asks every bot
+function oneForHelp (t) {
+  if (t.named || t.all || !/^(help|remind|reminders|watch|몹알림)$/i.test(t.line.split(/\s+/)[0] || '')) return t
+  const one = botList().find(b => b.ready()) || botList()[0]
+  return { ...t, targets: one ? [one] : [] }
+}
+// one bot per world: the first one (in list order) that is in it
+function leaderOf (worldKey) { return botList().find(b => b.ready() && b.state.connected && b.state.worldKey === worldKey) || null }
+function worldsInUse () { return new Set(botList().filter(b => b.state.connected && b.state.worldKey).map(b => b.state.worldKey)) }
+
+function sendSiblings () {
+  const list = botList().map(b => ({ alias: b.alias, gamertag: b.state.gamertag || null }))
+  for (const b of botList()) b.send({ t: 'siblings', list: list.filter(x => x.alias !== b.alias) })
+}
+
+function cleanPlaces (places) {
+  const out = {}
+  if (!places || typeof places !== 'object') return out
+  for (const [name, p] of Object.entries(places).slice(0, 500)) {
+    if (typeof name !== 'string' || !name || name.length > 30) continue
+    if (![p?.x, p?.y, p?.z].every(Number.isFinite)) continue
+    out[name] = { x: p.x, y: p.y, z: p.z }
+  }
+  return out
+}
+
+// a world's chests: { name: { x, y, z, dim?, put: [item], take: { item: count } } }
+function cleanChests (chests) {
+  const out = {}
+  if (!chests || typeof chests !== 'object') return out
+  for (const [name, c] of Object.entries(chests).slice(0, 200)) {
+    if (typeof name !== 'string' || !name || name.length > 30) continue
+    if (![c?.x, c?.y, c?.z].every(Number.isFinite)) continue
+    const put = Array.isArray(c.put) ? c.put.filter(x => typeof x === 'string' && x && x.length <= 40).slice(0, 50) : []
+    const take = {}
+    for (const [k, v] of Object.entries(c.take || {}).slice(0, 50)) if (k && k.length <= 40 && Number.isFinite(v) && v > 0) take[k] = Math.min(2304, Math.round(v))
+    const dim = ['overworld', 'nether', 'end'].includes(c.dim) ? c.dim : undefined // which dimension it's in
+    out[name] = { x: Math.floor(c.x), y: Math.floor(c.y), z: Math.floor(c.z), ...(dim ? { dim } : {}), put, take }
+  }
+  return out
+}
+
+function onBotMessage (bot, msg) {
+  switch (msg?.t) {
+    case 'web': // (started: what every bot shares)
+      bot.port = Number(msg.port) || null; sendSiblings()
+      bot.send({ t: 'common', settings: mgr.common.settings }); bot.send({ t: 'learned', values: mgr.common.learned })
+      bot.send({ t: 'mobWatch', list: mgr.mobWatch.list })
+      break
+    case 'mobWatchSet': // (changed with !watch in a bot)
+      try { setMobWatch(msg.list, !!msg.reset, bot.alias) } catch (err) { log('warn', `[${bot.alias}] 몹 알림 목록이 이상해요: ${err.message}`) }
+      break
+    case 'mobWatchHits': { // mobs of the list near a bot: the ones no bot told about yet in that world
+      const key = String(msg.worldKey || '')
+      if (!key || !Array.isArray(msg.hits)) break
+      const seen = mgr.mobWatch.seen[key] = mgr.mobWatch.seen[key] || {}
+      const lines = MobWatch.takeHits(seen, String(msg.who || bot.state.gamertag || bot.alias), msg.hits.slice(0, 200))
+      if (!lines.length) break
+      save()
+      bot.send({ t: 'mobWatchSay', lines })
+      const w = worldsInUse().size > 1 && bot.state.world ? `[${escapeMd(bot.state.world)}] ` : ''
+      discord.send(lines.map(l => `🔔 ${w}${escapeMd(l)}`).join('\n'), { everyone: true })
+      log('info', `[${bot.alias}] 모을 몹: ${lines.join(' / ')}`)
+      break
+    }
+    case 'learned': { // a bot found out how this server wants something done (or that it stopped working): to all
+      const vals = {}
+      for (const k of LEARNED_KEYS) {
+        if (!(k in (msg.values || {}))) continue
+        if (msg.first && k in mgr.common.learned) continue // (a bot starting: what we know already wins)
+        vals[k] = msg.values[k]
+      }
+      if (!Object.keys(vals).length) { if (msg.first) bot.send({ t: 'learned', values: mgr.common.learned }); break }
+      for (const [k, v] of Object.entries(vals)) { if (v === null || v === undefined) delete mgr.common.learned[k]; else mgr.common.learned[k] = v }
+      save()
+      for (const b of botList()) if (b !== bot || msg.first) b.send({ t: 'learned', values: msg.first ? mgr.common.learned : vals })
+      break
+    }
+    case 'state': {
+      const before = bot.state.gamertag
+      bot.state = msg
+      if (msg.gamertag !== before) sendSiblings()
+      break
+    }
+    case 'join': {
+      const key = String(msg.worldKey || '')
+      if (!key) break
+      bot.joinedKey = key
+      if (!mgr.places[key] && msg.seed) { mgr.places[key] = cleanPlaces(msg.seed); save(); log('info', `[${bot.alias}] 저장해 둔 장소 ${Object.keys(mgr.places[key]).length}개를 '${msg.world || key}' 월드 장소로 옮겼어요`) }
+      bot.send({ t: 'places', worldKey: key, places: mgr.places[key] || {} })
+      if (!mgr.chests[key] && msg.chestSeed) { mgr.chests[key] = cleanChests(msg.chestSeed); save() }
+      bot.send({ t: 'chests', worldKey: key, chests: mgr.chests[key] || {} })
+      break
+    }
+    case 'chestsSet': {
+      const key = String(msg.worldKey || '')
+      if (!key) break
+      mgr.chests[key] = cleanChests(msg.chests); save()
+      for (const b of botList()) if (b !== bot && b.joinedKey === key) b.send({ t: 'chests', worldKey: key, chests: mgr.chests[key] })
+      break
+    }
+    case 'placesSet': {
+      const key = String(msg.worldKey || '')
+      if (!key) break
+      mgr.places[key] = cleanPlaces(msg.places); save()
+      for (const b of botList()) if (b !== bot && b.joinedKey === key) b.send({ t: 'places', worldKey: key, places: mgr.places[key] })
+      break
+    }
+    case 'worldmap': { // a bot's newly seen / changed chunks, and where it is
+      const key = String(msg.worldKey || '')
+      if (!key) break
+      const m = worldMapFor(key, String(msg.name || ''))
+      for (const r of Array.isArray(msg.records) ? msg.records.slice(0, 2000) : []) { try { m.merge(r) } catch {} }
+      bot.mapPos = msg.pos ? { worldKey: key, x: Number(msg.pos.x), z: Number(msg.pos.z), dim: String(msg.pos.dim || 'overworld'), at: Date.now() } : null
+      bot.mapWorld = key
+      break
+    }
+    case 'discord': discordFromBot(bot, String(msg.kind || 'reply'), String(msg.text || ''), msg.worldKey || null); break
+    case 'console': console.log(`[${bot.alias}] ${msg.text}`); break
+  }
+}
+
+// ---------- Discord (one link for all bots) ----------
+const discord = new DiscordLink({ getConfig: () => mgr.discord, log, onMessage: onDiscordMessage })
+const many = () => mgr.bots.length > 1
+function discordFromBot (bot, kind, text, worldKey) {
+  const d = mgr.discord
+  if (kind === 'alert' && !d.alerts) return
+  if (kind === 'chat') {
+    if (!d.chat) return
+    if (worldKey && leaderOf(worldKey) !== bot) return // another bot in the same world already relays it
+    const w = worldsInUse().size > 1 && bot.state.world ? `[${escapeMd(bot.state.world)}] ` : ''
+    return discord.send(w + text)
+  }
+  discord.send((many() ? `[${escapeMd(bot.alias)}] ` : '') + text)
+}
+function botsSummary () {
+  if (!botList().length) return [`봇이 없어요. 터미널에서 ${PREFIX}bots add <이름>`]
+  const st = { connected: '접속 중', connecting: '접속하는 중', waiting: '재접속 대기', offline: '끊음', stopped: '꺼짐', starting: '켜는 중' }
+  return botList().map(b => { const i = b.info(); return `${i.alias}${i.gamertag ? ` (${i.gamertag})` : ''} · ${st[i.status] || i.status}${i.connected && i.world ? ` · ${i.host || '?'} / ${i.world}` : ''}${i.loggedIn === false ? ' · Xbox 로그인 필요' : ''}` })
+}
+function onDiscordMessage ({ author, content }) {
+  const reply = msg => discord.send(escapeMd(msg))
+  const text = content.trim()
+  log('discord', `<${author}> ${text}`)
+  if (text.startsWith(PREFIX)) {
+    if (!mgr.discord.commands) return reply('디스코드 명령어가 꺼져 있어요')
+    const whole = text.slice(PREFIX.length).trim()
+    const cmd = whole.split(/\s+/)[0].toLowerCase()
+    if (['bots', '봇'].includes(cmd)) return reply(botsSummary().join('\n'))
+    if (['web', '웹'].includes(cmd)) {
+      const t = tunnel?.info()
+      if (t?.state === 'on' && t.url) return discord.send(`🌐 웹 페이지 주소: ${t.url} (비밀번호로 로그인)`)
+      return reply(`지금은 외부 접속 주소가 없어요 (터널 ${t?.state === 'starting' ? '켜는 중' : '꺼짐'})`)
+    }
+    if (['webpass', 'tunnel', 'discord'].includes(cmd)) return reply('이 명령어는 관리자 프로그램을 켠 PC 의 터미널에서만 돼요')
+    const { targets, line, named } = parseTarget(whole)
+    if (!line) return reply(`사용법: ${PREFIX}<봇 이름> <명령>, ${PREFIX}all <명령>, 또는 ${PREFIX}<명령> (모든 봇). 봇 목록: ${PREFIX}bots`)
+    if (!targets.length) return reply('봇이 없어요')
+    for (const b of targets) {
+      if (!b.ready()) { if (named || targets.length === 1) reply(`[${b.alias}] 봇 프로그램이 꺼져 있어요`); continue }
+      b.send({ t: 'discordIn', author, content: PREFIX + line })
+    }
+    return
+  }
+  if (!mgr.discord.chat) return
+  for (const key of worldsInUse()) leaderOf(key)?.send({ t: 'discordIn', author, content: text })
+}
+
+// ---------- bot list changes ----------
+function checkAlias (alias, except = null) {
+  alias = String(alias || '').trim()
+  if (!ALIAS_RE.test(alias)) throw new Error('봇 이름은 1~16글자 (한글·영문·숫자·_·-) 로 정해주세요')
+  if (RESERVED.has(alias.toLowerCase())) throw new Error(`'${alias}' 는 명령어와 겹쳐서 이름으로 못 써요`)
+  if (botList().some(b => b !== except && b.alias.toLowerCase() === alias.toLowerCase())) throw new Error(`'${alias}' 봇이 이미 있어요`)
+  return alias
+}
+function addBot (alias, by) {
+  alias = checkAlias(alias)
+  mgr.bots.push({ alias }); save()
+  const b = new Bot(alias); bots.set(alias, b); b.start()
+  log('info', `봇 추가 (${by}): ${alias}`)
+  return `'${alias}' 봇을 만들었어요. 웹의 Xbox 계정 칸에서 이 봇이 쓸 계정으로 로그인하세요`
+}
+function removeBot (alias, by) {
+  const b = findBot(alias)
+  if (!b) throw new Error(`'${alias}' 봇이 없어요`)
+  b.stop(); bots.delete(b.alias)
+  mgr.bots = mgr.bots.filter(x => x.alias !== b.alias); save()
+  sendSiblings()
+  log('info', `봇 삭제 (${by}): ${b.alias} (폴더 bots/${b.alias}/ 는 남겨둬요)`)
+  return `'${b.alias}' 봇을 껐고 목록에서 뺐어요. 로그인 정보와 데이터는 bots/${b.alias}/ 에 남아 있어요 (필요 없으면 직접 지우세요)`
+}
+// the bot is stopped, its folder bots/<old>/ renamed (data, logs, Xbox login go along), then started again
+function renameBot (alias, to, by) {
+  const b = findBot(alias)
+  if (!b) throw new Error(`'${alias}' 봇이 없어요`)
+  to = checkAlias(to, b)
+  if (to === b.alias) throw new Error(`이미 '${to}' 이에요`)
+  const oldAlias = b.alias; const oldDir = b.dir; const newDir = path.join(BOTS_DIR, to)
+  const caseOnly = to.toLowerCase() === oldAlias.toLowerCase()
+  if (!caseOnly && fs.existsSync(newDir)) throw new Error(`bots/${to}/ 폴더가 이미 있어요 (예전에 삭제한 봇?). 그 폴더를 지우거나 옮긴 뒤 다시 해주세요`)
+  // the list changes right away; the folder moves once the bot program is off
+  b.alias = to; bots.delete(oldAlias); bots.set(to, b)
+  mgr.bots = mgr.bots.map(x => x.alias === oldAlias ? { ...x, alias: to } : x); save()
+  sendSiblings()
+  log('info', `봇 이름 바꾸기 (${by}): ${oldAlias} → ${to}`)
+  const move = () => {
+    try {
+      if (fs.existsSync(oldDir)) fs.renameSync(oldDir, newDir)
+      b.dir = newDir
+    } catch (err) {
+      log('error', `bots/${oldAlias}/ 폴더를 bots/${to}/ 로 못 옮겼어요: ${err.message}. 이름을 되돌려요`)
+      b.alias = oldAlias; bots.delete(to); bots.set(oldAlias, b)
+      mgr.bots = mgr.bots.map(x => x.alias === to ? { ...x, alias: oldAlias } : x); save()
+    }
+    b.restarts = 0; b.start()
+  }
+  if (b.proc) { b.proc.once('exit', move); b.stop() } else { b.stop(); move() }
+  return `'${oldAlias}' 봇 이름을 '${to}' 로 바꿨어요. 봇을 잠깐 껐다가 다시 켜요 (Xbox 로그인은 그대로예요)`
+}
+function restartBot (alias, by) {
+  const b = findBot(alias)
+  if (!b) throw new Error(`'${alias}' 봇이 없어요`)
+  log('info', `봇 다시 켜기 (${by}): ${b.alias}`)
+  if (b.proc) { b.proc.once('exit', () => { b.restarts = 0; b.start() }); b.stop() } else b.start()
+  return `'${b.alias}' 봇을 다시 켜요`
+}
+
+// ---------- web page (one address for every bot) ----------
+let guard = null; let tunnel = null; let webPort = null
+function setTunnelWanted (on) { mgr.web = { ...(mgr.web || {}), tunnel: on }; save() }
+function startTunnel (by) {
+  if (!guard.hasPassword()) throw new Error(`먼저 웹 비밀번호를 정해주세요: 터미널에서 ${PREFIX}webpass <8글자 이상>`)
+  tunnel.bin = tunnel.bin || Tunnel.findBin(ROOT, config.cloudflaredPath)
+  tunnel.start(); setTunnelWanted(true)
+  log('info', `터널 켜기 (${by})`)
+  return '터널을 켜는 중이에요. 몇 초 뒤 주소가 나와요 (웹 페이지 / 로그)'
+}
+const webInfo = req => ({ password: guard.hasPassword(), tunnel: tunnel.info(), tunnelAvailable: !!(tunnel.bin || Tunnel.findBin(ROOT, config.cloudflaredPath)), viaTunnel: WebGuard.viaTunnel(req), managed: true })
+
+function startWeb () {
+  const port = process.env.MANAGER_WEB_PORT ? Number(process.env.MANAGER_WEB_PORT) : config.webPort || 8080
+  const host = config.webHost || '127.0.0.1'
+  guard = new WebGuard({ get: () => mgr.web?.password || null, set: v => { mgr.web = { ...(mgr.web || {}), password: v }; save() } }, log)
+  let toldUrl = null
+  tunnel = new Tunnel({
+    port,
+    bin: Tunnel.findBin(ROOT, config.cloudflaredPath),
+    log,
+    onChange: info => {
+      if (info.state !== 'on' || !info.url || info.url === toldUrl) return
+      toldUrl = info.url
+      discord.send(`🌐 웹 페이지 주소${mgr.web?.tunnelToken ? '' : '가 바뀌었어요'}: ${info.url} (비밀번호로 로그인)`)
+    },
+    named: () => (mgr.web?.tunnelToken ? { token: mgr.web.tunnelToken, url: mgr.web.tunnelUrl } : null)
+  })
+  if (mgr.web?.tunnel && guard.hasPassword()) { try { tunnel.start() } catch (err) { log('warn', `터널을 못 켰어요: ${err.message}`) } }
+  const page = () => fs.readFileSync(path.join(ROOT, 'status.html'))
+
+  const handler = (req, res) => {
+    res.setHeader('x-frame-options', 'DENY')
+    res.setHeader('referrer-policy', 'no-referrer')
+    const sendJson = (code, obj, headers = {}) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers }); res.end(JSON.stringify(obj)) }
+    // JSON only: browsers must preflight a cross-site JSON POST, which this server never approves
+    const readJson = handle => {
+      if (!String(req.headers['content-type'] || '').startsWith('application/json')) return sendJson(415, { error: 'JSON 으로 보내주세요' })
+      let body = ''
+      req.on('data', c => { body += c; if (body.length > 20000) req.destroy() })
+      req.on('end', () => { try { sendJson(200, handle(JSON.parse(body || '{}'))) } catch (err) { sendJson(400, { error: err.message }) } })
+    }
+    const url = new URL(req.url, 'http://x')
+    if (url.pathname === '/api/login' && req.method === 'POST') {
+      if (!String(req.headers['content-type'] || '').startsWith('application/json')) return sendJson(415, { error: 'JSON 으로 보내주세요' })
+      if (!guard.hasPassword()) return sendJson(400, { error: '비밀번호가 정해지지 않았어요' })
+      let body = ''
+      req.on('data', c => { body += c; if (body.length > 2000) req.destroy() })
+      req.on('end', () => {
+        let pw = ''
+        try { pw = JSON.parse(body).password } catch {}
+        const r = guard.login(req, pw)
+        if (r.ok) sendJson(200, { ok: true }, { 'set-cookie': r.cookie }); else sendJson(r.retryAfterSec ? 429 : 401, { error: r.error })
+      })
+      return
+    }
+    if (!guard.allowed(req)) {
+      if (!guard.hasPassword()) { res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' }); return res.end('비밀번호가 정해지지 않아서 외부에서는 열 수 없어요') }
+      if (url.pathname.startsWith('/api/') || /^\/b\/[^/]+\/api\//.test(url.pathname)) return sendJson(401, { error: '로그인이 필요해요', login: true })
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
+      return res.end(LOGIN_PAGE)
+    }
+    if (url.pathname === '/api/logout' && req.method === 'POST') { guard.logout(req); return sendJson(200, { ok: true }, { 'set-cookie': 'botsid=; Path=/; Max-Age=0' }) }
+    if (url.pathname === '/api/tunnel' && req.method === 'POST') {
+      return readJson(b => {
+        if (b.on) return { ok: true, message: startTunnel('웹') }
+        tunnel.stop(); setTunnelWanted(false)
+        return { ok: true, message: '터널을 껐어요' + (WebGuard.viaTunnel(req) ? ' (이 페이지도 곧 끊겨요)' : '') }
+      })
+    }
+    if (url.pathname === '/api/bots') {
+      if (req.method === 'POST') {
+        return readJson(b => {
+          const message = b.action === 'add' ? addBot(b.alias, '웹') : b.action === 'remove' ? removeBot(b.alias, '웹') : b.action === 'restart' ? restartBot(b.alias, '웹') : b.action === 'rename' ? renameBot(b.alias, b.to, '웹') : null
+          if (!message) throw new Error('알 수 없는 작업이에요')
+          return { ok: true, message, bots: botList().map(x => x.info()) }
+        })
+      }
+      return sendJson(200, { bots: botList().map(b => b.info()), web: webInfo(req), discord: discord.info() })
+    }
+    // the map tab: one map for all the bots (not under any bot's address)
+    if (url.pathname === '/map') { res.writeHead(301, { location: '/map/' }); return res.end() }
+    if (url.pathname === '/map/' || url.pathname === '/map/index.html') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' }); return res.end(page()) }
+    if (url.pathname.startsWith('/map/mc/')) { WebAssets.serveAsset(url.pathname.slice(7), res); return }
+    if (url.pathname.startsWith('/map/api/worldmap/all')) return mapAll(url, res, sendJson)
+    if (url.pathname === '/map/api/worldmap/lists') return mapLists(url, sendJson) // (the map tab: a world's places and chests)
+    if (url.pathname.startsWith('/map/api/worldmap/')) {
+      const first = botList().find(b => b.mapWorld)
+      const listKeys = [...new Set([...Object.keys(mgr.places || {}), ...Object.keys(mgr.chests || {})])].filter(k => Object.keys(mgr.places?.[k] || {}).length || Object.keys(mgr.chests?.[k] || {}).length)
+      return WorldMaps.handleRequest(url, res, { maps: worldMaps, current: first?.mapWorld || null, extra: { listKeys } }) // (worlds with saved places / chests are listed too)
+    }
+    if (url.pathname === '/map/api/face') return faceFromAnyBot(url, res) // (a player's face: whichever bot has their skin)
+    if (url.pathname === '/map/api/items') { // (the chest editor's item list: from the bot chosen, else any running one)
+      const want = url.searchParams.get('bot') || ''
+      const ready = botList().filter(b => b.ready())
+      return (async () => {
+        for (const b of [...ready.filter(b => b.alias === want), ...ready.filter(b => b.alias !== want)]) {
+          const d = await askBot(b, '/api/items'); if (d) return sendJson(200, d)
+        }
+        sendJson(503, { error: '아이템 목록을 알려 줄 봇이 없어요' })
+      })()
+    }
+    if ((url.pathname === '/map/api/places' || url.pathname === '/map/api/chests' || url.pathname === '/map/api/goto') && req.method === 'POST') return mapEdit(req, url.pathname.slice(4), sendJson)
+    // the map tab's shared settings: alerts & chat for every bot, the shared config.json, Discord, the web password, the tunnel
+    if (url.pathname === '/map/api/common' && req.method === 'GET') return commonInfo(req, sendJson)
+    if (url.pathname === '/map/api/common' && req.method === 'POST') return readJson(b => commonSet(b, req))
+    if (url.pathname === '/map/api/tunnel' && req.method === 'POST') {
+      return readJson(b => {
+        if (b.on) return { ok: true, message: startTunnel('웹') }
+        tunnel.stop(); setTunnelWanted(false)
+        return { ok: true, message: '터널을 껐어요' + (WebGuard.viaTunnel(req) ? ' (이 페이지도 곧 끊겨요)' : '') }
+      })
+    }
+    if (url.pathname.startsWith('/map/api/')) return sendJson(404, { error: '지도 탭에서는 쓸 수 없는 요청이에요' })
+    if (url.pathname === '/' || url.pathname === '/index.html') {
+      const first = botList()[0]
+      if (first) { res.writeHead(302, { location: `/b/${encodeURIComponent(first.alias)}/` }); return res.end() }
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' }); return res.end(page()) // no bots yet: the page offers "봇 추가"
+    }
+    const m = /^\/b\/([^/]+)(\/.*)?$/.exec(url.pathname)
+    if (m) {
+      let alias = ''
+      try { alias = decodeURIComponent(m[1]) } catch {}
+      const bot = botList().find(b => b.alias === alias)
+      const rest = m[2] || ''
+      if (!bot) {
+        if (rest.startsWith('/api/')) return sendJson(404, { error: '그런 봇이 없어요' })
+        res.writeHead(302, { location: '/' }); return res.end()
+      }
+      if (rest === '') { res.writeHead(301, { location: `/b/${encodeURIComponent(bot.alias)}/` }); return res.end() }
+      if (rest === '/' || rest === '/index.html') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' }); return res.end(page()) }
+      if (rest.startsWith('/mc/')) { WebAssets.serveAsset(rest.slice(3), res); return } // (the game's textures: no need to ask the bot)
+      if (rest.startsWith('/api/worldmap/live')) return worldLive(bot, url, res, sendJson) // (what's round every bot in view)
+      if (rest.startsWith('/api/worldmap/')) { // the whole-world map: kept here, for all the bots
+        if (bot.mapWorld) worldMapFor(bot.mapWorld)
+        const bots = botList().filter(b => b.mapPos && Date.now() - b.mapPos.at < 120000).map(b => ({ name: b.alias, worldKey: b.mapPos.worldKey, x: b.mapPos.x, z: b.mapPos.z, dim: b.mapPos.dim }))
+        return WorldMaps.handleRequest(url, res, { maps: worldMaps, current: bot.mapWorld || null, extra: { bots } })
+      }
+      if (rest.startsWith('/api/')) return proxy(bot, rest + url.search, req, res, sendJson)
+    }
+    res.writeHead(404); res.end('not found')
+  }
+
+  // forward to the bot's own (internal) web server; /api/status gets the manager's web + Discord state
+  function proxy (bot, target, req, res, sendJson) {
+    if (!bot.ready()) return sendJson(503, { error: `'${bot.alias}' 봇 프로그램이 ${bot.want ? '켜지는 중이에요' : '꺼져 있어요'}`, stopped: true })
+    const headers = { 'x-bot-key': bot.key }
+    for (const h of ['content-type', 'content-length']) if (req.headers[h]) headers[h] = req.headers[h]
+    const isStatus = target.startsWith('/api/status')
+    const preq = http.request({ host: '127.0.0.1', port: bot.port, path: target, method: req.method, headers }, pres => {
+      if (!isStatus || pres.statusCode !== 200) {
+        res.writeHead(pres.statusCode, { 'content-type': pres.headers['content-type'] || 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+        return pres.pipe(res)
+      }
+      let body = ''
+      pres.setEncoding('utf8')
+      pres.on('data', c => { body += c })
+      pres.on('end', () => {
+        try {
+          const d = JSON.parse(body)
+          d.web = webInfo(req); d.discord = discord.info(); d.alias = bot.alias
+          sendJson(200, d)
+        } catch { sendJson(502, { error: '봇 응답을 읽지 못했어요' }) }
+      })
+    })
+    preq.on('error', err => { if (!res.headersSent) sendJson(502, { error: `봇에 연결하지 못했어요: ${err.message}` }) })
+    req.pipe(preq)
+  }
+
+  const server = http.createServer(handler)
+  server.on('error', err => log('error', `웹 페이지를 열지 못했어요 (${port}번 포트): ${err.message}`))
+  server.listen(port, host, () => { webPort = server.address().port; log('info', `웹 페이지: http://localhost:${webPort} (봇 ${botList().length}개)`) })
+  if (host === '127.0.0.1') http.createServer(handler).on('error', () => {}).listen(port, '::1')
+}
+
+// ---------- the map: what's round every bot ----------
+// GET /b/<bot>/api/worldmap/live?world=&dim=&x0=&z0=&x1=&z1= — the mobs, players and items round the OTHER bots of
+// ours in that world and dimension whose surroundings reach into the view (x0…x1, z0…z1), and where those bots are
+// and face. Each such bot is asked for its surroundings without the blocks (api/map?t=0); the same mob seen by two
+// bots once (its unique id), a player once (name). One answer per world+dimension is kept for a second: many pages
+// open at once don't ask the bots any more often
+const liveCache = new Map() // "world|dim" → { at, bots: [{ alias, data }] }
+function askBot (b, target) {
+  return new Promise(resolve => {
+    if (!b.ready()) return resolve(null)
+    const req = http.request({ host: '127.0.0.1', port: b.port, path: target, method: 'GET', headers: { 'x-bot-key': b.key }, timeout: 1500 }, res => {
+      let body = ''; res.setEncoding('utf8'); res.on('data', c => { body += c; if (body.length > 2e6) req.destroy() })
+      res.on('end', () => { try { resolve(res.statusCode === 200 ? JSON.parse(body) : null) } catch { resolve(null) } })
+    })
+    req.on('timeout', () => req.destroy()); req.on('error', () => resolve(null)); req.end()
+  })
+}
+// every bot's surroundings (no blocks) — asked at most once a second per bot; r: how far round it (64 in view,
+// 8 when only its numbers are wanted)
+const botLiveCache = new Map() // alias → { at, r, data }
+async function botLive (b, r) {
+  const c = botLiveCache.get(b.alias)
+  if (c && Date.now() - c.at < 1000 && c.r >= r) return c.data
+  const data = await askBot(b, `/api/map?r=${r}&t=0`)
+  botLiveCache.set(b.alias, { at: Date.now(), r, data })
+  if (data && b.mapPos) b.mapPos = { ...b.mapPos, x: data.me.x, z: data.me.z }
+  return data
+}
+// GET /map/api/worldmap/all?world=&dim=&x0=&z0=&x1=&z1= — the map tab: every bot (where, which world, health / hunger /
+// air as numbers), and the mobs, players and items round the bots of that world and dimension near the view (each
+// once). One request a page every 2s; each bot is asked at most once a second whatever the number of pages
+async function mapAll (url, res, sendJson) {
+  const q = url.searchParams; const world = q.get('world') || ''; const dim = q.get('dim') || 'overworld'
+  const box = ['x0', 'z0', 'x1', 'z1'].map(k => Number(q.get(k)))
+  const R = Math.max(8, Math.min(160, Math.round(Number(q.get('r'))) || 64)) // (how far round each bot: the page's choice; the server sends ~10 chunks)
+  const near = p => !box.every(Number.isFinite) || (p.x + R >= box[0] && p.x - R <= box[2] && p.z + R >= box[1] && p.z - R <= box[3])
+  const list = botList()
+  const got = await Promise.all(list.map(async b => {
+    const here = b.mapPos && b.mapPos.worldKey === world && b.mapPos.dim === dim && near(b.mapPos)
+    return { b, here, data: b.ready() ? await botLive(b, here ? R : 8) : null }
+  }))
+  const mobs = new Map(); const players = new Map(); const items = new Map(); const bots = []
+  for (const { b, here, data } of got) {
+    const me = data?.me
+    bots.push({ path: (data?.path || []).slice(0, 300), goto: data?.goto || null, stay: data?.stay || null, name: b.alias, gamertag: me?.name || b.gamertag || null, world: b.mapPos?.worldKey || null, worldName: worldMaps.get(b.mapPos?.worldKey)?.name || null, dim: data?.dimension || b.mapPos?.dim || null, online: !!data, x: me?.x ?? null, z: me?.z ?? null, y: me?.y ?? null, yaw: me?.yaw ?? 0, health: me?.health ?? null, maxHealth: me?.maxHealth ?? 20, hunger: me?.hunger ?? null, air: me?.air ?? null })
+    if (!here || !data || data.dimension !== dim) continue
+    const inR = e => Math.abs(e.x - me.x) <= R && Math.abs(e.z - me.z) <= R // (a cached answer may reach further)
+    for (const m of data.mobs || []) if (inR(m)) mobs.set(m.u || `${b.alias}:${m.x},${m.z}`, m)
+    for (const p of data.players || []) if (inR(p)) players.set(p.name, p)
+    for (const it of data.items || []) if (inR(it)) items.set(it.u || `${b.alias}:${it.x},${it.z}`, it)
+  }
+  // the world's saved places and chests (kept here for all the bots), in this dimension
+  const sameDim = o => (o?.dim || 'overworld').replace('the_end', 'end') === dim.replace('the_end', 'end')
+  const places = Object.entries(mgr.places?.[world] || {}).filter(([, p]) => p && Number.isFinite(p.x) && sameDim(p)).map(([name, p]) => ({ name, x: p.x, z: p.z }))
+  const chests = Object.entries(mgr.chests?.[world] || {}).filter(([, c]) => c && Number.isFinite(c.x) && sameDim(c)).map(([name, c]) => ({ name, x: c.x + 0.5, z: c.z + 0.5 }))
+  sendJson(200, { r: R, bots, mobs: [...mobs.values()], players: [...players.values()], items: [...items.values()], places, chests })
+}
+// the map tab's places and chests, per world (kept here for all the bots); a version so the page redraws only on change
+const fp = o => { const t = JSON.stringify(o || {}); let h = 0; for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return `${t.length}:${h}` }
+function mapLists (url, sendJson) {
+  const world = url.searchParams.get('world') || ''
+  const places = mgr.places?.[world] || {}; const chests = mgr.chests?.[world] || {}
+  const bots = botList().filter(b => b.ready() && b.mapPos?.worldKey === world).map(b => b.alias)
+  sendJson(200, { world, places, placesVersion: fp(places), chests, chestsVersion: fp(chests), bots })
+}
+function postBot (b, target, body) {
+  return new Promise(resolve => {
+    const data = Buffer.from(JSON.stringify(body))
+    const req = http.request({ host: '127.0.0.1', port: b.port, path: target, method: 'POST', headers: { 'x-bot-key': b.key, 'content-type': 'application/json', 'content-length': data.length }, timeout: 4000 }, res => {
+      let t = ''; res.setEncoding('utf8'); res.on('data', c => { t += c }); res.on('end', () => { let j = {}; try { j = JSON.parse(t) } catch {} resolve({ status: res.statusCode, body: j }) })
+    })
+    req.on('timeout', () => req.destroy()); req.on('error', err => resolve({ status: 502, body: { error: `봇에 연결하지 못했어요: ${err.message}` } })); req.end(data)
+  })
+}
+// POST /map/api/places | /map/api/chests { world, bot?, action, … }: done by a bot of ours in that world (it saves and
+// tells the others, as from its own page) — the chosen one, else any. "go" (walk there): that bot stops staying first
+function mapEdit (req, target, sendJson) {
+  let raw = ''
+  req.on('data', c => { raw += c; if (raw.length > 20000) req.destroy() })
+  req.on('end', async () => {
+    let body = {}; try { body = JSON.parse(raw) } catch { return sendJson(400, { error: 'JSON 이 아니에요' }) }
+    const world = String(body.world || ''); const want = String(body.bot || '')
+    const inWorld = botList().filter(b => b.ready() && b.mapPos?.worldKey === world)
+    const b = inWorld.find(x => x.alias === want) || (want ? null : inWorld[0])
+    if (!b) return sendJson(409, { error: want ? `'${want}' 봇이 이 월드에 없어요` : '이 월드에 접속한 봇이 없어요 (장소·상자는 그 월드에 있는 봇을 거쳐 저장돼요)' })
+    const { world: _w, bot: _b, ...rest } = body
+    let pre = ''
+    // a click on the map → "go there": !goto x z (or x y z), only in the dimension the bot is in
+    let line = null
+    if (target === '/api/goto') {
+      const x = Math.floor(Number(rest.x)); const z = Math.floor(Number(rest.z)); const y = rest.y === undefined || rest.y === null || rest.y === '' ? null : Math.floor(Number(rest.y))
+      if (!Number.isFinite(x) || !Number.isFinite(z) || (y !== null && !Number.isFinite(y))) return sendJson(400, { error: '좌표가 이상해요' })
+      if (rest.dim && b.mapPos?.dim && rest.dim !== b.mapPos.dim) return sendJson(409, { error: `'${b.alias}' 봇은 지금 다른 차원(${b.mapPos.dim})에 있어요` })
+      line = y === null ? `!goto ${x} ${z}` : `!goto ${x} ${y} ${z}`
+    }
+    if (line || (target === '/api/places' && (rest.action === 'go' || rest.action === 'tp'))) {
+      const now = await askBot(b, '/api/map?r=8&t=0') // (staying? it would walk straight back: unstay first)
+      if (now?.stay) { const u = await postBot(b, '/api/console', { line: '!unstay' }); pre = (u.body?.replies || []).join(' ') || '자리 지키기를 껐어요' }
+    }
+    if (line) {
+      const r = await postBot(b, '/api/console', { line })
+      const msg = [pre, (r.body?.replies || []).join(' ') || `${line} 보냈어요`].filter(Boolean).join(' · ')
+      return sendJson(r.status, { ok: r.status === 200, message: `[${b.alias}] ${msg}` })
+    }
+    const r = await postBot(b, target, rest)
+    const msg = [pre, r.body?.message].filter(Boolean).join(' · ')
+    sendJson(r.status, { ...r.body, ...(msg ? { message: `[${b.alias}] ${msg}` } : {}) })
+  })
+}
+// GET /map/api/common: what the map tab's shared settings card shows (a bot's own settings as the start when nothing is
+// shared yet; which bots keep their own alerts / chat)
+async function commonInfo (req, sendJson) {
+  const ready = botList().filter(b => b.ready())
+  let sample = null; const own = {}
+  for (const b of ready) {
+    const st = await askBot(b, '/api/status')
+    if (!st?.settings) continue
+    if (!sample) sample = { settings: st.settings, mobCatalog: st.mobCatalog, radiusRange: st.radiusRange, watchCatalog: st.watchCatalog, watchSuggest: st.watchSuggest }
+    if (st.settingsOwn?.length) own[b.alias] = st.settingsOwn
+  }
+  let rootConfig = {}; try { rootConfig = JSON.parse(fs.readFileSync(SHARED_CONFIG, 'utf8')) } catch {}
+  const d = mgr.discord
+  sendJson(200, {
+    settings: mgr.common.settings, sample, own,
+    config: Object.fromEntries(Object.keys(CONFIG_KEYS).map(k => [k, rootConfig[k] ?? null])), configKinds: CONFIG_KEYS,
+    learned: Object.keys(mgr.common.learned),
+    mobWatch: { list: mgr.mobWatch.list, radiusMax: MobWatch.RADIUS_MAX, radiusDefault: MobWatch.RADIUS_DEFAULT },
+    discord: { enabled: !!d.enabled, hasToken: !!d.token, channelId: d.channelId || '', alerts: d.alerts !== false, chat: d.chat !== false, commands: d.commands !== false, ...discord.info() },
+    web: webInfo(req),
+    guard: { viaTunnel: WebGuard.viaTunnel(req), needCurrent: guard.hasPassword() } // (password / Discord token / channel: see commonSet)
+  })
+}
+// POST /map/api/common { settings? | config? | discord? | webpass? }
+// The web password and the Discord token / channel are guarded twice: never through the tunnel (only from this PC
+// or its network), and with the current web password again (a login left open elsewhere is not enough).
+function commonSensitive (b) {
+  const d = b.discord || {}
+  return [
+    b.webpass !== undefined && '웹 비밀번호',
+    d.token && '디스코드 토큰',
+    d.channelId !== undefined && String(d.channelId).trim() !== (mgr.discord.channelId || '') && '디스코드 채널'
+  ].filter(Boolean)
+}
+function commonSet (b, req) {
+  const out = []
+  const sensitive = commonSensitive(b)
+  if (sensitive.length) {
+    if (WebGuard.viaTunnel(req)) throw new Error(`외부 주소(터널)로는 바꿀 수 없어요 (${sensitive.join(', ')}). 이 PC나 같은 네트워크에서 열어 바꿔 주세요`)
+    if (guard.hasPassword()) {
+      if (!b.currentPassword) throw new Error(`바꾸려면 지금 웹 비밀번호를 적어 주세요 (${sensitive.join(', ')})`)
+      const v = guard.verify(req, b.currentPassword)
+      if (!v.ok) throw new Error(v.error === '비밀번호가 틀렸어요' ? '지금 웹 비밀번호가 틀렸어요' : v.error)
+    }
+  }
+  if (b.settings) {
+    const s = b.settings; const c = {}
+    if (s.alertMobs !== undefined) { if (!Array.isArray(s.alertMobs)) throw new Error('몹 목록이 이상해요'); c.alertMobs = s.alertMobs.map(String).slice(0, 200) }
+    if (s.alertRadius !== undefined) c.alertRadius = Number(s.alertRadius)
+    if (s.weatherAlerts !== undefined) c.weatherAlerts = { thunder: !!s.weatherAlerts.thunder, rain: !!s.weatherAlerts.rain }
+    if (s.biomeAlerts !== undefined) c.biomeAlerts = !!s.biomeAlerts
+    if (s.chat !== undefined) { if (!['quiet', 'all'].includes(s.chat)) throw new Error('게임 채팅은 quiet 또는 all 이에요'); c.chat = s.chat }
+    mgr.common.settings = { ...(mgr.common.settings || {}), ...c }; save()
+    for (const bot of botList()) bot.send({ t: 'common', settings: mgr.common.settings })
+    out.push('알림·게임 채팅 공통 설정을 모든 봇에 보냈어요 (봇 탭에서 따로 바꾼 봇은 그 값을 지켜요)')
+    log('info', `공통 설정 (웹): ${JSON.stringify(c).slice(0, 200)}`)
+  }
+  if (b.mobWatch) {
+    setMobWatch(b.mobWatch.list, !!b.mobWatch.reset, '웹')
+    out.push(`모을 몹 알림을 모든 봇에 보냈어요: ${MobWatch.listText(mgr.mobWatch.list)}`)
+  }
+  if (b.config) {
+    const c = cleanConfig(b.config)
+    const file = SHARED_CONFIG
+    const cur = JSON.parse(fs.readFileSync(file, 'utf8'))
+    fs.writeFileSync(file, JSON.stringify({ ...cur, ...c }, null, 2) + '\n')
+    for (const bot of botList()) bot.send({ t: 'config' })
+    out.push('기본 설정(config.json)을 저장했어요. 봇들이 바로 다시 읽어요')
+    log('info', `config.json (웹): ${Object.keys(c).join(', ')}`)
+  }
+  if (b.discord) {
+    const d = b.discord; const said = []; const reply = t => said.push(t)
+    const run = args => discordSettingsCommand({ args, reply, d: mgr.discord, save, link: discord, send: t => discord.send(t), prefix: PREFIX })
+    if (d.token) run(['token', String(d.token).trim()])
+    if (d.channelId !== undefined && d.channelId !== mgr.discord.channelId) run(['channel', String(d.channelId).trim()])
+    for (const k of ['alerts', 'chat', 'commands']) if (d[k] !== undefined && !!d[k] !== (mgr.discord[k] !== false)) run([k, d[k] ? 'on' : 'off'])
+    if (d.enabled !== undefined && !!d.enabled !== !!mgr.discord.enabled) run([d.enabled ? 'on' : 'off'])
+    else if (d.enabled && (d.token || d.channelId)) { discord.stop(); discord.start() } // (new token / channel: connect again)
+    if (d.test) run(['test'])
+    out.push(said.join(' · ') || '디스코드 설정은 그대로예요')
+  }
+  if (b.webpass !== undefined) {
+    const pw = String(b.webpass || '')
+    if (pw.length < 8) throw new Error('웹 비밀번호는 8글자 이상이어야 해요')
+    guard.setPassword(pw); out.push('웹 비밀번호를 바꿨어요. 로그인한 사람은 모두 다시 로그인해야 해요')
+  }
+  return { ok: true, message: out.join(' / ') || '바뀐 게 없어요' }
+}
+async function faceFromAnyBot (url, res) {
+  for (const b of botList().filter(x => x.ready())) {
+    const ok = await new Promise(resolve => {
+      const req = http.request({ host: '127.0.0.1', port: b.port, path: `/api/face?name=${encodeURIComponent(url.searchParams.get('name') || '')}`, headers: { 'x-bot-key': b.key }, timeout: 1500 }, r => {
+        if (r.statusCode !== 200) { r.resume(); return resolve(false) }
+        res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'max-age=300' }); r.pipe(res); resolve(true)
+      })
+      req.on('timeout', () => req.destroy()); req.on('error', () => resolve(false)); req.end()
+    })
+    if (ok) return
+  }
+  res.writeHead(404); res.end()
+}
+async function worldLive (self, url, res, sendJson) {
+  const q = url.searchParams; const world = q.get('world') || self.mapWorld || ''; const dim = q.get('dim') || 'overworld'
+  const box = ['x0', 'z0', 'x1', 'z1'].map(k => Number(q.get(k)))
+  const R = 64 // (what a bot reports round itself)
+  const inView = p => !box.every(Number.isFinite) || (p.x + R >= box[0] && p.x - R <= box[2] && p.z + R >= box[1] && p.z - R <= box[3])
+  const key = `${world}|${dim}`
+  let c = liveCache.get(key)
+  if (!c || Date.now() - c.at > 1000) {
+    const bots = botList().filter(b => b.mapPos && b.mapPos.worldKey === world && b.mapPos.dim === dim && Date.now() - b.mapPos.at < 120000)
+    const got = await Promise.all(bots.map(async b => ({ alias: b.alias, data: await askBot(b, `/api/map?r=${R}&t=0`) })))
+    c = { at: Date.now(), bots: got.filter(g => g.data && g.data.dimension === dim) }
+    liveCache.set(key, c)
+    for (const g of c.bots) { const b = bots.find(x => x.alias === g.alias); if (b) b.mapPos = { ...b.mapPos, x: g.data.me.x, z: g.data.me.z } } // (fresher than the last chunk report)
+  }
+  const mobs = new Map(); const players = new Map(); const items = new Map(); const out = []
+  for (const g of c.bots) {
+    if (g.alias === self.alias || !inView(g.data.me)) continue
+    out.push({ name: g.alias, x: g.data.me.x, z: g.data.me.z, yaw: g.data.me.yaw })
+    for (const m of g.data.mobs || []) mobs.set(m.u || `${g.alias}:${m.x},${m.z}`, m)
+    for (const p of g.data.players || []) players.set(p.name, p)
+    for (const it of g.data.items || []) items.set(it.u || `${g.alias}:${it.x},${it.z}`, it)
+  }
+  sendJson(200, { bots: out, mobs: [...mobs.values()], players: [...players.values()], items: [...items.values()] })
+}
+
+// ---------- terminal ----------
+// !bots [add|remove|restart <이름> | rename <이름> <새 이름>], !webpass, !tunnel, !discord: the manager's own
+// !<이름> 명령 → that bot, !all 명령 / !명령 → every bot, @<이름> <줄> → that bot's terminal as is (/명령, chat)
+// /명령 and plain chat → one bot per world
+function terminalLine (line, reply) {
+  line = line.trim()
+  if (!line) return
+  if (line.startsWith('@')) {
+    const sp = line.indexOf(' ')
+    const b = findBot(sp > 0 ? line.slice(1, sp) : line.slice(1))
+    if (!b) return reply(`그런 봇이 없어요. ${PREFIX}bots 로 목록 보기`)
+    if (!b.ready()) return reply(`[${b.alias}] 봇 프로그램이 꺼져 있어요`)
+    return b.send({ t: 'console', line: sp > 0 ? line.slice(sp + 1) : '' })
+  }
+  if (line.startsWith(PREFIX)) {
+    const whole = line.slice(PREFIX.length).trim()
+    const [cmd, ...args] = whole.split(/\s+/)
+    const arg = args.join(' ')
+    try {
+      switch ((cmd || '').toLowerCase()) {
+        case 'bots': case '봇': {
+          const [sub, name] = args
+          if (/^add$/i.test(sub || '')) return reply(addBot(name, '터미널'))
+          if (/^(remove|del)$/i.test(sub || '')) return reply(removeBot(name, '터미널'))
+          if (/^restart$/i.test(sub || '')) return reply(restartBot(name, '터미널'))
+          if (/^rename$/i.test(sub || '')) {
+            if (!name || !args[2]) return reply(`사용법: ${PREFIX}bots rename <지금 이름> <새 이름>`)
+            return reply(renameBot(name, args[2], '터미널'))
+          }
+          botsSummary().forEach(l => reply(l))
+          return reply(`${PREFIX}bots add|remove|restart <이름> · ${PREFIX}bots rename <이름> <새 이름> · ${PREFIX}<이름> <명령> · ${PREFIX}all <명령> · @<이름> <터미널 입력>`)
+        }
+        case 'discord': return discordSettingsCommand({ args, reply, d: mgr.discord, save, link: discord, send: t => discord.send(t), prefix: PREFIX })
+        case 'webpass':
+          if (/^(off|끔)$/i.test(arg)) { if (tunnel.want) tunnel.stop(); guard.setPassword(null); return reply('웹 비밀번호를 지웠어요 (이 PC에서만 열려요, 터널도 껐어요)') }
+          if (!arg) return reply(`웹 비밀번호: ${guard.hasPassword() ? '설정됨' : '없음'} (${PREFIX}webpass <8글자 이상> / ${PREFIX}webpass off)`)
+          guard.setPassword(arg); return reply('웹 비밀번호를 바꿨어요. 로그인한 사람은 모두 다시 로그인해야 해요')
+        case 'tunnel': {
+          const [sub, ...rest] = args
+          if (/^token$/i.test(sub || '')) {
+            if (/^(off|끔)$/i.test(rest[0] || '')) { mgr.web = { ...mgr.web, tunnelToken: undefined, tunnelUrl: undefined }; save(); return reply('고정 터널 설정을 지웠어요 (다음부터 임시 주소)') }
+            if (!rest[0] || rest[0].length < 50) return reply(`사용법: ${PREFIX}tunnel token <Cloudflare 터널 토큰> [https://내주소]`)
+            mgr.web = { ...mgr.web, tunnelToken: rest[0], tunnelUrl: rest[1] || undefined }; save()
+            return reply(`고정 터널 토큰을 저장했어요. ${PREFIX}tunnel off 후 on 하면 적용돼요`)
+          }
+          if (/^(on|켬|켜)$/i.test(arg)) return reply(startTunnel('터미널'))
+          if (/^(off|끔|꺼)$/i.test(arg)) { tunnel.stop(); setTunnelWanted(false); return reply('터널을 껐어요') }
+          const t = tunnel.info()
+          return reply(`터널: ${t.state === 'on' ? '켜짐 ' + t.url : t.state === 'starting' ? '켜는 중' : '꺼짐'}${t.error ? ' (' + t.error + ')' : ''} (${PREFIX}tunnel on/off)`)
+        }
+      }
+    } catch (err) { return reply(err.message) }
+    const { targets, line: rest } = parseTarget(whole)
+    if (!rest) return reply(`사용법: ${PREFIX}<봇 이름> <명령>`)
+    for (const b of targets) {
+      if (!b.ready()) { reply(`[${b.alias}] 봇 프로그램이 꺼져 있어요`); continue }
+      b.send({ t: 'console', line: PREFIX + rest })
+    }
+    return
+  }
+  const keys = worldsInUse()
+  if (!keys.size) return reply('월드에 들어가 있는 봇이 없어요')
+  for (const key of keys) leaderOf(key)?.send({ t: 'console', line })
+}
+
+// ---------- start ----------
+let shuttingDown = false
+function shutdown () {
+  if (shuttingDown) return
+  shuttingDown = true
+  log('info', '관리자 종료: 봇들을 끄는 중')
+  saveWorldMaps()
+  for (const b of botList()) b.stop()
+  if (tunnel) tunnel.stop()
+  discord.stop()
+  setTimeout(() => process.exit(0), 1500).unref()
+}
+process.on('SIGINT', shutdown)
+process.on('SIGTERM', shutdown)
+process.on('uncaughtException', err => log('error', err.stack || err.message))
+process.on('unhandledRejection', err => log('error', `처리되지 않은 오류: ${err?.stack || err}`))
+
+for (const { alias } of mgr.bots) bots.set(alias, new Bot(alias))
+if (config.webPort !== 0) startWeb()
+if (mgr.discord.enabled) discord.start()
+for (const b of botList()) b.start()
+if (process.stdin.isTTY && config.terminalInput !== false) {
+  readline.createInterface({ input: process.stdin }).on('line', line => terminalLine(line, msg => log('console', msg)))
+  log('info', `터미널: ${PREFIX}bots · ${PREFIX}<봇 이름> <명령> · ${PREFIX}all <명령> · @<봇 이름> <터미널 입력>`)
+}
+if (process.env.MANAGER_TEST) global.__manager = { mgr, bots, botList, terminalLine, onDiscordMessage, onBotMessage, discord, addBot, removeBot, renameBot, webPort: () => webPort, guard }
