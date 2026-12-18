@@ -273,6 +273,19 @@ npm start
 - `!range 12`: 몹 인식 범위를 12블록으로 (1~64)
 - `!weather`: 지금 날씨와 날씨 알림 설정 보기 / `!weather thunder on|off`, `!weather rain on|off` (`!weather 비 켬` 도 돼요)
 
+**모을 몹 알림** (모으는 몹이 봇 근처에 보이면 알려주기)
+- `!watch 샴 고양이 48`: 봇 주변 48블록 안에 샴 고양이가 보이면 알림 (반경을 안 적으면 32블록, 1~128). `!몹알림` 도 같아요
+- `!watch` (목록), `!watch remove 샴 고양이` (빼기), `!watch clear` (모두 지우기), `!watch again` (이미 알린 몹도 다시 알리기)
+- 이름은 지도에 나오는 이름으로 적어요. 이름의 끝이 몹 이름이면 돼요: `고양이`(모든 고양이), `샴 고양이`, `한대 돼지`, `사서 주민`
+  (바이옴 상관없이 사서), `사막 주민` (사막 주민 모두), `검은 양`, `늑대`, `cat` 같은 ID도 돼요. `주민` 은 좀비 주민을 뜻하지 않아요
+- 알림: 게임 채팅에 `Yee 158 주변 32블록 이내에 샴 고양이 2마리가 있습니다`, 디스코드에는 같은 말에 **@everyone** 을 붙여서.
+  한 마리마다 **한 번만** 알려요 (몹 고유 번호로 기억: 다시 접속해도 같아요). 봇이 여러 개면 목록은 모든 봇이 같이 쓰고, 한 마리를
+  두 봇이 봐도 한 번만 알려요 (`manager.json`, 혼자 쓸 때는 `data.json`)
+- 길들인·이름표 붙은·끈에 묶인·안장 얹은 몹은 이미 누군가의 것이라 빼요
+- 웹: 지도 탭 **공통 설정 → 모을 몹 알림** 에서 목록을 고치고 "모든 봇에 적용". 또는 지도에서 몹을 클릭하면 나오는 칸에서
+  종류(예: `샴 고양이` 또는 `고양이`)와 반경을 고르고 **🔔 모을 몹 알림에 넣기** (바로 모든 봇에 저장)
+- 디스코드의 @everyone 이 실제로 울리려면 봇 역할에 **Mention Everyone(@everyone 멘션하기)** 권한이 있어야 해요 (없으면 글만 올라가요)
+
 **자동 알림**
 | 알림 | 예시 | 기본 |
 |---|---|---|
@@ -392,7 +405,8 @@ npm start
 설정 (처음 한 번):
 1. https://discord.com/developers/applications → New Application → Bot → **Reset Token** 으로 토큰 복사,
    같은 화면에서 **Message Content Intent** 켜기
-2. OAuth2 → URL Generator: scopes `bot`, 권한 `View Channels`, `Send Messages`, `Read Message History` → 나온 주소로 서버에 초대
+2. OAuth2 → URL Generator: scopes `bot`, 권한 `View Channels`, `Send Messages`, `Read Message History`, `Mention Everyone`
+   (모을 몹 알림의 @everyone 용) → 나온 주소로 서버에 초대. 이미 초대했다면 서버 설정 → 역할에서 봇 역할에 "@everyone 멘션하기" 를 켜세요
 3. 디스코드 설정 → 고급 → 개발자 모드 켜기 → 쓸 채널 우클릭 → **채널 ID 복사**
 4. 봇 터미널에서: `!discord token <토큰>`, `!discord channel <채널ID>`, `!discord on` (토큰은 `data.json` 에만 저장돼요).
    봇 여러 개(`npm run manager`)일 때는 관리자 터미널이나 웹 지도 탭의 **공통 설정 → 디스코드** 에서 정해요 (`manager.json`)

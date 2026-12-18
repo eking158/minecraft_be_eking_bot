@@ -241,6 +241,8 @@
   .cdtabs { display: flex; margin-top: 10px; }
   .cdtabs button { padding: 6px 14px; }
   .cdtabs button.on { background: #8b8b8b; outline: 2px solid #fff; outline-offset: -4px; }
+  .watchpick { display: flex; flex-wrap: wrap; gap: 4px; width: 100%; }
+  .watchpick button.on { background: #4f8a2b; color: #fff; outline: 2px solid #fff; outline-offset: -4px; }
   .slots.cdslots, .slots.cdgrid { grid-template-columns: repeat(auto-fill, 40px) !important; }
   .slots.cdslots { min-height: 40px; margin: 4px 0; }
   .slots.cdgrid { max-height: 248px; overflow-y: auto; align-content: start; background: #8b8b8b; border: 2px solid #000; margin: 4px 0 0; }
@@ -525,6 +527,14 @@
         <div class="group">적대적인 몹</div><div class="mobgrid" id="cmMobsHostile"></div>
         <div class="group">중립 몹</div><div class="mobgrid" id="cmMobsNeutral"></div>
         <div class="savebar"><button type="button" class="primary" id="cmSaveSettings">모든 봇에 적용</button><span id="cmSettingsMsg"></span></div>
+      </div>
+      <div class="cmsec" id="cmWatch">
+        <h3>모을 몹 알림 <span class="sub">(봇 주변 반경 안에 보이면 게임 채팅과 디스코드 @everyone 으로 한 마리마다 한 번 알려요 · 길들인·이름표 붙은·끈에 묶인 몹은 빼요)</span></h3>
+        <div class="row" id="cmWatchList"></div>
+        <div class="row"><input id="cmWatchName" placeholder="몹 이름 (예: 샴 고양이, 한대 돼지, 사서 주민, 늑대)" maxlength="40" autocomplete="off">
+          <label>반경 <input type="number" id="cmWatchRadius" min="1" max="128" step="1" value="32"> 블록</label><button type="button" class="primary" id="cmWatchAdd">넣기</button></div>
+        <div class="watchpick" id="cmWatchSug"></div>
+        <div class="savebar"><span class="sub">넣기·✕·반경을 바꾸면 바로 모든 봇에 저장돼요</span><button type="button" id="cmWatchAgain">이미 알린 몹도 다시 알리기</button><span id="cmWatchMsg"></span></div>
       </div>
       <div class="cmsec">
         <h3>기본 설정 <span class="sub">(config.json · 봇 탭에서 "이 봇만"으로 따로 정할 수 있어요)</span></h3>
@@ -1369,8 +1379,59 @@ function renderCommon (only) {
     document.querySelectorAll('#commonCard .cmtunnelnote').forEach(x => { x.hidden = !g.viaTunnel })
     for (const id of ['cmDcToken', 'cmDcChannel', 'cmPass', 'cmSavePass']) $(id).disabled = !!g.viaTunnel
   }
+  if (!only || only === 'settings') {
+    const w = c.mobWatch || {}; CMW = (w.list || []).map(x => ({ ...x }))
+    if (w.radiusMax) $('cmWatchRadius').max = w.radiusMax
+    cmWatchDraw(); cmWatchSuggest()
+  }
   $('cmLearned').textContent = c.learned?.length ? `봇들이 함께 쓰는 서버 동작 기록: ${c.learned.length}가지 (캐기·먹기·버리기·인벤토리·보트·거래 방식 — 한 봇이 알아내면 모두 써요)` : ''
 }
+// 모을 몹 알림: the shared list; every change is saved at once (no dropdowns: the map tab redraws every 2 s, which
+// closed a native <select> / <datalist> popup before the choice landed — suggestions are plain buttons)
+let CMW = []
+async function cmWatchSave (list, reset = false) {
+  const msg = $('cmWatchMsg'); msg.className = ''; msg.textContent = '…'
+  try {
+    await post('api/common', { mobWatch: { list, ...(reset ? { reset: true } : {}) } })
+    CMW = list; cmWatchDraw()
+    msg.className = 'ok'; msg.textContent = reset ? '이미 알린 몹도 다시 알릴게요' : `모든 봇에 저장했어요: ${list.length ? list.map(x => `${x.name} ${x.radius}블록`).join(', ') : '없음'}`
+    return true
+  } catch (err) { msg.className = 'err'; msg.textContent = err.message; cmWatchDraw(); return false }
+}
+function cmWatchSuggest () {
+  const box = $('cmWatchSug'); const d = t => String(t || '').toLowerCase().replace(/\s+/g, '')
+  const q = d($('cmWatchName').value)
+  if (!q) { box.replaceChildren(); return }
+  const have = new Set(CMW.map(x => x.name))
+  const hits = (CM?.sample?.watchSuggest || []).filter(n => d(n).includes(q) && !have.has(n)).sort((a, b) => (d(a).startsWith(q) ? 0 : 1) - (d(b).startsWith(q) ? 0 : 1) || a.length - b.length).slice(0, 12)
+  box.replaceChildren(...hits.map(n => { const b = el('button', null, `＋ ${n}`); b.type = 'button'; b.onclick = () => { $('cmWatchName').value = n; cmWatchAdd() }; return b }))
+}
+function cmWatchDraw () {
+  const box = $('cmWatchList')
+  if (!CMW.length) { box.replaceChildren(el('span', 'sub', '아직 없어요')); return }
+  box.replaceChildren(...CMW.map((x, i) => {
+    const chip = el('span', 'chip'); const r = el('input', 'cnt'); r.type = 'number'; r.min = 1; r.max = $('cmWatchRadius').max; r.value = x.radius; r.title = '반경 (블록)'
+    r.onchange = () => cmWatchSave(CMW.map((y, j) => j === i ? { ...y, radius: Number(r.value) } : y))
+    const del = el('button', null, '✕'); del.type = 'button'; del.title = '빼기'; del.onclick = () => cmWatchSave(CMW.filter((_, j) => j !== i))
+    chip.append(el('span', null, x.name), r, el('span', 'sub', '블록'), del); return chip
+  }))
+}
+function cmWatchKnown (name) { // (the same rule as mobwatch.js: ends with a mob's Korean name, or is its id)
+  const d = s => String(s || '').toLowerCase().replace(/^minecraft:/, '').replace(/[\s()]/g, '')
+  return (CM?.sample?.watchCatalog || []).some(m => d(name) === m.id || (m.ko && d(name).endsWith(d(m.ko))))
+}
+async function cmWatchAdd () {
+  const name = $('cmWatchName').value.trim().toLowerCase().replace(/\s+/g, ' '); const radius = Number($('cmWatchRadius').value) || 32
+  const msg = $('cmWatchMsg'); msg.className = ''
+  if (!name) return
+  if (CM?.sample?.watchCatalog && !cmWatchKnown(name)) { msg.className = 'err'; msg.textContent = `'${name}': 모르는 몹이에요 (몹 이름으로 끝나게: 샴 고양이, 사서 주민…)`; return }
+  const list = CMW.some(x => x.name === name) ? CMW.map(x => x.name === name ? { name, radius } : x) : [...CMW, { name, radius }]
+  if (await cmWatchSave(list)) { $('cmWatchName').value = ''; cmWatchSuggest() }
+}
+$('cmWatchAdd').onclick = cmWatchAdd
+$('cmWatchName').addEventListener('input', cmWatchSuggest)
+$('cmWatchName').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); cmWatchAdd() } })
+$('cmWatchAgain').onclick = () => { if (confirm('이미 알린 몹도 다시 알릴까요? 지금 봇 주변에 있는 것들이 다시 알림으로 가요')) cmWatchSave(CMW, true) }
 const cmMobs = () => [...document.querySelectorAll('#cmMobsHostile input, #cmMobsNeutral input')]
 function cmMobCount () { $('cmMobSummary').textContent = `${cmMobs().filter(x => x.checked).length}종 선택됨` }
 $('cmSelHostile').onclick = () => { cmMobs().forEach(x => { x.checked = !!x.dataset.hostile }); cmMobCount() }
@@ -2044,6 +2105,38 @@ async function mapClick (e) {
     } catch (err) { mmsg.className = 'err'; mmsg.textContent = err.message }
   }
   box.append(mv)
+  // 모을 몹 알림 from here: the kinds of mob at this spot (its whole name, or the whole kind: "샴 고양이" / "고양이")
+  const kinds = new Map()
+  for (const L of lists) for (const o of L.mobs || []) if (at(o) && o.ko) kinds.set(o.ko, o.type)
+  if (!kinds.size) return
+  const base = id => (CM?.sample?.watchCatalog || []).find(c => c.id === id)?.ko
+  const names = [...new Set([...kinds].flatMap(([ko, t]) => [ko, base(t)].filter(Boolean)))]
+  const wf = el('form', 'picksave'); wf.autocomplete = 'off'
+  // (buttons, not a <select>: the map tab redraws every 2 s and a phone's / Chrome's dropdown closed before a choice was made)
+  let chosen = names[0]
+  const sel = el('span', 'watchpick'); sel.title = '알릴 몹'
+  for (const n of names) {
+    const b = el('button', n === chosen ? 'on' : '', n); b.type = 'button'; b.setAttribute('aria-pressed', String(n === chosen))
+    b.onclick = () => { chosen = n; for (const x of sel.children) { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-pressed', String(on)) } }
+    sel.append(b)
+  }
+  const wr = el('input'); wr.type = 'number'; wr.min = 1; wr.max = CM?.mobWatch?.radiusMax || 128; wr.step = 1; wr.value = CM?.mobWatch?.radiusDefault || 32; wr.title = '봇 주변 몇 블록 안에 보이면 알릴지'
+  const wgo = el('button', 'primary', '🔔 모을 몹 알림에 넣기'); wgo.type = 'submit'
+  const wmsg = el('span', 'sub')
+  const wlab = el('label', 'sub'); wlab.append('반경 ', wr, ' 블록'); wr.style.width = '4.5em'
+  wf.append(sel, wlab, wgo, wmsg)
+  wf.onsubmit = async ev => {
+    ev.preventDefault(); wmsg.className = 'sub'; wmsg.textContent = '…'
+    try {
+      const cur = (await (await fetch('api/common', { cache: 'no-store' })).json()).mobWatch?.list || [] // (the list as it is now, not as the card last showed it)
+      const name = chosen.toLowerCase(); const radius = Number(wr.value) || 32
+      const list = cur.some(x => x.name === name) ? cur.map(x => x.name === name ? { name, radius } : x) : [...cur, { name, radius }]
+      await post('api/common', { mobWatch: { list } })
+      wmsg.className = 'ok'; wmsg.textContent = `'${name}' ${radius}블록 · 모든 봇에 넣었어요 (공통 설정 → 모을 몹 알림에서 고치거나 빼요)`
+      loadCommon()
+    } catch (err) { wmsg.className = 'err'; wmsg.textContent = err.message }
+  }
+  box.append(wf)
 }
 // touch: one finger drags, two fingers pinch (zoom smoothly, the point between them stays under the fingers)
 const touches = new Map(); let pinch = null

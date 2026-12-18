@@ -66,6 +66,34 @@ const waitPosted = async (since, re, ms = 4000) => (await m.waitFor(() => re.tes
   await m.wait(1000)
   check('…and it is not echoed back to Discord', !/\[디스코드\]/.test(posted(0)))
 
+  // 모을 몹 알림: a wild one of the list within its radius → game chat + Discord with @everyone, once per mob
+  let c1 = m.chats().length
+  m.say('Eking The God', '!watch 샴 고양이 16')
+  await m.waitFor(() => m.chats().slice(c1).some(x => /추가했어요/.test(x)), 2000)
+  check('!watch <mob> <radius>: added', m.chats().slice(c1).some(x => /추가했어요: 주변 16블록 이내에 '샴 고양이'가 보이면/.test(x)), m.chats().slice(c1).join(' | '))
+  const chatCmd = async (line, re) => { const c = m.chats().length; m.say('Eking The God', line); await m.waitFor(() => m.chats().slice(c).some(x => re.test(x)), 2000); return m.chats().slice(c).join(' | ') }
+  check('… a name that is no mob: refused', /모르는 몹/.test(await chatCmd('!watch 바나나', /몹/)))
+  const cat = (id, x, z, metadata = []) => m.client.emit('add_entity', { runtime_id: BigInt(id), unique_id: BigInt(-id), entity_type: 'minecraft:cat', position: { x, y: 64, z }, metadata: [{ key: 'variant', value: 3 }, ...metadata] })
+  cat(951, 30.5, 0.5) // too far
+  cat(952, 3.5, 2.5, [{ key: 'flags', value: { tamed: true } }]) // someone's
+  m.client.emit('add_entity', { runtime_id: 953n, unique_id: -953n, entity_type: 'minecraft:cat', position: { x: 2.5, y: 64, z: 2.5 }, metadata: [{ key: 'variant', value: 0 }] }) // a white one
+  await m.wait(2500)
+  check('… far, tamed and other cats: nothing said', !m.chats().slice(c1).some(x => /있습니다/.test(x)) && !/있습니다/.test(posted(0)), m.chats().slice(c1).join(' | '))
+  n = sent.length; c1 = m.chats().length
+  cat(954, 5.5, 4.5); cat(955, 6.5, 6.5)
+  out = await waitPosted(n, /있습니다/)
+  check('… two wild siamese close by: one line in the game', m.chats().slice(c1).some(x => /^.+ 주변 16블록 이내에 샴 고양이 2마리가 있습니다$/.test(x)), m.chats().slice(c1).join(' | '))
+  check('… and in Discord, pinging @everyone', /^@everyone 🔔 .+ 주변 16블록 이내에 샴 고양이 2마리가 있습니다/.test(out) && sent.at(-1).allowed_mentions?.parse?.includes('everyone'), out)
+  check('… an ordinary line still pings nobody', sent.slice(0, n).every(x => !x.allowed_mentions?.parse?.length))
+  n = sent.length; c1 = m.chats().length
+  m.client.emit('move_entity', { runtime_entity_id: 954n, position: { x: 7.5, y: 64, z: 4.5 }, rotation: { yaw: 0, pitch: 0, head_yaw: 0 } })
+  await m.wait(2500)
+  check('… the same cats later: not told again', !m.chats().slice(c1).some(x => /있습니다/.test(x)) && sent.length === n)
+  await m.wait(1200) // (data.json is written a little later)
+  const seenW = Object.values(JSON.parse(require('fs').readFileSync(require('path').join(m.tmp, 'data.json'), 'utf8')).mobWatch?.seen || {})[0] || {}
+  check('… remembered in data.json', Object.keys(seenW).sort().join() === '샴 고양이|-954,샴 고양이|-955', JSON.stringify(seenW))
+  check('!watch remove', (await chatCmd('!watch remove 샴 고양이', /뺐어요/)).includes("'샴 고양이' 알림을 뺐어요"))
+
   n = sent.length
   fromDiscord('!webpass hunter22hunter')
   out = await waitPosted(n, /터미널에서만/)

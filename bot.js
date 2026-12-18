@@ -297,6 +297,31 @@ function resolveMob (text) {
   return /^[a-z0-9_]+$/.test(t) ? t : null // unknown but valid-looking entity id (e.g. a new mob)
 }
 
+// "모을 몹 알림" (mobwatch.js): mobs someone collects; the list is the manager's when managed (one list for all bots)
+const MobWatch = require('./mobwatch')
+const WATCH_CATALOG = [...MOB_CATALOG.map(([id, ko]) => ({ id, ko })), ...Object.entries(OTHER_MOB_KO).map(([id, ko]) => ({ id, ko }))]
+// (the web page's suggestions: every kind's name, "사서 주민", "사막 주민", "검은 양"...)
+const WATCH_SUGGEST = [...new Set([...WATCH_CATALOG.map(c => c.ko),
+  ...Object.entries(VARIANT_KO).flatMap(([t, m]) => Object.values(m).filter(Boolean).map(w => `${w} ${mobLabel(t)}`)),
+  ...Object.values(VILLAGER_BIOME_KO).map(b => `${b} 주민`), ...WOOL.map(w => `${w} 양`)])]
+if (!data.mobWatch || typeof data.mobWatch !== 'object') data.mobWatch = { list: [], seen: {} }
+if (!data.mobWatch.seen || typeof data.mobWatch.seen !== 'object') data.mobWatch.seen = {}
+let watchList = []
+if (!MANAGED) { try { watchList = MobWatch.cleanList(data.mobWatch.list || []) } catch { watchList = [] } }
+const watchSent = new Set() // "<term>|<mob uid>" handed on this run (managed: the manager knows which were told before)
+function watchCmd (args, reply) {
+  const r = MobWatch.watchCommand(args, watchList, WATCH_CATALOG, PREFIX)
+  if (r.list || r.reset) setWatch(r.list || watchList, !!r.reset, '명령어')
+  reply(r.msg)
+}
+function setWatch (list, reset, by) {
+  watchList = list
+  if (reset) watchSent.clear()
+  if (MANAGED) ipcSend({ t: 'mobWatchSet', list, reset })
+  else { data.mobWatch.list = list; if (reset) data.mobWatch.seen = {}; saveData() }
+  log('info', `모을 몹 알림 (${by}): ${MobWatch.listText(list)}${reset ? ' (이미 알린 몹도 다시 알리기)' : ''}`)
+}
+
 const RADIUS_MIN = 1
 const RADIUS_MAX = 64
 if (!data.settings) data.settings = {}
@@ -875,6 +900,7 @@ async function start () {
     get nearestChest () { return nearestChest },
     get nextToWalkable () { return nextToWalkable },
     get notify () { return notify },
+    get watchCmd () { return watchCmd },
     get onlyDefend () { return onlyDefend },
     get onTheMove () { return onTheMove },
     get otherDim () { return otherDim },
@@ -2018,6 +2044,40 @@ async function start () {
     }
   }
 
+  // 모을 몹 알림: wild mobs of the watch list within their radius, each told once (game chat + Discord @everyone)
+  function checkWatch () {
+    if (!watchList.length || !state.me.pos) return
+    const wk = shared.worldKey || '?' // (told once per world)
+    const hits = []
+    for (const mob of state.mobs.values()) {
+      const id = shortName(mob.type)
+      if (!mob.uid || !mob.pos || NOT_A_MOB.test(id)) continue
+      if (mob.tamed || mob.owned || mob.leashed || mob.named || mob.sitting || mob.saddled || mob.chested) continue // someone's already
+      const v = mobVariant(mob)
+      const it = { id, base: mobLabel(id), ko: v?.ko || mobLabel(id) }
+      const d = dist3d(mob.pos, state.me.pos)
+      const term = watchList.find(w => d <= w.radius && MobWatch.matches(w.name, it))
+      if (!term) continue
+      const key = `${term.name}|${mob.uid}`
+      if (watchSent.has(key)) continue
+      watchSent.add(key)
+      hits.push({ key, ko: it.ko, radius: term.radius, pos: { x: +mob.pos.x.toFixed(1), y: +mob.pos.y.toFixed(1), z: +mob.pos.z.toFixed(1) }, d: +d.toFixed(1) }) // (mobs: feet)
+    }
+    if (!hits.length) return
+    if (MANAGED) return ipcSend({ t: 'mobWatchHits', worldKey: wk, who: myName(), hits }) // (it says them back)
+    const seen = data.mobWatch.seen[wk] = data.mobWatch.seen[wk] || {}
+    const lines = MobWatch.takeHits(seen, myName(), hits)
+    if (!lines.length) return
+    saveData()
+    watchSay(lines)
+    discordOut('watch', lines.map(l => `🔔 ${escapeMd(l)}`).join('\n'))
+  }
+  function watchSay (lines) { // (game chat; the Discord part goes with @everyone)
+    for (const l of lines.slice(0, 3)) say(l, false)
+    if (lines.length > 3) say(`그 밖에 ${lines.length - 3}가지가 더 있어요 (디스코드에 전부 보냈어요)`, false)
+    log('alert', `모을 몹: ${lines.join(' / ')}`)
+  }
+
   function checkStay () {
     const spot = stayHere()
     if (!spot || followTarget || gotoTarget || Date.now() < state.stayCooldownUntil) return
@@ -2050,7 +2110,7 @@ async function start () {
   ]
   // checks run while alive, before moving, in this order: [every n ticks, at tick % n === offset, what]
   const WHILE_ALIVE = [
-    [20n, 0n, () => { checkMobs(); if (!state.sleeping && !state.sleepTask) checkStay() }],
+    [20n, 0n, () => { checkMobs(); checkWatch(); if (!state.sleeping && !state.sleepTask) checkStay() }],
     [1n, 0n, () => noteDoorsWeAreIn()],
     [10n, 0n, () => closeDoorsBehind()],
     [20n, 10n, () => checkBiomes()], // (exploring: the ExploreJob's tick)
@@ -2340,6 +2400,7 @@ async function start () {
     // leave properly so the server drops our session right away (otherwise the next start gets "server_id_conflict")
     leave: (why = '봇 종료') => { try { client.disconnect(why) } catch {} ; scheduleReconnect(why) },
     say,
+    watchSay,
     runCommand,
     handleCommand,
     name: () => myName(),
@@ -2620,7 +2681,8 @@ function globalCommand (line, reply) {
 // else is said in the game as "[디스코드] 이름: ...". Set up from the terminal: !discord token / channel / on.
 data.discord = { enabled: false, token: null, channelId: null, alerts: true, chat: true, commands: true, ...(data.discord || {}) }
 const discord = new DiscordLink({ getConfig: () => data.discord, log, onMessage: onDiscordMessage })
-function discordOut (kind, text) { // kind: 'alert' (bot's own lines / connection), 'chat' (players), 'reply'
+function discordOut (kind, text) { // kind: 'alert' (bot's own lines / connection), 'chat' (players), 'reply', 'watch' (모을 몹: @everyone)
+  if (kind === 'watch') return MANAGED ? undefined : discord.send(text, { everyone: true }) // (managed: the manager posts it)
   if (MANAGED) return ipcSend({ t: 'discord', kind, text, worldKey: shared.worldKey || null }) // the manager posts it
   if (kind === 'alert' && !data.discord.alerts) return
   if (kind === 'chat' && !data.discord.chat) return
@@ -2658,13 +2720,15 @@ if (data.discord.enabled && !MANAGED) discord.start()
 
 // ---------- managed mode: one of several bots under manager.js (IPC) ----------
 // The manager sends: siblings (the other bots, so their chat is neither relayed nor obeyed), places (the shared
-// places of the world we're in), discordIn (a Discord line meant for this bot), console (a terminal line).
+// places of the world we're in), discordIn (a Discord line meant for this bot), console (a terminal line),
+// mobWatch (the 모을 몹 list), mobWatchSay (watched mobs that are new: say them in the game).
 // The bot sends: state (connection, world, gamertag), web (its internal port), discord (lines to post),
-// join (entered a world), placesSet (places changed here), console (answers to terminal lines).
+// join (entered a world), placesSet (places changed here), console (answers to terminal lines),
+// mobWatchSet (!watch changed the list), mobWatchHits (watched mobs near us; the manager keeps which were told).
 let siblings = [] // [{ alias, gamertag }]
 if (MANAGED && data.placesSeeded) data.bookmarks = {} // the world's places arrive once we're in it
 function ipcSend (msg) { if (MANAGED && process.connected !== false) { try { process.send(msg, () => {}) } catch {} } } // errors (manager gone) are ignored
-const ONE_BOT_COMMANDS = /^(help|remind|reminders)$/i // with no bot name, only one of our bots in the world takes these
+const ONE_BOT_COMMANDS = /^(help|remind|reminders|watch|몹알림)$/i // with no bot name, only one of our bots in the world takes these
 const sameName = (a, b) => !!a && !!b && String(a).toLowerCase() === String(b).toLowerCase()
 function isSibling (name) { return !!name && siblings.some(s => sameName(s.gamertag, name)) }
 // "!봇1 follow" / "!Yee 158 follow" / "!all follow" / "!follow": the command for this bot, or null when it is
@@ -2723,6 +2787,8 @@ if (MANAGED) {
       else if (msg?.t === 'console') terminalLine(String(msg.line || ''), text => ipcSend({ t: 'console', id: msg.id, text: String(text) }))
       else if (msg?.t === 'common') { commonSettings = msg.settings || null; applyCommon() }
       else if (msg?.t === 'learned') takeLearned(msg.values)
+      else if (msg?.t === 'mobWatch') { try { watchList = MobWatch.cleanList(msg.list || []) } catch { watchList = [] }; if (msg.reset) watchSent.clear() }
+      else if (msg?.t === 'mobWatchSay') { const lines = (Array.isArray(msg.lines) ? msg.lines : []).map(String); if (lines.length) current?.watchSay(lines) }
       else if (msg?.t === 'config') reloadConfig()
     } catch (err) { log('error', `관리자 메시지 처리 실패: ${err.message}`) }
   })
@@ -2887,6 +2953,7 @@ if (config.webPort !== 0 || MANAGED) {
         // the shared config.json values this bot uses and the ones it keeps its own (bots/<name>/config.json)
         config: MANAGED ? { kinds: OWN_CONFIG_KEYS, values: Object.fromEntries(Object.keys(OWN_CONFIG_KEYS).map(k => [k, config[k] ?? null])), own: Object.fromEntries(Object.entries(readOwnConfig()).filter(([k]) => OWN_CONFIG_KEYS[k])) } : null,
         mobCatalog: MOB_CATALOG.map(([id, ko, hostile]) => ({ id, ko, hostile })),
+        watchCatalog: WATCH_CATALOG, watchSuggest: WATCH_SUGGEST, mobWatch: watchList,
         radiusRange: [RADIUS_MIN, RADIUS_MAX],
         log: recentLog
       }

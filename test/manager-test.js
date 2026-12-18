@@ -5,11 +5,11 @@ const { WebSocketServer } = require('ws')
 const { tester } = require('./mock')
 
 // ---- fake Discord ----
-const sent = []
+const sent = []; const sentBodies = []
 http.createServer((req, res) => {
   let body = ''; req.on('data', c => { body += c })
   req.on('end', () => {
-    if (req.method === 'POST' && /\/channels\/123456789012345678\/messages$/.test(req.url)) sent.push(JSON.parse(body).content)
+    if (req.method === 'POST' && /\/channels\/123456789012345678\/messages$/.test(req.url)) { sent.push(JSON.parse(body).content); sentBodies.push(JSON.parse(body)) }
     res.writeHead(200, { 'content-type': 'application/json' }); res.end('{}')
   })
 }).listen(18297)
@@ -152,6 +152,31 @@ const term = line => { const out = []; M.terminalLine(line, x => out.push(x)); r
     check('learned: one bot finds out how the server digs → kept, sent to the others', M.mgr.common.learned.digMethod === 'stop' && (await waitFor(async () => (await received(b2.alias, 'learned')).some(x => x.values?.digMethod === 'stop'))))
     M.onBotMessage(b2, { t: 'learned', first: true, values: { digMethod: 'old', dropMethod: 'auth' } })
     check('… a bot starting with its own: what we knew wins, what we didn\'t is added', M.mgr.common.learned.digMethod === 'stop' && M.mgr.common.learned.dropMethod === 'auth')
+    // 모을 몹 알림: one list for all bots; a mob is told once per world, whichever bot sees it; Discord pings @everyone
+    M.onBotMessage(b1, { t: 'mobWatchSet', list: [{ name: '샴 고양이', radius: 48 }] })
+    check('mob watch: a bot\'s !watch → saved, sent to every bot', M.mgr.mobWatch.list[0]?.radius === 48 && (await waitFor(async () => (await received(b2.alias, 'mobWatch')).some(x => x.list?.[0]?.name === '샴 고양이'))))
+    rr = await req('/map/api/common', { body: { mobWatch: { list: [{ name: '샴 고양이', radius: 40 }, { name: '한대 돼지' }] } } })
+    check('… from the map tab: saved (radius 32 when not given)', rr.status === 200 && M.mgr.mobWatch.list.map(x => x.name + x.radius).join() === '샴 고양이40,한대 돼지32')
+    check('… a radius out of range: refused', (await req('/map/api/common', { body: { mobWatch: { list: [{ name: '늑대', radius: 999 }] } } })).status === 400)
+    const cmW = await (await req('/map/api/common')).json()
+    check('… the card gets the list', cmW.mobWatch?.list?.length === 2 && cmW.mobWatch.radiusMax === 128)
+    let nW = sent.length
+    const hit = { key: '샴 고양이|-55', ko: '샴 고양이', radius: 40, pos: { x: -12.4, y: 64, z: 30.9 }, d: 9 }
+    M.onBotMessage(b1, { t: 'mobWatchHits', worldKey: 'host|w1', who: 'GT-bot1', hits: [hit, { ...hit, key: '샴 고양이|-56', d: 20 }] })
+    await waitFor(() => sent.length > nW)
+    check('… hits: one Discord message with @everyone allowed, two of them counted', sent.at(-1) === '@everyone 🔔 GT\\-bot1 주변 40블록 이내에 샴 고양이 2마리가 있습니다' && sentBodies.at(-1).allowed_mentions?.parse?.includes('everyone'), sent.at(-1))
+    check('… and the bot says it in the game', await waitFor(async () => (await received(b1.alias, 'mobWatchSay')).some(x => /2마리가 있습니다/.test(x.lines?.[0]))))
+    nW = sent.length
+    M.onBotMessage(b2, { t: 'mobWatchHits', worldKey: 'host|w1', who: 'GT-봇2', hits: [hit] })
+    await wait(1200)
+    check('… the same mob seen by another bot: not told again', sent.length === nW && !(await received(b2.alias, 'mobWatchSay')).length)
+    check('… remembered in manager.json (across restarts)', !!JSON.parse(fs.readFileSync(path.join(tmp, 'manager.json'), 'utf8')).mobWatch.seen['host|w1']['샴 고양이|-55'])
+    M.onBotMessage(b1, { t: 'mobWatchSet', list: M.mgr.mobWatch.list, reset: true })
+    check('… !watch again: forgotten, the bots told', !Object.keys(M.mgr.mobWatch.seen).length && (await waitFor(async () => (await received(b2.alias, 'mobWatch')).some(x => x.reset))))
+    nW = sent.length
+    fromDiscord('!watch')
+    await wait(800)
+    check('… !watch from Discord goes to one bot only', (await received(b1.alias, 'discordIn')).filter(x => x.content === '!watch').length + (await received(b2.alias, 'discordIn')).filter(x => x.content === '!watch').length === 1)
     // the chest editor's item list on the map tab: from the bot chosen (its own items marked)
     const its = await (await req('/map/api/items?bot=' + encodeURIComponent('봇2'))).json()
     check('map tab: the item list for the chest editor, from the bot chosen', its.items?.[0]?.id === 'dirt' && its.items[0].held === true, JSON.stringify(its))

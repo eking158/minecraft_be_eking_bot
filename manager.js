@@ -34,6 +34,7 @@ try { for (const f of require('fs').readdirSync(MAP_DIR)) if (f.endsWith('.wmap'
 const saveWorldMaps = () => { for (const m of worldMaps.values()) { try { m.save() } catch (err) { console.log(`전체 지도 저장 실패: ${err.message}`) } } }
 setInterval(saveWorldMaps, 60000).unref()
 const { DiscordLink, escapeMd, discordSettingsCommand } = require('./discordlink')
+const MobWatch = require('./mobwatch')
 
 const ROOT = __dirname
 const STATE_FILE = path.resolve(ROOT, process.env.MANAGER_FILE || 'manager.json')
@@ -70,6 +71,16 @@ mgr.chests = mgr.chests || {}
 // changed one itself keeps its own); learned: how this server wants things done (dig, eat, drop, inventory slots, boat…),
 // found out by one bot, used by all
 mgr.common = { settings: null, learned: {}, ...(mgr.common || {}) }
+// 모을 몹 알림 (mobwatch.js, asked for 2026-12-18): one list for all bots; seen: per world, which mobs were told already
+mgr.mobWatch = { list: [], seen: {}, ...(mgr.mobWatch || {}) }
+try { mgr.mobWatch.list = MobWatch.cleanList(mgr.mobWatch.list) } catch { mgr.mobWatch.list = [] }
+function setMobWatch (list, reset, by) {
+  mgr.mobWatch.list = MobWatch.cleanList(list)
+  if (reset) mgr.mobWatch.seen = {}
+  save()
+  for (const b of botList()) b.send({ t: 'mobWatch', list: mgr.mobWatch.list, reset: !!reset })
+  log('info', `모을 몹 알림 (${by}): ${MobWatch.listText(mgr.mobWatch.list)}${reset ? ' (이미 알린 몹도 다시 알리기)' : ''}`)
+}
 // the shared config.json keys the map tab may change (each bot can still have its own in bots/<name>/config.json)
 const CONFIG_KEYS = {
   friendGamertag: 'text', defaultFollow: 'text', followDistance: [1, 16], reconnectDelaySec: [5, 600], antiAfk: 'bool', greet: 'bool',
@@ -182,7 +193,7 @@ function parseTarget (line) {
 // "!help" / "!remind" / "!reminders" with no name: one bot takes it (the same help everywhere, one reminder not one per
 // bot); "!all help" still asks every bot
 function oneForHelp (t) {
-  if (t.named || t.all || !/^(help|remind|reminders)$/i.test(t.line.split(/\s+/)[0] || '')) return t
+  if (t.named || t.all || !/^(help|remind|reminders|watch|몹알림)$/i.test(t.line.split(/\s+/)[0] || '')) return t
   const one = botList().find(b => b.ready()) || botList()[0]
   return { ...t, targets: one ? [one] : [] }
 }
@@ -227,7 +238,24 @@ function onBotMessage (bot, msg) {
     case 'web': // (started: what every bot shares)
       bot.port = Number(msg.port) || null; sendSiblings()
       bot.send({ t: 'common', settings: mgr.common.settings }); bot.send({ t: 'learned', values: mgr.common.learned })
+      bot.send({ t: 'mobWatch', list: mgr.mobWatch.list })
       break
+    case 'mobWatchSet': // (changed with !watch in a bot)
+      try { setMobWatch(msg.list, !!msg.reset, bot.alias) } catch (err) { log('warn', `[${bot.alias}] 몹 알림 목록이 이상해요: ${err.message}`) }
+      break
+    case 'mobWatchHits': { // mobs of the list near a bot: the ones no bot told about yet in that world
+      const key = String(msg.worldKey || '')
+      if (!key || !Array.isArray(msg.hits)) break
+      const seen = mgr.mobWatch.seen[key] = mgr.mobWatch.seen[key] || {}
+      const lines = MobWatch.takeHits(seen, String(msg.who || bot.state.gamertag || bot.alias), msg.hits.slice(0, 200))
+      if (!lines.length) break
+      save()
+      bot.send({ t: 'mobWatchSay', lines })
+      const w = worldsInUse().size > 1 && bot.state.world ? `[${escapeMd(bot.state.world)}] ` : ''
+      discord.send(lines.map(l => `🔔 ${w}${escapeMd(l)}`).join('\n'), { everyone: true })
+      log('info', `[${bot.alias}] 모을 몹: ${lines.join(' / ')}`)
+      break
+    }
     case 'learned': { // a bot found out how this server wants something done (or that it stopped working): to all
       const vals = {}
       for (const k of LEARNED_KEYS) {
@@ -474,7 +502,7 @@ function startWeb () {
     }
     // the map tab: one map for all the bots (not under any bot's address)
     if (url.pathname === '/map') { res.writeHead(301, { location: '/map/' }); return res.end() }
-    if (url.pathname === '/map/' || url.pathname === '/map/index.html') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return res.end(page()) }
+    if (url.pathname === '/map/' || url.pathname === '/map/index.html') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' }); return res.end(page()) }
     if (url.pathname.startsWith('/map/mc/')) { WebAssets.serveAsset(url.pathname.slice(7), res); return }
     if (url.pathname.startsWith('/map/api/worldmap/all')) return mapAll(url, res, sendJson)
     if (url.pathname === '/map/api/worldmap/lists') return mapLists(url, sendJson) // (the map tab: a world's places and chests)
@@ -509,7 +537,7 @@ function startWeb () {
     if (url.pathname === '/' || url.pathname === '/index.html') {
       const first = botList()[0]
       if (first) { res.writeHead(302, { location: `/b/${encodeURIComponent(first.alias)}/` }); return res.end() }
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return res.end(page()) // no bots yet: the page offers "봇 추가"
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' }); return res.end(page()) // no bots yet: the page offers "봇 추가"
     }
     const m = /^\/b\/([^/]+)(\/.*)?$/.exec(url.pathname)
     if (m) {
@@ -522,7 +550,7 @@ function startWeb () {
         res.writeHead(302, { location: '/' }); return res.end()
       }
       if (rest === '') { res.writeHead(301, { location: `/b/${encodeURIComponent(bot.alias)}/` }); return res.end() }
-      if (rest === '/' || rest === '/index.html') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return res.end(page()) }
+      if (rest === '/' || rest === '/index.html') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' }); return res.end(page()) }
       if (rest.startsWith('/mc/')) { WebAssets.serveAsset(rest.slice(3), res); return } // (the game's textures: no need to ask the bot)
       if (rest.startsWith('/api/worldmap/live')) return worldLive(bot, url, res, sendJson) // (what's round every bot in view)
       if (rest.startsWith('/api/worldmap/')) { // the whole-world map: kept here, for all the bots
@@ -684,7 +712,7 @@ async function commonInfo (req, sendJson) {
   for (const b of ready) {
     const st = await askBot(b, '/api/status')
     if (!st?.settings) continue
-    if (!sample) sample = { settings: st.settings, mobCatalog: st.mobCatalog, radiusRange: st.radiusRange }
+    if (!sample) sample = { settings: st.settings, mobCatalog: st.mobCatalog, radiusRange: st.radiusRange, watchCatalog: st.watchCatalog, watchSuggest: st.watchSuggest }
     if (st.settingsOwn?.length) own[b.alias] = st.settingsOwn
   }
   let rootConfig = {}; try { rootConfig = JSON.parse(fs.readFileSync(SHARED_CONFIG, 'utf8')) } catch {}
@@ -693,6 +721,7 @@ async function commonInfo (req, sendJson) {
     settings: mgr.common.settings, sample, own,
     config: Object.fromEntries(Object.keys(CONFIG_KEYS).map(k => [k, rootConfig[k] ?? null])), configKinds: CONFIG_KEYS,
     learned: Object.keys(mgr.common.learned),
+    mobWatch: { list: mgr.mobWatch.list, radiusMax: MobWatch.RADIUS_MAX, radiusDefault: MobWatch.RADIUS_DEFAULT },
     discord: { enabled: !!d.enabled, hasToken: !!d.token, channelId: d.channelId || '', alerts: d.alerts !== false, chat: d.chat !== false, commands: d.commands !== false, ...discord.info() },
     web: webInfo(req),
     guard: { viaTunnel: WebGuard.viaTunnel(req), needCurrent: guard.hasPassword() } // (password / Discord token / channel: see commonSet)
@@ -731,6 +760,10 @@ function commonSet (b, req) {
     for (const bot of botList()) bot.send({ t: 'common', settings: mgr.common.settings })
     out.push('알림·게임 채팅 공통 설정을 모든 봇에 보냈어요 (봇 탭에서 따로 바꾼 봇은 그 값을 지켜요)')
     log('info', `공통 설정 (웹): ${JSON.stringify(c).slice(0, 200)}`)
+  }
+  if (b.mobWatch) {
+    setMobWatch(b.mobWatch.list, !!b.mobWatch.reset, '웹')
+    out.push(`모을 몹 알림을 모든 봇에 보냈어요: ${MobWatch.listText(mgr.mobWatch.list)}`)
   }
   if (b.config) {
     const c = cleanConfig(b.config)

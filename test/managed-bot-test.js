@@ -164,6 +164,23 @@ const api = (port, p, { body, key = process.env.BOT_WEB_KEY } = {}) => fetch(`ht
   n = ipcOut.length
   fromManager({ t: 'console', id: 7, line: '!health' }); await m.wait(200)
   check('console: answers come back over IPC', sentOf('console', n).some(x => x.id === 7 && x.text))
+  // 모을 몹 알림 under the manager: the list comes from it, hits go to it (it decides what is new), it says them back
+  n = ipcOut.length
+  m.say('Steve', '!watch 한대 돼지'); await m.wait(300)
+  check('!watch in game: the list goes to the manager (shared)', sentOf('mobWatchSet', n).some(x => x.list?.[0]?.name === '한대 돼지' && x.list[0].radius === 32))
+  fromManager({ t: 'mobWatch', list: [{ name: '사서 주민', radius: 20 }] })
+  n = ipcOut.length; c = m.chats().length
+  m.client.emit('add_entity', { runtime_id: 961n, unique_id: -961n, entity_type: 'minecraft:villager_v2', position: { x: 4.5, y: 64, z: 3.5 }, metadata: [{ key: 'variant', value: 5 }, { key: 'mark_variant', value: 1 }] })
+  m.client.emit('add_entity', { runtime_id: 962n, unique_id: -962n, entity_type: 'minecraft:villager_v2', position: { x: 5.5, y: 64, z: 3.5 }, metadata: [{ key: 'variant', value: 1 }] }) // a farmer
+  const hitsMsg = await m.waitFor(() => sentOf('mobWatchHits', n)[0], 2500)
+  check('… a librarian close by: sent to the manager, not said yet', hitsMsg?.hits?.length === 1 && hitsMsg.hits[0].key === '사서 주민|-961' && hitsMsg.hits[0].ko === '사막 사서 주민' && hitsMsg.who === 'Yee 158' && !m.chats().slice(c).some(x => /있습니다/.test(x)), JSON.stringify(hitsMsg))
+  await m.wait(1500)
+  check('… once per run (not every second)', sentOf('mobWatchHits', n).length === 1)
+  fromManager({ t: 'mobWatchSay', lines: ['Yee 158 주변 20블록 이내에 사막 사서 주민이 있습니다'] })
+  await m.wait(200)
+  check('… the manager says it\'s new → said in the game', m.chats().slice(c).includes('Yee 158 주변 20블록 이내에 사막 사서 주민이 있습니다'), m.chats().slice(c).join(' | '))
+  check('… and no Discord line from the bot itself (the manager posts it)', !sentOf('discord', n).some(x => /있습니다/.test(x.text)))
+
   // the bot dies: Discord hears why, where, and what it was doing (the chat death message adds the killer)
   n = ipcOut.length; c = m.chats().length
   m.client.emit('death_info', { cause: 'death.attack.mob', messages: ['Yee 158'] })

@@ -87,29 +87,33 @@ class DiscordLink {
   }
 
   // queue a line for the channel; lines arriving close together go out as one message (rate limits)
-  send (text) {
+  // everyone: the line goes out as its own message that pings @everyone (the bot needs the "Mention @everyone" permission)
+  send (text, { everyone = false } = {}) {
     const c = this.getConfig()
     if (!c.enabled || !c.token || !c.channelId) return
-    this.queue.push(String(text).slice(0, 1900))
+    const t = String(text).slice(0, 1900)
+    this.queue.push(everyone ? { everyone: true, text: `@everyone ${t}` } : t)
     if (!this.flushing) this.flushing = setTimeout(() => this.flush(), 700)
   }
 
   async flush () {
     this.flushing = null
     if (!this.queue.length) return
-    let content = ''
-    while (this.queue.length && (content.length + this.queue[0].length + 1) <= 1900) content += (content ? '\n' : '') + this.queue.shift()
-    if (!content) content = this.queue.shift()
+    let content = ''; let item = null
+    if (typeof this.queue[0] === 'object') { item = this.queue.shift(); content = item.text } else {
+      while (this.queue.length && typeof this.queue[0] === 'string' && (content.length + this.queue[0].length + 1) <= 1900) content += (content ? '\n' : '') + this.queue.shift()
+      if (!content) content = this.queue.shift()
+    }
     const c = this.getConfig()
     try {
       const r = await fetch(`${API}/channels/${c.channelId}/messages`, {
         method: 'POST',
         headers: { authorization: `Bot ${c.token}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ content, allowed_mentions: { parse: [] } })
+        body: JSON.stringify({ content, allowed_mentions: { parse: item ? ['everyone'] : [] } })
       })
       if (r.status === 429) { // rate limited: put it back and wait
         const j = await r.json().catch(() => ({}))
-        this.queue.unshift(content)
+        this.queue.unshift(item || content)
         this.flushing = setTimeout(() => this.flush(), Math.ceil((j.retry_after || 1) * 1000))
         return
       }
