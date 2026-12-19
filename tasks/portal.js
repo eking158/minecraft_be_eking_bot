@@ -192,7 +192,9 @@ module.exports = function install (bot) {
   // A job (docs/statemachine-plan.md, step 6): on top of `parent` (it hears how it went in resume()), or done('ok' |
   // why) when it ends. Returns the outcome right away when there's nothing to do or no way ('ok' / why, also passed to
   // done), else null (on its way)
-  const knownPortal = () => portalsHere().filter(p => p.dim === bot.state.world.dimension).sort((a, b) => bot.dist3d(a, bot.toFeet(bot.state.me.pos)) - bot.dist3d(b, bot.toFeet(bot.state.me.pos)))[0]
+  // (the ones we've been through, and the ones saved as places: !portal save)
+  const savedPortals = () => Object.values(bot.data.bookmarks || {}).filter(p => p?.portal && Number.isFinite(p.x)).map(p => ({ dim: bot.placeDim(p), x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) }))
+  const knownPortal = () => [...portalsHere(), ...savedPortals()].filter(p => p.dim === bot.state.world.dimension).sort((a, b) => bot.dist3d(a, bot.toFeet(bot.state.me.pos)) - bot.dist3d(b, bot.toFeet(bot.state.me.pos)))[0]
   function travelDim (dim, done = null, { parent = null } = {}) {
     const now = r => { if (done) done(r); return r }
     if (bot.state.world.dimension === dim && !bot.state.dimChange) return now('ok')

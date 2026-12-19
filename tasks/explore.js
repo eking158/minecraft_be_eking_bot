@@ -257,8 +257,11 @@ module.exports = function install (bot) {
     })
   }
 
+  // a saved place in another dimension (pos.dim): /execute in <that dimension> run tp (Bedrock's ids: the end is the_end)
   function teleportTo (pos, reply) {
     bot.gotoTarget = null; bot.followTarget = ''; bot.cancelTasks()
+    const dim = bot.placeDim(pos)
+    if (dim !== bot.state.world.dimension) return bot.runCommand(`/execute in ${dim === 'end' ? 'the_end' : dim} run tp @s ${pos.x} ${pos.y} ${pos.z}`, reply)
     bot.runCommand(`/tp @s ${pos.x} ${pos.y} ${pos.z}`, reply)
   }
 

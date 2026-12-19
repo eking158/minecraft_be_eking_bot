@@ -233,6 +233,9 @@ const term = line => { const out = []; M.terminalLine(line, x => out.push(x)); r
   fromDiscord('!봇2 setplace 창고')
   check('places: saved by 봇2 → bot1 gets it', await waitFor(async () => (await received('bot1', 'places')).at(-1)?.places?.창고))
   check('places: kept per world by the manager', M.mgr.places['host|w1'].창고 && JSON.parse(fs.readFileSync(path.join(tmp, 'manager.json'), 'utf8')).places['host|w1'].창고)
+  fromDiscord('!봇2 setplace 지옥문 nether portal')
+  const pd = await waitFor(async () => (await received('bot1', 'places')).at(-1)?.places?.지옥문)
+  check('places: the dimension and the portal mark go along (not dropped by the manager)', pd?.dim === 'nether' && pd?.portal === true && M.mgr.places['host|w1'].지옥문?.dim === 'nether', JSON.stringify(pd))
 
   // terminal
   const b1before = (await received('bot1', 'console')).length // (the map's sendmap above went to it)

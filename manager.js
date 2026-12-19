@@ -212,7 +212,8 @@ function cleanPlaces (places) {
   for (const [name, p] of Object.entries(places).slice(0, 500)) {
     if (typeof name !== 'string' || !name || name.length > 30) continue
     if (![p?.x, p?.y, p?.z].every(Number.isFinite)) continue
-    out[name] = { x: p.x, y: p.y, z: p.z }
+    const dim = ['nether', 'end'].includes(p.dim) ? p.dim : undefined // which dimension it's in (none: the overworld)
+    out[name] = { x: p.x, y: p.y, z: p.z, ...(dim ? { dim } : {}), ...(p.portal ? { portal: true } : {}) }
   }
   return out
 }
@@ -648,7 +649,7 @@ async function mapAll (url, res, sendJson) {
   }
   // the world's saved places and chests (kept here for all the bots), in this dimension
   const sameDim = o => (o?.dim || 'overworld').replace('the_end', 'end') === dim.replace('the_end', 'end')
-  const places = Object.entries(mgr.places?.[world] || {}).filter(([, p]) => p && Number.isFinite(p.x) && sameDim(p)).map(([name, p]) => ({ name, x: p.x, z: p.z }))
+  const places = Object.entries(mgr.places?.[world] || {}).filter(([, p]) => p && Number.isFinite(p.x) && sameDim(p)).map(([name, p]) => ({ name, x: p.x, z: p.z, ...(p.portal ? { portal: true } : {}) }))
   const chests = Object.entries(mgr.chests?.[world] || {}).filter(([, c]) => c && Number.isFinite(c.x) && sameDim(c)).map(([name, c]) => ({ name, x: c.x + 0.5, z: c.z + 0.5 }))
   sendJson(200, { r: R, bots, mobs: [...mobs.values()], players: [...players.values()], items: [...items.values()], places, chests })
 }

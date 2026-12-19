@@ -217,6 +217,7 @@
   /* chests (asked for 2026-12-17): one box each with its name and where; a click opens its rules in an editor like the
      creative inventory (category tabs with icons, a grid of items to click) */
   .chestGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; margin-bottom: 10px; }
+  .chestGrid .dimHead { grid-column: 1 / -1; font-weight: 600; color: var(--muted); margin-top: 4px; }
   button.chestTile { display: flex; align-items: center; gap: 10px; text-align: left; padding: 8px 10px; min-width: 0; cursor: pointer;
     color: #2b2b2b; text-shadow: none; background: #b4b4b4; box-shadow: inset 2px 2px 0 #fff, inset -2px -2px 0 #555; }
   button.chestTile:hover:not(:disabled) { background: #d2d6ee; box-shadow: inset 2px 2px 0 #fff, inset -2px -2px 0 #555; }
@@ -433,13 +434,14 @@
     </section>
 
     <section class="card wide" id="placesCard">
-      <h2>저장된 장소 <span class="sub">(게임에서 !save 이름 → 말한 사람 위치 저장)</span> <label class="maponlyshow sub">이동할 봇 <select id="placeBot"></select></label></h2>
+      <h2>저장된 장소 <span class="sub">(게임에서 !save 이름 → 말한 사람 위치 저장 · !portal save 이름 → 옆의 지옥문 저장, 차원별)</span> <label class="maponlyshow sub">이동할 봇 <select id="placeBot"></select></label></h2>
       <div class="chestGrid" id="places"></div>
       <dialog id="placeDlg" class="mcdlg" aria-labelledby="pdTitle">
         <div class="dlghead"><img class="placeIco" src="mc/item/filled_map.png" alt=""><div><b id="pdTitle"></b><div class="sub" id="pdPos"></div></div><button type="button" id="pdClose" title="닫기">✕</button></div>
         <form id="pdForm" autocomplete="off">
           <div class="cdrow"><label for="pdName">이름</label><input id="pdName" class="nm" maxlength="30" required></div>
           <div class="cdrow"><span>좌표</span><input id="pdX" class="xyz" type="number" step="0.1" placeholder="x" required><input id="pdY" class="xyz" type="number" step="0.1" placeholder="y" required><input id="pdZ" class="xyz" type="number" step="0.1" placeholder="z" required></div>
+          <div class="cdrow"><label for="pdDim">차원</label><select id="pdDim"><option value="overworld">지상</option><option value="nether">지옥</option><option value="end">엔드</option></select><label><input type="checkbox" id="pdPortal"> 지옥문</label></div>
           <div class="cdact">
             <button type="submit" class="primary" id="pdSave">저장</button>
             <button type="button" id="pdGo"></button>
@@ -455,6 +457,8 @@
         <input id="addX" type="number" step="0.1" placeholder="x">
         <input id="addY" type="number" step="0.1" placeholder="y">
         <input id="addZ" type="number" step="0.1" placeholder="z">
+        <select id="addDim" title="좌표로 추가할 때의 차원"><option value="">봇이 있는 차원</option><option value="overworld">지상</option><option value="nether">지옥</option><option value="end">엔드</option></select>
+        <label class="sub"><input type="checkbox" id="addPortal"> 지옥문</label>
         <button type="submit" class="primary">좌표로 추가</button>
         <button type="button" id="addBot">봇 위치로 추가</button>
         <span id="placeMsg"></span>
@@ -893,12 +897,19 @@ function renderPlaces (d, force) {
   const box = $('places'); box.replaceChildren()
   const entries = Object.entries(d.places || {}).sort((a, b) => a[0].localeCompare(b[0], 'ko'))
   if (!entries.length) { box.append(el('div', 'empty', '저장된 장소가 없어요')); return }
-  for (const [name, p] of entries) {
-    const t = el('button', 'chestTile'); t.type = 'button'; t.title = `${name} — 누르면 이동·이름 바꾸기·수정`
-    const ico = el('img', 'placeIco'); ico.alt = ''; ico.src = 'mc/item/filled_map.png'
-    const txt = el('span'); txt.append(el('span', 'cn', name), el('span', 'cc', `${c1(p.x)}, ${c1(p.y)}, ${c1(p.z)}${p.dim && p.dim !== 'overworld' ? ` · ${p.dim === 'nether' ? '지옥' : '엔드'}` : ''}`))
-    t.append(ico, txt); t.onclick = () => openPlace(name)
-    box.append(t)
+  // by dimension (like the chests' dimension tag; a place without one is in the overworld), a heading each
+  const dimOf = p => (['nether', 'end'].includes(p.dim) ? p.dim : 'overworld')
+  for (const [dim, ko] of [['overworld', '지상'], ['nether', '지옥'], ['end', '엔드']]) {
+    const here = entries.filter(([, p]) => dimOf(p) === dim)
+    if (!here.length) continue
+    box.append(el('div', 'dimHead', `${ko} (${here.length})`))
+    for (const [name, p] of here) {
+      const t = el('button', 'chestTile'); t.type = 'button'; t.title = `${name} — 누르면 이동·이름 바꾸기·수정`
+      const ico = el('img', 'placeIco'); ico.alt = ''; ico.src = p.portal ? 'mc/item/flint_and_steel.png' : 'mc/item/filled_map.png'
+      const txt = el('span'); txt.append(el('span', 'cn', name), el('span', 'cc', `${c1(p.x)}, ${c1(p.y)}, ${c1(p.z)}${p.portal ? ' · 지옥문' : ''}`))
+      t.append(ico, txt); t.onclick = () => openPlace(name)
+      box.append(t)
+    }
   }
 }
 let PD = null
@@ -907,12 +918,14 @@ function openPlace (name) {
   PD = { name, p }; placeEditing = true
   $('pdTitle').textContent = name; $('pdPos').textContent = `${c1(p.x)}, ${c1(p.y)}, ${c1(p.z)}`
   $('pdName').value = name; $('pdX').value = c1(p.x); $('pdY').value = c1(p.y); $('pdZ').value = c1(p.z)
+  $('pdDim').value = ['nether', 'end'].includes(p.dim) ? p.dim : 'overworld'; $('pdPortal').checked = !!p.portal
   $('pdGo').textContent = MAP_ONLY ? `${$('placeBot').value || '봇'} 이동` : '걸어가기'
   $('pdTp').textContent = MAP_ONLY ? `${$('placeBot').value || '봇'} 순간이동` : '순간이동'
   $('pdMsg').textContent = ''
   $('placeDlg').showModal()
 }
-const pdChanged = () => PD && ($('pdName').value.trim() !== PD.name || [['pdX', 'x'], ['pdY', 'y'], ['pdZ', 'z']].some(([id, k]) => Number($(id).value) !== Number(c1(PD.p[k]))))
+const pdDimOf = p => (['nether', 'end'].includes(p.dim) ? p.dim : 'overworld')
+const pdChanged = () => PD && ($('pdName').value.trim() !== PD.name || $('pdDim').value !== pdDimOf(PD.p) || $('pdPortal').checked !== !!PD.p.portal || [['pdX', 'x'], ['pdY', 'y'], ['pdZ', 'z']].some(([id, k]) => Number($(id).value) !== Number(c1(PD.p[k]))))
 function closePlace (force) {
   if (!force && pdChanged() && !confirm('저장하지 않은 변경이 있어요. 닫을까요?')) return
   $('placeDlg').close()
@@ -925,9 +938,9 @@ $('pdForm').addEventListener('submit', async e => {
   e.preventDefault()
   const nn = $('pdName').value.trim(); const msg = $('pdMsg')
   const pos = { x: $('pdX').value, y: $('pdY').value, z: $('pdZ').value }
-  const moved = [['x', pos.x], ['y', pos.y], ['z', pos.z]].some(([k, v]) => Number(v) !== Number(c1(PD.p[k])))
+  const moved = [['x', pos.x], ['y', pos.y], ['z', pos.z]].some(([k, v]) => Number(v) !== Number(c1(PD.p[k]))) || $('pdDim').value !== pdDimOf(PD.p) || $('pdPortal').checked !== !!PD.p.portal
   if (nn !== PD.name) { if (!(await placeApi({ action: 'rename', name: PD.name, newName: nn }, msg))) return; PD.name = nn; $('pdTitle').textContent = nn }
-  if (moved && !(await placeApi({ action: 'save', name: nn, pos: PD.p.dim ? { ...pos, dim: PD.p.dim } : pos }, msg))) return
+  if (moved && !(await placeApi({ action: 'save', name: nn, pos: { ...pos, dim: $('pdDim').value, portal: $('pdPortal').checked } }, msg))) return
   closePlace(true)
 })
 $('pdGo').onclick = () => placeApi({ action: 'go', name: PD.name }, $('pdMsg'))
@@ -937,11 +950,12 @@ $('addForm').addEventListener('submit', async e => {
   e.preventDefault()
   const pos = { x: $('addX').value, y: $('addY').value, z: $('addZ').value }
   if ([pos.x, pos.y, pos.z].some(v => v === '')) { $('placeMsg').className = 'err'; $('placeMsg').textContent = '좌표 x, y, z 를 모두 적어주세요'; return }
-  if (await placeApi({ action: 'save', name: $('addName').value, pos })) $('addForm').reset()
+  const dim = $('addDim').value || (MAP_ONLY ? MV.dim : '') // (the map tab: the dimension shown; else where the bot is)
+  if (await placeApi({ action: 'save', name: $('addName').value, pos: { ...pos, ...(dim ? { dim } : {}), portal: $('addPortal').checked } })) $('addForm').reset()
 })
 $('addBot').addEventListener('click', async () => {
   if (!$('addName').value.trim()) { $('placeMsg').className = 'err'; $('placeMsg').textContent = '장소 이름을 적어주세요'; return }
-  if (await placeApi({ action: 'savebot', name: $('addName').value })) $('addForm').reset()
+  if (await placeApi({ action: 'savebot', name: $('addName').value, portal: $('addPortal').checked })) $('addForm').reset()
 })
 
 // ---- item picker: chosen items as chips, plus a search box with a dropdown of every item the server knows ----
@@ -1974,7 +1988,7 @@ function drawMap () {
     if (m.goto) { const sz = unit; ctx.lineWidth = 3 * dpr; ctx.strokeStyle = '#ef4444'; ctx.beginPath(); ctx.moveTo(X(m.goto.x) - sz, Z(m.goto.z) - sz); ctx.lineTo(X(m.goto.x) + sz, Z(m.goto.z) + sz); ctx.moveTo(X(m.goto.x) + sz, Z(m.goto.z) - sz); ctx.lineTo(X(m.goto.x) - sz, Z(m.goto.z) + sz); ctx.stroke() }
     if (m.stay) box(m.stay.x, m.stay.z, unit * 1.6, 'rgba(22,163,74,.25)', '#16a34a')
     for (const c of m.chests) { box(c.x, c.z, unit, '#a0522d', '#fff'); if (MV.ppb >= 1) label(c.x, c.z, c.name, '#fcd9b6') }
-    for (const p of m.places) { box(p.x, p.z, unit, '#a855f7'); label(p.x, p.z, p.name, '#e9d5ff') }
+    for (const p of m.places) { box(p.x, p.z, unit, p.portal ? '#d946ef' : '#a855f7', p.portal ? '#3b0764' : undefined); label(p.x, p.z, p.portal ? `${p.name} (지옥문)` : p.name, p.portal ? '#f5d0fe' : '#e9d5ff') }
     entities(m)
     arrow(m.me.x, m.me.z, m.me.yaw, '#ffffff')
   }
@@ -1991,7 +2005,7 @@ function drawMap () {
     const named = MV.ppb >= 1 / 2
     for (const b of MV.others.bots || []) if (b.stay && b.world === MV.world && b.dim === MV.dim) { box(b.stay.x, b.stay.z, unit * 1.6, 'rgba(22,163,74,.25)', '#16a34a'); if (named) label(b.stay.x, b.stay.z, `${b.name} 지킬 자리`, '#86efac') }
     for (const c of MV.others.chests || []) { box(c.x, c.z, Math.max(unit, 6 * dpr), '#a0522d', '#fff'); if (MV.ppb >= 1) label(c.x, c.z, c.name, '#fcd9b6') }
-    for (const p of MV.others.places || []) { box(p.x, p.z, Math.max(unit, 7 * dpr), '#a855f7', '#fff'); if (named) label(p.x, p.z, p.name, '#e9d5ff') }
+    for (const p of MV.others.places || []) { box(p.x, p.z, Math.max(unit, 7 * dpr), p.portal ? '#d946ef' : '#a855f7', p.portal ? '#3b0764' : '#fff'); if (named) label(p.x, p.z, p.portal ? `${p.name} (지옥문)` : p.name, p.portal ? '#f5d0fe' : '#e9d5ff') }
   }
   // the area each bot is looking at (the chosen radius): a dashed square
   const R = mapRadius()

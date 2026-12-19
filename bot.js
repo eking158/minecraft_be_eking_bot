@@ -669,11 +669,20 @@ const chests = {
     return { name: real, chest: c }
   }
 }
+// a place's dimension (like a chest's): saved with it; old places without one are in the overworld
+const DIMS = ['overworld', 'nether', 'end']
+const placeDim = p => (DIMS.includes(p?.dim) ? p.dim : 'overworld')
 const places = {
+  // pos.dim: which dimension (else: the old place's when it's being moved, else where the bot is now);
+  // pos.portal: true for a nether portal (kept when moving it, false clears it)
   save (name, pos, by) {
     placesReady()
-    name = cleanPlaceName(name); pos = cleanPos(pos)
+    name = cleanPlaceName(name)
     const existing = findPlaceName(name)
+    const old = existing ? data.bookmarks[existing] : null
+    const dim = DIMS.includes(pos?.dim) ? pos.dim : old ? placeDim(old) : (DIMS.includes(current?.dimension?.()) ? current.dimension() : 'overworld')
+    const portal = pos?.portal !== undefined ? !!pos.portal : !!old?.portal
+    pos = { ...cleanPos(pos), ...(dim !== 'overworld' ? { dim } : {}), ...(portal ? { portal: true } : {}) }
     if (existing && existing !== name) delete data.bookmarks[existing]
     data.bookmarks[name] = pos
     data.placesVersion++; saveData(); placesChanged()
@@ -910,6 +919,7 @@ async function start () {
     get pitchTo () { return pitchTo },
     get placeableSlot () { return placeableSlot },
     get placeAt () { return placeAt },
+    get placeDim () { return placeDim },
     get places () { return places },
     get placeUnderFeet () { return placeUnderFeet },
     get planDrop () { return planDrop },
@@ -1876,7 +1886,7 @@ async function start () {
     for (const [, e] of state.entities) { // a player close by (not one of our bots): could be theirs, leave it
       if (e.name && e.name !== myName() && !isSibling(e.name) && e.pos && dist2d(e.pos, p) < 16) return false
     }
-    for (const pl of Object.values(data.bookmarks || {})) if (pl && Number.isFinite(pl.x) && dist2d(pl, p) < 100) return false // near a saved place (someone's home / farm)
+    for (const pl of Object.values(data.bookmarks || {})) if (pl && Number.isFinite(pl.x) && placeDim(pl) === state.world.dimension && dist2d(pl, p) < 100) return false // near a saved place (someone's home / farm)
     const bx = Math.floor(p.x); const by = Math.floor(p.y); const bz = Math.floor(p.z)
     for (let dx = -5; dx <= 5; dx++) for (let dz = -5; dz <= 5; dz++) for (let dy = -1; dy <= 2; dy++) {
       if (/fence|_wall$|fence_gate/.test(blockInfo(bx + dx, by + dy, bz + dz)?.name || '')) return false // a pen
@@ -2455,7 +2465,7 @@ async function start () {
         goto: gotoTarget ? { x: gotoTarget.x, z: gotoTarget.z } : null,
         stay: sameDim(stayHere()) ? stayHere() : null,
         chests: Object.entries(data.chests || {}).filter(([, c]) => sameDim(c) && near(c)).map(([name, c]) => ({ name, x: c.x + 0.5, z: c.z + 0.5 })),
-        places: Object.entries(data.bookmarks || {}).filter(([, p]) => p && Number.isFinite(p.x) && sameDim(p) && near(p)).map(([name, p]) => ({ name, ...at(p) })),
+        places: Object.entries(data.bookmarks || {}).filter(([, p]) => p && Number.isFinite(p.x) && sameDim(p) && near(p)).map(([name, p]) => ({ name, ...at(p), ...(p.portal ? { portal: true } : {}) })),
         road: D && roadHere() && dim === 'nether' ? { axis: D.axis, dir: D.dir, sx: D.sx, sz: D.sz, lat: D.lat, len: D.len, done: D.done, dug: D.dug ?? D.done } : null,
         doing: idleText(brain.describe())
       }
@@ -3040,8 +3050,8 @@ if (config.webPort !== 0 || MANAGED) {
           case 'savebot': { // "봇 위치로 저장"
             const p = current?.status().pos
             if (!p) throw new Error('봇이 월드에 없어서 위치를 몰라요')
-            const r = places.save(name, p, '웹')
-            return { ok: true, message: `'${r.name}' 을(를) 봇 위치로 저장했어요` }
+            const r = places.save(name, { ...p, dim: current.dimension(), portal: !!body.portal }, '웹') // (where the bot is: its dimension)
+            return { ok: true, message: `'${r.name}' ${r.pos.portal ? '지옥문을' : '장소를'} 봇 위치로 저장했어요` }
           }
           case 'remove':
             return { ok: true, message: `'${places.remove(name, '웹')}' 지웠어요` }
