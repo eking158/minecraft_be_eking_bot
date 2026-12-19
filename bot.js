@@ -1899,15 +1899,15 @@ async function start () {
     }
   }
   const keptMob = mob => !!mob.uid && (data.keptMobs || []).includes(mob.uid)
-  // 자연 스폰 몹 세기 (spawncap.js): how far the nearest player was when we first saw this mob, and whether it appeared
-  // right next to one (not natural) — remembered by unique id, so a reconnect doesn't make it natural again
+  // 몹 한도 세기 (spawncap.js): how far the nearest player was when we first saw this mob, and whether it appeared right
+  // next to one (persistent: an egg, a command...) or picked an item up — remembered by unique id, across reconnects
   function noteMobOrigin (mob) {
     if (!mob || !state.me.pos || NOT_A_MOB.test(shortName(mob.type))) return
     let d = dist3d(mob.pos, state.me.pos)
     for (const e of state.entities.values()) if (e.pos) d = Math.min(d, dist3d(mob.pos, e.pos))
     mob.firstD = d
     const before = data.spawnSeen?.[mob.uid]
-    if (before) { mob.appeared = before; return }
+    if (before) { mob.appeared = before; if (before.startsWith('pickup:')) mob.pickedLabel = itemLabel(before.slice(7)); return }
     const settled = !!state.settledAt && Date.now() - state.settledAt > (config.spawnSettleMs ?? SpawnCap.SETTLE_MS)
     const spawnerNear = () => { // (a few blocks round it only — whole chunks scanned for ten mobs at once slowed a fight)
       const w = state.world; const isSp = state.spawnerSids || (state.spawnerSids = new Map())
@@ -1923,9 +1923,27 @@ async function start () {
     if (!how) return
     mob.appeared = how
     data.spawnSeen = SpawnCap.keep(data.spawnSeen, mob.uid, how)
-    log('mob', `${mobLabel(shortName(mob.type))} 나타남: 플레이어에게서 ${d.toFixed(1)}블록 (${fmt(mob.pos)}) → 자연 스폰 아님${how === 'spawner' ? ' (스포너 옆)' : ''}`)
+    log('mob', `${mobLabel(shortName(mob.type))} 나타남: 플레이어에게서 ${d.toFixed(1)}블록 (${fmt(mob.pos)}) → ${how === 'spawner' ? '스포너 몹 (사라질 수 있음)' : '안 사라짐 (스폰 알·명령어·번식 등)'}`)
     if (!state.spawnSaveTimer) state.spawnSaveTimer = setTimeout(() => { state.spawnSaveTimer = null; saveData() }, 5000)
   }
+  // a mob's hands / armour (mob_equipment, mob_armor_equipment): something its kind never spawns with, or an item that
+  // comes after the mob's own gear, was picked up → that mob never despawns now (remembered like the above)
+  function noteMobGear (id, slot, item, where) {
+    const mob = state.mobs.get(String(id))
+    if (!mob || NOT_A_MOB.test(shortName(mob.type))) return
+    const nid = Number(item?.network_id) || 0
+    const name = nid ? state.items.get(nid) || `#${nid}` : null
+    mob.gear = mob.gear || {}
+    const changed = SpawnCap.pickedUp({ type: shortName(mob.type), gear: mob.gear, slot, id: nid, seenAt: mob.seenAddAt })
+    if (!changed && !(name && SpawnCap.oddGear(mob.type, name, where))) return
+    if (String(mob.appeared || '').startsWith('pickup')) return
+    mob.appeared = `pickup:${name}`; mob.pickedLabel = itemLabel(name)
+    data.spawnSeen = SpawnCap.keep(data.spawnSeen, mob.uid, mob.appeared)
+    log('mob', `${mobLabel(shortName(mob.type))}가 아이템을 주웠어요: ${mob.pickedLabel} (${fmt(mob.pos)}) → 안 사라짐`)
+    if (!state.spawnSaveTimer) state.spawnSaveTimer = setTimeout(() => { state.spawnSaveTimer = null; saveData() }, 5000)
+  }
+  client.on('mob_equipment', p => noteMobGear(p.runtime_entity_id, `${p.window_id}:${p.slot}`, p.item, 'hand'))
+  client.on('mob_armor_equipment', p => { for (const k of ['helmet', 'chestplate', 'leggings', 'boots', 'body']) noteMobGear(p.runtime_entity_id, k, p[k], k) })
   // an animal nobody keeps: see the list above
   function wildAnimal (mob) {
     if (mob.baby || mob.tamed || mob.leashed || mob.saddled || mob.chested || mob.inlove || mob.named || mob.owned || mob.no_ai) return false
@@ -2481,20 +2499,21 @@ async function start () {
   }
   const slotView = it => (it ? { id: it.name, name: itemLabel(it.name), count: it.count, food: FOOD.has(it.name) && !FOOD.get(it.name).risky, ...itemDetail(it) } : null)
 
-  // 자연 스폰 몹 세기: one mob → { nat, why } (spawncap.js); every mob we see → their unique ids, natural or not
+  // 몹 한도 세기: one mob → { keep (never despawns), why, cap, tick } (spawncap.js); every mob we see → their unique ids
   // tick: in a ticking chunk (near enough a player for the server's simulation distance) — only those count toward the cap
   const spawnPlayers = () => [state.me.pos, ...[...state.entities.values()].map(e => e.pos)].filter(Boolean)
   const simDistance = () => Number(config.simulationDistance) || SpawnCap.SIM_DEFAULT
   // cap: its kind counts toward the 200 (spawncap.js)
-  const spawnOf = (m, players = spawnPlayers()) => { const c = SpawnCap.classify({ ...m, type: shortName(m.type) }); return { nat: c.natural, why: c.why, cap: c.capped, tick: SpawnCap.ticking(m.pos, players, simDistance()) } }
+  // keep: never despawns (as far as we can tell)
+  const spawnOf = (m, players = spawnPlayers()) => { const c = SpawnCap.classify({ ...m, type: shortName(m.type) }); return { keep: c.persistent, why: c.why, cap: c.capped, tick: SpawnCap.ticking(m.pos, players, simDistance()) } }
   function spawnCount () {
-    const natural = []; const other = []; const outside = []; const players = spawnPlayers()
+    const gone = []; const kept = []; const outside = []; const players = spawnPlayers()
     for (const m of state.mobs.values()) {
       if (NOT_A_MOB.test(shortName(m.type)) || !m.uid) continue
       const s = spawnOf(m, players)
-      if (s.tick) (!s.cap ? outside : s.nat ? natural : other).push(m.uid)
+      if (s.tick) (!s.cap ? outside : s.keep ? kept : gone).push(m.uid)
     }
-    return { natural, other, outside }
+    return { gone, kept, outside }
   }
   // ---- what the terminal, reminders and web page use ----
   const api = {

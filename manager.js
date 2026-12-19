@@ -676,7 +676,7 @@ async function mapAll (url, res, sendJson) {
     if (data && data.dimension === dim && b.mapPos?.worldKey === world && data.spawn) spawnLists.push(data.spawn)
     if (!here || !data || data.dimension !== dim) continue
     const inR = e => Math.abs(e.x - me.x) <= R && Math.abs(e.z - me.z) <= R // (a cached answer may reach further)
-    for (const m of data.mobs || []) if (inR(m)) { const k = m.u || `${b.alias}:${m.x},${m.z}`; if (!(mobs.get(k)?.nat === false)) mobs.set(k, m) } // (one bot saw it appear by a player: not natural)
+    for (const m of data.mobs || []) if (inR(m)) { const k = m.u || `${b.alias}:${m.x},${m.z}`; if (!(mobs.get(k)?.keep === true)) mobs.set(k, m) } // (one bot saw it become persistent: persistent)
     for (const p of data.players || []) if (inR(p)) players.set(p.name, p)
     for (const it of data.items || []) if (inR(it)) items.set(it.u || `${b.alias}:${it.x},${it.z}`, it)
   }

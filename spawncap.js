@@ -1,20 +1,28 @@
-// 몹 한도 세기 (the web map tab: "한도에 드는 몹 15+@/200", under it "자연 스폰 12+@ · 자연 스폰 아님 3+@ · 한도 밖
-// 몹 4"). Bedrock's global mob cap (200) holds back environmental spawning only, but what fills it is every mob of a kind
-// with spawn rules in a ticking chunk — bred animals and named mobs too (MCPE-178663, MCPE-127387; minecraft.wiki
-// "Mob spawning": "Only mobs that have spawn rules count toward the global cap"). Kinds without spawn rules (villagers,
-// golems, traders, vexes, bosses) don't count at all. Natural or not is shown apart; the server never says how a mob
-// came to be, so without cheats a bot can only guess from what it sees:
-//  - marks of a player: a name tag, tamed, leashed, saddled, carrying a chest, in love (bred) → not natural
-//  - kinds that never spawn on their own (villagers, golems, traders, bosses, vexes...) → not natural
-//  - seen appearing within 24 blocks of a player, while the bot was settled where it is (not just joined, through a
-//    portal or teleported): natural spawning never happens that close (minecraft.wiki "Mob spawning": 24 to 44/128
-//    blocks from the player) — so it came out of an egg, a command, a spawner, breeding, a split slime or a
-//    conversion. Phantoms are the exception: they spawn right over a player who hasn't slept
-//  - anything else: natural (as far as we can tell)
-// Only mobs in ticking chunks are counted (see ticking below). Shared by bot.js (each mob) and manager.js (adding up what all the bots see, each mob once).
+// 몹 한도 세기 (the web map tab: "한도에 드는 몹 15+@/200", under it "사라질 수 있음 12+@ · 안 사라짐 3+@ · 한도 밖 몹 4").
+// Bedrock's global mob cap (200) holds back environmental spawning only, but what fills it is every mob of a kind with
+// spawn rules in a ticking chunk, however it came to be — bred animals and named mobs too (MCPE-178663, MCPE-127387;
+// minecraft.wiki "Mob spawning": "Only mobs that have spawn rules count toward the global cap"). Kinds without spawn
+// rules (villagers, golems, traders, vexes, bosses) don't count at all: 한도 밖.
+// What the game itself tells apart is persistence: a persistent mob never despawns, so it holds its place in the cap
+// for good; the others go when no player is near. The server doesn't send the persistence flag, so a bot guesses it
+// from what it can see (minecraft.wiki "Mob spawning", persistence):
+//  - always persistent kinds: villagers, golems, allays, sniffers, happy ghasts, shulkers, evokers, vindicators,
+//    piglin brutes, elder guardians, bosses
+//  - someone's: a name tag, tamed, leashed, saddled (ridden), carrying a chest, in love (bred)
+//  - picked up an item: holding or wearing something its kind never spawns with (SPAWN_GEAR: a zombie with a diamond
+//    sword, rotten flesh or netherite boots) — this finds mobs that picked things up before the bot came too; or seen
+//    with empty hands / other gear, then holding or wearing something new (later than the gear a mob comes with, see
+//    SPAWN_GEAR_MS). Witches drinking potions don't count
+//  - seen appearing within 24 blocks of a player while the bot was settled where it is: natural spawning never
+//    happens that close, so most likely a spawn egg, /summon or breeding (persistent). Spawner mobs (a spawner within
+//    a few blocks) despawn like natural ones; phantoms spawn right over a player
+//  - anything else: can despawn (natural spawns, zombified piglins out of a nether portal, spawner mobs...)
+// Only mobs in ticking chunks are counted (see ticking). Shared by bot.js (each mob) and manager.js (adding up what all
+// the bots see, each mob once).
 
 const NEAR = 24 // natural spawning: never closer to a player than this (blocks, spherical)
 const SETTLE_MS = 10000 // after joining / a portal / a teleport the server sends every mob round us at once
+const SPAWN_GEAR_MS = 3000 // equipment sent this soon after the mob itself: it came with it
 const MAX_KEPT = 5000
 const SIM_DEFAULT = 6 // the server's simulation distance (chunks): config.simulationDistance
 
@@ -41,42 +49,86 @@ const CAPPED = new Set([
   'pillager',
   'axolotl', 'cod', 'pufferfish', 'salmon', 'tropicalfish'
 ])
-const capped = type => CAPPED.has(String(type || '').replace(/^minecraft:/, ''))
+const short = t => String(t || '').replace(/^minecraft:/, '')
+const capped = type => CAPPED.has(short(type))
 
-// kinds that don't spawn naturally (each: why, shown on the map)
-const NEVER = {
-  villager: '주민', villager_v2: '주민', wandering_trader: '떠돌이 상인', trader_llama: '상인 라마',
-  iron_golem: '철 골렘', snow_golem: '눈 골렘', allay: '알레이', sniffer: '스니퍼', happy_ghast: '행복한 가스트', ghastling: '아기 가스트',
-  wither: '위더', ender_dragon: '엔더 드래곤', elder_guardian: '엘더 가디언', shulker: '셜커', warden: '워든', creaking: '삐걱이',
-  breeze: '브리즈', vex: '벡스', evocation_illager: '소환사', vindicator: '변명자', piglin_brute: '난폭한 피글린',
-  tadpole: '올챙이', npc: 'NPC', agent: '에이전트'
-}
+// always persistent (minecraft.wiki "Mob spawning": "Mobs with persistence do not despawn", the always-persistent list)
+const ALWAYS_KEPT = new Set(['villager', 'villager_v2', 'iron_golem', 'snow_golem', 'allay', 'sniffer', 'happy_ghast', 'ghastling', 'shulker',
+  'evocation_illager', 'vindicator', 'piglin_brute', 'elder_guardian', 'wither', 'ender_dragon', 'npc', 'agent'])
+const NO_PICKUP = new Set(['witch']) // (their hands change all the time: potions)
 const SPAWNS_NEAR_PLAYER = new Set(['phantom']) // (natural, though right by a player)
+
+// what each kind may come with when it spawns (Bedrock; a little wider than the game's tables where unsure, so a mob's
+// own gear is never taken for something it picked up): hand (main hand and off hand), armor (true: any leather /
+// chain / iron / gold / diamond piece, plus a carved pumpkin or jack o'lantern on the head at Halloween). Kinds not
+// here spawn with nothing: anything they hold was picked up (or put on them by a player: saddles, horse armor —
+// those are someone's anyway)
+const ARMOR = /^(leather|chainmail|iron|golden|diamond)_(helmet|chestplate|leggings|boots)$|^(carved_pumpkin|lit_pumpkin)$/
+const ZOMBIE = { hand: ['iron_sword', 'iron_shovel'], armor: true }
+const SKELETON = { hand: ['bow'], armor: true }
+const SPAWN_GEAR = {
+  zombie: ZOMBIE, husk: ZOMBIE, zombie_villager: ZOMBIE, zombie_villager_v2: ZOMBIE,
+  drowned: { hand: ['trident', 'fishing_rod', 'nautilus_shell'], armor: true },
+  skeleton: SKELETON, stray: SKELETON, bogged: SKELETON, parched: SKELETON,
+  wither_skeleton: { hand: ['stone_sword', 'bow'], armor: true },
+  zombie_pigman: { hand: ['golden_sword'], armor: true },
+  piglin: { hand: ['golden_sword', 'crossbow'], armor: true },
+  pillager: { hand: ['crossbow'], head: ['banner'] },
+  vindicator: { hand: ['iron_axe'], head: ['banner'] }, evocation_illager: { head: ['banner'] },
+  vex: { hand: ['iron_sword'] },
+  fox: { hand: ['emerald', 'rabbit_foot', 'rabbit_hide', 'egg', 'wheat', 'leather', 'feather'] }
+}
+// item: its short name; where: 'hand' | 'helmet' | 'chestplate' | 'leggings' | 'boots' | 'body'
+// → true when this kind never spawns with it (so it was picked up)
+function oddGear (type, item, where) {
+  const t = short(type); const it = short(item)
+  if (!it || it === 'air' || NO_PICKUP.has(t) || ALWAYS_KEPT.has(t)) return false
+  if (/^#\d+$/.test(it)) return false // (an item we can't name: don't guess)
+  const g = SPAWN_GEAR[t]
+  if (!g) return where === 'hand' // (a saddle, horse / wolf armour, a llama's carpet: put on by a player, seen as someone's already)
+  if (where === 'hand') return !(g.hand || []).includes(it)
+  if (where === 'helmet' && (g.head || []).some(h => it === h || it.endsWith('_' + h))) return false
+  return where === 'body' ? true : !(g.armor && ARMOR.test(it))
+}
 
 const FLAG_WHY = [['named', '이름표'], ['tamed', '길들임'], ['owned', '길들임'], ['sitting', '길들임'], ['leashed', '목줄'], ['saddled', '안장'], ['chested', '상자를 멤'], ['inlove', '번식']]
 
-// mob: { type (short id), named, tamed, ... , appeared: 'near' | 'spawner' | undefined }
-// → { natural: bool, why: Korean text, capped: counts toward the global cap }
+// mob: { type, named, tamed, ..., appeared: 'near' | 'spawner' | 'pickup' | 'pickup:<item>' | undefined, pickedLabel }
+// → { persistent: bool, why: Korean text ('' when nothing to say), capped: counts toward the global cap }
 function classify (mob) {
-  const t = String(mob.type || '').replace(/^minecraft:/, '')
+  const t = short(mob.type)
   const c = capped(t)
-  if (NEVER[t]) return { natural: false, why: '자연 스폰으로 안 생기는 몹', capped: c }
-  for (const [k, ko] of FLAG_WHY) if (mob[k]) return { natural: false, why: ko, capped: c }
-  if (mob.appeared === 'spawner') return { natural: false, why: '스포너 옆에서 나타남', capped: c }
-  if (mob.appeared === 'near') return { natural: false, why: `플레이어 ${NEAR}블록 안에서 나타남 (스폰 알·명령어·번식·변신 등)`, capped: c }
-  if (Number.isFinite(mob.firstD)) return { natural: true, why: `처음 볼 때 플레이어에게서 ${Math.round(mob.firstD)}블록`, capped: c }
-  return { natural: true, why: '봇이 오기 전부터 있던 몹', capped: c }
+  const kept = why => ({ persistent: true, why, capped: c })
+  if (ALWAYS_KEPT.has(t)) return kept('원래 안 사라지는 몹')
+  for (const [k, ko] of FLAG_WHY) if (mob[k]) return kept(ko)
+  const a = String(mob.appeared || '')
+  if (a.startsWith('pickup')) return kept(mob.pickedLabel ? `아이템 주움: ${mob.pickedLabel}` : '아이템 주움')
+  if (a === 'near') return kept(`플레이어 ${NEAR}블록 안에서 나타남 (스폰 알·명령어·번식 등)`)
+  if (a === 'spawner') return { persistent: false, why: '스포너 몹', capped: c }
+  return { persistent: false, why: '', capped: c }
 }
 
 // a mob just sent to us (add_entity): did it appear close by? settled: the bot has been where it is for a while;
 // d: how far the nearest player (a bot too) is; spawnerNear: a spawner block within a few blocks of it
 function appeared ({ type, d, settled, spawnerNear }) {
   if (!settled || !Number.isFinite(d) || d >= NEAR) return undefined
-  if (SPAWNS_NEAR_PLAYER.has(String(type || '').replace(/^minecraft:/, ''))) return undefined
+  if (SPAWNS_NEAR_PLAYER.has(short(type))) return undefined
   return spawnerNear ? 'spawner' : 'near'
 }
 
-// remember mobs seen appearing (unique id → 'near' | 'spawner'): a mob keeps its unique id across reconnects
+// mob_equipment / mob_armor_equipment for a mob: gear = { [slot]: item network id } as the mob has it now (kept on
+// the mob), slot / id: what just came; seenAt: when the mob itself was sent to us. → true when it picked something up
+// (a slot that was empty or held something else now holds an item, later than the mob's own gear arrives)
+function pickedUp ({ type, gear, slot, id, seenAt, now = Date.now() }) {
+  const before = gear[slot] || 0
+  gear[slot] = id || 0
+  if (!id || id === before) return false
+  if (NO_PICKUP.has(short(type)) || ALWAYS_KEPT.has(short(type))) return false
+  return now - (seenAt || 0) > SPAWN_GEAR_MS
+}
+
+// remember what we saw happen to a mob (unique id → 'near' | 'spawner' | 'pickup:<item>'): a mob keeps its unique id
+// across reconnects
 function keep (store, uid, how) {
   if (!uid || !how) return store || {}
   const out = { ...(store || {}) }
@@ -86,15 +138,16 @@ function keep (store, uid, how) {
   return out
 }
 
-// the manager: every bot's { natural: [uid], other: [uid], outside: [uid] } in one world and dimension (ticking chunks
-// only; natural / other: kinds that count toward the cap, outside: kinds that don't) → counts, each mob once (one bot
-// saw it appear next to a player: not natural, whatever the others think). total = natural + other: what fills the 200
+// the manager: every bot's { gone: [uid], kept: [uid], outside: [uid] } in one world and dimension (ticking chunks
+// only; gone / kept: kinds that count toward the cap — can despawn / never despawns; outside: kinds that don't count)
+// → counts, each mob once (one bot saw it become persistent: persistent, whatever the others think).
+// total = gone + kept: what fills the 200
 function addUp (lists) {
-  const other = new Set(); const natural = new Set(); const outside = new Set()
+  const kept = new Set(); const gone = new Set(); const outside = new Set()
   for (const l of lists) for (const u of l?.outside || []) outside.add(String(u))
-  for (const l of lists) for (const u of l?.other || []) if (!outside.has(String(u))) other.add(String(u))
-  for (const l of lists) for (const u of l?.natural || []) if (!other.has(String(u)) && !outside.has(String(u))) natural.add(String(u))
-  return { total: natural.size + other.size, natural: natural.size, other: other.size, outside: outside.size }
+  for (const l of lists) for (const u of l?.kept || []) if (!outside.has(String(u))) kept.add(String(u))
+  for (const l of lists) for (const u of l?.gone || []) if (!kept.has(String(u)) && !outside.has(String(u))) gone.add(String(u))
+  return { total: gone.size + kept.size, gone: gone.size, kept: kept.size, outside: outside.size }
 }
 
-module.exports = { NEAR, SETTLE_MS, SIM_DEFAULT, NEVER, CAPPED, capped, classify, appeared, ticking, keep, addUp }
+module.exports = { NEAR, SETTLE_MS, SPAWN_GEAR_MS, SIM_DEFAULT, CAPPED, ALWAYS_KEPT, SPAWN_GEAR, capped, classify, appeared, pickedUp, oddGear, ticking, keep, addUp }
