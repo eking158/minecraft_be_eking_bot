@@ -1,7 +1,7 @@
 // !suicide: dying on purpose without cheats (deep water, a deadly drop, or a pillar of blocks to jump off).
 // The fake server places blocks we click and "kills" us when we end up at the bottom.  Run: node test/suicide-test.js
 const { loadBot, tester } = require('./mock')
-const m = loadBot({ port: 18098 })
+const m = loadBot({ port: 18106 })
 const { check, done } = tester(m.print)
 const dirtItem = n => ({ network_id: 502, count: n, metadata: 0, has_stack_id: true, stack_id: 5, block_runtime_id: 0, extra: { has_nbt: false, can_place_on: [], can_destroy: [] } })
 const EMPTY = { network_id: 0 }

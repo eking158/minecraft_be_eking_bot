@@ -433,7 +433,11 @@ npm start
 
 ## 테스트
 게임 없이 돌아가는 테스트예요 (가짜 서버에 진짜 봇 코드를 붙여 확인).
+봇이 실제 시간으로 걷고 파서 전부 하면 한 줄로 20분쯤 걸려요. `npm test` 는 `test/*-test.js` 를 동시에 여러 개(기본: CPU 코어 절반, 최대 8개) 돌리고, 실패한 테스트만 출력을 보여줘요.
 ```bash
+npm test                  # 전부 동시에 (가장 긴 combat 테스트 시간쯤 걸려요)
+npm test -- combat nav    # 파일 이름에 그 낱말이 든 테스트만
+TEST_JOBS=1 npm test      # 예전처럼 하나씩
 node test/path-test.js   # 길찾기
 node test/nav-test.js    # 봇 전체 이동: 벽, 문, 달리기, 수영, 크리퍼, 경로, 탐험, 사다리
 node test/web-test.js    # 웹 비밀번호, 터널, 접속/끊기, Xbox 계정 로그인·전환·로그아웃
