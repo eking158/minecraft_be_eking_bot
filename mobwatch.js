@@ -44,13 +44,15 @@ function hitText ({ who, radius, ko, count }) {
   return `${who} 주변 ${radius}블록 이내에 ${withI(what)} 있습니다`
 }
 
-// new hits (not told before in this world) grouped per name: [{ text, keys }]; seen ({ key: time }) is updated
-function takeHits (seen, who, hits, now = Date.now()) {
+// new hits (not told before in this world) grouped per name: the lines to say; seen ({ key: time }) is updated;
+// newKeys (when given) gets the keys told now (the bot that told keeps an eye on those mobs — goneText)
+function takeHits (seen, who, hits, now = Date.now(), newKeys = null) {
   const groups = new Map()
   for (const h of hits || []) {
     const key = String(h.key || '')
     if (!key || seen[key]) continue
     seen[key] = now
+    if (newKeys) newKeys.push(key)
     const g = groups.get(h.ko) || { ko: h.ko, radius: h.radius, count: 0, pos: h.pos, d: Infinity }
     g.count++
     if ((h.d ?? 0) < g.d) { g.d = h.d ?? 0; g.pos = h.pos }
@@ -60,6 +62,29 @@ function takeHits (seen, who, hits, now = Date.now()) {
   if (keys.length > MAX_SEEN) for (const k of keys.sort((a, b) => seen[a] - seen[b]).slice(0, keys.length - MAX_SEEN)) delete seen[k]
   return [...groups.values()].map(g => hitText({ who, ...g }))
 }
+
+// A watched mob that was told about and then went out of the bot's sight (asked for 2026-12-19: a zombie nautilus
+// told at 6:55 was gone from the map before 7:17, and the logs couldn't say why). why: 'died' (its death animation
+// came first), 'far' (the server stopped sending it: out of the bot's view — it went off, or the bot did), 'despawn'
+// (gone while close to the bot without dying: the server removed it). Coordinates stay out of the chat / Discord
+// line (asked for 2026-12-18) — they go to the log and the map's "last seen" marks.
+const GONE_FAR = 96 // (blocks from the bot: farther than this the server just stops sending it)
+function goneWhy ({ died, d }) { return died ? 'died' : d >= GONE_FAR ? 'far' : 'despawn' }
+function goneText ({ who, ko, d, why, mins }) {
+  const dist = `${Math.round(d)}블록`
+  const since = mins >= 1 ? ` (알린 지 ${Math.round(mins)}분)` : ''
+  if (why === 'died') return `${withI(ko)} 죽었어요 · ${who}에서 ${dist}${since}`
+  if (why === 'far') return `${withI(ko)} ${who}에게서 ${dist} 멀어져서 안 보여요${since}`
+  return `${withI(ko)} ${who} ${dist} 앞에서 사라졌어요 (죽지 않았는데 없어짐: 서버가 없앤 것 같아요)${since}`
+}
+// the map's "last seen" marks: kept an hour, the newest 30 per list
+const GONE_KEEP_MS = 60 * 60 * 1000
+function keepGone (list, rec, now = Date.now()) {
+  const out = (list || []).filter(g => now - g.at < GONE_KEEP_MS && !(g.u && g.u === rec.u))
+  out.push(rec)
+  return out.slice(-30)
+}
+const freshGone = (list, now = Date.now()) => (list || []).filter(g => now - g.at < GONE_KEEP_MS)
 
 function cleanList (list) {
   if (!Array.isArray(list)) throw new Error('몹 알림 목록이 이상해요')
@@ -106,4 +131,4 @@ function watchCommand (args, list, catalog, prefix = '!') {
   return { list: next, msg: `${had ? '바꿨어요' : '추가했어요'}: 주변 ${radius}블록 이내에 ${withI(`'${name}'`)} 보이면 알릴게요. 지금: ${listText(next)}` }
 }
 
-module.exports = { RADIUS_DEFAULT, RADIUS_MAX, knownTerm, matches, hitText, takeHits, cleanList, watchCommand, listText, withI }
+module.exports = { RADIUS_DEFAULT, RADIUS_MAX, GONE_FAR, knownTerm, matches, hitText, takeHits, goneWhy, goneText, keepGone, freshGone, cleanList, watchCommand, listText, withI }

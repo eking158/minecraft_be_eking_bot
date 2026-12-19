@@ -358,6 +358,7 @@
         <span><svg width="12" height="12" viewBox="0 0 12 12" style="vertical-align:-1px;margin-right:4px"><path d="M6 1 L11 11 L6 8 L1 11 Z" fill="#ffffff" stroke="#111" stroke-width="1.5"/></svg><span class="maponlyshow">봇 (화살표가 보는 방향, 옆에 이름)</span><span class="maponlyhide">이 봇 (화살표가 보는 방향)</span></span>
         <span class="maponlyhide"><svg width="12" height="12" viewBox="0 0 12 12" style="vertical-align:-1px;margin-right:4px"><path d="M6 1 L11 11 L6 8 L1 11 Z" fill="#facc15" stroke="#111" stroke-width="1.5"/></svg>다른 봇 (멀면 얼굴)</span>
         <span><img src="mc/tex/entity/player/wide/steve.png" alt="" style="object-fit:none;object-position:-8px -8px;width:8px;height:8px;transform:scale(1.75);margin:0 8px 0 3px">플레이어 (스킨 얼굴)</span>
+        <span><i style="background:transparent;border:2px dashed #9ca3af;width:8px;height:8px"></i>모을 몹 마지막 위치 (알린 몹이 안 보이게 된 곳, 1시간)</span>
         <span><i style="background:#ffc828;border-radius:0"></i>지옥 도로 (조약돌·심층암 조약돌·심층암, 높이 15 근처)</span>
         <span><i style="background:#c0261b;border-radius:0"></i>적대 몹 (빨간 테두리 얼굴)</span>
         <span><i style="background:#d08a10;border-radius:0"></i>중립 몹 (주황 테두리)</span>
@@ -1976,6 +1977,13 @@ function mapInfo () {
 }
 let mapCssW = 0 // (the canvas's width on the page: read once, again on a resize — reading it makes the browser lay out)
 window.addEventListener('resize', () => { mapCssW = 0; requestDraw() })
+// 모을 몹 told and then gone out of sight (mobwatch.js): the map tab gets them from the manager, a bot's page from the bot
+const GONE_WHY = { died: '죽음', far: '멀어져서 안 보임', despawn: '가까이서 사라짐 (서버가 없앤 듯)' }
+function goneMarks () {
+  const list = MAP_ONLY ? (MV.others && MV.others.world === MV.world && MV.others.dim === MV.dim ? MV.others.watchGone : null) : (sameWorld() ? MV.live?.watchGone : null)
+  return Array.isArray(list) ? list : []
+}
+const goneAgo = g => { const m = Math.round((Date.now() - g.at) / 60000); return m < 1 ? '방금' : `${m}분 전` }
 function drawMap () {
   const cv = cvMap; const ctx = cv.getContext('2d')
   if ($('wmRoadBox').hidden !== (MV.dim !== 'nether')) showRoadBox() // (the dimension also changes by itself: following a bot)
@@ -2104,6 +2112,13 @@ function drawMap () {
     for (const c of MV.others.chests || []) { box(c.x, c.z, Math.max(unit, 6 * dpr), '#a0522d', '#fff'); if (MV.ppb >= 1) label(c.x, c.z, c.name, '#fcd9b6') }
     for (const p of MV.others.places || []) { box(p.x, p.z, Math.max(unit, 7 * dpr), p.portal ? '#d946ef' : '#a855f7', p.portal ? '#3b0764' : '#fff'); if (named) label(p.x, p.z, p.portal ? `${p.name} (지옥문)` : p.name, p.portal ? '#f5d0fe' : '#e9d5ff') }
   }
+  // told 모을 몹 that went out of sight: their last spot (a dashed grey circle with ✕, an hour) and why
+  for (const g of goneMarks()) {
+    const r = Math.max(unit * 1.2, 7 * dpr); const x = X(g.x); const z = Z(g.z)
+    ctx.save(); ctx.setLineDash([4 * dpr, 3 * dpr]); ctx.lineWidth = 2 * dpr; ctx.strokeStyle = '#e5e7eb'; ctx.beginPath(); ctx.arc(x, z, r, 0, Math.PI * 2); ctx.stroke(); ctx.restore()
+    ctx.lineWidth = 2 * dpr; ctx.strokeStyle = '#f87171'; ctx.beginPath(); ctx.moveTo(x - r * 0.5, z - r * 0.5); ctx.lineTo(x + r * 0.5, z + r * 0.5); ctx.moveTo(x + r * 0.5, z - r * 0.5); ctx.lineTo(x - r * 0.5, z + r * 0.5); ctx.stroke()
+    if (MV.ppb >= 1 / 2) label(g.x, g.z, `${g.ko} 마지막 위치 (${goneAgo(g)})`, '#e5e7eb')
+  }
   // the area each bot is looking at (the chosen radius): a dashed square
   const R = mapRadius()
   const ring = (x, z) => { ctx.save(); ctx.setLineDash([6 * dpr, 4 * dpr]); ctx.lineWidth = 2 * dpr; ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.strokeRect(X(x - R), Z(z - R), 2 * R * ppb, 2 * R * ppb); ctx.restore() }
@@ -2183,6 +2198,7 @@ async function mapClick (e) {
   for (const p of MV.others?.places || []) if (at(p)) saved.push(`${p.portal ? '지옥문' : '장소'} '${p.name}'`)
   for (const c of MV.others?.chests || []) if (at(c)) saved.push(`상자 '${c.name}'`)
   for (const b of MV.others?.bots || []) if (b.stay && b.world === MV.world && b.dim === MV.dim && at(b.stay)) saved.push(`${b.name} 지킬 자리`)
+  for (const g of goneMarks()) if (Math.abs(g.x - (bx + 0.5)) <= Math.max(2, near) && Math.abs(g.z - (bz + 0.5)) <= Math.max(2, near)) saved.push(`${g.ko} 마지막 위치 ${g.x}, ${g.y}, ${g.z} (${goneAgo(g)}, ${GONE_WHY[g.why] || '안 보임'} · ${g.who}에서 ${Math.round(g.d)}블록)`)
   if (saved.length) parts.push(saved.join(', '))
   if (bots) parts.push(`봇: ${bots}`); if (players) parts.push(`플레이어: ${players}`); if (mobs) parts.push(`몹: ${mobs}`); if (items) parts.push(`아이템: ${items}`)
   if (!bots && !players && !mobs && !items) parts.push('엔티티 없음')

@@ -92,6 +92,22 @@ const waitPosted = async (since, re, ms = 4000) => (await m.waitFor(() => re.tes
   await m.wait(1200) // (data.json is written a little later)
   const seenW = Object.values(JSON.parse(require('fs').readFileSync(require('path').join(m.tmp, 'data.json'), 'utf8')).mobWatch?.seen || {})[0] || {}
   check('… remembered in data.json', Object.keys(seenW).sort().join() === '샴 고양이|-954,샴 고양이|-955', JSON.stringify(seenW))
+  // told cats going out of sight: died / removed close by / gone far — Discord (no coordinates), the map's marks
+  const gone = async (fn, re) => { const k = sent.length; fn(); return waitPosted(k, re) }
+  out = await gone(() => { m.client.emit('entity_event', { runtime_entity_id: 954n, event_id: 'death_animation', data: 0 }); m.client.emit('remove_entity', { entity_id_self: -954n }) }, /🔕/)
+  check('a told cat dies: "죽었어요", no coordinates', /🔕 모을 몹: 샴 고양이가 죽었어요 · .+에서 \d+블록/.test(out) && !/7\.5|4\.5/.test(out) && !/@everyone/.test(out), out)
+  out = await gone(() => m.client.emit('remove_entity', { entity_id_self: -955n }), /🔕/)
+  check('… one removed close by without dying: "사라졌어요 (서버가 없앤 것 같아요)"', /샴 고양이가 .+ \d+블록 앞에서 사라졌어요 \\?\(죽지 않았는데 없어짐/.test(out), out)
+  cat(956, 8.5, 0.5); await waitPosted(sent.length, /있습니다/)
+  m.client.emit('move_entity', { runtime_entity_id: 956n, position: { x: 140.5, y: 64, z: 0.5 }, rotation: { yaw: 0, pitch: 0, head_yaw: 0 } }); await m.wait(200)
+  out = await gone(() => m.client.emit('remove_entity', { entity_id_self: -956n }), /🔕/)
+  check('… one that went off far: "멀어져서 안 보여요"', /샴 고양이가 .+에게서 1\d\d블록 멀어져서 안 보여요/.test(out), out)
+  n = sent.length
+  m.client.emit('remove_entity', { entity_id_self: -953n }) // (the white cat: never told)
+  await m.wait(800)
+  check('… a mob never told: nothing', sent.length === n)
+  const mapG = await (await fetch("http://127.0.0.1:18096/api/map?r=16")).json()
+  check('… the page\'s map: their last spots, with why', mapG.watchGone?.map(g => `${g.why}@${Math.round(g.x)}`).join() === 'died@8,despawn@7,far@141', JSON.stringify(mapG.watchGone))
   check('!watch remove', (await chatCmd('!watch remove 샴 고양이', /뺐어요/)).includes("'샴 고양이' 알림을 뺐어요"))
 
   n = sent.length

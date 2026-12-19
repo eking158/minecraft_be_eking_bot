@@ -311,6 +311,8 @@ if (!data.mobWatch.seen || typeof data.mobWatch.seen !== 'object') data.mobWatch
 let watchList = []
 if (!MANAGED) { try { watchList = MobWatch.cleanList(data.mobWatch.list || []) } catch { watchList = [] } }
 const watchSent = new Set() // "<term>|<mob uid>" handed on this run (managed: the manager knows which were told before)
+const watchTrack = new Map() // mob unique id → { key, ko, at }: told mobs we keep an eye on until they're gone
+let watchGoneMarks = [] // the map's "last seen" marks of told mobs that went out of sight (mobwatch.js keepGone; an hour)
 function watchCmd (args, reply) {
   const r = MobWatch.watchCommand(args, watchList, WATCH_CATALOG, PREFIX)
   if (r.list || r.reset) setWatch(r.list || watchList, !!r.reset, '명령어')
@@ -1639,6 +1641,7 @@ async function start () {
     const id = String(p.runtime_entity_id)
     if (p.event_id === 'arm_swing') noteSwing(id)
     if (p.event_id === 'hurt_animation' && state.mobs.has(id)) onMobHurt(id)
+    if (p.event_id === 'death_animation' && state.mobs.has(id)) state.mobs.get(id).diedAt = Date.now() // (a watched mob gone: it died)
     if (isBoatType(state.mobs.get(id)?.type) && state.me.pos && dist3d(state.mobs.get(id).pos, state.me.pos) < 8) log('boat', `보트 반응: ${p.event_id}`)
   })
 
@@ -1695,7 +1698,7 @@ async function start () {
     if (e) { state.names.delete(e.name.toLowerCase()); state.entities.delete(id) }
     const goneMob = state.mobs.get(id)
     state.mobs.delete(id)
-    if (goneMob) onMobGone(id, goneMob)
+    if (goneMob) { onMobGone(id, goneMob); watchGone(goneMob) }
     // an item on the ground vanished without being picked up: usually the server merged it into a stack of the
     // same item next to it, so add its count there (picking that one up then gives the right number)
     const gone = state.droppedItems.get(id)
@@ -2087,16 +2090,41 @@ async function start () {
       const key = `${term.name}|${mob.uid}`
       if (watchSent.has(key)) continue
       watchSent.add(key)
-      hits.push({ key, ko: it.ko, radius: term.radius, pos: { x: +mob.pos.x.toFixed(1), y: +mob.pos.y.toFixed(1), z: +mob.pos.z.toFixed(1) }, d: +d.toFixed(1) }) // (mobs: feet)
+      hits.push({ key, u: mob.uid, ko: it.ko, radius: term.radius, pos: { x: +mob.pos.x.toFixed(1), y: +mob.pos.y.toFixed(1), z: +mob.pos.z.toFixed(1) }, d: +d.toFixed(1) }) // (mobs: feet)
     }
     if (!hits.length) return
-    if (MANAGED) return ipcSend({ t: 'mobWatchHits', worldKey: wk, who: myName(), hits }) // (it says them back)
+    // (the coordinates: in the log only — not in the chat / Discord line, asked for 2026-12-18)
+    for (const h of hits) log('mob', `모을 몹 위치: ${h.ko} ${fmt(h.pos)} (봇에서 ${h.d}블록, ${state.world.dimension || 'overworld'})`)
+    const track = keys => {
+      for (const h of hits) if (keys.includes(h.key)) watchTrack.set(h.u, { key: h.key, ko: h.ko, at: Date.now() })
+      while (watchTrack.size > 500) watchTrack.delete(watchTrack.keys().next().value) // (the oldest: long gone without us seeing it go)
+    }
+    if (MANAGED) { track(hits.map(h => h.key)); return ipcSend({ t: 'mobWatchHits', worldKey: wk, who: myName(), hits }) } // (it says them back; it only takes "gone" from the bot that told)
     const seen = data.mobWatch.seen[wk] = data.mobWatch.seen[wk] || {}
-    const lines = MobWatch.takeHits(seen, myName(), hits)
+    const told = []
+    const lines = MobWatch.takeHits(seen, myName(), hits, Date.now(), told)
+    track(told)
     if (!lines.length) return
     saveData()
     watchSay(lines)
     discordOut('watch', lines.map(l => `🔔 ${escapeMd(l)}`).join('\n'))
+  }
+  // a told mob went out of sight (remove_entity): why (died / out of view / removed close by), its last spot to the log
+  // and the map, a line (no coordinates) to Discord — under the manager it posts it (once, from the bot that told)
+  function watchGone (mob) {
+    const t = mob?.uid && watchTrack.get(mob.uid)
+    if (!t) return
+    watchTrack.delete(mob.uid)
+    if (!mob.pos || !state.me.pos) return
+    const d = dist3d(mob.pos, state.me.pos); const now = Date.now()
+    const why = MobWatch.goneWhy({ died: mob.diedAt && now - mob.diedAt < 10000, d })
+    const mins = (now - t.at) / 60000
+    const rec = { u: mob.uid, ko: t.ko, x: +mob.pos.x.toFixed(1), y: +mob.pos.y.toFixed(1), z: +mob.pos.z.toFixed(1), dim: state.world.dimension || 'overworld', worldKey: shared.worldKey || '?', at: now, why, d: +d.toFixed(1), who: myName() }
+    const text = MobWatch.goneText({ who: myName(), ko: t.ko, d, why, mins })
+    log('alert', `모을 몹: ${text} · 마지막 위치 ${fmt(rec)} (${rec.dim})`)
+    watchGoneMarks = MobWatch.keepGone(watchGoneMarks, rec)
+    if (MANAGED) ipcSend({ t: 'mobWatchGone', key: t.key, rec, mins })
+    else discordOut('alert', `🔕 모을 몹: ${escapeMd(text)} (마지막 위치는 웹 지도에)`)
   }
   function watchSay (lines) { // (game chat; the Discord part goes with @everyone)
     for (const l of lines.slice(0, 3)) say(l, false)
@@ -2497,6 +2525,7 @@ async function start () {
         path: state.nav?.path ? state.nav.path.slice(state.nav.i || 0, (state.nav.i || 0) + 300).map(p => ({ x: p.x + 0.5, z: p.z + 0.5 })) : [],
         goto: gotoTarget ? { x: gotoTarget.x, z: gotoTarget.z } : null,
         stay: sameDim(stayHere()) ? stayHere() : null,
+        watchGone: MobWatch.freshGone(watchGoneMarks).filter(g => g.worldKey === (shared.worldKey || '?') && g.dim === dim), // (told mobs' last spots)
         chests: Object.entries(data.chests || {}).filter(([, c]) => sameDim(c) && near(c)).map(([name, c]) => ({ name, x: c.x + 0.5, z: c.z + 0.5 })),
         places: Object.entries(data.bookmarks || {}).filter(([, p]) => p && Number.isFinite(p.x) && sameDim(p) && near(p)).map(([name, p]) => ({ name, ...at(p), ...(p.portal ? { portal: true } : {}) })),
         road: D && roadHere() && dim === 'nether' ? { axis: D.axis, dir: D.dir, sx: D.sx, sz: D.sz, lat: D.lat, len: D.len, done: D.done, dug: D.dug ?? D.done } : null,

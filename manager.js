@@ -74,6 +74,8 @@ mgr.common = { settings: null, learned: {}, ...(mgr.common || {}) }
 // 모을 몹 알림 (mobwatch.js, asked for 2026-12-18): one list for all bots; seen: per world, which mobs were told already
 mgr.mobWatch = { list: [], seen: {}, ...(mgr.mobWatch || {}) }
 try { mgr.mobWatch.list = MobWatch.cleanList(mgr.mobWatch.list) } catch { mgr.mobWatch.list = [] }
+const watchTellers = new Map() // "<term>|<mob uid>" → the bot that told it (this run): who reports it gone
+const watchGone = {} // world key → the "last seen" marks of told mobs gone out of sight (an hour; the map tab draws them)
 function setMobWatch (list, reset, by) {
   mgr.mobWatch.list = MobWatch.cleanList(list)
   if (reset) mgr.mobWatch.seen = {}
@@ -261,13 +263,28 @@ function onBotMessage (bot, msg) {
       const key = String(msg.worldKey || '')
       if (!key || !Array.isArray(msg.hits)) break
       const seen = mgr.mobWatch.seen[key] = mgr.mobWatch.seen[key] || {}
-      const lines = MobWatch.takeHits(seen, String(msg.who || bot.state.gamertag || bot.alias), msg.hits.slice(0, 200))
+      const told = []
+      const lines = MobWatch.takeHits(seen, String(msg.who || bot.state.gamertag || bot.alias), msg.hits.slice(0, 200), Date.now(), told)
+      for (const k of told) watchTellers.set(k, bot.alias) // (its "gone" is taken from this bot only)
+      while (watchTellers.size > 2000) watchTellers.delete(watchTellers.keys().next().value)
       if (!lines.length) break
       save()
       bot.send({ t: 'mobWatchSay', lines })
       const w = worldsInUse().size > 1 && bot.state.world ? `[${escapeMd(bot.state.world)}] ` : ''
       discord.send(lines.map(l => `🔔 ${w}${escapeMd(l)}`).join('\n'), { everyone: true })
       log('info', `[${bot.alias}] 모을 몹: ${lines.join(' / ')}`)
+      break
+    }
+    case 'mobWatchGone': { // a told mob went out of the sight of the bot that told: Discord (no coordinates), the map's mark
+      const r = msg.rec
+      if (!r || watchTellers.get(String(msg.key)) !== bot.alias) break
+      watchTellers.delete(String(msg.key))
+      const wk = String(r.worldKey || '')
+      watchGone[wk] = MobWatch.keepGone(watchGone[wk], { u: String(r.u || ''), ko: String(r.ko || '?'), x: Number(r.x), y: Number(r.y), z: Number(r.z), dim: String(r.dim || 'overworld'), at: Number(r.at) || Date.now(), why: String(r.why || ''), d: Number(r.d) || 0, who: String(r.who || bot.alias) })
+      const text = MobWatch.goneText({ who: String(r.who || bot.alias), ko: String(r.ko || '?'), d: Number(r.d) || 0, why: r.why, mins: Number(msg.mins) || 0 })
+      const w = worldsInUse().size > 1 && bot.state.world ? `[${escapeMd(bot.state.world)}] ` : ''
+      discord.send(`🔕 ${w}모을 몹: ${escapeMd(text)} (마지막 위치는 웹 지도에)`)
+      log('info', `[${bot.alias}] 모을 몹: ${text} · 마지막 위치 ${r.x}, ${r.y}, ${r.z} (${r.dim})`)
       break
     }
     case 'learned': { // a bot found out how this server wants something done (or that it stopped working): to all
@@ -664,7 +681,8 @@ async function mapAll (url, res, sendJson) {
   const sameDim = o => (o?.dim || 'overworld').replace('the_end', 'end') === dim.replace('the_end', 'end')
   const places = Object.entries(mgr.places?.[world] || {}).filter(([, p]) => p && Number.isFinite(p.x) && sameDim(p)).map(([name, p]) => ({ name, x: p.x, z: p.z, ...(p.portal ? { portal: true } : {}) }))
   const chests = Object.entries(mgr.chests?.[world] || {}).filter(([, c]) => c && Number.isFinite(c.x) && sameDim(c)).map(([name, c]) => ({ name, x: c.x + 0.5, z: c.z + 0.5 }))
-  sendJson(200, { r: R, bots, mobs: [...mobs.values()], players: [...players.values()], items: [...items.values()], places, chests })
+  const gone = MobWatch.freshGone(watchGone[world]).filter(g => sameDim(g))
+  sendJson(200, { r: R, bots, mobs: [...mobs.values()], players: [...players.values()], items: [...items.values()], places, chests, watchGone: gone })
 }
 // the map tab's places and chests, per world (kept here for all the bots); a version so the page redraws only on change
 const fp = o => { const t = JSON.stringify(o || {}); let h = 0; for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return `${t.length}:${h}` }

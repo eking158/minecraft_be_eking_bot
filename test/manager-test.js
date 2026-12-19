@@ -183,6 +183,23 @@ const term = line => { const out = []; M.terminalLine(line, x => out.push(x)); r
     M.onBotMessage(b2, { t: 'mobWatchHits', worldKey: 'host|w1', who: 'GT-봇2', hits: [hit] })
     await wait(1200)
     check('… the same mob seen by another bot: not told again', sent.length === nW && !(await received(b2.alias, 'mobWatchSay')).length)
+    // the told mob goes out of sight: only the bot that told reports it; Discord without coordinates; the map's mark
+    nW = sent.length
+    const goneRec = { u: '-55', ko: '샴 고양이', x: -12.4, y: 64, z: 30.9, dim: 'overworld', worldKey: 'host|w1', at: Date.now(), why: 'despawn', d: 12.3, who: 'GT-봇2' }
+    M.onBotMessage(b2, { t: 'mobWatchGone', key: '샴 고양이|-55', rec: goneRec, mins: 3 })
+    await wait(600)
+    check('gone: from a bot that didn\'t tell → nothing', sent.length === nW)
+    M.onBotMessage(b1, { t: 'mobWatchGone', key: '샴 고양이|-55', rec: { ...goneRec, who: 'GT-bot1' }, mins: 3 })
+    await waitFor(() => sent.length > nW)
+    check('… from the bot that told: Discord (no @everyone, no coordinates)', /^🔕 모을 몹: 샴 고양이가 GT\\-bot1 12블록 앞에서 사라졌어요 \\\(죽지 않았는데 없어짐: 서버가 없앤 것 같아요\\\) \\\(알린 지 3분\\\)/.test(sent.at(-1)) && !/30\.9|-12\.4/.test(sent.at(-1)) && !sentBodies.at(-1).allowed_mentions?.parse?.length, sent.at(-1))
+    const allG = await (await req('/map/api/worldmap/all?world=host%7Cw1&dim=overworld&x0=-50&z0=-50&x1=50&z1=50')).json()
+    check('… the map tab gets its last spot (this dimension only)', allG.watchGone?.length === 1 && allG.watchGone[0].x === -12.4 && allG.watchGone[0].why === 'despawn')
+    const allN = await (await req('/map/api/worldmap/all?world=host%7Cw1&dim=nether&x0=-50&z0=-50&x1=50&z1=50')).json()
+    check('… not on the nether map', !allN.watchGone?.length)
+    nW = sent.length
+    M.onBotMessage(b1, { t: 'mobWatchGone', key: '샴 고양이|-55', rec: goneRec, mins: 3 })
+    await wait(600)
+    check('… told once', sent.length === nW)
     check('… remembered in manager.json (across restarts)', !!JSON.parse(fs.readFileSync(path.join(tmp, 'manager.json'), 'utf8')).mobWatch.seen['host|w1']['샴 고양이|-55'])
     M.onBotMessage(b1, { t: 'mobWatchSet', list: M.mgr.mobWatch.list, reset: true })
     check('… !watch again: forgotten, the bots told', !Object.keys(M.mgr.mobWatch.seen).length && (await waitFor(async () => (await received(b2.alias, 'mobWatch')).some(x => x.reset))))

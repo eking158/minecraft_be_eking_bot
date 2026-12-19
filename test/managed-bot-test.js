@@ -180,6 +180,13 @@ const api = (port, p, { body, key = process.env.BOT_WEB_KEY } = {}) => fetch(`ht
   await m.wait(200)
   check('… the manager says it\'s new → said in the game', m.chats().slice(c).includes('Yee 158 주변 20블록 이내에 사막 사서 주민이 있습니다'), m.chats().slice(c).join(' | '))
   check('… and no Discord line from the bot itself (the manager posts it)', !sentOf('discord', n).some(x => /있습니다/.test(x.text)))
+  n = ipcOut.length
+  m.client.emit('remove_entity', { entity_id_self: -961n }); await m.wait(200)
+  const goneMsg = sentOf('mobWatchGone', n)[0]
+  check('… the librarian goes out of sight: sent to the manager (key, why, last spot), no Discord line of its own', goneMsg?.key === '사서 주민|-961' && goneMsg.rec?.why === 'despawn' && goneMsg.rec.x === 4.5 && goneMsg.rec.ko === '사막 사서 주민' && !sentOf('discord', n).some(x => /🔕/.test(x.text)), JSON.stringify(goneMsg))
+  n = ipcOut.length
+  m.client.emit('remove_entity', { entity_id_self: -962n }); await m.wait(200)
+  check('… the farmer (not on the list) gone: nothing', !sentOf('mobWatchGone', n).length)
 
   // the bot dies: Discord hears why, where, and what it was doing (the chat death message adds the killer)
   n = ipcOut.length; c = m.chats().length
