@@ -2240,21 +2240,35 @@ async function mapClick (e) {
   }
   box.append(form)
   if (!MAP_ONLY) return // (a bot's own page has no manager to pick a bot through)
-  // send the bot chosen under "이동할 봇" here (!goto; it stops staying first). The height is optional: empty → it finds the ground
+  // send a bot here (!goto; it stops staying first): a button for every bot in this world, the nearest first (buttons,
+  // not a dropdown: the map redraws every 2 s and a dropdown closed before a choice was made; asked for 2026-12-19 —
+  // only the bot chosen under "이동할 봇" could be sent from here). A bot in the other dimension can't walk there.
+  // The height is optional: empty → it finds the ground
   const mv = el('form', 'picksave'); mv.autocomplete = 'off'
   const my = el('input'); my.type = 'number'; my.step = '1'; my.placeholder = '높이 (비우면 자동)'; my.title = '비워 두면 봇이 그 x,z 의 땅을 찾아가요'
-  const mgo = el('button', 'primary', ''); mgo.type = 'submit'
-  mgo.textContent = `${$('placeBot').value || '봇'} 여기로 이동`
   const mmsg = el('span', 'sub')
-  mv.append(my, mgo, mmsg)
-  mv.onsubmit = async ev => {
-    ev.preventDefault(); mmsg.textContent = '…'
-    try {
-      const r = await fetch('api/goto', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ world: MV.world, bot: $('placeBot').value, dim: MV.dim, x: bx, z: bz, y: my.value === '' ? null : Number(my.value) }) })
-      const res = await r.json()
-      mmsg.className = r.ok ? 'ok' : 'err'; mmsg.textContent = r.ok ? (res.message || '보냈어요') : (res.error || '실패')
-    } catch (err) { mmsg.className = 'err'; mmsg.textContent = err.message }
-  }
+  const all = (MV.others?.bots || []).filter(b => b.online && b.world === MV.world)
+  const list = all.length ? all : [...$('placeBot').options].filter(o => o.value).map(o => ({ name: o.value, dim: MV.dim }))
+  const dist = b => (b.x != null && b.dim === MV.dim ? Math.hypot(b.x - (bx + 0.5), b.z - (bz + 0.5)) : Infinity)
+  list.sort((a, b) => dist(a) - dist(b) || String(a.name).localeCompare(String(b.name)))
+  const goBtns = list.map(b => {
+    const here = !b.dim || b.dim === MV.dim
+    const d = dist(b)
+    const btn = el('button', b.name === $('placeBot').value ? 'primary' : '', `${b.name} 여기로${Number.isFinite(d) ? ` (${Math.round(d)}블록)` : ''}`)
+    btn.type = 'button'; btn.disabled = !here
+    btn.title = here ? `${b.name} 봇을 이 자리로 걸어가게 해요 (자리를 지키는 중이면 먼저 풀어요)` : `${b.name} 봇은 지금 다른 차원(${{ overworld: '지상', nether: '지옥', end: '엔드' }[b.dim] || b.dim})에 있어요`
+    btn.onclick = async () => {
+      mmsg.className = ''; mmsg.textContent = '…'
+      try {
+        const r = await fetch('api/goto', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ world: MV.world, bot: b.name, dim: MV.dim, x: bx, z: bz, y: my.value === '' ? null : Number(my.value) }) })
+        const res = await r.json()
+        mmsg.className = r.ok ? 'ok' : 'err'; mmsg.textContent = r.ok ? (res.message || '보냈어요') : (res.error || '실패')
+      } catch (err) { mmsg.className = 'err'; mmsg.textContent = err.message }
+    }
+    return btn
+  })
+  mv.onsubmit = ev => { ev.preventDefault(); (goBtns.find(x => !x.disabled))?.click() } // (Enter in the height box: the nearest bot)
+  if (goBtns.length) mv.append(my, ...goBtns, mmsg); else mv.append(el('span', 'sub', '이 월드에 접속한 봇이 없어요'))
   box.append(mv)
   // 지옥 도로 블록 from here: the block at this spot (the nether; on the road layer the floor at the road's height)
   if (MV.dim === 'nether' && block && !block.solid && /^[a-z0-9_]+$/.test(block.name || '')) {
