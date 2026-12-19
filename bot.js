@@ -301,6 +301,7 @@ function resolveMob (text) {
 
 // "모을 몹 알림" (mobwatch.js): mobs someone collects; the list is the manager's when managed (one list for all bots)
 const MobWatch = require('./mobwatch')
+const SpawnCap = require('./spawncap')
 const WATCH_CATALOG = [...MOB_CATALOG.map(([id, ko]) => ({ id, ko })), ...Object.entries(OTHER_MOB_KO).map(([id, ko]) => ({ id, ko }))]
 // (the web page's suggestions: every kind's name, "사서 주민", "사막 주민", "검은 양"...)
 const WATCH_SUGGEST = [...new Set([...WATCH_CATALOG.map(c => c.ko),
@@ -1160,6 +1161,7 @@ async function start () {
     const dim = DIMENSIONS[p.dimension] || 'overworld'
     const from = state.world?.dimension
     state.world?.changeDimension(dim)
+    state.settledAt = Date.now()
     // everything we knew about is in the old dimension
     state.mobs.clear(); state.droppedItems?.clear(); state.hunt = null; state.assist = null
     for (const [id, e] of state.entities) { if (e.name) state.names.delete(e.name.toLowerCase()); state.entities.delete(id) }
@@ -1285,6 +1287,7 @@ async function start () {
   client.on('spawn', () => {
     loadingScreen(2) // the world is loaded: let the server lift the loading-screen restrictions
     state.spawned = true
+    state.settledAt = Date.now() // (every mob round us arrives now: none of them "appeared")
     shared.connected = true
     shared.status = 'connected'
     shared.since = Date.now()
@@ -1571,6 +1574,7 @@ async function start () {
       onDeath()
     } else if (p.state === 1) { // server ready: press "Respawn"
       state.me.pos = { ...p.position }
+      state.settledAt = Date.now()
       // died in another dimension: the server moves us first; answering before we've acked that got us kicked
       // (unexpected_packet, live 2026-12-05), so press "Respawn" once the dimension change is done
       if (state.dimChange) state.dimChange.respawnAfter = true
@@ -1630,6 +1634,7 @@ async function start () {
     noteMobProps(state.mobs.get(id), p.properties)
     if (/wither(?!_skeleton)/.test(p.entity_type) && state.me.pos) log('boss', `나타남: ${p.entity_type} (${fmt(p.position)}, ${dist3d(p.position, state.me.pos).toFixed(1)}블록)`) // (the wither and its skulls)
     noteMobData(state.mobs.get(id), p.metadata)
+    noteMobOrigin(state.mobs.get(id))
     state.uniqueToRuntime.set(String(p.unique_id), id)
     if (isBoatType(p.entity_type)) onBoatAdded(id, p)
   })
@@ -1673,6 +1678,7 @@ async function start () {
     const before = state.me.pos
     const off = before ? dist3d(before, pos) : 0
     state.me.pos = { ...pos }
+    if (off > 16) state.settledAt = Date.now() // (teleported: the mobs where we land arrive at once)
     state.moveDiag.lastServer = { pos: { ...pos }, at: Date.now(), off }
     if (kind === 'correction') state.moveDiag.corrections++; else state.moveDiag.serverMoves++
     // a big correction while walking: we weren't where we thought (that's how we slip off edges). Stand still a
@@ -1893,6 +1899,33 @@ async function start () {
     }
   }
   const keptMob = mob => !!mob.uid && (data.keptMobs || []).includes(mob.uid)
+  // 자연 스폰 몹 세기 (spawncap.js): how far the nearest player was when we first saw this mob, and whether it appeared
+  // right next to one (not natural) — remembered by unique id, so a reconnect doesn't make it natural again
+  function noteMobOrigin (mob) {
+    if (!mob || !state.me.pos || NOT_A_MOB.test(shortName(mob.type))) return
+    let d = dist3d(mob.pos, state.me.pos)
+    for (const e of state.entities.values()) if (e.pos) d = Math.min(d, dist3d(mob.pos, e.pos))
+    mob.firstD = d
+    const before = data.spawnSeen?.[mob.uid]
+    if (before) { mob.appeared = before; return }
+    const settled = !!state.settledAt && Date.now() - state.settledAt > (config.spawnSettleMs ?? SpawnCap.SETTLE_MS)
+    const spawnerNear = () => { // (a few blocks round it only — whole chunks scanned for ten mobs at once slowed a fight)
+      const w = state.world; const isSp = state.spawnerSids || (state.spawnerSids = new Map())
+      const bx = Math.floor(mob.pos.x); const by = Math.floor(mob.pos.y); const bz = Math.floor(mob.pos.z)
+      for (let dy = -5; dy <= 5; dy++) for (let dz = -5; dz <= 5; dz++) for (let dx = -5; dx <= 5; dx++) {
+        const sid = w.stateIdAt(bx + dx, by + dy, bz + dz); if (sid === null || sid === undefined) continue
+        let v = isSp.get(sid); if (v === undefined) { v = /^(minecraft:)?(mob_spawner|trial_spawner)$/.test(w.registry?.blockStates?.[sid]?.name || ''); isSp.set(sid, v) }
+        if (v) return true
+      }
+      return false
+    }
+    const how = SpawnCap.appeared({ type: mob.type, d, settled, spawnerNear: settled && d < SpawnCap.NEAR && spawnerNear() })
+    if (!how) return
+    mob.appeared = how
+    data.spawnSeen = SpawnCap.keep(data.spawnSeen, mob.uid, how)
+    log('mob', `${mobLabel(shortName(mob.type))} 나타남: 플레이어에게서 ${d.toFixed(1)}블록 (${fmt(mob.pos)}) → 자연 스폰 아님${how === 'spawner' ? ' (스포너 옆)' : ''}`)
+    if (!state.spawnSaveTimer) state.spawnSaveTimer = setTimeout(() => { state.spawnSaveTimer = null; saveData() }, 5000)
+  }
   // an animal nobody keeps: see the list above
   function wildAnimal (mob) {
     if (mob.baby || mob.tamed || mob.leashed || mob.saddled || mob.chested || mob.inlove || mob.named || mob.owned || mob.no_ai) return false
@@ -2448,6 +2481,21 @@ async function start () {
   }
   const slotView = it => (it ? { id: it.name, name: itemLabel(it.name), count: it.count, food: FOOD.has(it.name) && !FOOD.get(it.name).risky, ...itemDetail(it) } : null)
 
+  // 자연 스폰 몹 세기: one mob → { nat, why } (spawncap.js); every mob we see → their unique ids, natural or not
+  // tick: in a ticking chunk (near enough a player for the server's simulation distance) — only those count toward the cap
+  const spawnPlayers = () => [state.me.pos, ...[...state.entities.values()].map(e => e.pos)].filter(Boolean)
+  const simDistance = () => Number(config.simulationDistance) || SpawnCap.SIM_DEFAULT
+  // cap: its kind counts toward the 200 (spawncap.js)
+  const spawnOf = (m, players = spawnPlayers()) => { const c = SpawnCap.classify({ ...m, type: shortName(m.type) }); return { nat: c.natural, why: c.why, cap: c.capped, tick: SpawnCap.ticking(m.pos, players, simDistance()) } }
+  function spawnCount () {
+    const natural = []; const other = []; const outside = []; const players = spawnPlayers()
+    for (const m of state.mobs.values()) {
+      if (NOT_A_MOB.test(shortName(m.type)) || !m.uid) continue
+      const s = spawnOf(m, players)
+      if (s.tick) (!s.cap ? outside : s.nat ? natural : other).push(m.uid)
+    }
+    return { natural, other, outside }
+  }
   // ---- what the terminal, reminders and web page use ----
   const api = {
     nearestChest: () => (state.me.pos ? nearestChest(6) : null),
@@ -2520,7 +2568,8 @@ async function start () {
         r, center: { x: bx, z: bz }, dimension: dim, palette, cells: terrain ? cells : [], heights: terrain ? heights : [], roadCells: road,
         me: { ...at(me), y: fy, yaw: state.me.yaw || 0, health: state.me.health ?? null, maxHealth: state.me.maxHealth ?? 20, hunger: state.me.hunger ?? null, air: airBubbles(), name: myName() }, // (the map tab's table: every bot's numbers)
         players: [...state.entities.values()].filter(e => near(e.pos)).map(e => ({ name: e.name, ...at(e.pos) })),
-        mobs: [...state.mobs.values()].filter(m => near(m.pos) && !NOT_A_MOB.test(shortName(m.type))).map(m => { const t = shortName(m.type); const v = mobVariant(m); return { u: m.uid, type: t, ko: v?.ko || MOB_KO.get(t) || OTHER_MOB_KO[t] || t, ...(v?.key != null ? { variant: v.key } : {}), ...(v?.biome ? { biome: v.biome } : {}), kind: HOSTILE_IDS.includes(t) ? 'hostile' : MOB_KO.has(t) ? 'neutral' : 'animal', named: !!m.named, ...at(m.pos) } }),
+        mobs: [...state.mobs.values()].filter(m => near(m.pos) && !NOT_A_MOB.test(shortName(m.type))).map(m => { const t = shortName(m.type); const v = mobVariant(m); return { u: m.uid, type: t, ko: v?.ko || MOB_KO.get(t) || OTHER_MOB_KO[t] || t, ...(v?.key != null ? { variant: v.key } : {}), ...(v?.biome ? { biome: v.biome } : {}), kind: HOSTILE_IDS.includes(t) ? 'hostile' : MOB_KO.has(t) ? 'neutral' : 'animal', named: !!m.named, ...at(m.pos), y: Math.floor(m.pos.y + 1e-6), ...spawnOf(m) } }),
+        spawn: spawnCount(), // (몹 한도 세기: every mob we see, each by its unique id — the manager adds the bots up)
         items: [...state.droppedItems.values()].filter(it => near(it.pos)).slice(0, 100).map(it => ({ u: it.uid, id: it.name, name: itemLabel(it.name), count: it.count, ...at(it.pos) })),
         path: state.nav?.path ? state.nav.path.slice(state.nav.i || 0, (state.nav.i || 0) + 300).map(p => ({ x: p.x + 0.5, z: p.z + 0.5 })) : [],
         goto: gotoTarget ? { x: gotoTarget.x, z: gotoTarget.z } : null,

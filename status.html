@@ -296,6 +296,7 @@
   .mappick { display: flex; flex-wrap: wrap; gap: 4px 12px; max-width: 760px; margin: 6px auto 0; padding: 6px 10px; background: rgba(0,0,0,.78); color: #fff; border: 2px solid #ffe27a; font-size: 13px; text-shadow: 1px 1px 0 #3f3f3f; }
   .mappick .xyz { color: #ffe27a; font-variant-numeric: tabular-nums; }
   .mappick[hidden] { display: none; }
+  .mapspawn { max-width: 760px; margin: 4px auto; font-size: 14px; } .mapspawn[hidden] { display: none; } #mapSpawnTotal { font-weight: bold; }
   .mappick .picksave { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; }
   .mappick .picksave input { width: 120px; padding: 3px 6px; }
   .mappick .picksave input[type=number] { width: 110px; }
@@ -350,6 +351,7 @@
         <label title="봇 주변 몇 블록까지 볼지 (지도에 점선 네모로 표시). 서버가 봇에게 약 160블록(10청크)까지 알려 줘요. 봇 페이지의 최신 블록은 64블록까지">반경 <select id="mapRadius"><option>16</option><option>32</option><option>48</option><option selected>64</option><option>96</option><option>128</option><option>160</option></select> 블록</label>
         <span id="mapInfo"></span>
       </div>
+      <div id="mapSpawn" class="mapspawn maponlyshow" hidden title="고른 월드·보고 있는 차원에서 우리 봇들 주변에 보이는 몹을 한 마리씩 센 수예요. +@ 는 봇 주변이 아닌 곳의 몹: 봇이 못 봐서 셀 수 없어요. 200 은 Bedrock 전체 몹 한도: 돌아가는 청크(플레이어에게서 시뮬레이션 거리 6청크, 약 96블록 안)에 있는, 스폰 규칙이 있는 종류의 몹이 자연 스폰이든 아니든(번식·이름표·스폰 알) 다 들어가요. 주민·골렘·상인·벡스처럼 스폰 규칙이 없는 몹은 한도 밖. 자연 스폰인지는 이름표·길들임·목줄·번식 같은 표시와, 플레이어 24블록 안에서 갑자기 나타났는지(자연 스폰은 그렇게 가까이 안 생겨요)로 짐작해요"><div id="mapSpawnTotal"></div><div id="mapSpawnSplit" class="sub"></div></div>
       <canvas id="map" width="760" height="760" aria-label="지도: 봇들이 다녀간 곳과 이 봇 주변" style="display:block;width:100%;max-width:760px;aspect-ratio:1/1;height:auto;border:2px solid #000;background:#1d1d1d;image-rendering:pixelated;cursor:grab;touch-action:none"></canvas>
       <div id="mapPick" class="mappick" hidden></div>
       <div class="mapbots maponlyshow" id="mapBots"></div>
@@ -1918,6 +1920,13 @@ async function loadAll () {
       if (b.world && b.world !== MV.world) { MV.world = b.world; loadMeta() }
       if (b.dim && b.dim !== MV.dim && ['overworld', 'nether', 'end'].includes(b.dim)) { MV.dim = b.dim; $('wmDim').value = b.dim }
     }
+    const sp = d.spawn
+    $('mapSpawn').hidden = !(sp && sp.bots)
+    if (sp && sp.bots) {
+      $('mapSpawnTotal').textContent = `한도에 드는 몹 ${sp.total}+@/${sp.cap}`
+      $('mapSpawnTotal').className = sp.total >= sp.cap ? 'err' : ''
+      $('mapSpawnSplit').textContent = `자연 스폰 ${sp.natural}+@ · 자연 스폰 아님 ${sp.other}+@ · 한도 밖 몹 ${sp.outside}`
+    }
     botTable(d.bots); saveView(); requestDraw()
   } catch {}
 }
@@ -2184,8 +2193,9 @@ async function mapClick (e) {
   const at = o => Math.abs(o.x - (bx + 0.5)) <= near && Math.abs(o.z - (bz + 0.5)) <= near
   const lists = [MV.others, sameWorld() ? MV.live : null].filter(Boolean)
   const seen = new Set(); const pick = (key, f) => { const out = []; for (const L of lists) for (const o of L[key] || []) { const id = (o.u || o.name || '') + key; if (at(o) && !seen.has(id)) { seen.add(id); out.push(f(o)) } } return out }
-  const count = arr => { const c = new Map(); for (const a of arr) c.set(a, (c.get(a) || 0) + 1); return [...c].map(([n, k]) => k > 1 ? `${n} ×${k}마리` : n).join(', ') } // ('말 ×2마리': two horses there — not a mob called 말2)
-  const mobs = count(pick('mobs', o => o.ko || o.type)); const players = pick('players', o => o.name).join(', ')
+  const count = (arr, sep = ', ') => { const c = new Map(); for (const a of arr) c.set(a, (c.get(a) || 0) + 1); return [...c].map(([n, k]) => k > 1 ? `${n} ×${k}마리` : n).join(sep) } // ('말 ×2마리': two horses there — not a mob called 말2)
+  const mobSpawn = o => (o.nat === undefined ? '' : ` · ${o.nat ? '자연 스폰' : '자연 스폰 아님'}${o.why ? ` (${o.why})` : ''}`) + (o.cap === false ? ' · 한도 밖 몹' : o.tick === false ? ' · 멈춘 청크(한도에 안 셈)' : '') + (Number.isFinite(o.y) ? ` · y ${o.y}` : '')
+  const mobs = count(pick('mobs', o => (o.ko || o.type) + mobSpawn(o)), ' / '); const players = pick('players', o => o.name).join(', ')
   const items = pick('items', o => `${o.name} x${o.count}`).join(', ')
   const bots = (MV.others?.bots || []).filter(b => b.online && b.world === MV.world && b.dim === MV.dim && at(b)).map(b => b.name).join(', ')
   // the newest block round this bot, else the world map's
