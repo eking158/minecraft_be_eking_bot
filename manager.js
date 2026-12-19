@@ -35,6 +35,7 @@ const saveWorldMaps = () => { for (const m of worldMaps.values()) { try { m.save
 setInterval(saveWorldMaps, 60000).unref()
 const { DiscordLink, escapeMd, discordSettingsCommand } = require('./discordlink')
 const MobWatch = require('./mobwatch')
+const SpawnCap = require('./spawncap')
 
 const ROOT = __dirname
 const STATE_FILE = path.resolve(ROOT, process.env.MANAGER_FILE || 'manager.json')
@@ -667,13 +668,15 @@ async function mapAll (url, res, sendJson) {
     const here = b.mapPos && b.mapPos.worldKey === world && b.mapPos.dim === dim && near(b.mapPos)
     return { b, here, data: b.ready() ? await botLive(b, here ? R : 8) : null }
   }))
-  const mobs = new Map(); const players = new Map(); const items = new Map(); const bots = []
+  const mobs = new Map(); const players = new Map(); const items = new Map(); const bots = []; const spawnLists = []
   for (const { b, here, data } of got) {
     const me = data?.me
     bots.push({ path: (data?.path || []).slice(0, 300), goto: data?.goto || null, stay: data?.stay || null, name: b.alias, gamertag: me?.name || b.gamertag || null, world: b.mapPos?.worldKey || null, worldName: worldMaps.get(b.mapPos?.worldKey)?.name || null, dim: data?.dimension || b.mapPos?.dim || null, online: !!data, x: me?.x ?? null, z: me?.z ?? null, y: me?.y ?? null, yaw: me?.yaw ?? 0, health: me?.health ?? null, maxHealth: me?.maxHealth ?? 20, hunger: me?.hunger ?? null, air: me?.air ?? null })
+    // 몹 한도 세기: every mob each bot of this world and dimension sees (near the view or not), each once
+    if (data && data.dimension === dim && b.mapPos?.worldKey === world && data.spawn) spawnLists.push(data.spawn)
     if (!here || !data || data.dimension !== dim) continue
     const inR = e => Math.abs(e.x - me.x) <= R && Math.abs(e.z - me.z) <= R // (a cached answer may reach further)
-    for (const m of data.mobs || []) if (inR(m)) mobs.set(m.u || `${b.alias}:${m.x},${m.z}`, m)
+    for (const m of data.mobs || []) if (inR(m)) { const k = m.u || `${b.alias}:${m.x},${m.z}`; if (!(mobs.get(k)?.keep === true)) mobs.set(k, m) } // (one bot saw it become persistent: persistent)
     for (const p of data.players || []) if (inR(p)) players.set(p.name, p)
     for (const it of data.items || []) if (inR(it)) items.set(it.u || `${b.alias}:${it.x},${it.z}`, it)
   }
@@ -682,7 +685,8 @@ async function mapAll (url, res, sendJson) {
   const places = Object.entries(mgr.places?.[world] || {}).filter(([, p]) => p && Number.isFinite(p.x) && sameDim(p)).map(([name, p]) => ({ name, x: p.x, z: p.z, ...(p.portal ? { portal: true } : {}) }))
   const chests = Object.entries(mgr.chests?.[world] || {}).filter(([, c]) => c && Number.isFinite(c.x) && sameDim(c)).map(([name, c]) => ({ name, x: c.x + 0.5, z: c.z + 0.5 }))
   const gone = MobWatch.freshGone(watchGone[world]).filter(g => sameDim(g))
-  sendJson(200, { r: R, bots, mobs: [...mobs.values()], players: [...players.values()], items: [...items.values()], places, chests, watchGone: gone })
+  const spawn = { ...SpawnCap.addUp(spawnLists), bots: spawnLists.length, cap: 200 }
+  sendJson(200, { r: R, bots, spawn, mobs: [...mobs.values()], players: [...players.values()], items: [...items.values()], places, chests, watchGone: gone })
 }
 // the map tab's places and chests, per world (kept here for all the bots); a version so the page redraws only on change
 const fp = o => { const t = JSON.stringify(o || {}); let h = 0; for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return `${t.length}:${h}` }
