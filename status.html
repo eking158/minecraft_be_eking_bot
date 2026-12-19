@@ -342,6 +342,7 @@
         <h2>지도</h2>
         <select id="wmWorld" title="서버 월드"></select>
         <select id="wmDim" title="차원"><option value="overworld">지상</option><option value="nether">지옥</option><option value="end">엔드</option></select>
+        <label id="wmRoadBox" title="지옥 땅을 높이 15에서 잘라 본 지도: 뚫린 굴(도로)은 바닥이, 막힌 돌은 어둡게 보여요. 조약돌·심층암 조약돌·심층암은 노란색" hidden><input type="checkbox" id="wmRoad"> 높이 15 도로</label>
         <button type="button" id="wmOut" title="멀리 보기">－</button><button type="button" id="wmIn" title="가까이 보기">＋</button>
         <label title="봇이 움직이면 지도도 따라가요"><input type="checkbox" id="mapFollow" checked> 봇 따라가기</label>
         <select id="mapFollowBot" class="maponlyshow" title="따라갈 봇"></select>
@@ -357,6 +358,7 @@
         <span><svg width="12" height="12" viewBox="0 0 12 12" style="vertical-align:-1px;margin-right:4px"><path d="M6 1 L11 11 L6 8 L1 11 Z" fill="#ffffff" stroke="#111" stroke-width="1.5"/></svg><span class="maponlyshow">봇 (화살표가 보는 방향, 옆에 이름)</span><span class="maponlyhide">이 봇 (화살표가 보는 방향)</span></span>
         <span class="maponlyhide"><svg width="12" height="12" viewBox="0 0 12 12" style="vertical-align:-1px;margin-right:4px"><path d="M6 1 L11 11 L6 8 L1 11 Z" fill="#facc15" stroke="#111" stroke-width="1.5"/></svg>다른 봇 (멀면 얼굴)</span>
         <span><img src="mc/tex/entity/player/wide/steve.png" alt="" style="object-fit:none;object-position:-8px -8px;width:8px;height:8px;transform:scale(1.75);margin:0 8px 0 3px">플레이어 (스킨 얼굴)</span>
+        <span><i style="background:#ffc828;border-radius:0"></i>지옥 도로 (조약돌·심층암 조약돌·심층암, 높이 15 근처)</span>
         <span><i style="background:#c0261b;border-radius:0"></i>적대 몹 (빨간 테두리 얼굴)</span>
         <span><i style="background:#d08a10;border-radius:0"></i>중립 몹 (주황 테두리)</span>
         <span><i style="background:#202020;border-radius:0"></i>동물 (검은 테두리)</span>
@@ -546,6 +548,13 @@
         <div class="group">적대적인 몹</div><div class="mobgrid" id="cmMobsHostile"></div>
         <div class="group">중립 몹</div><div class="mobgrid" id="cmMobsNeutral"></div>
         <div class="savebar"><button type="button" class="primary" id="cmSaveSettings">모든 봇에 적용</button><span id="cmSettingsMsg"></span></div>
+      </div>
+      <div class="cmsec" id="cmRoad">
+        <h3>지옥 도로 블록 <span class="sub">(지옥 지도와 "높이 15 도로" 지도에 노란색으로 칠할 블록 · 모든 봇이 같이 써요 · 바꾸면 지도가 바로 다시 그려져요)</span></h3>
+        <div class="row" id="cmRoadList"></div>
+        <div class="row"><input id="cmRoadName" placeholder="블록 이름 (예: 흑암, 석재 벽돌, polished_blackstone)" maxlength="64" autocomplete="off"><button type="button" class="primary" id="cmRoadAdd">넣기</button></div>
+        <div class="watchpick" id="cmRoadSug"></div>
+        <div class="savebar"><span class="sub">넣기·✕ 를 누르면 바로 저장돼요. 지도를 클릭해서 그 칸의 블록을 넣을 수도 있어요</span><button type="button" id="cmRoadReset">기본으로 (조약돌·심층암 조약돌·심층암)</button><span id="cmRoadMsg"></span></div>
       </div>
       <div class="cmsec" id="cmWatch">
         <h3>모을 몹 알림 <span class="sub">(봇 주변 반경 안에 보이면 게임 채팅과 디스코드 @everyone 으로 한 마리마다 한 번 알려요 · 길들인·이름표 붙은·끈에 묶인 몹은 빼요)</span></h3>
@@ -1434,9 +1443,50 @@ function renderCommon (only) {
     const w = c.mobWatch || {}; CMW = (w.list || []).map(x => ({ ...x }))
     if (w.radiusMax) $('cmWatchRadius').max = w.radiusMax
     cmWatchDraw(); cmWatchSuggest()
+    CMR = [...(c.roadBlocks?.list || [])]; cmRoadDraw()
   }
   $('cmLearned').textContent = c.learned?.length ? `봇들이 함께 쓰는 서버 동작 기록: ${c.learned.length}가지 (캐기·먹기·버리기·인벤토리·보트·거래 방식 — 한 봇이 알아내면 모두 써요)` : ''
 }
+// 지옥 도로 블록: the shared list (ids); every change is saved at once; the preset blocks as buttons (no dropdowns)
+let CMR = []
+const roadKo = id => (CM?.roadBlocks?.presets || []).find(p => p[0] === id)?.[1]
+const roadLabel = id => roadKo(id) ? `${roadKo(id)} (${id})` : id
+async function cmRoadSave (list) {
+  const msg = $('cmRoadMsg'); msg.className = ''; msg.textContent = '…'
+  try {
+    await post('api/common', { roadBlocks: { list } })
+    const d = await (await fetch('api/common', { cache: 'no-store' })).json(); CMR = [...(d.roadBlocks?.list || list)]; if (CM) CM.roadBlocks = d.roadBlocks
+    cmRoadDraw(); loadMeta() // (the map: a new epoch → its tiles drawn again with the new list)
+    msg.className = 'ok'; msg.textContent = `저장했어요: ${CMR.length ? CMR.map(roadLabel).join(', ') : '없음'}`
+    return true
+  } catch (err) { msg.className = 'err'; msg.textContent = err.message; cmRoadDraw(); return false }
+}
+function cmRoadDraw () {
+  const box = $('cmRoadList')
+  if (!CMR.length) box.replaceChildren(el('span', 'sub', '없어요 (지도에 도로를 칠하지 않아요)'))
+  else {
+    box.replaceChildren(...CMR.map(id => {
+      const chip = el('span', 'chip'); const del = el('button', null, '✕'); del.type = 'button'; del.title = '빼기'
+      del.onclick = () => cmRoadSave(CMR.filter(x => x !== id))
+      chip.append(el('span', null, roadLabel(id)), del); return chip
+    }))
+  }
+  // the preset blocks not in the list yet, filtered by what's typed
+  const q = $('cmRoadName').value.trim().toLowerCase().replace(/\s+/g, '')
+  const sug = (CM?.roadBlocks?.presets || []).filter(([id, ko]) => !CMR.includes(id) && (!q || id.includes(q) || ko.replace(/\s+/g, '').includes(q)))
+  $('cmRoadSug').replaceChildren(...sug.map(([id, ko]) => { const b = el('button', null, `＋ ${ko}`); b.type = 'button'; b.title = id; b.onclick = () => cmRoadSave([...CMR, id]); return b }))
+}
+async function cmRoadAdd () {
+  const t = $('cmRoadName').value.trim(); if (!t) return
+  const preset = (CM?.roadBlocks?.presets || []).find(([id, ko]) => ko.replace(/\s+/g, '') === t.replace(/\s+/g, '') || id === t.toLowerCase())
+  const id = preset ? preset[0] : t.toLowerCase().replace(/^minecraft:/, '').replace(/[\s-]+/g, '_')
+  if (!/^[a-z0-9_]{2,64}$/.test(id)) { const msg = $('cmRoadMsg'); msg.className = 'err'; msg.textContent = `'${t}': 모르는 이름이에요. 아래 버튼에서 고르거나 블록 영어 이름(예: polished_blackstone)을 적어 주세요`; return }
+  if (await cmRoadSave([...new Set([...CMR, id])])) { $('cmRoadName').value = ''; cmRoadDraw() }
+}
+$('cmRoadAdd').onclick = cmRoadAdd
+$('cmRoadName').addEventListener('input', cmRoadDraw)
+$('cmRoadName').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); cmRoadAdd() } })
+$('cmRoadReset').onclick = () => cmRoadSave([...(CM?.roadBlocks?.defaults || ['cobblestone', 'cobbled_deepslate', 'deepslate'])])
 // 모을 몹 알림: the shared list; every change is saved at once (no dropdowns: the map tab redraws every 2 s, which
 // closed a native <select> / <datalist> popup before the choice landed — suggestions are plain buttons)
 let CMW = []
@@ -1801,7 +1851,7 @@ try { const v = Number(localStorage.getItem('mapPpb')); if (v >= PPB[PPB.length 
 const cvMap = $('map')
 if (MAP_ONLY) {
   MV.follow = false
-  try { const v = JSON.parse(localStorage.getItem('mapView') || 'null'); if (v) { Object.assign(MV, { world: v.world || null, dim: v.dim || 'overworld', x: Number(v.x) || 0, z: Number(v.z) || 0, follow: !!v.follow, centered: Number.isFinite(Number(v.x)) }); $('wmDim').value = MV.dim; MV.followBot = v.bot } } catch {}
+  try { const v = JSON.parse(localStorage.getItem('mapView') || 'null'); if (v) { Object.assign(MV, { world: v.world || null, dim: v.dim || 'overworld', road: !!v.road, x: Number(v.x) || 0, z: Number(v.z) || 0, follow: !!v.follow, centered: Number.isFinite(Number(v.x)) }); $('wmDim').value = MV.dim; MV.followBot = v.bot } } catch {}
   $('mapFollow').checked = MV.follow
 }
 // the map is drawn on the map tab, or on a bot's own page when there's no manager (no tabs); otherwise not at all
@@ -1901,7 +1951,7 @@ function botTable (bots) {
   })
   $('mapBots').replaceChildren(...rows)
 }
-function saveView () { try { localStorage.setItem('mapView', JSON.stringify({ world: MV.world, dim: MV.dim, x: MV.x, z: MV.z, follow: MV.follow, bot: $('mapFollowBot').value })) } catch {} }
+function saveView () { try { localStorage.setItem('mapView', JSON.stringify({ world: MV.world, dim: MV.dim, road: !!MV.road, x: MV.x, z: MV.z, follow: MV.follow, bot: $('mapFollowBot').value })) } catch {} }
 // the other bots' surroundings, in one request to the manager — only when another of our bots is in this world and
 // dimension and near the view (the manager asks just those, without the blocks)
 async function loadOthers () {
@@ -1928,6 +1978,7 @@ let mapCssW = 0 // (the canvas's width on the page: read once, again on a resize
 window.addEventListener('resize', () => { mapCssW = 0; requestDraw() })
 function drawMap () {
   const cv = cvMap; const ctx = cv.getContext('2d')
+  if ($('wmRoadBox').hidden !== (MV.dim !== 'nether')) showRoadBox() // (the dimension also changes by itself: following a bot)
   // (at most 2 canvas pixels a CSS pixel: a phone's 3× is over twice the pixels to fill for no visible gain — the
   //  map is pixel art; asked for 2026-12-17, a slow map on phones)
   const dpr = Math.min(2, window.devicePixelRatio || 1); const cssW = mapCssW || (mapCssW = cv.clientWidth || 760); const cssH = cssW // (square, asked for)
@@ -1942,9 +1993,10 @@ function drawMap () {
     const s = tileScale(MV.ppb); const span = 256 * s
     for (let tz = Math.floor(z0 / span); tz * span < z0 + cv.height / ppb; tz++) {
       for (let tx = Math.floor(x0 / span); tx * span < x0 + cv.width / ppb; tx++) {
-        const key = `${MV.world}|${MV.dim}|${s}|${tx},${tz}`
-        const v = MV.tiles.ver.get(`${MV.dim}:${s}:${tx},${tz}`) ?? MV.tiles.base
-        const fresh = img(`api/worldmap/tile?world=${encodeURIComponent(MV.world)}&dim=${MV.dim}&s=${s}&x=${tx}&z=${tz}&v=${v}&e=${MV.tiles.epoch || 0}`)
+        const td = tileDim()
+        const key = `${MV.world}|${td}|${s}|${tx},${tz}`
+        const v = MV.tiles.ver.get(`${td}:${s}:${tx},${tz}`) ?? MV.tiles.base
+        const fresh = img(`api/worldmap/tile?world=${encodeURIComponent(MV.world)}&dim=${td}&s=${s}&x=${tx}&z=${tz}&v=${v}&e=${MV.tiles.epoch || 0}`)
         // (a newer version still on its way: the one we had stays on screen — no black flash every time the map changes)
         if (fresh) { tileShown.delete(key); tileShown.set(key, fresh); if (tileShown.size > 600) tileShown.delete(tileShown.keys().next().value) }
         const im = fresh || tileShown.get(key)
@@ -2001,13 +2053,21 @@ function drawMap () {
   }
   const m = MV.live
   if (m && sameWorld()) {
-    // 2. the newest blocks round the bot (zoomed in: one block is a few pixels)
-    if (m.cells?.length && MV.ppb >= 1) {
+    // 2. the newest blocks round the bot (zoomed in: one block is a few pixels) — not on the road layer (they're
+    //    the land seen from the bot's height, not the cut at the road's)
+    if (m.cells?.length && MV.ppb >= 1 && tileDim() !== 'nether_road') {
       const size = 2 * m.r + 1
       for (let i = 0; i < m.cells.length; i++) {
         const pi = m.cells[i]; if (pi < 0) continue
         const bx = m.center.x - m.r + (i % size); const bz = m.center.z - m.r + Math.floor(i / size)
         ctx.fillStyle = shade(blockColor(m.palette[pi]), m.heights[i])
+        const px = Math.floor(X(bx)); const pz = Math.floor(Z(bz))
+        ctx.fillRect(px, pz, Math.floor(X(bx + 1)) - px, Math.floor(Z(bz + 1)) - pz)
+      }
+      // (the nether road under the land, yellow like the world map's tiles)
+      ctx.fillStyle = '#ffc828'
+      for (const i of m.roadCells || []) {
+        const bx = m.center.x - m.r + (i % size); const bz = m.center.z - m.r + Math.floor(i / size)
         const px = Math.floor(X(bx)); const pz = Math.floor(Z(bz))
         ctx.fillRect(px, pz, Math.floor(X(bx + 1)) - px, Math.floor(Z(bz + 1)) - pz)
       }
@@ -2078,7 +2138,11 @@ const mapZoom = (dir, at) => {
   MV.zooming = true; requestDraw(); clearTimeout(MV.zoomTimer); MV.zoomTimer = setTimeout(() => { MV.zooming = false; requestDraw(); loadMap() }, 250)
 }
 $('wmIn').onclick = () => mapZoom(1); $('wmOut').onclick = () => mapZoom(-1)
-$('wmDim').onchange = () => { MV.dim = $('wmDim').value; MV.follow = false; $('mapFollow').checked = false; MV.centered = false; loadMeta() }
+// the nether's road layer (the land cut at height 15): a checkbox shown with the nether only
+const tileDim = () => (MV.dim === 'nether' && MV.road ? 'nether_road' : MV.dim)
+function showRoadBox () { $('wmRoadBox').hidden = MV.dim !== 'nether'; $('wmRoad').checked = !!MV.road }
+$('wmRoad').onchange = () => { MV.road = $('wmRoad').checked; saveView(); requestDraw() }
+$('wmDim').onchange = () => { MV.dim = $('wmDim').value; showRoadBox(); MV.follow = false; $('mapFollow').checked = false; MV.centered = false; loadMeta() }
 $('wmWorld').onchange = () => { MV.world = $('wmWorld').value; MV.follow = false; $('mapFollow').checked = false; MV.centered = false; placesShown = null; chestsShown = null; loadMeta(); loadLists(); if (MAP_ONLY) saveView() }
 $('mapFollow').onchange = () => { MV.follow = $('mapFollow').checked; saveView(); if (MV.follow) { if (!MAP_ONLY) MV.world = MV.meta?.current || MV.world; loadMap(); loadMeta() } }
 $('mapFollowBot').onchange = () => { MV.follow = true; $('mapFollow').checked = true; saveView(); loadMap() }
@@ -2112,9 +2176,9 @@ async function mapClick (e) {
   // the newest block round this bot, else the world map's
   let block = null
   const m = MV.live
-  if (m && sameWorld() && m.cells?.length) { const size = 2 * m.r + 1; const cx = bx - (m.center.x - m.r); const cz = bz - (m.center.z - m.r); if (cx >= 0 && cz >= 0 && cx < size && cz < size) { const pi = m.cells[cz * size + cx]; if (pi >= 0) block = { name: m.palette[pi], y: m.me.y + m.heights[cz * size + cx] } } }
-  if (!block && MV.world) { try { const d = await (await fetch(`api/worldmap/block?${new URLSearchParams({ world: MV.world, dim: MV.dim, x: bx, z: bz })}`, { cache: 'no-store' })).json(); block = d.block } catch {} }
-  const parts = [`📍 ${bx}${block ? `, ${block.y}` : ''}, ${bz}`, block ? `블록 ${block.name} (높이 ${block.y})` : '블록: 아직 아무 봇도 못 본 곳']
+  if (m && sameWorld() && m.cells?.length && tileDim() !== 'nether_road') { const size = 2 * m.r + 1; const cx = bx - (m.center.x - m.r); const cz = bz - (m.center.z - m.r); if (cx >= 0 && cz >= 0 && cx < size && cz < size) { const pi = m.cells[cz * size + cx]; if (pi >= 0) block = { name: m.palette[pi], y: m.me.y + m.heights[cz * size + cx] } } }
+  if (!block && MV.world) { try { const d = await (await fetch(`api/worldmap/block?${new URLSearchParams({ world: MV.world, dim: tileDim(), x: bx, z: bz })}`, { cache: 'no-store' })).json(); block = d.block } catch {} }
+  const parts = [`📍 ${bx}${block ? `, ${block.y}` : ''}, ${bz}`, block ? (block.solid ? `높이 ${block.y}: 막힌 블록 ${block.name} (뚫린 굴 없음)` : `블록 ${block.name} (높이 ${block.y})`) : '블록: 아직 아무 봇도 못 본 곳']
   const saved = []
   for (const p of MV.others?.places || []) if (at(p)) saved.push(`${p.portal ? '지옥문' : '장소'} '${p.name}'`)
   for (const c of MV.others?.chests || []) if (at(c)) saved.push(`상자 '${c.name}'`)
@@ -2176,6 +2240,23 @@ async function mapClick (e) {
     } catch (err) { mmsg.className = 'err'; mmsg.textContent = err.message }
   }
   box.append(mv)
+  // 지옥 도로 블록 from here: the block at this spot (the nether; on the road layer the floor at the road's height)
+  if (MV.dim === 'nether' && block && !block.solid && /^[a-z0-9_]+$/.test(block.name || '')) {
+    const rb = el('form', 'picksave'); const rmsg = el('span', 'sub')
+    const inList = () => CMR.includes(block.name)
+    const btn = el('button', '', ''); btn.type = 'submit'
+    const label = () => { btn.textContent = inList() ? `${block.name} 도로 블록에서 빼기` : `${block.name} 도로 블록으로 (노란색)` }
+    label(); rb.append(btn, rmsg)
+    rb.onsubmit = async ev => {
+      ev.preventDefault(); rmsg.textContent = '…'
+      try {
+        const cur = (await (await fetch('api/common', { cache: 'no-store' })).json()).roadBlocks?.list || [] // (the list as it is now)
+        const list = cur.includes(block.name) ? cur.filter(x => x !== block.name) : [...cur, block.name]
+        if (await cmRoadSave(list)) { rmsg.className = 'ok'; rmsg.textContent = $('cmRoadMsg').textContent; label() } else { rmsg.className = 'err'; rmsg.textContent = $('cmRoadMsg').textContent }
+      } catch (err) { rmsg.className = 'err'; rmsg.textContent = err.message }
+    }
+    box.append(rb)
+  }
   // 모을 몹 알림 from here: the kinds of mob at this spot (its whole name, or the whole kind: "샴 고양이" / "고양이")
   const kinds = new Map()
   for (const L of lists) for (const o of L.mobs || []) if (at(o) && o.ko) kinds.set(o.ko, o.type)

@@ -7,7 +7,16 @@
 // send it again) when something in it changed.
 //
 // File (worldmaps/<world>.wmap, gzip): "WMAP1" · u32 length · JSON header { key, name, palette, dims } · then records:
-//   u8 dimension (0 overworld, 1 nether, 2 end) · i32 chunk x · i32 chunk z · 256 palette indices · 256 heights
+//   u8 dimension (0 overworld, 1 nether, 2 end, 3 the nether cut at the road's height) · i32 chunk x · i32 chunk z ·
+//   256 palette indices · 256 heights
+//
+// The nether's road layer (asked for 2026-12-19: a straight road being dug at y 15 under the nether's land, which the
+// nether map — the floor under the roof — never shows): per column the first floor looking down from just above the
+// road (ROAD_Y + 3), only if there's air within reach of the road's height; a column solid all round it is kept as the
+// block at ROAD_Y with height 255 ("solid") and drawn dark, so the tunnels stand out. The road's blocks are drawn bright on this layer and
+// on top of the plain nether map too. Which blocks are the road is a setting (asked for 2026-12-19; under the manager
+// one list for all bots, in manager.json): cobblestone, cobbled deepslate, deepslate at first — setRoadBlocks(). The
+// layer keeps every block, so a changed list repaints the map at once (no bot has to go there again).
 //
 // The web page gets it as 256×256 PNG tiles (s = blocks per pixel: 1, 2, 4…), drawn here from the chunks and cached
 // until a chunk under them changes — the page never downloads the whole map.
@@ -16,8 +25,77 @@ const path = require('path')
 const zlib = require('zlib')
 const { encodePng } = require('./webassets')
 
-const DIMS = ['overworld', 'nether', 'end']
+const DIMS = ['overworld', 'nether', 'end', 'nether_road']
 const dimIndex = d => Math.max(0, DIMS.indexOf(d === 'the_end' ? 'end' : d))
+const NETHER = 1; const ROAD = 3
+const ROAD_Y = 15 // the height people walk at on the nether road
+const ROAD_DEFAULT = ['cobblestone', 'cobbled_deepslate', 'deepslate'] // (the plain ones — not mossy cobblestone)
+// blocks a road is often made of, with their Korean names (the web's buttons; '!roadblocks add 흑암' works with these)
+const ROAD_PRESETS = [
+  ['cobblestone', '조약돌'], ['cobbled_deepslate', '심층암 조약돌'], ['deepslate', '심층암'], ['mossy_cobblestone', '이끼 낀 조약돌'],
+  ['stone', '돌'], ['stone_bricks', '석재 벽돌'], ['smooth_stone', '매끄러운 돌'], ['andesite', '안산암'], ['diorite', '섬록암'], ['granite', '화강암'],
+  ['polished_deepslate', '깎은 심층암'], ['deepslate_bricks', '심층암 벽돌'], ['deepslate_tiles', '심층암 타일'], ['tuff', '응회암'],
+  ['blackstone', '흑암'], ['polished_blackstone', '윤나는 흑암'], ['polished_blackstone_bricks', '윤나는 흑암 벽돌'],
+  ['nether_bricks', '네더 벽돌'], ['red_nether_bricks', '붉은 네더 벽돌'], ['basalt', '현무암'], ['polished_basalt', '윤나는 현무암'], ['smooth_basalt', '매끄러운 현무암'],
+  ['obsidian', '흑요석'], ['netherrack', '네더랙'], ['soul_soil', '영혼 흙'], ['glowstone', '발광석'], ['quartz_block', '석영 블록'],
+  ['sandstone', '사암'], ['end_stone', '엔드 돌'], ['oak_planks', '참나무 판자'], ['dirt', '흙'], ['gravel', '자갈']
+]
+const ROAD_KO = new Map(ROAD_PRESETS)
+const ROAD_BY_KO = new Map(ROAD_PRESETS.map(([id, ko]) => [ko.replace(/\s+/g, ''), id]))
+const ROAD_MAX = 30
+let roadSet = new Set(ROAD_DEFAULT); let roadVersion = 0
+const isRoadBlock = name => roadSet.has(name)
+const roadBlockLabel = id => (ROAD_KO.has(id) ? `${ROAD_KO.get(id)}(${id})` : id)
+// a name as typed ('심층암 조약돌', 'Cobbled Deepslate', 'minecraft:cobbled_deepslate') → the block id, or null
+function roadBlockId (text) {
+  const t = String(text || '').trim()
+  if (!t) return null
+  const ko = ROAD_BY_KO.get(t.replace(/\s+/g, '')); if (ko) return ko
+  const id = t.toLowerCase().replace(/^minecraft:/, '').replace(/[\s-]+/g, '_')
+  return /^[a-z0-9_]{2,64}$/.test(id) ? id : null
+}
+// the list as given (names or ids) → ids, each once; throws on a name we can't read
+function cleanRoadBlocks (list) {
+  if (!Array.isArray(list)) throw new Error('도로 블록 목록이 이상해요')
+  const out = []
+  for (const x of list) { const id = roadBlockId(x); if (!id) throw new Error(`'${x}': 블록 이름이 이상해요`); if (!out.includes(id)) out.push(id) }
+  if (out.length > ROAD_MAX) throw new Error(`도로 블록은 ${ROAD_MAX}가지까지예요`)
+  return out
+}
+// the list the maps draw as road (this process: the manager's maps, or a bot's own); the maps repaint lazily
+function setRoadBlocks (list) {
+  const next = new Set(cleanRoadBlocks(list))
+  if (next.size === roadSet.size && [...next].every(x => roadSet.has(x))) return false
+  roadSet = next; roadVersion++
+  return true
+}
+const roadBlocks = () => [...roadSet]
+// !roadblocks [list | add <이름, 이름> | del <이름> | reset] → { list?: new list, msg }
+function roadBlocksCommand (args, cur, prefix = '!') {
+  const [sub, ...rest] = args; const names = rest.join(' ').split(/[,，]/).map(x => x.trim()).filter(Boolean)
+  const show = l => l.length ? l.map(roadBlockLabel).join(', ') : '없음'
+  const use = `사용법: ${prefix}roadblocks [list] | add 이름, 이름 | del 이름 | reset (지도에서 지옥 도로로 칠할 블록)`
+  switch ((sub || 'list').toLowerCase()) {
+    case 'list': case '목록': return { msg: `지옥 도로 블록 ${cur.length}가지: ${show(cur)}` }
+    case 'add': case '추가': {
+      const ids = names.map(roadBlockId); const bad = names.filter((_, i) => !ids[i])
+      if (!names.length || bad.length) return { msg: bad.length ? `'${bad.join(', ')}': 블록 이름이 이상해요. ${use}` : use }
+      const list = [...new Set([...cur, ...ids])]
+      if (list.length > ROAD_MAX) return { msg: `도로 블록은 ${ROAD_MAX}가지까지예요` }
+      return { list, msg: `도로 블록에 넣었어요: ${ids.map(roadBlockLabel).join(', ')} (지금 ${show(list)})` }
+    }
+    case 'del': case 'remove': case '삭제': case '빼기': {
+      const ids = names.map(roadBlockId).filter(Boolean); const gone = ids.filter(id => cur.includes(id))
+      if (!gone.length) return { msg: names.length ? `목록에 없어요: ${names.join(', ')} (지금 ${show(cur)})` : use }
+      const list = cur.filter(x => !gone.includes(x))
+      return { list, msg: `도로 블록에서 뺐어요: ${gone.map(roadBlockLabel).join(', ')} (지금 ${show(list)})` }
+    }
+    case 'reset': case '기본': return { list: [...ROAD_DEFAULT], msg: `도로 블록을 기본으로 돌렸어요: ${show(ROAD_DEFAULT)}` }
+    default: return { msg: use }
+  }
+}
+const ROAD_RGB = [255, 200, 40]
+const SOLID = 255 // (the road layer's height byte: nothing open round the road's height)
 const CHUNK_BYTES = 512
 const TILE = 256
 const SCALES = [1, 2, 4, 8, 16, 32]
@@ -59,6 +137,8 @@ class WorldMap {
     this.changeLog = []; this.epoch = Date.now()
     this.tiles = new Map() // "d:s:tx,tz" → PNG (cache)
     this.colors = [] // palette index → [r, g, b]
+    this.road = [] // palette index → true for a road block (as of roadAt: the road list's version)
+    this.roadAt = roadVersion
   }
 
   // an existing file (its world key from its header)
@@ -90,8 +170,15 @@ class WorldMap {
     let i = this.byName.get(name)
     if (i !== undefined) return i
     if (this.palette.length >= 255) return 255 // (full: "something else")
-    i = this.palette.length; this.palette.push(name); this.byName.set(name, i); this.colors[i] = blockRgb(name)
+    i = this.palette.length; this.palette.push(name); this.byName.set(name, i); this.colors[i] = blockRgb(name); this.road[i] = roadSet.has(name)
     return i
+  }
+
+  // the road list changed (setRoadBlocks): every tile is drawn again — a new epoch makes the page fetch them all
+  syncRoad () {
+    if (this.roadAt === roadVersion) return
+    this.roadAt = roadVersion; this.road = this.palette.map(n => roadSet.has(n))
+    this.tiles.clear(); this.changeLog = []; this.epoch = Math.max(Date.now(), this.epoch + 1)
   }
 
   setChunk (d, cx, cz, buf) {
@@ -115,8 +202,11 @@ class WorldMap {
     // the tiles over it, at every scale, are out of date
     for (const s of SCALES) {
       const span = TILE * s; const t = `${Math.floor(rec.x * 16 / span)},${Math.floor(rec.z * 16 / span)}`
-      this.tiles.delete(`${rec.d}:${s}:${t}`)
-      this.changeLog.push([this.rev, `${DIMS[rec.d] || rec.d}:${s}:${t}`])
+      // (the plain nether map shows the road too: its tiles go out of date with the road layer's)
+      for (const d of rec.d === ROAD ? [ROAD, NETHER] : [rec.d]) {
+        this.tiles.delete(`${d}:${s}:${t}`)
+        this.changeLog.push([this.rev, `${DIMS[d] || d}:${s}:${t}`])
+      }
     }
     if (this.changeLog.length > 20000) this.changeLog.splice(0, this.changeLog.length - 10000)
     return true
@@ -152,6 +242,7 @@ class WorldMap {
 
   // what the page needs to know: dimensions with their extent (blocks) and chunk counts
   meta () {
+    this.syncRoad()
     const dims = {}
     for (const [d, b] of Object.entries(this.bounds)) {
       let n = 0; for (const k of this.chunks.keys()) if (k.startsWith(`${d}:`)) n++
@@ -167,6 +258,7 @@ class WorldMap {
     if (!c) return null
     const i = ((Math.floor(z) & 15) << 4) | (Math.floor(x) & 15)
     if (c[i] === 255) return null
+    if (c[256 + i] === SOLID && dimIndex(dimName) === ROAD) return { name: this.palette[c[i]] || '?', y: ROAD_Y, solid: true }
     return { name: this.palette[c[i]] || '?', y: c[256 + i] - 64 }
   }
 
@@ -174,12 +266,14 @@ class WorldMap {
   // Shaded like the game's maps: a column higher than the one north of it lighter, lower darker
   tile (dimName, s, tx, tz) {
     const d = dimIndex(dimName); s = SCALES.includes(s) ? s : 1
+    this.syncRoad()
     const ck = `${d}:${s}:${tx},${tz}`
     if (this.tiles.has(ck)) return this.tiles.get(ck)
     const px = Buffer.alloc(TILE * TILE * 4)
     const x0 = tx * TILE * s; const z0 = tz * TILE * s
     let any = false
     const colAt = (x, z) => { const c = this.chunks.get(`${d}:${x >> 4},${z >> 4}`); return c ? c : null }
+    const roadAt = (x, z) => { const c = this.chunks.get(`${ROAD}:${x >> 4},${z >> 4}`); const pi = c ? c[((z & 15) << 4) | (x & 15)] : 255; return pi !== 255 && this.road[pi] }
     for (let pz = 0; pz < TILE; pz++) {
       for (let pxi = 0; pxi < TILE; pxi++) {
         const x = x0 + pxi * s; const z = z0 + pz * s
@@ -188,10 +282,13 @@ class WorldMap {
         const i = ((z & 15) << 4) | (x & 15)
         const pi = c[i]; const h = c[256 + i]
         if (pi === 255) continue
-        const n = colAt(x, z - s); const hn = n ? n[256 + ((((z - s) & 15) << 4) | (x & 15))] : h
-        const f = h > hn ? 1.12 : h < hn ? 0.86 : 1
-        const rgb = this.colors[pi] || [128, 128, 128]
         const o = (pz * TILE + pxi) * 4
+        // the road: bright, on the road layer and on the plain nether map (where it's under the land)
+        if ((d === ROAD && this.road[pi] && h !== SOLID) || (d === NETHER && roadAt(x, z))) { px[o] = ROAD_RGB[0]; px[o + 1] = ROAD_RGB[1]; px[o + 2] = ROAD_RGB[2]; px[o + 3] = 255; any = true; continue }
+        const n = colAt(x, z - s); const hn = n ? n[256 + ((((z - s) & 15) << 4) | (x & 15))] : h
+        let f = h > hn ? 1.12 : h < hn ? 0.86 : 1
+        if (d === ROAD) f = h === SOLID ? 0.35 : 1 // (the road layer: rock round the tunnels dark, no hill shading)
+        const rgb = this.colors[pi] || [128, 128, 128]
         px[o] = Math.min(255, rgb[0] * f); px[o + 1] = Math.min(255, rgb[1] * f); px[o + 2] = Math.min(255, rgb[2] * f); px[o + 3] = 255
         any = true
       }
@@ -236,6 +333,36 @@ function summarizeColumn (world, cx, cz, isAir) {
   return any ? { d: dimIndex(world.dimension), x: cx, z: cz, p: names, b: out.toString('base64') } : null
 }
 
+// The nether's road layer for one chunk column (d 3): looking down from ROAD_Y + 3, the first floor under air — air
+// must show up by ROAD_Y - 3, else the column is solid there (the block at ROAD_Y, height SOLID). A deep hole goes on
+// down to its floor (y 0 at most)
+function summarizeSlice (world, cx, cz, isAir) {
+  if (world.dimension !== 'nether' || !world.columns.get(`${cx},${cz}`)) return null
+  const names = []; const byName = new Map(); const out = Buffer.alloc(CHUNK_BYTES, 0)
+  const nameOf = sid => world.registry.blockStates[sid]?.name?.replace(/^minecraft:/, '') || 'unknown'
+  const idx = name => { let f = byName.get(name); if (f === undefined) { f = names.length; names.push(name); byName.set(name, f) } return f }
+  let any = false
+  for (let z = 0; z < 16; z++) {
+    for (let x = 0; x < 16; x++) {
+      const wx = cx * 16 + x; const wz = cz * 16 + z; const i = (z << 4) | x
+      let seenAir = false; let found = -1; let fy = 0; let solidName = null; let unknown = false
+      for (let y = ROAD_Y + 3; y >= 0; y--) {
+        const sid = world.stateIdAt(wx, y, wz)
+        if (sid === null) { unknown = true; break }
+        const name = nameOf(sid)
+        if (y === ROAD_Y) solidName = name
+        if (isAir(name)) { seenAir = true; continue }
+        if (seenAir) { found = idx(name); fy = y; break }
+        if (y <= ROAD_Y - 3) break // (no opening round the road's height: solid)
+      }
+      if (found >= 0 && found < 255) { out[i] = found; out[256 + i] = fy + 64; any = true; continue }
+      if (!unknown && !seenAir && solidName) { const f = idx(solidName); if (f < 255) { out[i] = f; out[256 + i] = SOLID; any = true; continue } }
+      out[i] = 255
+    }
+  }
+  return any ? { d: ROAD, x: cx, z: cz, p: names, b: out.toString('base64') } : null
+}
+
 // GET …/api/worldmap/meta and …/api/worldmap/tile?world=&dim=&s=&x=&z= — maps: key → WorldMap; current: the asking
 // bot's world key (the page's default); extra: more for meta (the bots' positions)
 function handleRequest (url, res, { maps, current, extra = {} }) {
@@ -268,4 +395,4 @@ function handleRequest (url, res, { maps, current, extra = {} }) {
   send(404, { error: 'no such map request' })
 }
 
-module.exports = { WorldMap, summarizeColumn, handleRequest, safeName, blockRgb, TILE, SCALES }
+module.exports = { WorldMap, summarizeColumn, summarizeSlice, ROAD_Y, ROAD_DEFAULT, ROAD_PRESETS, isRoadBlock, roadBlockLabel, roadBlockId, cleanRoadBlocks, setRoadBlocks, roadBlocks, roadBlocksCommand, handleRequest, safeName, blockRgb, TILE, SCALES }

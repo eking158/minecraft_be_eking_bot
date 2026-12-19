@@ -13,6 +13,8 @@ const bedrockAuth = require('bedrock-protocol/src/client/auth')
 const { title: xboxTitle } = require('bedrock-protocol/src/client/xboxSession')
 const { XboxClient } = require('prismarine-xbox-services')
 const { World, isAirLike } = require('./world')
+const RoadMap = require('./worldmap') // (the nether road's blocks: a setting; the page's live map shows the road too)
+const { ROAD_Y } = RoadMap
 const { Brain, Tracked, Job, Phases } = require('./brain')
 const { Pathfinder } = require('./pathfinder')
 const { WebGuard, Tunnel, LOGIN_PAGE } = require('./webguard')
@@ -312,6 +314,18 @@ const watchSent = new Set() // "<term>|<mob uid>" handed on this run (managed: t
 function watchCmd (args, reply) {
   const r = MobWatch.watchCommand(args, watchList, WATCH_CATALOG, PREFIX)
   if (r.list || r.reset) setWatch(r.list || watchList, !!r.reset, '명령어')
+  reply(r.msg)
+}
+// the nether road's blocks on the map (worldmap.js; asked for 2026-12-19): the manager's list when managed (one for
+// all bots, it sends it), else our own in data.json
+if (!MANAGED && Array.isArray(data.roadBlocks)) { try { RoadMap.setRoadBlocks(data.roadBlocks) } catch {} }
+function roadBlocksCmd (args, reply) {
+  const r = RoadMap.roadBlocksCommand(args, RoadMap.roadBlocks(), PREFIX)
+  if (r.list) {
+    if (MANAGED) ipcSend({ t: 'roadBlocksSet', list: r.list })
+    else { RoadMap.setRoadBlocks(r.list); data.roadBlocks = r.list; saveData() }
+    log('info', `지옥 도로 블록 (명령어): ${r.list.join(', ')}`)
+  }
   reply(r.msg)
 }
 function setWatch (list, reset, by) {
@@ -911,6 +925,7 @@ async function start () {
     get nextToWalkable () { return nextToWalkable },
     get notify () { return notify },
     get watchCmd () { return watchCmd },
+    get roadBlocksCmd () { return roadBlocksCmd },
     get onlyDefend () { return onlyDefend },
     get onTheMove () { return onTheMove },
     get otherDim () { return otherDim },
@@ -2453,12 +2468,28 @@ async function start () {
           }
         }
       }
+      // (the nether: the road under the land — a road block (the !roadblocks list) round y 15 with air on it; the page
+      //  paints these on top of the cells, as the world map's tiles do)
+      const road = []
+      if (terrain && dim === 'nether') {
+        const isRoad = new Map()
+        const roadSid = sid => { let v = isRoad.get(sid); if (v === undefined) { const n = shortName(w.registry.blockStates[sid]?.name || ''); v = RoadMap.isRoadBlock(n) ? 1 : isAirLike(n) ? 2 : 0; isRoad.set(sid, v) } return v }
+        for (let dz = -r; dz <= r; dz++) {
+          for (let dx = -r; dx <= r; dx++) {
+            const x = bx + dx; const z = bz + dz
+            for (let y = ROAD_Y + 2; y >= ROAD_Y - 3; y--) {
+              const sid = w.stateIdAt(x, y, z); if (sid === null) break
+              if (roadSid(sid) === 1) { if (roadSid(w.stateIdAt(x, y + 1, z) ?? -1) === 2) road.push((dz + r) * size + (dx + r)); break }
+            }
+          }
+        }
+      }
       const near = p => p && Math.abs(p.x - bx) <= r + 1 && Math.abs(p.z - bz) <= r + 1
       const at = p => ({ x: +p.x.toFixed(1), z: +p.z.toFixed(1) })
       const sameDim = p => (p?.dim || 'overworld') === dim
       const D = data.road
       return {
-        r, center: { x: bx, z: bz }, dimension: dim, palette, cells: terrain ? cells : [], heights: terrain ? heights : [],
+        r, center: { x: bx, z: bz }, dimension: dim, palette, cells: terrain ? cells : [], heights: terrain ? heights : [], roadCells: road,
         me: { ...at(me), y: fy, yaw: state.me.yaw || 0, health: state.me.health ?? null, maxHealth: state.me.maxHealth ?? 20, hunger: state.me.hunger ?? null, air: airBubbles(), name: myName() }, // (the map tab's table: every bot's numbers)
         players: [...state.entities.values()].filter(e => near(e.pos)).map(e => ({ name: e.name, ...at(e.pos) })),
         mobs: [...state.mobs.values()].filter(m => near(m.pos) && !NOT_A_MOB.test(shortName(m.type))).map(m => { const t = shortName(m.type); const v = mobVariant(m); return { u: m.uid, type: t, ko: v?.ko || MOB_KO.get(t) || OTHER_MOB_KO[t] || t, ...(v?.key != null ? { variant: v.key } : {}), ...(v?.biome ? { biome: v.biome } : {}), kind: HOSTILE_IDS.includes(t) ? 'hostile' : MOB_KO.has(t) ? 'neutral' : 'animal', named: !!m.named, ...at(m.pos) } }),
@@ -2800,6 +2831,7 @@ if (MANAGED) {
       else if (msg?.t === 'common') { commonSettings = msg.settings || null; applyCommon() }
       else if (msg?.t === 'learned') takeLearned(msg.values)
       else if (msg?.t === 'mobWatch') { try { watchList = MobWatch.cleanList(msg.list || []) } catch { watchList = [] }; if (msg.reset) watchSent.clear() }
+      else if (msg?.t === 'roadBlocks') { try { RoadMap.setRoadBlocks(msg.list || []) } catch {} }
       else if (msg?.t === 'mobWatchSay') { const lines = (Array.isArray(msg.lines) ? msg.lines : []).map(String); if (lines.length) current?.watchSay(lines) }
       else if (msg?.t === 'config') reloadConfig()
     } catch (err) { log('error', `관리자 메시지 처리 실패: ${err.message}`) }

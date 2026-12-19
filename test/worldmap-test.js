@@ -5,7 +5,7 @@ const os = require('os')
 const path = require('path')
 const { tester } = require('./mock')
 const { check, done } = tester(console.log)
-const { WorldMap, summarizeColumn, handleRequest } = require('../worldmap')
+const { WorldMap, summarizeColumn, summarizeSlice, handleRequest, setRoadBlocks, roadBlocks, roadBlocksCommand, cleanRoadBlocks } = require('../worldmap')
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmap-'))
 // a chunk record the way a bot sends it: names + 512 bytes (256 palette indices, 256 heights)
@@ -94,6 +94,74 @@ const hills = (x, z) => [(x + z) % 7 === 0 ? 1 : 0, 64 + 63 + ((x * 3 + z) % 5)]
     const nraw = Buffer.from(neth.b, 'base64')
     check('nether: under the bedrock roof, the floor', neth.p[nraw[0]] === 'netherrack' && nraw[256] === 40 + 64)
     check('… a column not loaded: no record', summarizeColumn(fakeWorld('overworld', () => null), 9, 9, isAir) === null)
+  }
+  { // the nether's road layer (y 15 under the land): tunnels' floors, solid rock dark, the road's blocks bright
+    const blocks = { 1: 'air', 2: 'netherrack', 3: 'cobblestone', 5: 'bedrock', 6: 'deepslate', 7: 'mossy_cobblestone', 8: 'cobbled_deepslate' }
+    // x 0: a road of cobblestone (floor 14, air 15–16) under a big open cave (y 41–119, the plain map's floor at 40);
+    // x 1: solid; x 2: a cave y 9–17 (floor 8); x 3 deepslate, x 4 mossy cobblestone, x 5 cobbled deepslate roads
+    const floor = { 0: 3, 3: 6, 4: 7, 5: 8 }
+    const at = (x, y) => {
+      if (y >= 120) return 5
+      if (x === 2) return y >= 9 && y <= 17 ? 1 : 2
+      if (floor[x]) { if (y === 14) return floor[x]; if (y === 15 || y === 16) return 1 }
+      return y > 40 ? 1 : 2
+    }
+    const w = {
+      dimension: 'nether',
+      registry: { blockStates: Object.fromEntries(Object.entries(blocks).map(([k, v]) => [k, { name: `minecraft:${v}` }])) },
+      columns: new Map([['0,0', { getSectionAtIndex: () => ({}) }]]),
+      stateIdAt: (x, y, z) => at(((x % 16) + 16) % 16, y)
+    }
+    const isAir = n => n === 'air'
+    const r = summarizeSlice(w, 0, 0, isAir); const b = Buffer.from(r.b, 'base64')
+    check('road layer: record d 3', r.d === 3)
+    check('… a tunnel: its floor (cobblestone at 14)', r.p[b[0]] === 'cobblestone' && b[256] === 14 + 64)
+    check('… solid round y 15: the block there, height "solid"', r.p[b[1]] === 'netherrack' && b[257] === 255)
+    check('… a cave reaching y 15: its floor', r.p[b[2]] === 'netherrack' && b[258] === 8 + 64)
+    check('… the overworld has no road layer', summarizeSlice({ ...w, dimension: 'overworld' }, 0, 0, isAir) === null)
+    const m = new WorldMap('road', path.join(dir, 'road.wmap'))
+    m.merge(summarizeColumn(w, 0, 0, isAir)); m.merge(r)
+    check('… a click: the floor there / solid rock', m.blockAt('nether_road', 0, 0).y === 14 && m.blockAt('nether_road', 1, 0).solid === true)
+    check('… the plain nether map still the floor under the roof', m.blockAt('nether', 0, 0).y === 40)
+    // the tiles' pixels (decoded back from the PNG the page gets)
+    const zlib = require('zlib')
+    const pixels = png => { // (8-bit RGBA, filter bytes; the IDAT chunks)
+      let o = 8; const idat = []
+      while (o < png.length) { const len = png.readUInt32BE(o); const type = png.slice(o + 4, o + 8).toString(); if (type === 'IDAT') idat.push(png.slice(o + 8, o + 8 + len)); o += 12 + len }
+      const raw = zlib.inflateSync(Buffer.concat(idat)); const W = 256; const out = Buffer.alloc(W * W * 4)
+      for (let y = 0; y < W; y++) {
+        const f = raw[y * (W * 4 + 1)]; const row = raw.slice(y * (W * 4 + 1) + 1, (y + 1) * (W * 4 + 1))
+        for (let i = 0; i < W * 4; i++) { const left = i >= 4 ? out[y * W * 4 + i - 4] : 0; const up = y ? out[(y - 1) * W * 4 + i] : 0; const ul = y && i >= 4 ? out[(y - 1) * W * 4 + i - 4] : 0; const p = left + up - ul; const pa = Math.abs(p - left); const pb = Math.abs(p - up); const pc = Math.abs(p - ul); out[y * W * 4 + i] = (row[i] + [0, left, up, (left + up) >> 1, pa <= pb && pa <= pc ? left : pb <= pc ? up : ul][f]) & 255 }
+      }
+      return x => [...out.slice(x * 4, x * 4 + 3)]
+    }
+    const road = pixels(m.tile('nether_road', 1, 0, 0)); const plain = pixels(m.tile('nether', 1, 0, 0))
+    const yellow = c => c[0] === 255 && c[1] === 200 && c[2] === 40
+    check('… road tile: cobblestone, deepslate, cobbled deepslate yellow', yellow(road(0)) && yellow(road(3)) && yellow(road(5)), JSON.stringify([road(0), road(3), road(5)]))
+    check('… mossy cobblestone not road; solid rock darker than a cave floor', !yellow(road(4)) && road(1)[0] < road(2)[0], JSON.stringify([road(4), road(1), road(2)]))
+    check('… the plain nether tile shows the road on top too', yellow(plain(0)) && !yellow(plain(1)), JSON.stringify([plain(0), plain(1)]))
+    const before = m.rev; const t = m.changesSince(before)
+    const r2 = summarizeSlice({ ...w, stateIdAt: (x, y, z) => (((x % 16) + 16) % 16 === 1 && y === 14 ? 3 : (((x % 16) + 16) % 16 === 1 && (y === 15 || y === 16)) ? 1 : at(((x % 16) + 16) % 16, y)) }, 0, 0, isAir)
+    m.merge(r2); const ch = m.changesSince(before)
+    check('… a new road bit: both the road tile and the plain nether tile changed', t && ch && 'nether_road:1:0,0' in ch && 'nether:1:0,0' in ch, JSON.stringify(ch))
+    // the road's blocks are a setting: another list repaints at once (the layer keeps every block), new epoch
+    const ep = m.meta().epoch
+    setRoadBlocks(['netherrack', 'mossy_cobblestone'])
+    const ep2 = m.meta().epoch
+    const road2 = pixels(m.tile('nether_road', 1, 0, 0)); const plain2 = pixels(m.tile('nether', 1, 0, 0))
+    check('setting: other road blocks → mossy cobblestone and cave floors yellow, cobblestone not', yellow(road2(4)) && yellow(road2(2)) && !yellow(road2(0)) && !yellow(road2(1)), JSON.stringify([road2(4), road2(2), road2(0), road2(1)]))
+    check('… the plain nether map too; a new epoch (the page fetches every tile again)', !yellow(plain2(0)) && ep2 !== ep)
+    check('… the same list again: no change', setRoadBlocks(['mossy_cobblestone', 'netherrack']) === false)
+    setRoadBlocks(['cobblestone', 'cobbled_deepslate', 'deepslate'])
+    check('… names: Korean, English, minecraft: → ids', cleanRoadBlocks(['심층암 조약돌', 'Polished Blackstone', 'minecraft:stone_bricks', '흑암']).join() === 'cobbled_deepslate,polished_blackstone,stone_bricks,blackstone')
+    let bad = null; try { cleanRoadBlocks(['돌!!']) } catch (e) { bad = e.message }
+    check('… a name that can\'t be a block: refused', /이상해요/.test(bad || ''))
+    const c1 = roadBlocksCommand(['add', '흑암,', '석재', '벽돌'], roadBlocks())
+    check('!roadblocks add 흑암, 석재 벽돌', c1.list?.join() === 'cobblestone,cobbled_deepslate,deepslate,blackstone,stone_bricks' && /흑암\(blackstone\)/.test(c1.msg), c1.msg)
+    const c2 = roadBlocksCommand(['del', '조약돌'], c1.list)
+    check('!roadblocks del 조약돌', c2.list?.join() === 'cobbled_deepslate,deepslate,blackstone,stone_bricks', c2.msg)
+    check('!roadblocks reset / list', roadBlocksCommand(['reset'], c2.list).list.join() === 'cobblestone,cobbled_deepslate,deepslate' && /3가지/.test(roadBlocksCommand([], roadBlocks()).msg))
+    check('!roadblocks del of one not in the list: nothing changes', !roadBlocksCommand(['del', '흙'], roadBlocks()).list)
   }
   fs.rmSync(dir, { recursive: true, force: true })
   process.exit(done() ? 1 : 0)

@@ -32,6 +32,7 @@ module.exports = function install (bot) {
         reply(`죽었을 때: ${bot.PREFIX}recover (상태·귀한 아이템 목록), ${bot.PREFIX}recover on|off, ${bot.PREFIX}recover add|remove <이름>, ${bot.PREFIX}recover reset`)
         reply(`전투: ${bot.PREFIX}combat (상태), ${bot.PREFIX}combat on|off (다이아몬드 이상 검·도끼나 활로 적대적인 몹 사냥), ${bot.PREFIX}combat style melee|ranged (근접/원거리 선호), ${bot.PREFIX}combat shield on|off (방패), ${bot.PREFIX}combat hunt on|off (돌 검 이상으로 야생 동물 사냥해서 음식 모으기, 기본 켜짐)`)
         reply(`모을 몹 알림: ${bot.PREFIX}watch <몹 이름> [반경] (예: 샴 고양이 48 → 보이면 게임 채팅과 디스코드 @everyone 으로 한 번 알림), ${bot.PREFIX}watch (목록), ${bot.PREFIX}watch remove <몹 이름>, ${bot.PREFIX}watch clear, ${bot.PREFIX}watch again`)
+        reply(`지옥 도로 블록 (지도에 노란색): ${bot.PREFIX}roadblocks (목록), ${bot.PREFIX}roadblocks add 흑암, 석재 벽돌, ${bot.PREFIX}roadblocks del 이름, ${bot.PREFIX}roadblocks reset (조약돌·심층암 조약돌·심층암)`)
         reply(`알림 설정: ${bot.PREFIX}mobs [add|remove <몹>|all|none], ${bot.PREFIX}range [블록], ${bot.PREFIX}weather [thunder|rain on|off], ${bot.PREFIX}chat [quiet|all] (게임 채팅엔 필요한 것만 / 전부)`)
         if (bot.multiBotHelp()) reply(bot.multiBotHelp())
         break
@@ -778,6 +779,9 @@ module.exports = function install (bot) {
       // ----- alert settings -----
       case 'watch': case '몹알림': // 모을 몹 알림 (mobwatch.js)
         bot.watchCmd(args, reply)
+        break
+      case 'roadblocks': case 'roadblock': case '도로블록': // the nether road's blocks on the map (worldmap.js)
+        bot.roadBlocksCmd(args, reply)
         break
       case 'mobs': {
         const [sub, ...rest] = args

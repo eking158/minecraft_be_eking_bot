@@ -81,6 +81,15 @@ function setMobWatch (list, reset, by) {
   for (const b of botList()) b.send({ t: 'mobWatch', list: mgr.mobWatch.list, reset: !!reset })
   log('info', `모을 몹 알림 (${by}): ${MobWatch.listText(mgr.mobWatch.list)}${reset ? ' (이미 알린 몹도 다시 알리기)' : ''}`)
 }
+// the nether road's blocks (drawn yellow on the maps; worldmap.js, asked for 2026-12-19): one list for all bots
+mgr.roadBlocks = Array.isArray(mgr.roadBlocks) ? mgr.roadBlocks : [...WorldMaps.ROAD_DEFAULT]
+try { mgr.roadBlocks = WorldMaps.cleanRoadBlocks(mgr.roadBlocks); WorldMaps.setRoadBlocks(mgr.roadBlocks) } catch { mgr.roadBlocks = [...WorldMaps.ROAD_DEFAULT] }
+function setRoadBlocks (list, by) {
+  mgr.roadBlocks = WorldMaps.cleanRoadBlocks(list)
+  WorldMaps.setRoadBlocks(mgr.roadBlocks); save()
+  for (const b of botList()) b.send({ t: 'roadBlocks', list: mgr.roadBlocks })
+  log('info', `지옥 도로 블록 (${by}): ${mgr.roadBlocks.join(', ') || '없음'}`)
+}
 // the shared config.json keys the map tab may change (each bot can still have its own in bots/<name>/config.json)
 const CONFIG_KEYS = {
   friendGamertag: 'text', defaultFollow: 'text', followDistance: [1, 16], reconnectDelaySec: [5, 600], antiAfk: 'bool', greet: 'bool',
@@ -240,6 +249,10 @@ function onBotMessage (bot, msg) {
       bot.port = Number(msg.port) || null; sendSiblings()
       bot.send({ t: 'common', settings: mgr.common.settings }); bot.send({ t: 'learned', values: mgr.common.learned })
       bot.send({ t: 'mobWatch', list: mgr.mobWatch.list })
+      bot.send({ t: 'roadBlocks', list: mgr.roadBlocks })
+      break
+    case 'roadBlocksSet': // (changed with !roadblocks in a bot)
+      try { setRoadBlocks(msg.list, bot.alias) } catch (err) { log('warn', `[${bot.alias}] 도로 블록 목록이 이상해요: ${err.message}`) }
       break
     case 'mobWatchSet': // (changed with !watch in a bot)
       try { setMobWatch(msg.list, !!msg.reset, bot.alias) } catch (err) { log('warn', `[${bot.alias}] 몹 알림 목록이 이상해요: ${err.message}`) }
@@ -723,6 +736,7 @@ async function commonInfo (req, sendJson) {
     config: Object.fromEntries(Object.keys(CONFIG_KEYS).map(k => [k, rootConfig[k] ?? null])), configKinds: CONFIG_KEYS,
     learned: Object.keys(mgr.common.learned),
     mobWatch: { list: mgr.mobWatch.list, radiusMax: MobWatch.RADIUS_MAX, radiusDefault: MobWatch.RADIUS_DEFAULT },
+    roadBlocks: { list: mgr.roadBlocks, presets: WorldMaps.ROAD_PRESETS, defaults: WorldMaps.ROAD_DEFAULT },
     discord: { enabled: !!d.enabled, hasToken: !!d.token, channelId: d.channelId || '', alerts: d.alerts !== false, chat: d.chat !== false, commands: d.commands !== false, ...discord.info() },
     web: webInfo(req),
     guard: { viaTunnel: WebGuard.viaTunnel(req), needCurrent: guard.hasPassword() } // (password / Discord token / channel: see commonSet)
@@ -761,6 +775,10 @@ function commonSet (b, req) {
     for (const bot of botList()) bot.send({ t: 'common', settings: mgr.common.settings })
     out.push('알림·게임 채팅 공통 설정을 모든 봇에 보냈어요 (봇 탭에서 따로 바꾼 봇은 그 값을 지켜요)')
     log('info', `공통 설정 (웹): ${JSON.stringify(c).slice(0, 200)}`)
+  }
+  if (b.roadBlocks) {
+    setRoadBlocks(b.roadBlocks.list, '웹')
+    out.push(`지옥 도로 블록을 저장했어요: ${mgr.roadBlocks.map(WorldMaps.roadBlockLabel).join(', ') || '없음'}`)
   }
   if (b.mobWatch) {
     setMobWatch(b.mobWatch.list, !!b.mobWatch.reset, '웹')
