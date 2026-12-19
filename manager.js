@@ -74,12 +74,23 @@ mgr.common = { settings: null, learned: {}, ...(mgr.common || {}) }
 // 모을 몹 알림 (mobwatch.js, asked for 2026-12-18): one list for all bots; seen: per world, which mobs were told already
 mgr.mobWatch = { list: [], seen: {}, ...(mgr.mobWatch || {}) }
 try { mgr.mobWatch.list = MobWatch.cleanList(mgr.mobWatch.list) } catch { mgr.mobWatch.list = [] }
+const watchTellers = new Map() // "<term>|<mob uid>" → the bot that told it (this run): who reports it gone
+const watchGone = {} // world key → the "last seen" marks of told mobs gone out of sight (an hour; the map tab draws them)
 function setMobWatch (list, reset, by) {
   mgr.mobWatch.list = MobWatch.cleanList(list)
   if (reset) mgr.mobWatch.seen = {}
   save()
   for (const b of botList()) b.send({ t: 'mobWatch', list: mgr.mobWatch.list, reset: !!reset })
   log('info', `모을 몹 알림 (${by}): ${MobWatch.listText(mgr.mobWatch.list)}${reset ? ' (이미 알린 몹도 다시 알리기)' : ''}`)
+}
+// the nether road's blocks (drawn yellow on the maps; worldmap.js, asked for 2026-12-19): one list for all bots
+mgr.roadBlocks = Array.isArray(mgr.roadBlocks) ? mgr.roadBlocks : [...WorldMaps.ROAD_DEFAULT]
+try { mgr.roadBlocks = WorldMaps.cleanRoadBlocks(mgr.roadBlocks); WorldMaps.setRoadBlocks(mgr.roadBlocks) } catch { mgr.roadBlocks = [...WorldMaps.ROAD_DEFAULT] }
+function setRoadBlocks (list, by) {
+  mgr.roadBlocks = WorldMaps.cleanRoadBlocks(list)
+  WorldMaps.setRoadBlocks(mgr.roadBlocks); save()
+  for (const b of botList()) b.send({ t: 'roadBlocks', list: mgr.roadBlocks })
+  log('info', `지옥 도로 블록 (${by}): ${mgr.roadBlocks.join(', ') || '없음'}`)
 }
 // the shared config.json keys the map tab may change (each bot can still have its own in bots/<name>/config.json)
 const CONFIG_KEYS = {
@@ -212,7 +223,8 @@ function cleanPlaces (places) {
   for (const [name, p] of Object.entries(places).slice(0, 500)) {
     if (typeof name !== 'string' || !name || name.length > 30) continue
     if (![p?.x, p?.y, p?.z].every(Number.isFinite)) continue
-    out[name] = { x: p.x, y: p.y, z: p.z }
+    const dim = ['nether', 'end'].includes(p.dim) ? p.dim : undefined // which dimension it's in (none: the overworld)
+    out[name] = { x: p.x, y: p.y, z: p.z, ...(dim ? { dim } : {}), ...(p.portal ? { portal: true } : {}) }
   }
   return out
 }
@@ -239,6 +251,10 @@ function onBotMessage (bot, msg) {
       bot.port = Number(msg.port) || null; sendSiblings()
       bot.send({ t: 'common', settings: mgr.common.settings }); bot.send({ t: 'learned', values: mgr.common.learned })
       bot.send({ t: 'mobWatch', list: mgr.mobWatch.list })
+      bot.send({ t: 'roadBlocks', list: mgr.roadBlocks })
+      break
+    case 'roadBlocksSet': // (changed with !roadblocks in a bot)
+      try { setRoadBlocks(msg.list, bot.alias) } catch (err) { log('warn', `[${bot.alias}] 도로 블록 목록이 이상해요: ${err.message}`) }
       break
     case 'mobWatchSet': // (changed with !watch in a bot)
       try { setMobWatch(msg.list, !!msg.reset, bot.alias) } catch (err) { log('warn', `[${bot.alias}] 몹 알림 목록이 이상해요: ${err.message}`) }
@@ -247,13 +263,28 @@ function onBotMessage (bot, msg) {
       const key = String(msg.worldKey || '')
       if (!key || !Array.isArray(msg.hits)) break
       const seen = mgr.mobWatch.seen[key] = mgr.mobWatch.seen[key] || {}
-      const lines = MobWatch.takeHits(seen, String(msg.who || bot.state.gamertag || bot.alias), msg.hits.slice(0, 200))
+      const told = []
+      const lines = MobWatch.takeHits(seen, String(msg.who || bot.state.gamertag || bot.alias), msg.hits.slice(0, 200), Date.now(), told)
+      for (const k of told) watchTellers.set(k, bot.alias) // (its "gone" is taken from this bot only)
+      while (watchTellers.size > 2000) watchTellers.delete(watchTellers.keys().next().value)
       if (!lines.length) break
       save()
       bot.send({ t: 'mobWatchSay', lines })
       const w = worldsInUse().size > 1 && bot.state.world ? `[${escapeMd(bot.state.world)}] ` : ''
       discord.send(lines.map(l => `🔔 ${w}${escapeMd(l)}`).join('\n'), { everyone: true })
       log('info', `[${bot.alias}] 모을 몹: ${lines.join(' / ')}`)
+      break
+    }
+    case 'mobWatchGone': { // a told mob went out of the sight of the bot that told: Discord (no coordinates), the map's mark
+      const r = msg.rec
+      if (!r || watchTellers.get(String(msg.key)) !== bot.alias) break
+      watchTellers.delete(String(msg.key))
+      const wk = String(r.worldKey || '')
+      watchGone[wk] = MobWatch.keepGone(watchGone[wk], { u: String(r.u || ''), ko: String(r.ko || '?'), x: Number(r.x), y: Number(r.y), z: Number(r.z), dim: String(r.dim || 'overworld'), at: Number(r.at) || Date.now(), why: String(r.why || ''), d: Number(r.d) || 0, who: String(r.who || bot.alias) })
+      const text = MobWatch.goneText({ who: String(r.who || bot.alias), ko: String(r.ko || '?'), d: Number(r.d) || 0, why: r.why, mins: Number(msg.mins) || 0 })
+      const w = worldsInUse().size > 1 && bot.state.world ? `[${escapeMd(bot.state.world)}] ` : ''
+      discord.send(`🔕 ${w}모을 몹: ${escapeMd(text)} (마지막 위치는 웹 지도에)`)
+      log('info', `[${bot.alias}] 모을 몹: ${text} · 마지막 위치 ${r.x}, ${r.y}, ${r.z} (${r.dim})`)
       break
     }
     case 'learned': { // a bot found out how this server wants something done (or that it stopped working): to all
@@ -648,9 +679,10 @@ async function mapAll (url, res, sendJson) {
   }
   // the world's saved places and chests (kept here for all the bots), in this dimension
   const sameDim = o => (o?.dim || 'overworld').replace('the_end', 'end') === dim.replace('the_end', 'end')
-  const places = Object.entries(mgr.places?.[world] || {}).filter(([, p]) => p && Number.isFinite(p.x) && sameDim(p)).map(([name, p]) => ({ name, x: p.x, z: p.z }))
+  const places = Object.entries(mgr.places?.[world] || {}).filter(([, p]) => p && Number.isFinite(p.x) && sameDim(p)).map(([name, p]) => ({ name, x: p.x, z: p.z, ...(p.portal ? { portal: true } : {}) }))
   const chests = Object.entries(mgr.chests?.[world] || {}).filter(([, c]) => c && Number.isFinite(c.x) && sameDim(c)).map(([name, c]) => ({ name, x: c.x + 0.5, z: c.z + 0.5 }))
-  sendJson(200, { r: R, bots, mobs: [...mobs.values()], players: [...players.values()], items: [...items.values()], places, chests })
+  const gone = MobWatch.freshGone(watchGone[world]).filter(g => sameDim(g))
+  sendJson(200, { r: R, bots, mobs: [...mobs.values()], players: [...players.values()], items: [...items.values()], places, chests, watchGone: gone })
 }
 // the map tab's places and chests, per world (kept here for all the bots); a version so the page redraws only on change
 const fp = o => { const t = JSON.stringify(o || {}); let h = 0; for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return `${t.length}:${h}` }
@@ -690,7 +722,7 @@ function mapEdit (req, target, sendJson) {
       if (rest.dim && b.mapPos?.dim && rest.dim !== b.mapPos.dim) return sendJson(409, { error: `'${b.alias}' 봇은 지금 다른 차원(${b.mapPos.dim})에 있어요` })
       line = y === null ? `!goto ${x} ${z}` : `!goto ${x} ${y} ${z}`
     }
-    if (line || (target === '/api/places' && (rest.action === 'go' || rest.action === 'tp'))) {
+    if (line || (target === '/api/places' && ['go', 'tp', 'through'].includes(rest.action))) {
       const now = await askBot(b, '/api/map?r=8&t=0') // (staying? it would walk straight back: unstay first)
       if (now?.stay) { const u = await postBot(b, '/api/console', { line: '!unstay' }); pre = (u.body?.replies || []).join(' ') || '자리 지키기를 껐어요' }
     }
@@ -722,6 +754,7 @@ async function commonInfo (req, sendJson) {
     config: Object.fromEntries(Object.keys(CONFIG_KEYS).map(k => [k, rootConfig[k] ?? null])), configKinds: CONFIG_KEYS,
     learned: Object.keys(mgr.common.learned),
     mobWatch: { list: mgr.mobWatch.list, radiusMax: MobWatch.RADIUS_MAX, radiusDefault: MobWatch.RADIUS_DEFAULT },
+    roadBlocks: { list: mgr.roadBlocks, presets: WorldMaps.ROAD_PRESETS, defaults: WorldMaps.ROAD_DEFAULT },
     discord: { enabled: !!d.enabled, hasToken: !!d.token, channelId: d.channelId || '', alerts: d.alerts !== false, chat: d.chat !== false, commands: d.commands !== false, ...discord.info() },
     web: webInfo(req),
     guard: { viaTunnel: WebGuard.viaTunnel(req), needCurrent: guard.hasPassword() } // (password / Discord token / channel: see commonSet)
@@ -760,6 +793,10 @@ function commonSet (b, req) {
     for (const bot of botList()) bot.send({ t: 'common', settings: mgr.common.settings })
     out.push('알림·게임 채팅 공통 설정을 모든 봇에 보냈어요 (봇 탭에서 따로 바꾼 봇은 그 값을 지켜요)')
     log('info', `공통 설정 (웹): ${JSON.stringify(c).slice(0, 200)}`)
+  }
+  if (b.roadBlocks) {
+    setRoadBlocks(b.roadBlocks.list, '웹')
+    out.push(`지옥 도로 블록을 저장했어요: ${mgr.roadBlocks.map(WorldMaps.roadBlockLabel).join(', ') || '없음'}`)
   }
   if (b.mobWatch) {
     setMobWatch(b.mobWatch.list, !!b.mobWatch.reset, '웹')

@@ -152,6 +152,19 @@ const term = line => { const out = []; M.terminalLine(line, x => out.push(x)); r
     check('learned: one bot finds out how the server digs → kept, sent to the others', M.mgr.common.learned.digMethod === 'stop' && (await waitFor(async () => (await received(b2.alias, 'learned')).some(x => x.values?.digMethod === 'stop'))))
     M.onBotMessage(b2, { t: 'learned', first: true, values: { digMethod: 'old', dropMethod: 'auth' } })
     check('… a bot starting with its own: what we knew wins, what we didn\'t is added', M.mgr.common.learned.digMethod === 'stop' && M.mgr.common.learned.dropMethod === 'auth')
+    // 지옥 도로 블록: one list for all bots (the maps' yellow road); from a bot's !roadblocks or the map tab
+    check('road blocks: every bot gets the list when it starts', (await received(b2.alias, 'roadBlocks')).some(x => x.list?.join() === 'cobblestone,cobbled_deepslate,deepslate'))
+    M.onBotMessage(b1, { t: 'roadBlocksSet', list: ['cobblestone', 'blackstone'] })
+    check('… a bot\'s !roadblocks → saved, sent to every bot', M.mgr.roadBlocks.join() === 'cobblestone,blackstone' && (await waitFor(async () => (await received(b2.alias, 'roadBlocks')).some(x => x.list?.join() === 'cobblestone,blackstone'))))
+    const metaR0 = await (await req('/map/api/worldmap/meta')).json()
+    rr = await req('/map/api/common', { body: { roadBlocks: { list: ['석재 벽돌', 'Polished Blackstone'] } } })
+    check('… from the map tab: Korean / English names → ids', rr.status === 200 && M.mgr.roadBlocks.join() === 'stone_bricks,polished_blackstone', M.mgr.roadBlocks.join())
+    check('… a name that can\'t be a block: refused', (await req('/map/api/common', { body: { roadBlocks: { list: ['돌!!'] } } })).status === 400)
+    const metaR1 = await (await req('/map/api/worldmap/meta')).json()
+    check('… the maps get a new epoch (the page draws every tile again)', metaR0.worlds.some(w => w.chunks) ? metaR0.worlds.find(w => w.chunks).epoch !== metaR1.worlds.find(w => w.key === metaR0.worlds.find(x => x.chunks).key).epoch : true)
+    const cmR = await (await req('/map/api/common')).json()
+    check('… the card gets the list and the presets', cmR.roadBlocks?.list?.length === 2 && cmR.roadBlocks.presets.some(p => p[0] === 'cobbled_deepslate' && p[1] === '심층암 조약돌'))
+    await req('/map/api/common', { body: { roadBlocks: { list: ['cobblestone', 'cobbled_deepslate', 'deepslate'] } } })
     // 모을 몹 알림: one list for all bots; a mob is told once per world, whichever bot sees it; Discord pings @everyone
     M.onBotMessage(b1, { t: 'mobWatchSet', list: [{ name: '샴 고양이', radius: 48 }] })
     check('mob watch: a bot\'s !watch → saved, sent to every bot', M.mgr.mobWatch.list[0]?.radius === 48 && (await waitFor(async () => (await received(b2.alias, 'mobWatch')).some(x => x.list?.[0]?.name === '샴 고양이'))))
@@ -170,6 +183,23 @@ const term = line => { const out = []; M.terminalLine(line, x => out.push(x)); r
     M.onBotMessage(b2, { t: 'mobWatchHits', worldKey: 'host|w1', who: 'GT-봇2', hits: [hit] })
     await wait(1200)
     check('… the same mob seen by another bot: not told again', sent.length === nW && !(await received(b2.alias, 'mobWatchSay')).length)
+    // the told mob goes out of sight: only the bot that told reports it; Discord without coordinates; the map's mark
+    nW = sent.length
+    const goneRec = { u: '-55', ko: '샴 고양이', x: -12.4, y: 64, z: 30.9, dim: 'overworld', worldKey: 'host|w1', at: Date.now(), why: 'despawn', d: 12.3, who: 'GT-봇2' }
+    M.onBotMessage(b2, { t: 'mobWatchGone', key: '샴 고양이|-55', rec: goneRec, mins: 3 })
+    await wait(600)
+    check('gone: from a bot that didn\'t tell → nothing', sent.length === nW)
+    M.onBotMessage(b1, { t: 'mobWatchGone', key: '샴 고양이|-55', rec: { ...goneRec, who: 'GT-bot1' }, mins: 3 })
+    await waitFor(() => sent.length > nW)
+    check('… from the bot that told: Discord (no @everyone, no coordinates)', /^🔕 모을 몹: 샴 고양이가 GT\\-bot1 12블록 앞에서 사라졌어요 \\\(죽지 않았는데 없어짐: 서버가 없앤 것 같아요\\\) \\\(알린 지 3분\\\)/.test(sent.at(-1)) && !/30\.9|-12\.4/.test(sent.at(-1)) && !sentBodies.at(-1).allowed_mentions?.parse?.length, sent.at(-1))
+    const allG = await (await req('/map/api/worldmap/all?world=host%7Cw1&dim=overworld&x0=-50&z0=-50&x1=50&z1=50')).json()
+    check('… the map tab gets its last spot (this dimension only)', allG.watchGone?.length === 1 && allG.watchGone[0].x === -12.4 && allG.watchGone[0].why === 'despawn')
+    const allN = await (await req('/map/api/worldmap/all?world=host%7Cw1&dim=nether&x0=-50&z0=-50&x1=50&z1=50')).json()
+    check('… not on the nether map', !allN.watchGone?.length)
+    nW = sent.length
+    M.onBotMessage(b1, { t: 'mobWatchGone', key: '샴 고양이|-55', rec: goneRec, mins: 3 })
+    await wait(600)
+    check('… told once', sent.length === nW)
     check('… remembered in manager.json (across restarts)', !!JSON.parse(fs.readFileSync(path.join(tmp, 'manager.json'), 'utf8')).mobWatch.seen['host|w1']['샴 고양이|-55'])
     M.onBotMessage(b1, { t: 'mobWatchSet', list: M.mgr.mobWatch.list, reset: true })
     check('… !watch again: forgotten, the bots told', !Object.keys(M.mgr.mobWatch.seen).length && (await waitFor(async () => (await received(b2.alias, 'mobWatch')).some(x => x.reset))))
@@ -233,6 +263,9 @@ const term = line => { const out = []; M.terminalLine(line, x => out.push(x)); r
   fromDiscord('!봇2 setplace 창고')
   check('places: saved by 봇2 → bot1 gets it', await waitFor(async () => (await received('bot1', 'places')).at(-1)?.places?.창고))
   check('places: kept per world by the manager', M.mgr.places['host|w1'].창고 && JSON.parse(fs.readFileSync(path.join(tmp, 'manager.json'), 'utf8')).places['host|w1'].창고)
+  fromDiscord('!봇2 setplace 지옥문 nether portal')
+  const pd = await waitFor(async () => (await received('bot1', 'places')).at(-1)?.places?.지옥문)
+  check('places: the dimension and the portal mark go along (not dropped by the manager)', pd?.dim === 'nether' && pd?.portal === true && M.mgr.places['host|w1'].지옥문?.dim === 'nether', JSON.stringify(pd))
 
   // terminal
   const b1before = (await received('bot1', 'console')).length // (the map's sendmap above went to it)

@@ -45,7 +45,7 @@ process.on('message', msg => {
   if (cmd === '!help') send(msg.t === 'console' ? { t: 'console', text: `help from ${ALIAS}` } : { t: 'discord', kind: 'reply', text: `help from ${ALIAS}` })
   if (cmd === '!ping') send(msg.t === 'console' ? { t: 'console', text: `pong from ${ALIAS}` } : { t: 'discord', kind: 'reply', text: `pong from ${ALIAS}` })
   if (cmd === '!emitchat') send({ t: 'discord', kind: 'chat', text: rest.join(' '), worldKey })
-  if (cmd === '!setplace') { places = { ...places, [rest[0]]: { x: 1, y: 2, z: 3 } }; send({ t: 'placesSet', worldKey, places }) }
+  if (cmd === '!setplace') { places = { ...places, [rest[0]]: { x: 1, y: 2, z: 3, ...(rest[1] ? { dim: rest[1] } : {}), ...(rest[2] === 'portal' ? { portal: true } : {}) } }; send({ t: 'placesSet', worldKey, places }) }
   if (cmd === '!sendmap') { // a chunk it saw, and where it is (the whole-world map)
     mapAt = { x: Number(rest[0]) || 0, z: Number(rest[1]) || 0 }
     send({ t: 'worldmap', worldKey, name: `${host} · ${world}`, pos: { ...mapAt, dim: 'overworld' }, records: [{ d: 0, x: mapAt.x >> 4, z: mapAt.z >> 4, p: ['grass_block'], b: Buffer.alloc(512, 0).toString('base64') }] })

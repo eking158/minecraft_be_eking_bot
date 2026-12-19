@@ -5,6 +5,10 @@ const { randomUUID } = require('crypto')
 module.exports = function install (bot) {
   // ---- commands (from game chat or the terminal) ----
   // `from` is the player who typed it ('' from the terminal), `reply` sends the answer back.
+  // a saved place for chat: '12.0, 64.0, -3.0 (지옥, 지옥문)'
+  const placeText = p => { const tags = [bot.placeDim(p) !== 'overworld' && bot.DIM_KO[bot.placeDim(p)], p.portal && '지옥문'].filter(Boolean); return `${bot.fmt(p)}${tags.length ? ` (${tags.join(', ')})` : ''}` }
+  // 'nether' / '지옥' … → the dimension, else null
+  const dimWord = w => { const a = String(w || '').toLowerCase(); return /^(nether|지옥|네더)$/.test(a) ? 'nether' : /^(overworld|over|오버월드|지상)$/.test(a) ? 'overworld' : /^(end|the_end|엔드)$/.test(a) ? 'end' : null }
   function handleCommand (from, line, reply) {
     const [cmd, ...args] = line.split(/\s+/)
     const arg = args.join(' ')
@@ -14,9 +18,9 @@ module.exports = function install (bot) {
     switch ((cmd || '').toLowerCase()) {
       case 'help':
         reply(`이동: ${bot.PREFIX}follow [이름], ${bot.PREFIX}goto <x> [y] <z>, ${bot.PREFIX}tp [이름|장소|x y z], ${bot.PREFIX}stop, ${bot.PREFIX}stay [장소], ${bot.PREFIX}unstay, ${bot.PREFIX}suicide (스스로 죽어서 리스폰)`)
-        reply(`장소: ${bot.PREFIX}save <이름> [x y z], ${bot.PREFIX}places, ${bot.PREFIX}place <이름>, ${bot.PREFIX}go <이름>, ${bot.PREFIX}tp <이름>, ${bot.PREFIX}rename <옛 이름> <새 이름>, ${bot.PREFIX}delplace <이름>`)
+        reply(`장소: ${bot.PREFIX}save <이름> [x y z], ${bot.PREFIX}places [지상|지옥|엔드] (차원별), ${bot.PREFIX}place <이름>, ${bot.PREFIX}go <이름>, ${bot.PREFIX}tp <이름>, ${bot.PREFIX}rename <옛 이름> <새 이름>, ${bot.PREFIX}delplace <이름>`)
         reply(`경로/탐험: ${bot.PREFIX}route <장소|x y z>, <...> [loop], ${bot.PREFIX}explore [반경] (기본: 거리 제한 없음), ${bot.PREFIX}explore status`)
-        reply(`지옥: ${bot.PREFIX}portal [nether|overworld] (근처 지옥문으로 넘어가기), ${bot.PREFIX}road <x1> <y> <z1> <x2> <z2> [over] (지옥 도로 파기), ${bot.PREFIX}road stop|status|cancel, ${bot.PREFIX}road chest <상자...>`)
+        reply(`지옥: ${bot.PREFIX}portal [nether|overworld|<저장한 지옥문>] (지옥문으로 넘어가기), ${bot.PREFIX}portal save <이름> [x y z] / list / del <이름> (지옥문 저장), ${bot.PREFIX}road <x1> <y> <z1> <x2> <z2> [over] (지옥 도로 파기), ${bot.PREFIX}road stop|status|cancel, ${bot.PREFIX}road chest <상자...>`)
         reply(`이동 설정: ${bot.PREFIX}move [time <초|off> | sprint/swim/avoid/boat on/off]`)
         reply(`타기: ${bot.PREFIX}ride [보트|마인카트|말|당나귀|노새|돼지|낙타|라마|스트라이더|...] (근처에 보이는 것에 타기, 기본 보트), ${bot.PREFIX}ride leave (내리기), 보트 조종은 ${bot.PREFIX}boat`)
         reply(`상태: ${bot.PREFIX}status (한눈에 보기), ${bot.PREFIX}health (체력·배고픔·공기), ${bot.PREFIX}air (공기방울)`)
@@ -28,6 +32,7 @@ module.exports = function install (bot) {
         reply(`죽었을 때: ${bot.PREFIX}recover (상태·귀한 아이템 목록), ${bot.PREFIX}recover on|off, ${bot.PREFIX}recover add|remove <이름>, ${bot.PREFIX}recover reset`)
         reply(`전투: ${bot.PREFIX}combat (상태), ${bot.PREFIX}combat on|off (다이아몬드 이상 검·도끼나 활로 적대적인 몹 사냥), ${bot.PREFIX}combat style melee|ranged (근접/원거리 선호), ${bot.PREFIX}combat shield on|off (방패), ${bot.PREFIX}combat hunt on|off (돌 검 이상으로 야생 동물 사냥해서 음식 모으기, 기본 켜짐)`)
         reply(`모을 몹 알림: ${bot.PREFIX}watch <몹 이름> [반경] (예: 샴 고양이 48 → 보이면 게임 채팅과 디스코드 @everyone 으로 한 번 알림), ${bot.PREFIX}watch (목록), ${bot.PREFIX}watch remove <몹 이름>, ${bot.PREFIX}watch clear, ${bot.PREFIX}watch again`)
+        reply(`지옥 도로 블록 (지도에 노란색): ${bot.PREFIX}roadblocks (목록), ${bot.PREFIX}roadblocks add 흑암, 석재 벽돌, ${bot.PREFIX}roadblocks del 이름, ${bot.PREFIX}roadblocks reset (조약돌·심층암 조약돌·심층암)`)
         reply(`알림 설정: ${bot.PREFIX}mobs [add|remove <몹>|all|none], ${bot.PREFIX}range [블록], ${bot.PREFIX}weather [thunder|rain on|off], ${bot.PREFIX}chat [quiet|all] (게임 채팅엔 필요한 것만 / 전부)`)
         if (bot.multiBotHelp()) reply(bot.multiBotHelp())
         break
@@ -272,7 +277,58 @@ module.exports = function install (bot) {
       }
       case 'portal': case '지옥문': case '포탈': { // !portal [nether|overworld]: through the nearest nether portal
         const a = (arg || '').toLowerCase()
-        const want = /^(nether|지옥|네더)$/.test(a) ? 'nether' : /^(overworld|over|오버월드|지상)$/.test(a) ? 'overworld' : bot.otherDim(bot.state.dimChange ? bot.state.dimChange.from : bot.state.world.dimension)
+        const sub = (args[0] || '').toLowerCase()
+        // saved portals: places marked as a portal (shared, on the map, a way to the other dimension for travelDim)
+        // !portal save <이름> [x y z] (no coordinates: the portal next to the bot) · !portal list · !portal del <이름>
+        if (['save', 'add', '저장'].includes(sub)) {
+          const rest = args.slice(1); const tail = rest.slice(-3)
+          let name = rest.join(' '); let pos
+          if (rest.length >= 4 && tail.every(v => v !== '' && Number.isFinite(Number(v)))) { name = rest.slice(0, -3).join(' '); pos = { x: Math.floor(+tail[0]), y: Math.floor(+tail[1]), z: Math.floor(+tail[2]) } }
+          if (!name) { reply(`사용법: ${bot.PREFIX}portal save <이름> [x y z] (좌표를 빼면 봇 근처 지옥문)`); break }
+          if (!pos) {
+            if (!bot.state.me.pos) { reply('아직 위치를 몰라요'); break }
+            pos = bot.nearestPortal(8) // (its bottom cell: where one steps in)
+            if (!pos) { reply('봇 근처(8블록 안)에 지옥문이 없어요. 좌표를 같이 적어주세요'); break }
+          }
+          try {
+            const r = bot.places.save(name, { ...pos, dim: bot.state.world.dimension, portal: true }, from || '터미널')
+            reply(`'${r.name}' 지옥문을 ${r.overwritten ? '새 위치로 바꿨어요' : '저장했어요'}: ${placeText(r.pos)}. 다른 차원으로 갈 때 이 문도 찾아가요`)
+          } catch (err) { reply(err.message) }
+          break
+        }
+        if (['list', '목록'].includes(sub)) {
+          const list = Object.entries(bot.data.bookmarks).filter(([, p]) => p.portal)
+          reply(list.length ? `저장된 지옥문 ${list.length}개: ${list.map(([n, p]) => `${n}(${bot.DIM_KO[bot.placeDim(p)]} ${Math.round(p.x)}, ${Math.round(p.y)}, ${Math.round(p.z)})`).join(', ')}`.slice(0, 480) : `저장된 지옥문이 없어요. 지옥문 옆에서 ${bot.PREFIX}portal save <이름> 으로 저장해요`)
+          break
+        }
+        if (['del', 'remove', '삭제'].includes(sub)) {
+          const n = bot.findPlaceName(args.slice(1).join(' '))
+          if (!n || !bot.data.bookmarks[n].portal) { reply(`'${args.slice(1).join(' ')}' 지옥문이 없어요 (${bot.PREFIX}portal list)`); break }
+          try { reply(`'${bot.places.remove(n, from || '터미널')}' 지옥문을 지웠어요`) } catch (err) { reply(err.message) }
+          break
+        }
+        // !portal <저장한 지옥문>: walk to it (through another portal first when it's in the other dimension), then through it
+        const saved = arg && !dimWord(arg) && bot.findPlaceName(arg)
+        if (arg && !dimWord(arg) && !(saved && bot.data.bookmarks[saved].portal)) { reply(`'${arg}' 지옥문이 없어요. 사용법: ${bot.PREFIX}portal [nether|overworld|<저장한 지옥문>] / ${bot.PREFIX}portal save|list|del`); break }
+        if (saved) {
+          const P = bot.data.bookmarks[saved]; const pd = bot.placeDim(P); const to = bot.otherDim(pd)
+          bot.cancelTasks()
+          const through = () => {
+            bot.startGoto({ x: P.x + 0.5, y: P.y, z: P.z + 0.5 }, {
+              silent: true,
+              yTol: 3,
+              onDone: r => {
+                if (r !== 'arrived' && bot.dist3d(bot.toFeet(bot.state.me.pos), P) > 6) { reply(`'${saved}' 지옥문까지 못 갔어요 (${r})`); return }
+                bot.travelDim(to, r2 => reply(r2 === 'ok' ? `'${saved}' 지옥문으로 ${bot.DIM_KO[to]}에 왔어요: ${bot.fmt(bot.toFeet(bot.state.me.pos))}` : `${bot.DIM_KO[to]}에 못 갔어요: ${r2}`))
+              }
+            })
+          }
+          reply(`'${saved}' 지옥문 (${bot.DIM_KO[pd]} ${P.x}, ${P.y}, ${P.z}) 으로 가서 ${bot.DIM_KO[to]}에 갈게요`)
+          if (pd !== bot.state.world.dimension) bot.travelDim(pd, r => { if (r === 'ok') through(); else reply(`${bot.DIM_KO[pd]}에 못 가요: ${r}`) })
+          else through()
+          break
+        }
+        const want = dimWord(a) === 'nether' ? 'nether' : dimWord(a) === 'overworld' ? 'overworld' : bot.otherDim(bot.state.dimChange ? bot.state.dimChange.from : bot.state.world.dimension)
         if (!bot.state.dimChange && bot.state.world.dimension === want) { reply(`이미 ${bot.DIM_KO[want]}에 있어요`); break }
         reply(`가까운 지옥문으로 ${bot.DIM_KO[want]}에 갈게요`)
         bot.cancelTasks()
@@ -361,6 +417,18 @@ module.exports = function install (bot) {
         const name = bot.findPlaceName(arg)
         if (!name) { reply(`'${arg}' 장소가 없어요. ${bot.PREFIX}places 로 목록을 확인하세요`); break }
         const place = bot.data.bookmarks[name]
+        const dim = bot.placeDim(place)
+        if (dim !== bot.state.world.dimension || bot.state.dimChange) { // another dimension: through a portal first (like the road's chests)
+          bot.cancelTasks()
+          reply(`${bot.withI(name)} ${bot.DIM_KO[dim]}에 있어서(${bot.fmt(place)}) 지옥문으로 먼저 넘어갈게요`)
+          bot.log('info', `장소로 이동 시작 (${bot.DIM_KO[dim]}): ${name}`)
+          bot.travelDim(dim, r => {
+            if (r !== 'ok') { reply(`${name}에 못 가요: ${bot.DIM_KO[dim]}에 못 갔어요 (${r})`); return }
+            const now = bot.data.bookmarks[bot.findPlaceName(name)] || place
+            bot.startGoto(now); reply(`${bot.DIM_KO[dim]}에 왔어요. ${name}(${bot.fmt(now)}) 로 걸어갈게요`)
+          })
+          break
+        }
         bot.startGoto(place)
         reply(`${name}(${bot.fmt(place)}) 로 걸어갈게요`)
         bot.log('info', `장소로 이동 시작: ${name}`)
@@ -371,7 +439,7 @@ module.exports = function install (bot) {
         if (args.length === 3 && args.every(a => /^~?-?\d*\.?\d*$/.test(a) && a !== '')) {
           bot.gotoTarget = null; bot.followTarget = ''; bot.cancelTasks()
           bot.runCommand(`/tp @s ${args.join(' ')}`, reply)
-        } else if (bot.findPlaceName(arg)) {
+        } else if (bot.findPlaceName(arg)) { // (in another dimension: /execute in <it> run tp)
           bot.teleportTo(bot.data.bookmarks[bot.findPlaceName(arg)], reply)
         } else {
           if (!who) return needName()
@@ -641,24 +709,32 @@ module.exports = function install (bot) {
           if (speaker) { pos = bot.toFeet(speaker.pos); source = `${speaker.name}님 위치` } else if (bot.state.me.pos) {
             pos = bot.toFeet(bot.state.me.pos); source = from ? `봇 위치 (${from}님이 봇 근처에 안 보여서)` : '봇 위치'
           } else { reply('아직 위치를 몰라요'); break }
-        }
+          pos.dim = bot.state.world.dimension // (someone we see is in our dimension) — typed coordinates: a new place is
+        } //                                       where the bot is, a moved one stays in its own
         try {
           const r = bot.places.save(name, pos, from || '터미널')
-          reply(`'${r.name}' ${r.overwritten ? '장소를 새 위치로 바꿨어요' : '장소를 저장했어요'}: ${bot.fmt(r.pos)} (${source})`)
+          reply(`'${r.name}' ${r.overwritten ? '장소를 새 위치로 바꿨어요' : '장소를 저장했어요'}: ${placeText(r.pos)} (${source})`)
         } catch (err) { reply(err.message) }
         break
       }
-      case 'places': {
-        const list = Object.entries(bot.data.bookmarks).map(([n, p]) => `${n}(${Math.round(p.x)}, ${Math.round(p.y)}, ${Math.round(p.z)})`)
-        reply(list.length ? `저장된 장소 ${list.length}곳: ${list.join(', ')}`.slice(0, 480) : `저장된 장소가 없어요. ${bot.PREFIX}save <장소 이름> 으로 저장하세요`)
+      case 'places': { // by dimension, like the chests: !places [nether|overworld|end] for one of them
+        const only = dimWord(args[0])
+        const all = Object.entries(bot.data.bookmarks)
+        if (!all.length) { reply(`저장된 장소가 없어요. ${bot.PREFIX}save <장소 이름> 으로 저장하세요`); break }
+        const groups = ['overworld', 'nether', 'end'].filter(d => !only || d === only).map(d => {
+          const list = all.filter(([, p]) => bot.placeDim(p) === d).map(([n, p]) => `${n}${p.portal ? '[지옥문]' : ''}(${Math.round(p.x)}, ${Math.round(p.y)}, ${Math.round(p.z)})`)
+          return list.length ? `${bot.DIM_KO[d]} ${list.length}곳: ${list.join(', ')}` : null
+        }).filter(Boolean)
+        reply(groups.length ? `저장된 장소 — ${groups.join(' / ')}`.slice(0, 480) : `${bot.DIM_KO[only]}에 저장된 장소가 없어요`)
         break
       }
       case 'place': {
         const name = bot.findPlaceName(arg)
         if (!name) { reply(arg ? `'${arg}' 장소가 없어요` : `사용법: ${bot.PREFIX}place <장소 이름>`); break }
         const p = bot.data.bookmarks[name]
-        const d = bot.state.me.pos ? ` · 봇에서 ${bot.dist2d(bot.toFeet(bot.state.me.pos), p).toFixed(0)}블록` : ''
-        reply(`${name}: ${bot.fmt(p)}${d}`)
+        const here = bot.placeDim(p) === bot.state.world.dimension
+        const d = bot.state.me.pos ? (here ? ` · 봇에서 ${bot.dist2d(bot.toFeet(bot.state.me.pos), p).toFixed(0)}블록` : ` · 봇은 ${bot.DIM_KO[bot.state.world.dimension]}에 있어요`) : ''
+        reply(`${name}: ${placeText(p)}${d}`)
         break
       }
       case 'delplace':
@@ -682,6 +758,8 @@ module.exports = function install (bot) {
         if (arg) {
           pos = bot.data.bookmarks[bot.findPlaceName(arg)]
           if (!pos) { reply(`'${arg}' 장소가 없어요`); break }
+          if (bot.placeDim(pos) !== bot.state.world.dimension) { reply(`${bot.withI(bot.findPlaceName(arg))} ${bot.DIM_KO[bot.placeDim(pos)]}에 있어요. 먼저 ${bot.PREFIX}go ${bot.findPlaceName(arg)} 로 가서 ${bot.PREFIX}stay 해 주세요`); break }
+          pos = { x: pos.x, y: pos.y, z: pos.z }
         } else if (bot.state.me.pos) {
           pos = bot.toFeet(bot.state.me.pos)
         } else { reply('아직 봇 위치를 몰라요'); break }
@@ -701,6 +779,9 @@ module.exports = function install (bot) {
       // ----- alert settings -----
       case 'watch': case '몹알림': // 모을 몹 알림 (mobwatch.js)
         bot.watchCmd(args, reply)
+        break
+      case 'roadblocks': case 'roadblock': case '도로블록': // the nether road's blocks on the map (worldmap.js)
+        bot.roadBlocksCmd(args, reply)
         break
       case 'mobs': {
         const [sub, ...rest] = args

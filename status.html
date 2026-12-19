@@ -69,7 +69,7 @@
   .addplace { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 12px; }
   .addplace input { padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; width: 80px; }
   .addplace #addName { width: 150px; }
-  #placeMsg { font-size: 13px; }
+  #placeMsg, #portalMsg { font-size: 13px; }
   .slots { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 4px; margin: 4px 0 10px; }
   .slot { border: 1px solid var(--line); border-radius: 6px; min-height: 48px; padding: 3px 4px; font-size: 11px; line-height: 1.25;
           display: flex; flex-direction: column; justify-content: space-between; background: var(--bg); min-width: 0; }
@@ -96,7 +96,7 @@
   .slot .dur { height: 3px; background: var(--line); border-radius: 2px; margin-top: 2px; overflow: hidden; }
   .slot .durFill { height: 100%; }
   @media (max-width: 560px) { .slot { min-height: 40px; font-size: 10px; } }
-  #placeMsg.ok { color: var(--ok); } #placeMsg.err { color: var(--bad); }
+  #placeMsg.ok, #portalMsg.ok { color: var(--ok); } #placeMsg.err, #portalMsg.err { color: var(--bad); }
   #blockMsg { font-size: 13px; }
   .ok { color: var(--ok); } .err { color: var(--bad); }
   @media (max-width: 560px) { .ptable { grid-template-columns: 1fr auto; } .ptable .pact { grid-column: 1 / -1; justify-content: flex-start; } }
@@ -217,6 +217,7 @@
   /* chests (asked for 2026-12-17): one box each with its name and where; a click opens its rules in an editor like the
      creative inventory (category tabs with icons, a grid of items to click) */
   .chestGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; margin-bottom: 10px; }
+  .chestGrid .dimHead { grid-column: 1 / -1; font-weight: 600; color: var(--muted); margin-top: 4px; }
   button.chestTile { display: flex; align-items: center; gap: 10px; text-align: left; padding: 8px 10px; min-width: 0; cursor: pointer;
     color: #2b2b2b; text-shadow: none; background: #b4b4b4; box-shadow: inset 2px 2px 0 #fff, inset -2px -2px 0 #555; }
   button.chestTile:hover:not(:disabled) { background: #d2d6ee; box-shadow: inset 2px 2px 0 #fff, inset -2px -2px 0 #555; }
@@ -269,8 +270,8 @@
   @media (max-width: 560px) { .kv { grid-template-columns: 1fr; } .kv .ownrow { justify-content: flex-start; } }
 
   /* the map tab: nothing but the map, as big as the window allows (square) */
-  body.maponly .grid > section:not(#mapCard):not(#placesCard):not(#chestsCard):not(#commonCard), body.maponly #botTools, body.maponly #stay { display: none !important; }
-  body.managed:not(.maponly) #placesCard, body.managed:not(.maponly) #chestsCard { display: none !important; } /* (under the manager: on the map tab, per world) */
+  body.maponly .grid > section:not(#mapCard):not(#placesCard):not(#portalsCard):not(#chestsCard):not(#commonCard), body.maponly #botTools, body.maponly #stay { display: none !important; }
+  body.managed:not(.maponly) #placesCard, body.managed:not(.maponly) #portalsCard, body.managed:not(.maponly) #chestsCard { display: none !important; } /* (under the manager: on the map tab, per world) */
   body.maponly main { max-width: none; }
   body.maponly #mapCard { grid-column: 1 / -1; }
   body.maponly #map { max-width: min(100%, calc(100vh - 230px)) !important; margin: 0 auto; }
@@ -341,6 +342,7 @@
         <h2>지도</h2>
         <select id="wmWorld" title="서버 월드"></select>
         <select id="wmDim" title="차원"><option value="overworld">지상</option><option value="nether">지옥</option><option value="end">엔드</option></select>
+        <label id="wmRoadBox" title="지옥 땅을 높이 15에서 잘라 본 지도: 뚫린 굴(도로)은 바닥이, 막힌 돌은 어둡게 보여요. 조약돌·심층암 조약돌·심층암은 노란색" hidden><input type="checkbox" id="wmRoad"> 높이 15 도로</label>
         <button type="button" id="wmOut" title="멀리 보기">－</button><button type="button" id="wmIn" title="가까이 보기">＋</button>
         <label title="봇이 움직이면 지도도 따라가요"><input type="checkbox" id="mapFollow" checked> 봇 따라가기</label>
         <select id="mapFollowBot" class="maponlyshow" title="따라갈 봇"></select>
@@ -356,6 +358,8 @@
         <span><svg width="12" height="12" viewBox="0 0 12 12" style="vertical-align:-1px;margin-right:4px"><path d="M6 1 L11 11 L6 8 L1 11 Z" fill="#ffffff" stroke="#111" stroke-width="1.5"/></svg><span class="maponlyshow">봇 (화살표가 보는 방향, 옆에 이름)</span><span class="maponlyhide">이 봇 (화살표가 보는 방향)</span></span>
         <span class="maponlyhide"><svg width="12" height="12" viewBox="0 0 12 12" style="vertical-align:-1px;margin-right:4px"><path d="M6 1 L11 11 L6 8 L1 11 Z" fill="#facc15" stroke="#111" stroke-width="1.5"/></svg>다른 봇 (멀면 얼굴)</span>
         <span><img src="mc/tex/entity/player/wide/steve.png" alt="" style="object-fit:none;object-position:-8px -8px;width:8px;height:8px;transform:scale(1.75);margin:0 8px 0 3px">플레이어 (스킨 얼굴)</span>
+        <span><i style="background:transparent;border:2px dashed #9ca3af;width:8px;height:8px"></i>모을 몹 마지막 위치 (알린 몹이 안 보이게 된 곳, 1시간)</span>
+        <span><i style="background:#ffc828;border-radius:0"></i>지옥 도로 (조약돌·심층암 조약돌·심층암, 높이 15 근처)</span>
         <span><i style="background:#c0261b;border-radius:0"></i>적대 몹 (빨간 테두리 얼굴)</span>
         <span><i style="background:#d08a10;border-radius:0"></i>중립 몹 (주황 테두리)</span>
         <span><i style="background:#202020;border-radius:0"></i>동물 (검은 테두리)</span>
@@ -433,16 +437,18 @@
     </section>
 
     <section class="card wide" id="placesCard">
-      <h2>저장된 장소 <span class="sub">(게임에서 !save 이름 → 말한 사람 위치 저장)</span> <label class="maponlyshow sub">이동할 봇 <select id="placeBot"></select></label></h2>
+      <h2>저장된 장소 <span class="sub">(게임에서 !save 이름 → 말한 사람 위치 저장, 차원별)</span> <label class="maponlyshow sub">이동할 봇 <select id="placeBot"></select></label></h2>
       <div class="chestGrid" id="places"></div>
       <dialog id="placeDlg" class="mcdlg" aria-labelledby="pdTitle">
-        <div class="dlghead"><img class="placeIco" src="mc/item/filled_map.png" alt=""><div><b id="pdTitle"></b><div class="sub" id="pdPos"></div></div><button type="button" id="pdClose" title="닫기">✕</button></div>
+        <div class="dlghead"><img class="placeIco" id="pdIco" src="mc/item/filled_map.png" alt=""><div><b id="pdTitle"></b><div class="sub" id="pdPos"></div></div><button type="button" id="pdClose" title="닫기">✕</button></div>
         <form id="pdForm" autocomplete="off">
           <div class="cdrow"><label for="pdName">이름</label><input id="pdName" class="nm" maxlength="30" required></div>
           <div class="cdrow"><span>좌표</span><input id="pdX" class="xyz" type="number" step="0.1" placeholder="x" required><input id="pdY" class="xyz" type="number" step="0.1" placeholder="y" required><input id="pdZ" class="xyz" type="number" step="0.1" placeholder="z" required></div>
+          <div class="cdrow"><label for="pdDim">차원</label><select id="pdDim"><option value="overworld">지상</option><option value="nether">지옥</option><option value="end">엔드</option></select></div>
           <div class="cdact">
             <button type="submit" class="primary" id="pdSave">저장</button>
             <button type="button" id="pdGo"></button>
+            <button type="button" id="pdThrough" hidden>지나가기</button>
             <button type="button" id="pdTp">순간이동</button>
             <button type="button" class="danger" id="pdDel">삭제</button>
             <span class="sp"></span><span id="pdMsg"></span>
@@ -455,9 +461,25 @@
         <input id="addX" type="number" step="0.1" placeholder="x">
         <input id="addY" type="number" step="0.1" placeholder="y">
         <input id="addZ" type="number" step="0.1" placeholder="z">
+        <select id="addDim" title="좌표로 추가할 때의 차원"><option value="">봇이 있는 차원</option><option value="overworld">지상</option><option value="nether">지옥</option><option value="end">엔드</option></select>
         <button type="submit" class="primary">좌표로 추가</button>
         <button type="button" id="addBot">봇 위치로 추가</button>
         <span id="placeMsg"></span>
+      </form>
+    </section>
+
+    <section class="card wide" id="portalsCard">
+      <h2>지옥문 <span class="sub">(게임에서 !portal save 이름 → 봇 옆 지옥문 저장 · 다른 차원으로 갈 때 이 문들도 찾아가요, 차원별)</span></h2>
+      <div class="chestGrid" id="portals"></div>
+      <form class="addplace" id="portalForm" autocomplete="off">
+        <input id="ptName" placeholder="지옥문 이름" maxlength="30" required>
+        <input id="ptX" type="number" step="1" placeholder="x">
+        <input id="ptY" type="number" step="1" placeholder="y">
+        <input id="ptZ" type="number" step="1" placeholder="z">
+        <select id="ptDim" title="좌표로 추가할 때의 차원"><option value="">봇이 있는 차원</option><option value="overworld">지상</option><option value="nether">지옥</option><option value="end">엔드</option></select>
+        <button type="submit" class="primary">좌표로 추가</button>
+        <button type="button" id="ptNear">봇 옆 지옥문으로 추가</button>
+        <span id="portalMsg"></span>
       </form>
     </section>
 
@@ -527,6 +549,13 @@
         <div class="group">적대적인 몹</div><div class="mobgrid" id="cmMobsHostile"></div>
         <div class="group">중립 몹</div><div class="mobgrid" id="cmMobsNeutral"></div>
         <div class="savebar"><button type="button" class="primary" id="cmSaveSettings">모든 봇에 적용</button><span id="cmSettingsMsg"></span></div>
+      </div>
+      <div class="cmsec" id="cmRoad">
+        <h3>지옥 도로 블록 <span class="sub">(지옥 지도와 "높이 15 도로" 지도에 노란색으로 칠할 블록 · 모든 봇이 같이 써요 · 바꾸면 지도가 바로 다시 그려져요)</span></h3>
+        <div class="row" id="cmRoadList"></div>
+        <div class="row"><input id="cmRoadName" placeholder="블록 이름 (예: 흑암, 석재 벽돌, polished_blackstone)" maxlength="64" autocomplete="off"><button type="button" class="primary" id="cmRoadAdd">넣기</button></div>
+        <div class="watchpick" id="cmRoadSug"></div>
+        <div class="savebar"><span class="sub">넣기·✕ 를 누르면 바로 저장돼요. 지도를 클릭해서 그 칸의 블록을 넣을 수도 있어요</span><button type="button" id="cmRoadReset">기본으로 (조약돌·심층암 조약돌·심층암)</button><span id="cmRoadMsg"></span></div>
       </div>
       <div class="cmsec" id="cmWatch">
         <h3>모을 몹 알림 <span class="sub">(봇 주변 반경 안에 보이면 게임 채팅과 디스코드 @everyone 으로 한 마리마다 한 번 알려요 · 길들인·이름표 붙은·끈에 묶인 몹은 빼요)</span></h3>
@@ -872,6 +901,7 @@ $('findForm').addEventListener('submit', async e => {
 // ---- places ----
 // a box per place (its name and where, like the chests); a click opens it: rename, move, go there, teleport, delete
 let placesShown = null, placeEditing = false, placesData = null
+const PORTAL_ICON = 'mc/item/obsidian.png'
 const c1 = v => (Math.round(v * 10) / 10).toString()
 async function placeApi (body, msg = $('placeMsg')) {
   msg.className = ''; msg.textContent = '…'
@@ -890,29 +920,46 @@ function renderPlaces (d, force) {
   placesData = d
   if (!force && (placeEditing || placesShown === d.placesVersion)) return
   placesShown = d.placesVersion
-  const box = $('places'); box.replaceChildren()
-  const entries = Object.entries(d.places || {}).sort((a, b) => a[0].localeCompare(b[0], 'ko'))
-  if (!entries.length) { box.append(el('div', 'empty', '저장된 장소가 없어요')); return }
-  for (const [name, p] of entries) {
-    const t = el('button', 'chestTile'); t.type = 'button'; t.title = `${name} — 누르면 이동·이름 바꾸기·수정`
-    const ico = el('img', 'placeIco'); ico.alt = ''; ico.src = 'mc/item/filled_map.png'
-    const txt = el('span'); txt.append(el('span', 'cn', name), el('span', 'cc', `${c1(p.x)}, ${c1(p.y)}, ${c1(p.z)}${p.dim && p.dim !== 'overworld' ? ` · ${p.dim === 'nether' ? '지옥' : '엔드'}` : ''}`))
-    t.append(ico, txt); t.onclick = () => openPlace(name)
-    box.append(t)
+  const all = Object.entries(d.places || {}).sort((a, b) => a[0].localeCompare(b[0], 'ko'))
+  // two lists: places, and nether portals (places marked as one) — each by dimension (a place without one is in the
+  // overworld), a heading each
+  const dimOf = p => (['nether', 'end'].includes(p.dim) ? p.dim : 'overworld')
+  for (const [boxId, portal, none] of [['places', false, '저장된 장소가 없어요'], ['portals', true, '저장된 지옥문이 없어요']]) {
+    const box = $(boxId); box.replaceChildren()
+    const entries = all.filter(([, p]) => !!p.portal === portal)
+    if (!entries.length) { box.append(el('div', 'empty', none)); continue }
+    for (const [dim, ko] of [['overworld', '지상'], ['nether', '지옥'], ['end', '엔드']]) {
+      const here = entries.filter(([, p]) => dimOf(p) === dim)
+      if (!here.length) continue
+      box.append(el('div', 'dimHead', `${ko} (${here.length})`))
+      for (const [name, p] of here) {
+        const t = el('button', 'chestTile'); t.type = 'button'; t.title = `${name} — 누르면 ${portal ? '지나가기·' : ''}이동·이름 바꾸기·수정`
+        const ico = el('img', 'placeIco'); ico.alt = ''; ico.src = portal ? PORTAL_ICON : 'mc/item/filled_map.png'
+        const txt = el('span'); txt.append(el('span', 'cn', name), el('span', 'cc', `${c1(p.x)}, ${c1(p.y)}, ${c1(p.z)}`))
+        t.append(ico, txt); t.onclick = () => openPlace(name)
+        box.append(t)
+      }
+    }
   }
 }
 let PD = null
 function openPlace (name) {
   const p = placesData?.places?.[name]; if (!p) return
-  PD = { name, p }; placeEditing = true
-  $('pdTitle').textContent = name; $('pdPos').textContent = `${c1(p.x)}, ${c1(p.y)}, ${c1(p.z)}`
+  PD = { name, p, portal: !!p.portal }; placeEditing = true
+  const kind = PD.portal ? '지옥문' : '장소'
+  $('pdIco').src = PD.portal ? PORTAL_ICON : 'mc/item/filled_map.png'
+  $('pdTitle').textContent = name; $('pdPos').textContent = `${kind} · ${c1(p.x)}, ${c1(p.y)}, ${c1(p.z)}`
+  $('pdThrough').hidden = !PD.portal
+  $('pdThrough').textContent = MAP_ONLY ? `${$('placeBot').value || '봇'} 지나가기` : '지나가기'
   $('pdName').value = name; $('pdX').value = c1(p.x); $('pdY').value = c1(p.y); $('pdZ').value = c1(p.z)
+  $('pdDim').value = ['nether', 'end'].includes(p.dim) ? p.dim : 'overworld'
   $('pdGo').textContent = MAP_ONLY ? `${$('placeBot').value || '봇'} 이동` : '걸어가기'
   $('pdTp').textContent = MAP_ONLY ? `${$('placeBot').value || '봇'} 순간이동` : '순간이동'
   $('pdMsg').textContent = ''
   $('placeDlg').showModal()
 }
-const pdChanged = () => PD && ($('pdName').value.trim() !== PD.name || [['pdX', 'x'], ['pdY', 'y'], ['pdZ', 'z']].some(([id, k]) => Number($(id).value) !== Number(c1(PD.p[k]))))
+const pdDimOf = p => (['nether', 'end'].includes(p.dim) ? p.dim : 'overworld')
+const pdChanged = () => PD && ($('pdName').value.trim() !== PD.name || $('pdDim').value !== pdDimOf(PD.p) || [['pdX', 'x'], ['pdY', 'y'], ['pdZ', 'z']].some(([id, k]) => Number($(id).value) !== Number(c1(PD.p[k]))))
 function closePlace (force) {
   if (!force && pdChanged() && !confirm('저장하지 않은 변경이 있어요. 닫을까요?')) return
   $('placeDlg').close()
@@ -925,23 +972,37 @@ $('pdForm').addEventListener('submit', async e => {
   e.preventDefault()
   const nn = $('pdName').value.trim(); const msg = $('pdMsg')
   const pos = { x: $('pdX').value, y: $('pdY').value, z: $('pdZ').value }
-  const moved = [['x', pos.x], ['y', pos.y], ['z', pos.z]].some(([k, v]) => Number(v) !== Number(c1(PD.p[k])))
+  const moved = [['x', pos.x], ['y', pos.y], ['z', pos.z]].some(([k, v]) => Number(v) !== Number(c1(PD.p[k]))) || $('pdDim').value !== pdDimOf(PD.p)
   if (nn !== PD.name) { if (!(await placeApi({ action: 'rename', name: PD.name, newName: nn }, msg))) return; PD.name = nn; $('pdTitle').textContent = nn }
-  if (moved && !(await placeApi({ action: 'save', name: nn, pos: PD.p.dim ? { ...pos, dim: PD.p.dim } : pos }, msg))) return
+  if (moved && !(await placeApi({ action: 'save', name: nn, pos: { ...pos, dim: $('pdDim').value, portal: PD.portal } }, msg))) return
   closePlace(true)
 })
 $('pdGo').onclick = () => placeApi({ action: 'go', name: PD.name }, $('pdMsg'))
 $('pdTp').onclick = () => placeApi({ action: 'tp', name: PD.name }, $('pdMsg'))
-$('pdDel').onclick = async () => { if (confirm(`'${PD.name}' 장소를 지울까요?`) && await placeApi({ action: 'remove', name: PD.name }, $('pdMsg'))) closePlace(true) }
+$('pdThrough').onclick = () => placeApi({ action: 'through', name: PD.name }, $('pdMsg'))
+$('pdDel').onclick = async () => { if (confirm(`'${PD.name}' ${PD.portal ? '지옥문을' : '장소를'} 지울까요?`) && await placeApi({ action: 'remove', name: PD.name }, $('pdMsg'))) closePlace(true) }
 $('addForm').addEventListener('submit', async e => {
   e.preventDefault()
   const pos = { x: $('addX').value, y: $('addY').value, z: $('addZ').value }
   if ([pos.x, pos.y, pos.z].some(v => v === '')) { $('placeMsg').className = 'err'; $('placeMsg').textContent = '좌표 x, y, z 를 모두 적어주세요'; return }
-  if (await placeApi({ action: 'save', name: $('addName').value, pos })) $('addForm').reset()
+  const dim = $('addDim').value || (MAP_ONLY ? MV.dim : '') // (the map tab: the dimension shown; else where the bot is)
+  if (await placeApi({ action: 'save', name: $('addName').value, pos: { ...pos, ...(dim ? { dim } : {}), portal: false } })) $('addForm').reset()
 })
 $('addBot').addEventListener('click', async () => {
   if (!$('addName').value.trim()) { $('placeMsg').className = 'err'; $('placeMsg').textContent = '장소 이름을 적어주세요'; return }
   if (await placeApi({ action: 'savebot', name: $('addName').value })) $('addForm').reset()
+})
+// the portals card: by coordinates (the bottom portal cell), or the portal next to the bot
+$('portalForm').addEventListener('submit', async e => {
+  e.preventDefault()
+  const pos = { x: $('ptX').value, y: $('ptY').value, z: $('ptZ').value }
+  if ([pos.x, pos.y, pos.z].some(v => v === '')) { $('portalMsg').className = 'err'; $('portalMsg').textContent = '좌표 x, y, z 를 모두 적어주세요 (지옥문 맨 아래 칸)'; return }
+  const dim = $('ptDim').value || (MAP_ONLY ? MV.dim : '')
+  if (await placeApi({ action: 'save', name: $('ptName').value, pos: { ...pos, ...(dim ? { dim } : {}), portal: true } }, $('portalMsg'))) $('portalForm').reset()
+})
+$('ptNear').addEventListener('click', async () => {
+  if (!$('ptName').value.trim()) { $('portalMsg').className = 'err'; $('portalMsg').textContent = '지옥문 이름을 적어주세요'; return }
+  if (await placeApi({ action: 'saveportal', name: $('ptName').value }, $('portalMsg'))) $('portalForm').reset()
 })
 
 // ---- item picker: chosen items as chips, plus a search box with a dropdown of every item the server knows ----
@@ -1383,9 +1444,50 @@ function renderCommon (only) {
     const w = c.mobWatch || {}; CMW = (w.list || []).map(x => ({ ...x }))
     if (w.radiusMax) $('cmWatchRadius').max = w.radiusMax
     cmWatchDraw(); cmWatchSuggest()
+    CMR = [...(c.roadBlocks?.list || [])]; cmRoadDraw()
   }
   $('cmLearned').textContent = c.learned?.length ? `봇들이 함께 쓰는 서버 동작 기록: ${c.learned.length}가지 (캐기·먹기·버리기·인벤토리·보트·거래 방식 — 한 봇이 알아내면 모두 써요)` : ''
 }
+// 지옥 도로 블록: the shared list (ids); every change is saved at once; the preset blocks as buttons (no dropdowns)
+let CMR = []
+const roadKo = id => (CM?.roadBlocks?.presets || []).find(p => p[0] === id)?.[1]
+const roadLabel = id => roadKo(id) ? `${roadKo(id)} (${id})` : id
+async function cmRoadSave (list) {
+  const msg = $('cmRoadMsg'); msg.className = ''; msg.textContent = '…'
+  try {
+    await post('api/common', { roadBlocks: { list } })
+    const d = await (await fetch('api/common', { cache: 'no-store' })).json(); CMR = [...(d.roadBlocks?.list || list)]; if (CM) CM.roadBlocks = d.roadBlocks
+    cmRoadDraw(); loadMeta() // (the map: a new epoch → its tiles drawn again with the new list)
+    msg.className = 'ok'; msg.textContent = `저장했어요: ${CMR.length ? CMR.map(roadLabel).join(', ') : '없음'}`
+    return true
+  } catch (err) { msg.className = 'err'; msg.textContent = err.message; cmRoadDraw(); return false }
+}
+function cmRoadDraw () {
+  const box = $('cmRoadList')
+  if (!CMR.length) box.replaceChildren(el('span', 'sub', '없어요 (지도에 도로를 칠하지 않아요)'))
+  else {
+    box.replaceChildren(...CMR.map(id => {
+      const chip = el('span', 'chip'); const del = el('button', null, '✕'); del.type = 'button'; del.title = '빼기'
+      del.onclick = () => cmRoadSave(CMR.filter(x => x !== id))
+      chip.append(el('span', null, roadLabel(id)), del); return chip
+    }))
+  }
+  // the preset blocks not in the list yet, filtered by what's typed
+  const q = $('cmRoadName').value.trim().toLowerCase().replace(/\s+/g, '')
+  const sug = (CM?.roadBlocks?.presets || []).filter(([id, ko]) => !CMR.includes(id) && (!q || id.includes(q) || ko.replace(/\s+/g, '').includes(q)))
+  $('cmRoadSug').replaceChildren(...sug.map(([id, ko]) => { const b = el('button', null, `＋ ${ko}`); b.type = 'button'; b.title = id; b.onclick = () => cmRoadSave([...CMR, id]); return b }))
+}
+async function cmRoadAdd () {
+  const t = $('cmRoadName').value.trim(); if (!t) return
+  const preset = (CM?.roadBlocks?.presets || []).find(([id, ko]) => ko.replace(/\s+/g, '') === t.replace(/\s+/g, '') || id === t.toLowerCase())
+  const id = preset ? preset[0] : t.toLowerCase().replace(/^minecraft:/, '').replace(/[\s-]+/g, '_')
+  if (!/^[a-z0-9_]{2,64}$/.test(id)) { const msg = $('cmRoadMsg'); msg.className = 'err'; msg.textContent = `'${t}': 모르는 이름이에요. 아래 버튼에서 고르거나 블록 영어 이름(예: polished_blackstone)을 적어 주세요`; return }
+  if (await cmRoadSave([...new Set([...CMR, id])])) { $('cmRoadName').value = ''; cmRoadDraw() }
+}
+$('cmRoadAdd').onclick = cmRoadAdd
+$('cmRoadName').addEventListener('input', cmRoadDraw)
+$('cmRoadName').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); cmRoadAdd() } })
+$('cmRoadReset').onclick = () => cmRoadSave([...(CM?.roadBlocks?.defaults || ['cobblestone', 'cobbled_deepslate', 'deepslate'])])
 // 모을 몹 알림: the shared list; every change is saved at once (no dropdowns: the map tab redraws every 2 s, which
 // closed a native <select> / <datalist> popup before the choice landed — suggestions are plain buttons)
 let CMW = []
@@ -1750,7 +1852,7 @@ try { const v = Number(localStorage.getItem('mapPpb')); if (v >= PPB[PPB.length 
 const cvMap = $('map')
 if (MAP_ONLY) {
   MV.follow = false
-  try { const v = JSON.parse(localStorage.getItem('mapView') || 'null'); if (v) { Object.assign(MV, { world: v.world || null, dim: v.dim || 'overworld', x: Number(v.x) || 0, z: Number(v.z) || 0, follow: !!v.follow, centered: Number.isFinite(Number(v.x)) }); $('wmDim').value = MV.dim; MV.followBot = v.bot } } catch {}
+  try { const v = JSON.parse(localStorage.getItem('mapView') || 'null'); if (v) { Object.assign(MV, { world: v.world || null, dim: v.dim || 'overworld', road: !!v.road, x: Number(v.x) || 0, z: Number(v.z) || 0, follow: !!v.follow, centered: Number.isFinite(Number(v.x)) }); $('wmDim').value = MV.dim; MV.followBot = v.bot } } catch {}
   $('mapFollow').checked = MV.follow
 }
 // the map is drawn on the map tab, or on a bot's own page when there's no manager (no tabs); otherwise not at all
@@ -1850,7 +1952,7 @@ function botTable (bots) {
   })
   $('mapBots').replaceChildren(...rows)
 }
-function saveView () { try { localStorage.setItem('mapView', JSON.stringify({ world: MV.world, dim: MV.dim, x: MV.x, z: MV.z, follow: MV.follow, bot: $('mapFollowBot').value })) } catch {} }
+function saveView () { try { localStorage.setItem('mapView', JSON.stringify({ world: MV.world, dim: MV.dim, road: !!MV.road, x: MV.x, z: MV.z, follow: MV.follow, bot: $('mapFollowBot').value })) } catch {} }
 // the other bots' surroundings, in one request to the manager — only when another of our bots is in this world and
 // dimension and near the view (the manager asks just those, without the blocks)
 async function loadOthers () {
@@ -1875,8 +1977,16 @@ function mapInfo () {
 }
 let mapCssW = 0 // (the canvas's width on the page: read once, again on a resize — reading it makes the browser lay out)
 window.addEventListener('resize', () => { mapCssW = 0; requestDraw() })
+// 모을 몹 told and then gone out of sight (mobwatch.js): the map tab gets them from the manager, a bot's page from the bot
+const GONE_WHY = { died: '죽음', far: '멀어져서 안 보임', despawn: '가까이서 사라짐 (서버가 없앤 듯)' }
+function goneMarks () {
+  const list = MAP_ONLY ? (MV.others && MV.others.world === MV.world && MV.others.dim === MV.dim ? MV.others.watchGone : null) : (sameWorld() ? MV.live?.watchGone : null)
+  return Array.isArray(list) ? list : []
+}
+const goneAgo = g => { const m = Math.round((Date.now() - g.at) / 60000); return m < 1 ? '방금' : `${m}분 전` }
 function drawMap () {
   const cv = cvMap; const ctx = cv.getContext('2d')
+  if ($('wmRoadBox').hidden !== (MV.dim !== 'nether')) showRoadBox() // (the dimension also changes by itself: following a bot)
   // (at most 2 canvas pixels a CSS pixel: a phone's 3× is over twice the pixels to fill for no visible gain — the
   //  map is pixel art; asked for 2026-12-17, a slow map on phones)
   const dpr = Math.min(2, window.devicePixelRatio || 1); const cssW = mapCssW || (mapCssW = cv.clientWidth || 760); const cssH = cssW // (square, asked for)
@@ -1891,9 +2001,10 @@ function drawMap () {
     const s = tileScale(MV.ppb); const span = 256 * s
     for (let tz = Math.floor(z0 / span); tz * span < z0 + cv.height / ppb; tz++) {
       for (let tx = Math.floor(x0 / span); tx * span < x0 + cv.width / ppb; tx++) {
-        const key = `${MV.world}|${MV.dim}|${s}|${tx},${tz}`
-        const v = MV.tiles.ver.get(`${MV.dim}:${s}:${tx},${tz}`) ?? MV.tiles.base
-        const fresh = img(`api/worldmap/tile?world=${encodeURIComponent(MV.world)}&dim=${MV.dim}&s=${s}&x=${tx}&z=${tz}&v=${v}&e=${MV.tiles.epoch || 0}`)
+        const td = tileDim()
+        const key = `${MV.world}|${td}|${s}|${tx},${tz}`
+        const v = MV.tiles.ver.get(`${td}:${s}:${tx},${tz}`) ?? MV.tiles.base
+        const fresh = img(`api/worldmap/tile?world=${encodeURIComponent(MV.world)}&dim=${td}&s=${s}&x=${tx}&z=${tz}&v=${v}&e=${MV.tiles.epoch || 0}`)
         // (a newer version still on its way: the one we had stays on screen — no black flash every time the map changes)
         if (fresh) { tileShown.delete(key); tileShown.set(key, fresh); if (tileShown.size > 600) tileShown.delete(tileShown.keys().next().value) }
         const im = fresh || tileShown.get(key)
@@ -1950,13 +2061,21 @@ function drawMap () {
   }
   const m = MV.live
   if (m && sameWorld()) {
-    // 2. the newest blocks round the bot (zoomed in: one block is a few pixels)
-    if (m.cells?.length && MV.ppb >= 1) {
+    // 2. the newest blocks round the bot (zoomed in: one block is a few pixels) — not on the road layer (they're
+    //    the land seen from the bot's height, not the cut at the road's)
+    if (m.cells?.length && MV.ppb >= 1 && tileDim() !== 'nether_road') {
       const size = 2 * m.r + 1
       for (let i = 0; i < m.cells.length; i++) {
         const pi = m.cells[i]; if (pi < 0) continue
         const bx = m.center.x - m.r + (i % size); const bz = m.center.z - m.r + Math.floor(i / size)
         ctx.fillStyle = shade(blockColor(m.palette[pi]), m.heights[i])
+        const px = Math.floor(X(bx)); const pz = Math.floor(Z(bz))
+        ctx.fillRect(px, pz, Math.floor(X(bx + 1)) - px, Math.floor(Z(bz + 1)) - pz)
+      }
+      // (the nether road under the land, yellow like the world map's tiles)
+      ctx.fillStyle = '#ffc828'
+      for (const i of m.roadCells || []) {
+        const bx = m.center.x - m.r + (i % size); const bz = m.center.z - m.r + Math.floor(i / size)
         const px = Math.floor(X(bx)); const pz = Math.floor(Z(bz))
         ctx.fillRect(px, pz, Math.floor(X(bx + 1)) - px, Math.floor(Z(bz + 1)) - pz)
       }
@@ -1974,7 +2093,7 @@ function drawMap () {
     if (m.goto) { const sz = unit; ctx.lineWidth = 3 * dpr; ctx.strokeStyle = '#ef4444'; ctx.beginPath(); ctx.moveTo(X(m.goto.x) - sz, Z(m.goto.z) - sz); ctx.lineTo(X(m.goto.x) + sz, Z(m.goto.z) + sz); ctx.moveTo(X(m.goto.x) + sz, Z(m.goto.z) - sz); ctx.lineTo(X(m.goto.x) - sz, Z(m.goto.z) + sz); ctx.stroke() }
     if (m.stay) box(m.stay.x, m.stay.z, unit * 1.6, 'rgba(22,163,74,.25)', '#16a34a')
     for (const c of m.chests) { box(c.x, c.z, unit, '#a0522d', '#fff'); if (MV.ppb >= 1) label(c.x, c.z, c.name, '#fcd9b6') }
-    for (const p of m.places) { box(p.x, p.z, unit, '#a855f7'); label(p.x, p.z, p.name, '#e9d5ff') }
+    for (const p of m.places) { box(p.x, p.z, unit, p.portal ? '#d946ef' : '#a855f7', p.portal ? '#3b0764' : undefined); label(p.x, p.z, p.portal ? `${p.name} (지옥문)` : p.name, p.portal ? '#f5d0fe' : '#e9d5ff') }
     entities(m)
     arrow(m.me.x, m.me.z, m.me.yaw, '#ffffff')
   }
@@ -1991,7 +2110,14 @@ function drawMap () {
     const named = MV.ppb >= 1 / 2
     for (const b of MV.others.bots || []) if (b.stay && b.world === MV.world && b.dim === MV.dim) { box(b.stay.x, b.stay.z, unit * 1.6, 'rgba(22,163,74,.25)', '#16a34a'); if (named) label(b.stay.x, b.stay.z, `${b.name} 지킬 자리`, '#86efac') }
     for (const c of MV.others.chests || []) { box(c.x, c.z, Math.max(unit, 6 * dpr), '#a0522d', '#fff'); if (MV.ppb >= 1) label(c.x, c.z, c.name, '#fcd9b6') }
-    for (const p of MV.others.places || []) { box(p.x, p.z, Math.max(unit, 7 * dpr), '#a855f7', '#fff'); if (named) label(p.x, p.z, p.name, '#e9d5ff') }
+    for (const p of MV.others.places || []) { box(p.x, p.z, Math.max(unit, 7 * dpr), p.portal ? '#d946ef' : '#a855f7', p.portal ? '#3b0764' : '#fff'); if (named) label(p.x, p.z, p.portal ? `${p.name} (지옥문)` : p.name, p.portal ? '#f5d0fe' : '#e9d5ff') }
+  }
+  // told 모을 몹 that went out of sight: their last spot (a dashed grey circle with ✕, an hour) and why
+  for (const g of goneMarks()) {
+    const r = Math.max(unit * 1.2, 7 * dpr); const x = X(g.x); const z = Z(g.z)
+    ctx.save(); ctx.setLineDash([4 * dpr, 3 * dpr]); ctx.lineWidth = 2 * dpr; ctx.strokeStyle = '#e5e7eb'; ctx.beginPath(); ctx.arc(x, z, r, 0, Math.PI * 2); ctx.stroke(); ctx.restore()
+    ctx.lineWidth = 2 * dpr; ctx.strokeStyle = '#f87171'; ctx.beginPath(); ctx.moveTo(x - r * 0.5, z - r * 0.5); ctx.lineTo(x + r * 0.5, z + r * 0.5); ctx.moveTo(x + r * 0.5, z - r * 0.5); ctx.lineTo(x - r * 0.5, z + r * 0.5); ctx.stroke()
+    if (MV.ppb >= 1 / 2) label(g.x, g.z, `${g.ko} 마지막 위치 (${goneAgo(g)})`, '#e5e7eb')
   }
   // the area each bot is looking at (the chosen radius): a dashed square
   const R = mapRadius()
@@ -2027,7 +2153,11 @@ const mapZoom = (dir, at) => {
   MV.zooming = true; requestDraw(); clearTimeout(MV.zoomTimer); MV.zoomTimer = setTimeout(() => { MV.zooming = false; requestDraw(); loadMap() }, 250)
 }
 $('wmIn').onclick = () => mapZoom(1); $('wmOut').onclick = () => mapZoom(-1)
-$('wmDim').onchange = () => { MV.dim = $('wmDim').value; MV.follow = false; $('mapFollow').checked = false; MV.centered = false; loadMeta() }
+// the nether's road layer (the land cut at height 15): a checkbox shown with the nether only
+const tileDim = () => (MV.dim === 'nether' && MV.road ? 'nether_road' : MV.dim)
+function showRoadBox () { $('wmRoadBox').hidden = MV.dim !== 'nether'; $('wmRoad').checked = !!MV.road }
+$('wmRoad').onchange = () => { MV.road = $('wmRoad').checked; saveView(); requestDraw() }
+$('wmDim').onchange = () => { MV.dim = $('wmDim').value; showRoadBox(); MV.follow = false; $('mapFollow').checked = false; MV.centered = false; loadMeta() }
 $('wmWorld').onchange = () => { MV.world = $('wmWorld').value; MV.follow = false; $('mapFollow').checked = false; MV.centered = false; placesShown = null; chestsShown = null; loadMeta(); loadLists(); if (MAP_ONLY) saveView() }
 $('mapFollow').onchange = () => { MV.follow = $('mapFollow').checked; saveView(); if (MV.follow) { if (!MAP_ONLY) MV.world = MV.meta?.current || MV.world; loadMap(); loadMeta() } }
 $('mapFollowBot').onchange = () => { MV.follow = true; $('mapFollow').checked = true; saveView(); loadMap() }
@@ -2061,50 +2191,102 @@ async function mapClick (e) {
   // the newest block round this bot, else the world map's
   let block = null
   const m = MV.live
-  if (m && sameWorld() && m.cells?.length) { const size = 2 * m.r + 1; const cx = bx - (m.center.x - m.r); const cz = bz - (m.center.z - m.r); if (cx >= 0 && cz >= 0 && cx < size && cz < size) { const pi = m.cells[cz * size + cx]; if (pi >= 0) block = { name: m.palette[pi], y: m.me.y + m.heights[cz * size + cx] } } }
-  if (!block && MV.world) { try { const d = await (await fetch(`api/worldmap/block?${new URLSearchParams({ world: MV.world, dim: MV.dim, x: bx, z: bz })}`, { cache: 'no-store' })).json(); block = d.block } catch {} }
-  const parts = [`📍 ${bx}${block ? `, ${block.y}` : ''}, ${bz}`, block ? `블록 ${block.name} (높이 ${block.y})` : '블록: 아직 아무 봇도 못 본 곳']
+  if (m && sameWorld() && m.cells?.length && tileDim() !== 'nether_road') { const size = 2 * m.r + 1; const cx = bx - (m.center.x - m.r); const cz = bz - (m.center.z - m.r); if (cx >= 0 && cz >= 0 && cx < size && cz < size) { const pi = m.cells[cz * size + cx]; if (pi >= 0) block = { name: m.palette[pi], y: m.me.y + m.heights[cz * size + cx] } } }
+  if (!block && MV.world) { try { const d = await (await fetch(`api/worldmap/block?${new URLSearchParams({ world: MV.world, dim: tileDim(), x: bx, z: bz })}`, { cache: 'no-store' })).json(); block = d.block } catch {} }
+  const parts = [`📍 ${bx}${block ? `, ${block.y}` : ''}, ${bz}`, block ? (block.solid ? `높이 ${block.y}: 막힌 블록 ${block.name} (뚫린 굴 없음)` : `블록 ${block.name} (높이 ${block.y})`) : '블록: 아직 아무 봇도 못 본 곳']
   const saved = []
-  for (const p of MV.others?.places || []) if (at(p)) saved.push(`장소 '${p.name}'`)
+  for (const p of MV.others?.places || []) if (at(p)) saved.push(`${p.portal ? '지옥문' : '장소'} '${p.name}'`)
   for (const c of MV.others?.chests || []) if (at(c)) saved.push(`상자 '${c.name}'`)
   for (const b of MV.others?.bots || []) if (b.stay && b.world === MV.world && b.dim === MV.dim && at(b.stay)) saved.push(`${b.name} 지킬 자리`)
+  for (const g of goneMarks()) if (Math.abs(g.x - (bx + 0.5)) <= Math.max(2, near) && Math.abs(g.z - (bz + 0.5)) <= Math.max(2, near)) saved.push(`${g.ko} 마지막 위치 ${g.x}, ${g.y}, ${g.z} (${goneAgo(g)}, ${GONE_WHY[g.why] || '안 보임'} · ${g.who}에서 ${Math.round(g.d)}블록)`)
   if (saved.length) parts.push(saved.join(', '))
   if (bots) parts.push(`봇: ${bots}`); if (players) parts.push(`플레이어: ${players}`); if (mobs) parts.push(`몹: ${mobs}`); if (items) parts.push(`아이템: ${items}`)
   if (!bots && !players && !mobs && !items) parts.push('엔티티 없음')
   box.replaceChildren(...parts.map((t, i) => el('span', i ? '' : 'xyz', t)))
-  // save this spot as a place (!save): the name and the height are typed in (the height under it as a hint only)
+  // save this spot — as a place, a chest or a nether portal (the kind chosen with buttons: the map redraws every
+  // 2 s and a dropdown closed before a choice was made), in the dimension shown; the name and the height are typed in
+  // (the block's height as a hint only; a chest seen right there: its own height filled in)
+  const KINDS = { place: { ko: '장소', save: '장소로 저장', hint: block ? block.y + 1 : null }, chest: { ko: '상자', save: '상자로 저장', hint: block && /chest|barrel|shulker_box/.test(block.name) ? block.y : null }, portal: { ko: '지옥문', save: '지옥문으로 저장', hint: null, ask: '높이 (지옥문 맨 아래 칸)' } } // (seen from above, a portal's top is its obsidian frame: its bottom we can't tell)
+  let kind = MV.pickKind && KINDS[MV.pickKind] ? MV.pickKind : 'place'
   const form = el('form', 'picksave'); form.autocomplete = 'off'
-  const nm = el('input'); nm.placeholder = '장소 이름'; nm.maxLength = 30; nm.required = true
-  const y = el('input'); y.type = 'number'; y.step = '1'; y.required = true; y.placeholder = block ? `높이 (예: ${block.y + 1})` : '높이 y'; y.title = '저장할 높이(y)를 직접 적어요'
-  const go = el('button', 'primary', '이 위치 저장'); go.type = 'submit'
+  const kindBar = el('span', 'watchpick'); kindBar.title = '무엇으로 저장할지'
+  const nm = el('input'); nm.maxLength = 30; nm.required = true
+  const y = el('input'); y.type = 'number'; y.step = '1'; y.required = true; y.title = '저장할 높이(y)를 직접 적어요'
+  const go = el('button', 'primary', ''); go.type = 'submit'
   const msg = el('span', 'sub')
-  form.append(nm, y, go, msg)
+  const setKind = k => {
+    kind = k; MV.pickKind = k
+    for (const b of kindBar.children) { const on = b.dataset.k === k; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)) }
+    const K = KINDS[k]; nm.placeholder = `${K.ko} 이름`; go.textContent = `${K.save}`
+    y.placeholder = K.ask || (K.hint != null ? `높이 (예: ${K.hint})` : (block ? `높이 (예: ${block.y + 1})` : '높이 y'))
+    if (y.dataset.auto !== 'no') y.value = k === 'chest' && K.hint != null ? K.hint : '' // (a chest seen right there: its height)
+  }
+  y.oninput = () => { y.dataset.auto = 'no' }
+  for (const k of Object.keys(KINDS)) { const b = el('button', '', KINDS[k].ko); b.type = 'button'; b.dataset.k = k; b.onclick = () => setKind(k); kindBar.append(b) }
+  form.append(kindBar, nm, y, go, msg)
+  setKind(kind)
   form.onsubmit = async ev => {
     ev.preventDefault()
     if (y.value === '') { msg.textContent = '높이(y)를 적어주세요'; return }
+    const name = nm.value.trim(); const K = KINDS[kind]
     msg.textContent = '…'
-    const ok = await placeApi({ action: 'save', name: nm.value.trim(), pos: { x: bx + 0.5, y: Number(y.value), z: bz + 0.5 } })
-    msg.textContent = ok ? `'${nm.value.trim()}' 저장했어요 (${bx + 0.5}, ${y.value}, ${bz + 0.5})` : ($('placeMsg').textContent || '저장하지 못했어요')
-    if (ok) { nm.value = ''; y.value = '' }
+    let ok; let where
+    if (kind === 'chest') { where = `${bx}, ${y.value}, ${bz}`; ok = await chestApi({ action: 'save', name, pos: { x: bx, y: Number(y.value), z: bz, dim: MV.dim } }, msg) } else {
+      const portal = kind === 'portal'
+      where = portal ? `${bx}, ${y.value}, ${bz}` : `${bx + 0.5}, ${y.value}, ${bz + 0.5}`
+      ok = await placeApi({ action: 'save', name, pos: portal ? { x: bx, y: Number(y.value), z: bz, dim: MV.dim, portal: true } : { x: bx + 0.5, y: Number(y.value), z: bz + 0.5, dim: MV.dim, portal: false } }, msg)
+    }
+    if (ok) { msg.className = 'ok'; msg.textContent = `${K.ko} '${name}' 저장했어요 (${where})`; nm.value = ''; y.value = ''; y.dataset.auto = '' }
   }
   box.append(form)
   if (!MAP_ONLY) return // (a bot's own page has no manager to pick a bot through)
-  // send the bot chosen under "이동할 봇" here (!goto; it stops staying first). The height is optional: empty → it finds the ground
+  // send a bot here (!goto; it stops staying first): a button for every bot in this world, the nearest first (buttons,
+  // not a dropdown: the map redraws every 2 s and a dropdown closed before a choice was made; asked for 2026-12-19 —
+  // only the bot chosen under "이동할 봇" could be sent from here). A bot in the other dimension can't walk there.
+  // The height is optional: empty → it finds the ground
   const mv = el('form', 'picksave'); mv.autocomplete = 'off'
   const my = el('input'); my.type = 'number'; my.step = '1'; my.placeholder = '높이 (비우면 자동)'; my.title = '비워 두면 봇이 그 x,z 의 땅을 찾아가요'
-  const mgo = el('button', 'primary', ''); mgo.type = 'submit'
-  mgo.textContent = `${$('placeBot').value || '봇'} 여기로 이동`
   const mmsg = el('span', 'sub')
-  mv.append(my, mgo, mmsg)
-  mv.onsubmit = async ev => {
-    ev.preventDefault(); mmsg.textContent = '…'
-    try {
-      const r = await fetch('api/goto', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ world: MV.world, bot: $('placeBot').value, dim: MV.dim, x: bx, z: bz, y: my.value === '' ? null : Number(my.value) }) })
-      const res = await r.json()
-      mmsg.className = r.ok ? 'ok' : 'err'; mmsg.textContent = r.ok ? (res.message || '보냈어요') : (res.error || '실패')
-    } catch (err) { mmsg.className = 'err'; mmsg.textContent = err.message }
-  }
+  const all = (MV.others?.bots || []).filter(b => b.online && b.world === MV.world)
+  const list = all.length ? all : [...$('placeBot').options].filter(o => o.value).map(o => ({ name: o.value, dim: MV.dim }))
+  const dist = b => (b.x != null && b.dim === MV.dim ? Math.hypot(b.x - (bx + 0.5), b.z - (bz + 0.5)) : Infinity)
+  list.sort((a, b) => dist(a) - dist(b) || String(a.name).localeCompare(String(b.name)))
+  const goBtns = list.map(b => {
+    const here = !b.dim || b.dim === MV.dim
+    const d = dist(b)
+    const btn = el('button', b.name === $('placeBot').value ? 'primary' : '', `${b.name} 여기로${Number.isFinite(d) ? ` (${Math.round(d)}블록)` : ''}`)
+    btn.type = 'button'; btn.disabled = !here
+    btn.title = here ? `${b.name} 봇을 이 자리로 걸어가게 해요 (자리를 지키는 중이면 먼저 풀어요)` : `${b.name} 봇은 지금 다른 차원(${{ overworld: '지상', nether: '지옥', end: '엔드' }[b.dim] || b.dim})에 있어요`
+    btn.onclick = async () => {
+      mmsg.className = ''; mmsg.textContent = '…'
+      try {
+        const r = await fetch('api/goto', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ world: MV.world, bot: b.name, dim: MV.dim, x: bx, z: bz, y: my.value === '' ? null : Number(my.value) }) })
+        const res = await r.json()
+        mmsg.className = r.ok ? 'ok' : 'err'; mmsg.textContent = r.ok ? (res.message || '보냈어요') : (res.error || '실패')
+      } catch (err) { mmsg.className = 'err'; mmsg.textContent = err.message }
+    }
+    return btn
+  })
+  mv.onsubmit = ev => { ev.preventDefault(); (goBtns.find(x => !x.disabled))?.click() } // (Enter in the height box: the nearest bot)
+  if (goBtns.length) mv.append(my, ...goBtns, mmsg); else mv.append(el('span', 'sub', '이 월드에 접속한 봇이 없어요'))
   box.append(mv)
+  // 지옥 도로 블록 from here: the block at this spot (the nether; on the road layer the floor at the road's height)
+  if (MV.dim === 'nether' && block && !block.solid && /^[a-z0-9_]+$/.test(block.name || '')) {
+    const rb = el('form', 'picksave'); const rmsg = el('span', 'sub')
+    const inList = () => CMR.includes(block.name)
+    const btn = el('button', '', ''); btn.type = 'submit'
+    const label = () => { btn.textContent = inList() ? `${block.name} 도로 블록에서 빼기` : `${block.name} 도로 블록으로 (노란색)` }
+    label(); rb.append(btn, rmsg)
+    rb.onsubmit = async ev => {
+      ev.preventDefault(); rmsg.textContent = '…'
+      try {
+        const cur = (await (await fetch('api/common', { cache: 'no-store' })).json()).roadBlocks?.list || [] // (the list as it is now)
+        const list = cur.includes(block.name) ? cur.filter(x => x !== block.name) : [...cur, block.name]
+        if (await cmRoadSave(list)) { rmsg.className = 'ok'; rmsg.textContent = $('cmRoadMsg').textContent; label() } else { rmsg.className = 'err'; rmsg.textContent = $('cmRoadMsg').textContent }
+      } catch (err) { rmsg.className = 'err'; rmsg.textContent = err.message }
+    }
+    box.append(rb)
+  }
   // 모을 몹 알림 from here: the kinds of mob at this spot (its whole name, or the whole kind: "샴 고양이" / "고양이")
   const kinds = new Map()
   for (const L of lists) for (const o of L.mobs || []) if (at(o) && o.ko) kinds.set(o.ko, o.type)

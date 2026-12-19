@@ -4,7 +4,7 @@
 // changed (a fingerprint of the last one sent is kept per chunk).
 // bot is the bot's kit (start()): everything this file uses from the rest of the bot goes through it.
 const path = require('path')
-const { WorldMap, summarizeColumn, handleRequest } = require('../worldmap')
+const { WorldMap, summarizeColumn, summarizeSlice, handleRequest } = require('../worldmap')
 const { isAirLike } = require('../world')
 
 // (kept for the whole process: install() runs again on every reconnect)
@@ -35,12 +35,15 @@ module.exports = function install (bot) {
       if (n++ >= PER_TICK) break
       col.mapSeen = col.mapRev
       const [cx, cz] = k.split(',').map(Number)
-      let rec = null
-      try { rec = summarizeColumn(w, cx, cz, isAirLike) } catch { continue }
-      if (!rec) continue
-      const ck = `${rec.d}:${cx},${cz}`; const sig = fnv(rec.p.join('|') + rec.b)
-      if (sentSig.get(ck) === sig) continue
-      sentSig.set(ck, sig); pending.push(rec)
+      // (in the nether also the road layer: the land cut at the road's height)
+      for (const summarize of w.dimension === 'nether' ? [summarizeColumn, summarizeSlice] : [summarizeColumn]) {
+        let rec = null
+        try { rec = summarize(w, cx, cz, isAirLike) } catch { continue }
+        if (!rec) continue
+        const ck = `${rec.d}:${cx},${cz}`; const sig = fnv(rec.p.join('|') + rec.b)
+        if (sentSig.get(ck) === sig) continue
+        sentSig.set(ck, sig); pending.push(rec)
+      }
     }
     const now = Date.now()
     if (pending.length >= 200 || (pending.length && now - lastFlush > 10000) || now - lastFlush > 30000) flush()

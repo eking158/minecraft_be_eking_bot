@@ -13,6 +13,8 @@ const bedrockAuth = require('bedrock-protocol/src/client/auth')
 const { title: xboxTitle } = require('bedrock-protocol/src/client/xboxSession')
 const { XboxClient } = require('prismarine-xbox-services')
 const { World, isAirLike } = require('./world')
+const RoadMap = require('./worldmap') // (the nether road's blocks: a setting; the page's live map shows the road too)
+const { ROAD_Y } = RoadMap
 const { Brain, Tracked, Job, Phases } = require('./brain')
 const { Pathfinder } = require('./pathfinder')
 const { WebGuard, Tunnel, LOGIN_PAGE } = require('./webguard')
@@ -309,9 +311,23 @@ if (!data.mobWatch.seen || typeof data.mobWatch.seen !== 'object') data.mobWatch
 let watchList = []
 if (!MANAGED) { try { watchList = MobWatch.cleanList(data.mobWatch.list || []) } catch { watchList = [] } }
 const watchSent = new Set() // "<term>|<mob uid>" handed on this run (managed: the manager knows which were told before)
+const watchTrack = new Map() // mob unique id → { key, ko, at }: told mobs we keep an eye on until they're gone
+let watchGoneMarks = [] // the map's "last seen" marks of told mobs that went out of sight (mobwatch.js keepGone; an hour)
 function watchCmd (args, reply) {
   const r = MobWatch.watchCommand(args, watchList, WATCH_CATALOG, PREFIX)
   if (r.list || r.reset) setWatch(r.list || watchList, !!r.reset, '명령어')
+  reply(r.msg)
+}
+// the nether road's blocks on the map (worldmap.js; asked for 2026-12-19): the manager's list when managed (one for
+// all bots, it sends it), else our own in data.json
+if (!MANAGED && Array.isArray(data.roadBlocks)) { try { RoadMap.setRoadBlocks(data.roadBlocks) } catch {} }
+function roadBlocksCmd (args, reply) {
+  const r = RoadMap.roadBlocksCommand(args, RoadMap.roadBlocks(), PREFIX)
+  if (r.list) {
+    if (MANAGED) ipcSend({ t: 'roadBlocksSet', list: r.list })
+    else { RoadMap.setRoadBlocks(r.list); data.roadBlocks = r.list; saveData() }
+    log('info', `지옥 도로 블록 (명령어): ${r.list.join(', ')}`)
+  }
   reply(r.msg)
 }
 function setWatch (list, reset, by) {
@@ -669,11 +685,20 @@ const chests = {
     return { name: real, chest: c }
   }
 }
+// a place's dimension (like a chest's): saved with it; old places without one are in the overworld
+const DIMS = ['overworld', 'nether', 'end']
+const placeDim = p => (DIMS.includes(p?.dim) ? p.dim : 'overworld')
 const places = {
+  // pos.dim: which dimension (else: the old place's when it's being moved, else where the bot is now);
+  // pos.portal: true for a nether portal (kept when moving it, false clears it)
   save (name, pos, by) {
     placesReady()
-    name = cleanPlaceName(name); pos = cleanPos(pos)
+    name = cleanPlaceName(name)
     const existing = findPlaceName(name)
+    const old = existing ? data.bookmarks[existing] : null
+    const dim = DIMS.includes(pos?.dim) ? pos.dim : old ? placeDim(old) : (DIMS.includes(current?.dimension?.()) ? current.dimension() : 'overworld')
+    const portal = pos?.portal !== undefined ? !!pos.portal : !!old?.portal
+    pos = { ...cleanPos(pos), ...(dim !== 'overworld' ? { dim } : {}), ...(portal ? { portal: true } : {}) }
     if (existing && existing !== name) delete data.bookmarks[existing]
     data.bookmarks[name] = pos
     data.placesVersion++; saveData(); placesChanged()
@@ -898,9 +923,11 @@ async function start () {
     get navigate () { return navigate },
     get nbtVal () { return nbtVal },
     get nearestChest () { return nearestChest },
+    get nearestPortal () { return nearestPortal },
     get nextToWalkable () { return nextToWalkable },
     get notify () { return notify },
     get watchCmd () { return watchCmd },
+    get roadBlocksCmd () { return roadBlocksCmd },
     get onlyDefend () { return onlyDefend },
     get onTheMove () { return onTheMove },
     get otherDim () { return otherDim },
@@ -910,6 +937,7 @@ async function start () {
     get pitchTo () { return pitchTo },
     get placeableSlot () { return placeableSlot },
     get placeAt () { return placeAt },
+    get placeDim () { return placeDim },
     get places () { return places },
     get placeUnderFeet () { return placeUnderFeet },
     get planDrop () { return planDrop },
@@ -1613,6 +1641,7 @@ async function start () {
     const id = String(p.runtime_entity_id)
     if (p.event_id === 'arm_swing') noteSwing(id)
     if (p.event_id === 'hurt_animation' && state.mobs.has(id)) onMobHurt(id)
+    if (p.event_id === 'death_animation' && state.mobs.has(id)) state.mobs.get(id).diedAt = Date.now() // (a watched mob gone: it died)
     if (isBoatType(state.mobs.get(id)?.type) && state.me.pos && dist3d(state.mobs.get(id).pos, state.me.pos) < 8) log('boat', `보트 반응: ${p.event_id}`)
   })
 
@@ -1669,7 +1698,7 @@ async function start () {
     if (e) { state.names.delete(e.name.toLowerCase()); state.entities.delete(id) }
     const goneMob = state.mobs.get(id)
     state.mobs.delete(id)
-    if (goneMob) onMobGone(id, goneMob)
+    if (goneMob) { onMobGone(id, goneMob); watchGone(goneMob) }
     // an item on the ground vanished without being picked up: usually the server merged it into a stack of the
     // same item next to it, so add its count there (picking that one up then gives the right number)
     const gone = state.droppedItems.get(id)
@@ -1876,7 +1905,7 @@ async function start () {
     for (const [, e] of state.entities) { // a player close by (not one of our bots): could be theirs, leave it
       if (e.name && e.name !== myName() && !isSibling(e.name) && e.pos && dist2d(e.pos, p) < 16) return false
     }
-    for (const pl of Object.values(data.bookmarks || {})) if (pl && Number.isFinite(pl.x) && dist2d(pl, p) < 100) return false // near a saved place (someone's home / farm)
+    for (const pl of Object.values(data.bookmarks || {})) if (pl && Number.isFinite(pl.x) && placeDim(pl) === state.world.dimension && dist2d(pl, p) < 100) return false // near a saved place (someone's home / farm)
     const bx = Math.floor(p.x); const by = Math.floor(p.y); const bz = Math.floor(p.z)
     for (let dx = -5; dx <= 5; dx++) for (let dz = -5; dz <= 5; dz++) for (let dy = -1; dy <= 2; dy++) {
       if (/fence|_wall$|fence_gate/.test(blockInfo(bx + dx, by + dy, bz + dz)?.name || '')) return false // a pen
@@ -1991,7 +2020,7 @@ async function start () {
 
   const { escapeMoveTick, escapeThenResume, trappedHere, idleTrapCheck, blockPlacedNear } = require('./tasks/escape')(bot)
 
-  const { TravelJob, onDimensionArrived, otherDim, sendStillInput, stepInTick, travelDim, walkOnto } = require('./tasks/portal')(bot)
+  const { TravelJob, nearestPortal, onDimensionArrived, otherDim, sendStillInput, stepInTick, travelDim, walkOnto } = require('./tasks/portal')(bot)
 
   const { ROAD_JUNK, cobbleCount, digWalkTo, inRoad, noteTrail, roadCell, roadHere, roadNeeds, roadStatus, setupRoad, stopRoad } = require('./tasks/road')(bot)
 
@@ -2061,16 +2090,41 @@ async function start () {
       const key = `${term.name}|${mob.uid}`
       if (watchSent.has(key)) continue
       watchSent.add(key)
-      hits.push({ key, ko: it.ko, radius: term.radius, pos: { x: +mob.pos.x.toFixed(1), y: +mob.pos.y.toFixed(1), z: +mob.pos.z.toFixed(1) }, d: +d.toFixed(1) }) // (mobs: feet)
+      hits.push({ key, u: mob.uid, ko: it.ko, radius: term.radius, pos: { x: +mob.pos.x.toFixed(1), y: +mob.pos.y.toFixed(1), z: +mob.pos.z.toFixed(1) }, d: +d.toFixed(1) }) // (mobs: feet)
     }
     if (!hits.length) return
-    if (MANAGED) return ipcSend({ t: 'mobWatchHits', worldKey: wk, who: myName(), hits }) // (it says them back)
+    // (the coordinates: in the log only — not in the chat / Discord line, asked for 2026-12-18)
+    for (const h of hits) log('mob', `모을 몹 위치: ${h.ko} ${fmt(h.pos)} (봇에서 ${h.d}블록, ${state.world.dimension || 'overworld'})`)
+    const track = keys => {
+      for (const h of hits) if (keys.includes(h.key)) watchTrack.set(h.u, { key: h.key, ko: h.ko, at: Date.now() })
+      while (watchTrack.size > 500) watchTrack.delete(watchTrack.keys().next().value) // (the oldest: long gone without us seeing it go)
+    }
+    if (MANAGED) { track(hits.map(h => h.key)); return ipcSend({ t: 'mobWatchHits', worldKey: wk, who: myName(), hits }) } // (it says them back; it only takes "gone" from the bot that told)
     const seen = data.mobWatch.seen[wk] = data.mobWatch.seen[wk] || {}
-    const lines = MobWatch.takeHits(seen, myName(), hits)
+    const told = []
+    const lines = MobWatch.takeHits(seen, myName(), hits, Date.now(), told)
+    track(told)
     if (!lines.length) return
     saveData()
     watchSay(lines)
     discordOut('watch', lines.map(l => `🔔 ${escapeMd(l)}`).join('\n'))
+  }
+  // a told mob went out of sight (remove_entity): why (died / out of view / removed close by), its last spot to the log
+  // and the map, a line (no coordinates) to Discord — under the manager it posts it (once, from the bot that told)
+  function watchGone (mob) {
+    const t = mob?.uid && watchTrack.get(mob.uid)
+    if (!t) return
+    watchTrack.delete(mob.uid)
+    if (!mob.pos || !state.me.pos) return
+    const d = dist3d(mob.pos, state.me.pos); const now = Date.now()
+    const why = MobWatch.goneWhy({ died: mob.diedAt && now - mob.diedAt < 10000, d })
+    const mins = (now - t.at) / 60000
+    const rec = { u: mob.uid, ko: t.ko, x: +mob.pos.x.toFixed(1), y: +mob.pos.y.toFixed(1), z: +mob.pos.z.toFixed(1), dim: state.world.dimension || 'overworld', worldKey: shared.worldKey || '?', at: now, why, d: +d.toFixed(1), who: myName() }
+    const text = MobWatch.goneText({ who: myName(), ko: t.ko, d, why, mins })
+    log('alert', `모을 몹: ${text} · 마지막 위치 ${fmt(rec)} (${rec.dim})`)
+    watchGoneMarks = MobWatch.keepGone(watchGoneMarks, rec)
+    if (MANAGED) ipcSend({ t: 'mobWatchGone', key: t.key, rec, mins })
+    else discordOut('alert', `🔕 모을 몹: ${escapeMd(text)} (마지막 위치는 웹 지도에)`)
   }
   function watchSay (lines) { // (game chat; the Discord part goes with @everyone)
     for (const l of lines.slice(0, 3)) say(l, false)
@@ -2397,6 +2451,7 @@ async function start () {
   // ---- what the terminal, reminders and web page use ----
   const api = {
     nearestChest: () => (state.me.pos ? nearestChest(6) : null),
+    nearestPortal: () => nearestPortal(8),
     // leave properly so the server drops our session right away (otherwise the next start gets "server_id_conflict")
     leave: (why = '봇 종료') => { try { client.disconnect(why) } catch {} ; scheduleReconnect(why) },
     say,
@@ -2441,12 +2496,28 @@ async function start () {
           }
         }
       }
+      // (the nether: the road under the land — a road block (the !roadblocks list) round y 15 with air on it; the page
+      //  paints these on top of the cells, as the world map's tiles do)
+      const road = []
+      if (terrain && dim === 'nether') {
+        const isRoad = new Map()
+        const roadSid = sid => { let v = isRoad.get(sid); if (v === undefined) { const n = shortName(w.registry.blockStates[sid]?.name || ''); v = RoadMap.isRoadBlock(n) ? 1 : isAirLike(n) ? 2 : 0; isRoad.set(sid, v) } return v }
+        for (let dz = -r; dz <= r; dz++) {
+          for (let dx = -r; dx <= r; dx++) {
+            const x = bx + dx; const z = bz + dz
+            for (let y = ROAD_Y + 2; y >= ROAD_Y - 3; y--) {
+              const sid = w.stateIdAt(x, y, z); if (sid === null) break
+              if (roadSid(sid) === 1) { if (roadSid(w.stateIdAt(x, y + 1, z) ?? -1) === 2) road.push((dz + r) * size + (dx + r)); break }
+            }
+          }
+        }
+      }
       const near = p => p && Math.abs(p.x - bx) <= r + 1 && Math.abs(p.z - bz) <= r + 1
       const at = p => ({ x: +p.x.toFixed(1), z: +p.z.toFixed(1) })
       const sameDim = p => (p?.dim || 'overworld') === dim
       const D = data.road
       return {
-        r, center: { x: bx, z: bz }, dimension: dim, palette, cells: terrain ? cells : [], heights: terrain ? heights : [],
+        r, center: { x: bx, z: bz }, dimension: dim, palette, cells: terrain ? cells : [], heights: terrain ? heights : [], roadCells: road,
         me: { ...at(me), y: fy, yaw: state.me.yaw || 0, health: state.me.health ?? null, maxHealth: state.me.maxHealth ?? 20, hunger: state.me.hunger ?? null, air: airBubbles(), name: myName() }, // (the map tab's table: every bot's numbers)
         players: [...state.entities.values()].filter(e => near(e.pos)).map(e => ({ name: e.name, ...at(e.pos) })),
         mobs: [...state.mobs.values()].filter(m => near(m.pos) && !NOT_A_MOB.test(shortName(m.type))).map(m => { const t = shortName(m.type); const v = mobVariant(m); return { u: m.uid, type: t, ko: v?.ko || MOB_KO.get(t) || OTHER_MOB_KO[t] || t, ...(v?.key != null ? { variant: v.key } : {}), ...(v?.biome ? { biome: v.biome } : {}), kind: HOSTILE_IDS.includes(t) ? 'hostile' : MOB_KO.has(t) ? 'neutral' : 'animal', named: !!m.named, ...at(m.pos) } }),
@@ -2454,8 +2525,9 @@ async function start () {
         path: state.nav?.path ? state.nav.path.slice(state.nav.i || 0, (state.nav.i || 0) + 300).map(p => ({ x: p.x + 0.5, z: p.z + 0.5 })) : [],
         goto: gotoTarget ? { x: gotoTarget.x, z: gotoTarget.z } : null,
         stay: sameDim(stayHere()) ? stayHere() : null,
+        watchGone: MobWatch.freshGone(watchGoneMarks).filter(g => g.worldKey === (shared.worldKey || '?') && g.dim === dim), // (told mobs' last spots)
         chests: Object.entries(data.chests || {}).filter(([, c]) => sameDim(c) && near(c)).map(([name, c]) => ({ name, x: c.x + 0.5, z: c.z + 0.5 })),
-        places: Object.entries(data.bookmarks || {}).filter(([, p]) => p && Number.isFinite(p.x) && sameDim(p) && near(p)).map(([name, p]) => ({ name, ...at(p) })),
+        places: Object.entries(data.bookmarks || {}).filter(([, p]) => p && Number.isFinite(p.x) && sameDim(p) && near(p)).map(([name, p]) => ({ name, ...at(p), ...(p.portal ? { portal: true } : {}) })),
         road: D && roadHere() && dim === 'nether' ? { axis: D.axis, dir: D.dir, sx: D.sx, sz: D.sz, lat: D.lat, len: D.len, done: D.done, dug: D.dug ?? D.done } : null,
         doing: idleText(brain.describe())
       }
@@ -2788,6 +2860,7 @@ if (MANAGED) {
       else if (msg?.t === 'common') { commonSettings = msg.settings || null; applyCommon() }
       else if (msg?.t === 'learned') takeLearned(msg.values)
       else if (msg?.t === 'mobWatch') { try { watchList = MobWatch.cleanList(msg.list || []) } catch { watchList = [] }; if (msg.reset) watchSent.clear() }
+      else if (msg?.t === 'roadBlocks') { try { RoadMap.setRoadBlocks(msg.list || []) } catch {} }
       else if (msg?.t === 'mobWatchSay') { const lines = (Array.isArray(msg.lines) ? msg.lines : []).map(String); if (lines.length) current?.watchSay(lines) }
       else if (msg?.t === 'config') reloadConfig()
     } catch (err) { log('error', `관리자 메시지 처리 실패: ${err.message}`) }
@@ -3040,8 +3113,23 @@ if (config.webPort !== 0 || MANAGED) {
           case 'savebot': { // "봇 위치로 저장"
             const p = current?.status().pos
             if (!p) throw new Error('봇이 월드에 없어서 위치를 몰라요')
-            const r = places.save(name, p, '웹')
-            return { ok: true, message: `'${r.name}' 을(를) 봇 위치로 저장했어요` }
+            const r = places.save(name, { ...p, dim: current.dimension(), portal: !!body.portal }, '웹') // (where the bot is: its dimension)
+            return { ok: true, message: `'${r.name}' ${r.pos.portal ? '지옥문을' : '장소를'} 봇 위치로 저장했어요` }
+          }
+          case 'saveportal': { // "봇 옆 지옥문으로 저장": the portal next to the bot (like !portal save)
+            if (!current) throw new Error('봇이 월드에 없어요')
+            const b = current.nearestPortal()
+            if (!b) throw new Error('봇 근처(8블록 안)에 지옥문이 없어요')
+            const r = places.save(name, { ...b, dim: current.dimension(), portal: true }, '웹')
+            return { ok: true, message: `'${r.name}' 지옥문을 저장했어요: (${r.pos.x}, ${r.pos.y}, ${r.pos.z})` }
+          }
+          case 'through': { // walk to that saved portal and go through it (!portal <이름>)
+            if (!current) throw new Error('봇이 월드에 없어요')
+            const real = findPlaceName(name)
+            if (!real || !data.bookmarks[real].portal) throw new Error(`'${name}' 지옥문이 없어요`)
+            const replies = []
+            current.handleCommand('', `portal ${real}`, msg => { replies.push(msg); log('web', msg) })
+            return { ok: true, message: replies.join(' ') || '출발했어요' }
           }
           case 'remove':
             return { ok: true, message: `'${places.remove(name, '웹')}' 지웠어요` }
