@@ -63,7 +63,7 @@ const SPAWNS_NEAR_PLAYER = new Set(['phantom']) // (natural, though right by a p
 // chain / iron / gold / diamond piece, plus a carved pumpkin or jack o'lantern on the head at Halloween). Kinds not
 // here spawn with nothing: anything they hold was picked up (or put on them by a player: saddles, horse armor —
 // those are someone's anyway)
-const ARMOR = /^(leather|chainmail|iron|golden|diamond)_(helmet|chestplate|leggings|boots)$|^(carved_pumpkin|lit_pumpkin)$/
+const ARMOR = /^(leather|chainmail|copper|iron|golden|diamond)_(helmet|chestplate|leggings|boots)$|^(carved_pumpkin|lit_pumpkin)$/ // (copper: live 2026-12-19, a zombie in a copper helmet)
 const ZOMBIE = { hand: ['iron_sword', 'iron_shovel'], armor: true }
 const SKELETON = { hand: ['bow'], armor: true }
 const SPAWN_GEAR = {
@@ -78,6 +78,8 @@ const SPAWN_GEAR = {
   vex: { hand: ['iron_sword'] },
   fox: { hand: ['emerald', 'rabbit_foot', 'rabbit_hide', 'egg', 'wheat', 'leather', 'feather'] }
 }
+// a remembered pickup (data.json) that turns out to be gear this kind spawns with (the list was missing it): forget it
+const spawnsWith = (type, item) => !/^#\d+$/.test(short(item)) && SPAWN_GEAR[short(type)] !== undefined && (!oddGear(type, item, 'hand') || ['helmet', 'chestplate', 'leggings', 'boots'].some(w => !oddGear(type, item, w)))
 // item: its short name; where: 'hand' | 'helmet' | 'chestplate' | 'leggings' | 'boots' | 'body'
 // → true when this kind never spawns with it (so it was picked up)
 function oddGear (type, item, where) {
@@ -86,7 +88,9 @@ function oddGear (type, item, where) {
   if (/^#\d+$/.test(it)) return false // (an item we can't name: don't guess)
   const g = SPAWN_GEAR[t]
   if (!g) return where === 'hand' // (a saddle, horse / wolf armour, a llama's carpet: put on by a player, seen as someone's already)
-  if (where === 'hand') return !(g.hand || []).includes(it)
+  // (spears: live 2026-12-19, 18 zombified piglins round a gold farm each with a golden spear — the new weapon kinds that
+  //  hold a sword at spawn come with too; any spear for those, as the materials aren't known)
+  if (where === 'hand') return !((g.hand || []).includes(it) || (/_spear$/.test(it) && (g.hand || []).some(h => /_sword$/.test(h))))
   if (where === 'helmet' && (g.head || []).some(h => it === h || it.endsWith('_' + h))) return false
   return where === 'body' ? true : !(g.armor && ARMOR.test(it))
 }
@@ -150,4 +154,4 @@ function addUp (lists) {
   return { total: gone.size + kept.size, gone: gone.size, kept: kept.size, outside: outside.size }
 }
 
-module.exports = { NEAR, SETTLE_MS, SPAWN_GEAR_MS, SIM_DEFAULT, CAPPED, ALWAYS_KEPT, SPAWN_GEAR, capped, classify, appeared, pickedUp, oddGear, ticking, keep, addUp }
+module.exports = { NEAR, SETTLE_MS, SPAWN_GEAR_MS, SIM_DEFAULT, CAPPED, ALWAYS_KEPT, SPAWN_GEAR, capped, classify, appeared, pickedUp, oddGear, spawnsWith, ticking, keep, addUp }

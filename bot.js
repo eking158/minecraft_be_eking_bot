@@ -1907,7 +1907,8 @@ async function start () {
     for (const e of state.entities.values()) if (e.pos) d = Math.min(d, dist3d(mob.pos, e.pos))
     mob.firstD = d
     const before = data.spawnSeen?.[mob.uid]
-    if (before) { mob.appeared = before; if (before.startsWith('pickup:')) mob.pickedLabel = itemLabel(before.slice(7)); return }
+    if (before && before.startsWith('pickup:') && SpawnCap.spawnsWith(mob.type, before.slice(7))) { const { [mob.uid]: _gone, ...rest } = data.spawnSeen; data.spawnSeen = rest } // (gear it spawns with after all)
+    else if (before) { mob.appeared = before; if (before.startsWith('pickup:')) mob.pickedLabel = itemLabel(before.slice(7)); return }
     const settled = !!state.settledAt && Date.now() - state.settledAt > (config.spawnSettleMs ?? SpawnCap.SETTLE_MS)
     const spawnerNear = () => { // (a few blocks round it only — whole chunks scanned for ten mobs at once slowed a fight)
       const w = state.world; const isSp = state.spawnerSids || (state.spawnerSids = new Map())
