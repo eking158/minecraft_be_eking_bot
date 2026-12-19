@@ -907,6 +907,7 @@ async function start () {
     get navigate () { return navigate },
     get nbtVal () { return nbtVal },
     get nearestChest () { return nearestChest },
+    get nearestPortal () { return nearestPortal },
     get nextToWalkable () { return nextToWalkable },
     get notify () { return notify },
     get watchCmd () { return watchCmd },
@@ -2001,7 +2002,7 @@ async function start () {
 
   const { escapeMoveTick, escapeThenResume, trappedHere, idleTrapCheck, blockPlacedNear } = require('./tasks/escape')(bot)
 
-  const { TravelJob, onDimensionArrived, otherDim, sendStillInput, stepInTick, travelDim, walkOnto } = require('./tasks/portal')(bot)
+  const { TravelJob, nearestPortal, onDimensionArrived, otherDim, sendStillInput, stepInTick, travelDim, walkOnto } = require('./tasks/portal')(bot)
 
   const { ROAD_JUNK, cobbleCount, digWalkTo, inRoad, noteTrail, roadCell, roadHere, roadNeeds, roadStatus, setupRoad, stopRoad } = require('./tasks/road')(bot)
 
@@ -2407,6 +2408,7 @@ async function start () {
   // ---- what the terminal, reminders and web page use ----
   const api = {
     nearestChest: () => (state.me.pos ? nearestChest(6) : null),
+    nearestPortal: () => nearestPortal(8),
     // leave properly so the server drops our session right away (otherwise the next start gets "server_id_conflict")
     leave: (why = '봇 종료') => { try { client.disconnect(why) } catch {} ; scheduleReconnect(why) },
     say,
@@ -3052,6 +3054,21 @@ if (config.webPort !== 0 || MANAGED) {
             if (!p) throw new Error('봇이 월드에 없어서 위치를 몰라요')
             const r = places.save(name, { ...p, dim: current.dimension(), portal: !!body.portal }, '웹') // (where the bot is: its dimension)
             return { ok: true, message: `'${r.name}' ${r.pos.portal ? '지옥문을' : '장소를'} 봇 위치로 저장했어요` }
+          }
+          case 'saveportal': { // "봇 옆 지옥문으로 저장": the portal next to the bot (like !portal save)
+            if (!current) throw new Error('봇이 월드에 없어요')
+            const b = current.nearestPortal()
+            if (!b) throw new Error('봇 근처(8블록 안)에 지옥문이 없어요')
+            const r = places.save(name, { ...b, dim: current.dimension(), portal: true }, '웹')
+            return { ok: true, message: `'${r.name}' 지옥문을 저장했어요: (${r.pos.x}, ${r.pos.y}, ${r.pos.z})` }
+          }
+          case 'through': { // walk to that saved portal and go through it (!portal <이름>)
+            if (!current) throw new Error('봇이 월드에 없어요')
+            const real = findPlaceName(name)
+            if (!real || !data.bookmarks[real].portal) throw new Error(`'${name}' 지옥문이 없어요`)
+            const replies = []
+            current.handleCommand('', `portal ${real}`, msg => { replies.push(msg); log('web', msg) })
+            return { ok: true, message: replies.join(' ') || '출발했어요' }
           }
           case 'remove':
             return { ok: true, message: `'${places.remove(name, '웹')}' 지웠어요` }

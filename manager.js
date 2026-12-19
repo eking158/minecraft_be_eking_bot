@@ -691,7 +691,7 @@ function mapEdit (req, target, sendJson) {
       if (rest.dim && b.mapPos?.dim && rest.dim !== b.mapPos.dim) return sendJson(409, { error: `'${b.alias}' 봇은 지금 다른 차원(${b.mapPos.dim})에 있어요` })
       line = y === null ? `!goto ${x} ${z}` : `!goto ${x} ${y} ${z}`
     }
-    if (line || (target === '/api/places' && (rest.action === 'go' || rest.action === 'tp'))) {
+    if (line || (target === '/api/places' && ['go', 'tp', 'through'].includes(rest.action))) {
       const now = await askBot(b, '/api/map?r=8&t=0') // (staying? it would walk straight back: unstay first)
       if (now?.stay) { const u = await postBot(b, '/api/console', { line: '!unstay' }); pre = (u.body?.replies || []).join(' ') || '자리 지키기를 껐어요' }
     }

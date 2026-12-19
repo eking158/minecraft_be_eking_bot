@@ -141,6 +141,14 @@ m.hooks.push((name, p) => {
     let r = await ask('!portal save 집 문', ['저장했어요', '없어요'], 3000)
     const door = B()['집 문']
     check('!portal save: the portal next to the bot, its bottom cell, marked as a portal (overworld: no dim)', r.includes('저장했어요') && door?.portal === true && door.x === 6 && door.y === 64 && [0, 1].includes(door.z) && !door.dim, `${r} ${JSON.stringify(door)}`)
+    const web = async body => { const res = await fetch('http://127.0.0.1:18117/api/places', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); return { status: res.status, ...(await res.json()) } }
+    let w = await web({ action: 'saveportal', name: '웹 문' })
+    check('web: "봇 옆 지옥문으로 추가" saves the portal next to the bot', w.status === 200 && B()['웹 문']?.portal === true && B()['웹 문'].x === 6 && B()['웹 문'].y === 64, `${w.status} ${w.message || w.error} ${JSON.stringify(B()['웹 문'])}`)
+    w = await web({ action: 'save', name: '웹 지옥 문', pos: { x: 6, y: 70, z: 0, dim: 'nether', portal: true } })
+    check('web: a portal by coordinates in another dimension', w.status === 200 && B()['웹 지옥 문']?.dim === 'nether' && B()['웹 지옥 문'].portal === true, JSON.stringify(B()['웹 지옥 문']))
+    w = await web({ action: 'through', name: '집 앞' })
+    check('web: "지나가기" only for a portal', w.status !== 200, `${w.status} ${w.error}`)
+    for (const n of ['웹 문', '웹 지옥 문']) delete B()[n]
     r = await ask('!save 집 앞 2 64 -4', ['저장했어요'], 3000)
     check('!save with coordinates in the overworld: no dim, not a portal', !B()['집 앞'].dim && !B()['집 앞'].portal, JSON.stringify(B()['집 앞']))
     B()['지옥 요새'] = { x: 3.5, y: 64, z: -3.5, dim: 'nether' }

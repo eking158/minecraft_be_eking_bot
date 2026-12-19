@@ -286,10 +286,8 @@ module.exports = function install (bot) {
           if (!name) { reply(`사용법: ${bot.PREFIX}portal save <이름> [x y z] (좌표를 빼면 봇 근처 지옥문)`); break }
           if (!pos) {
             if (!bot.state.me.pos) { reply('아직 위치를 몰라요'); break }
-            const b = bot.state.world.find(['portal'], bot.toFeet(bot.state.me.pos), 8, 50).sort((p, q) => bot.dist3d(p, bot.toFeet(bot.state.me.pos)) - bot.dist3d(q, bot.toFeet(bot.state.me.pos)))[0]
-            if (!b) { reply('봇 근처(8블록 안)에 지옥문이 없어요. 좌표를 같이 적어주세요'); break }
-            let y = b.y; while (bot.shortName(bot.state.world.blockAt(b.x, y - 1, b.z)?.name || '') === 'portal') y-- // (the bottom cell: where one steps in)
-            pos = { x: b.x, y, z: b.z }
+            pos = bot.nearestPortal(8) // (its bottom cell: where one steps in)
+            if (!pos) { reply('봇 근처(8블록 안)에 지옥문이 없어요. 좌표를 같이 적어주세요'); break }
           }
           try {
             const r = bot.places.save(name, { ...pos, dim: bot.state.world.dimension, portal: true }, from || '터미널')

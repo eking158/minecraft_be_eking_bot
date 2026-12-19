@@ -276,5 +276,15 @@ module.exports = function install (bot) {
     bot.data.portalWorlds[bot.shared.worldKey || '?'] = list; bot.saveData()
   }
 
-  return { TravelJob, onDimensionArrived, otherDim, sendStillInput, stepInTick, travelDim, walkOnto }
+  // the nether portal next to us (within r blocks): its bottom cell (where one steps in), or null — for !portal save
+  function nearestPortal (r = 8) {
+    if (!bot.state.me.pos) return null
+    const me = bot.toFeet(bot.state.me.pos)
+    const b = bot.state.world.find(['portal'], me, r, 50).sort((p, q) => bot.dist3d(p, me) - bot.dist3d(q, me))[0]
+    if (!b) return null
+    let y = b.y; while (bot.shortName(bot.state.world.blockAt(b.x, y - 1, b.z)?.name || '') === 'portal') y--
+    return { x: b.x, y, z: b.z }
+  }
+
+  return { TravelJob, nearestPortal, onDimensionArrived, otherDim, sendStillInput, stepInTick, travelDim, walkOnto }
 }
