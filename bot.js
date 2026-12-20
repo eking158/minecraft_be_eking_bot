@@ -17,7 +17,7 @@ const RoadMap = require('./worldmap') // (the nether road's blocks: a setting; t
 const { ROAD_Y } = RoadMap
 const { Brain, Tracked, Job, Phases } = require('./brain')
 const { Pathfinder } = require('./pathfinder')
-const { WebGuard, Tunnel, sendJson: sendJsonTo, readJson, guardRequest, webSetup } = require('./webguard')
+const { sendJson: sendJsonTo, readJson, guardRequest, webSetup } = require('./webguard')
 const { CONFIG_KEYS, cleanConfig } = require('./configkeys')
 const WebAssets = require('./webassets')
 const { XboxAccount } = require('./xboxaccount')
@@ -71,7 +71,7 @@ async function waitForNonce (authflow, sessionName, client, timeoutMs = 15000) {
 const ROOT = __dirname
 // Several bots (manager.js): each bot runs as its own process with its own folder (BOT_HOME = bots/<name>/) for
 // data.json, logs/ and auth-cache/, plus an optional config.json there that overrides the shared one.
-// The manager owns the web page, the tunnel and Discord, and talks to the bot over IPC (see "managed mode" below).
+// The manager owns the web page and Discord, and talks to the bot over IPC (see "managed mode" below).
 const HOME = process.env.BOT_HOME ? path.resolve(process.env.BOT_HOME) : ROOT
 const MANAGED = !!(process.env.BOT_MANAGED && process.send)
 const ALIAS = process.env.BOT_ALIAS || ''
@@ -2757,7 +2757,7 @@ function terminalLine (line, reply) {
 }
 
 // ---------- terminal-only commands (also while not in a world) ----------
-// !worlds, !connect [번호|친구 이름|auto], !disconnect, !webpass <비밀번호>|off, !tunnel on|off
+// !worlds, !connect [번호|친구 이름|auto], !disconnect, !webpass <비밀번호>|off
 function globalCommand (line, reply) {
   const [cmd, ...args] = line.split(/\s+/)
   const arg = args.join(' ')
@@ -2788,9 +2788,8 @@ function globalCommand (line, reply) {
       discordCommand(args, reply)
       return true
     case 'webpass':
-    case 'tunnel':
       if (!guard) { reply('웹 페이지가 꺼져 있어요 (config webPort)'); return true }
-      try { reply(cmd === 'webpass' ? webpassCommand(arg) : tunnelCommand(args)) } catch (err) { reply(err.message) }
+      try { reply(webpassCommand(arg)) } catch (err) { reply(err.message) }
       return true
   }
   return false
@@ -2818,12 +2817,7 @@ function onDiscordMessage ({ author, content }) {
     const line = text.slice(PREFIX.length).trim()
     const cmd = line.split(/\s+/)[0].toLowerCase()
     if (['worlds', 'connect', 'disconnect'].includes(cmd)) { globalCommand(line, reply); return } // joining / leaving works from Discord too
-    if (['web', '웹'].includes(cmd)) { // the web page address, here only (not in the game chat)
-      const t = tunnel?.info()
-      if (t?.state === 'on' && t.url) return discordOut('reply', `🌐 웹 페이지 주소: ${t.url} (비밀번호로 로그인)`) // unescaped: keep the link clickable
-      return reply(`지금은 외부 접속 주소가 없어요 (터널 ${t?.state === 'starting' ? '켜는 중' : '꺼짐'})`)
-    }
-    if (['webpass', 'tunnel', 'discord'].includes(cmd)) return reply('이 명령어는 봇을 켠 PC 의 터미널에서만 돼요')
+    if (['webpass', 'discord'].includes(cmd)) return reply('이 명령어는 봇을 켠 PC 의 터미널에서만 돼요')
     if (!current) {
       const st = { connecting: '접속하는 중', waiting: '재접속 기다리는 중', offline: '접속 끊음' }[shared.status] || shared.status
       return reply(`봇이 지금 월드에 없어요 (${st}). ${PREFIX}worlds 로 목록을 보고 ${PREFIX}connect 로 접속할 수 있어요`)
@@ -2932,15 +2926,13 @@ if (MANAGED) {
 if (process.env.BOT_TEST) global.__botGlobal = { globalCommand, connectBot, disconnectBot, shared, discord, account, saveData }
 
 // ---------- web status page ----------
-let guard = null; let tunnel = null
-let tunnelPost, webpassCommand, tunnelCommand // (webSetup in webguard.js)
+let guard = null
+let webpassCommand // (webSetup in webguard.js)
 if (config.webPort !== 0 || MANAGED) {
   // managed: an internal port on this PC only; the manager checks the password and forwards with BOT_WEB_KEY
   const port = MANAGED ? Number(process.env.BOT_WEB_PORT || 0) : config.webPort || 8080
   const host = MANAGED ? '127.0.0.1' : config.webHost || '127.0.0.1'
-  const web = webSetup({ port, root: ROOT, cloudflaredPath: config.cloudflaredPath, prefix: PREFIX, log, web: () => data.web, setWeb: v => { data.web = v; saveData() }, announce: t => discordOut('web', t) })
-  ;({ guard, tunnel, tunnelPost, webpassCommand, tunnelCommand } = web)
-  if (!MANAGED) web.autoStart() // (under the manager this tunnel is never used: the manager has the one tunnel)
+  ;({ guard, webpassCommand } = webSetup({ prefix: PREFIX, log, web: () => data.web, setWeb: v => { data.web = v; saveData() } }))
   const page = fs.readFileSync(path.join(ROOT, 'status.html'))
   const handler = (req, res) => {
     res.setHeader('x-frame-options', 'DENY')
@@ -2990,9 +2982,6 @@ if (config.webPort !== 0 || MANAGED) {
         }
       })
     }
-    if (req.url === '/api/tunnel' && req.method === 'POST') {
-      return readJson(req, res, b => tunnelPost(req, b))
-    }
     if (req.url === '/api/items') { res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); return res.end(JSON.stringify({ items: itemChoices(), groups: RECOVER_GROUPS })) }
     if (req.url === '/api/status') {
       const body = {
@@ -3001,7 +2990,7 @@ if (config.webPort !== 0 || MANAGED) {
         conn: { status: shared.status, offline: shared.offline, target: targetHost() },
         discord: discord.info(),
         account: account.info(),
-        web: { password: guard.hasPassword(), tunnel: tunnel.info(), tunnelAvailable: !!(tunnel.bin || Tunnel.findBin(ROOT, config.cloudflaredPath)), viaTunnel: WebGuard.viaTunnel(req) },
+        web: { password: guard.hasPassword() },
         world: shared.world,
         host: shared.host,
         since: shared.since,
@@ -3186,7 +3175,6 @@ function shutdown () {
   shuttingDown = true
   log('info', '봇 종료')
   if (current) current.leave()
-  if (tunnel) tunnel.stop()
   discord.stop()
   setTimeout(() => process.exit(0), 500).unref() // give the goodbye packet a moment to go out
 }

@@ -2,7 +2,7 @@
 //
 // - Every bot is its own bot.js process with its own folder bots/<name>/ (data.json, logs/, auth-cache/, and an
 //   optional config.json that overrides the shared config.json). One crashing doesn't take the others down.
-// - This process owns what there is only one of: the web page (one address, one password, one tunnel) and Discord
+// - This process owns what there is only one of: the web page (one address, one password) and Discord
 //   (one bot token, one channel). It forwards the web page's API calls to the chosen bot, and routes commands:
 //     !<이름> 명령   → that bot only (the bot's name here, or its gamertag)
 //     !all 명령 / !명령 → every bot
@@ -17,7 +17,7 @@ const http = require('http')
 const crypto = require('crypto')
 const readline = require('readline')
 const { fork } = require('child_process')
-const { WebGuard, Tunnel, sendJson: sendJsonTo, readJson: readJsonFrom, guardRequest, webSetup } = require('./webguard')
+const { sendJson: sendJsonTo, readJson: readJsonFrom, guardRequest, webSetup } = require('./webguard')
 const { CONFIG_KEYS, cleanConfig } = require('./configkeys')
 const WebAssets = require('./webassets')
 const WorldMaps = require('./worldmap')
@@ -48,7 +48,7 @@ const PREFIX = config.commandPrefix || '!'
 const LEGACY_DIR = path.resolve(process.env.MANAGER_LEGACY_DIR || ROOT) // where the single bot kept its files
 
 // names a bot can't have: they'd clash with commands ("!follow" must not mean a bot called follow)
-const RESERVED = new Set(('all 모두 bots 봇 use web 웹 webpass tunnel discord worlds connect disconnect help 상태 내리기 add air autoeat chat 채팅 ' +
+const RESERVED = new Set(('all 모두 bots 봇 use web 웹 webpass discord worlds connect disconnect help 상태 내리기 add air autoeat chat 채팅 ' +
   'biome block boat del delplace drop eat explore find follow go goto health inv leave list mobs move none off on place places players ' +
   'pos range remind reminders remove rename ride route save sleep status stay stop take time timeout tp unstay wake weather where world say ' +
   'chest 상자 combat armor recover suicide road 도로 지옥도로 portal 지옥문 포탈').split(' '))
@@ -109,7 +109,7 @@ function migrate () {
       fs.copyFileSync(oldData, path.join(dir, 'data.json'))
       mgr.web = d.web || {}
       mgr.discord = d.discord || {}
-      log('info', `기존 data.json 을 bots/${alias}/ 로 복사했어요 (웹 비밀번호·터널·디스코드 설정은 관리자가 가져가요)`)
+      log('info', `기존 data.json 을 bots/${alias}/ 로 복사했어요 (웹 비밀번호·디스코드 설정은 관리자가 가져가요)`)
     } catch (err) { log('warn', `기존 data.json 을 못 읽었어요: ${err.message}`) }
   }
   const oldAuth = path.resolve(LEGACY_DIR, config.authCacheDir || 'auth-cache')
@@ -358,12 +358,7 @@ function onDiscordMessage ({ author, content }) {
     const whole = text.slice(PREFIX.length).trim()
     const cmd = whole.split(/\s+/)[0].toLowerCase()
     if (['bots', '봇'].includes(cmd)) return reply(botsSummary().join('\n'))
-    if (['web', '웹'].includes(cmd)) {
-      const t = tunnel?.info()
-      if (t?.state === 'on' && t.url) return discord.send(`🌐 웹 페이지 주소: ${t.url} (비밀번호로 로그인)`)
-      return reply(`지금은 외부 접속 주소가 없어요 (터널 ${t?.state === 'starting' ? '켜는 중' : '꺼짐'})`)
-    }
-    if (['webpass', 'tunnel', 'discord'].includes(cmd)) return reply('이 명령어는 관리자 프로그램을 켠 PC 의 터미널에서만 돼요')
+    if (['webpass', 'discord'].includes(cmd)) return reply('이 명령어는 관리자 프로그램을 켠 PC 의 터미널에서만 돼요')
     const { targets, line, named } = parseTarget(whole)
     if (!line) return reply(`사용법: ${PREFIX}<봇 이름> <명령>, ${PREFIX}all <명령>, 또는 ${PREFIX}<명령> (모든 봇). 봇 목록: ${PREFIX}bots`)
     if (!targets.length) return reply('봇이 없어요')
@@ -438,16 +433,14 @@ function restartBot (alias, by) {
 }
 
 // ---------- web page (one address for every bot) ----------
-let guard = null; let tunnel = null; let webPort = null
-let tunnelPost, webpassCommand, tunnelCommand // (webSetup in webguard.js, made in startWeb)
-const webInfo = req => ({ password: guard.hasPassword(), tunnel: tunnel.info(), tunnelAvailable: !!(tunnel.bin || Tunnel.findBin(ROOT, config.cloudflaredPath)), viaTunnel: WebGuard.viaTunnel(req), managed: true })
+let guard = null; let webPort = null
+let webpassCommand // (webSetup in webguard.js, made in startWeb)
+const webInfo = () => ({ password: guard.hasPassword(), managed: true })
 
 function startWeb () {
   const port = process.env.MANAGER_WEB_PORT ? Number(process.env.MANAGER_WEB_PORT) : config.webPort || 8080
   const host = config.webHost || '127.0.0.1'
-  const web = webSetup({ port, root: ROOT, cloudflaredPath: config.cloudflaredPath, prefix: PREFIX, log, web: () => mgr.web, setWeb: v => { mgr.web = v; save() }, announce: t => discord.send(t) })
-  ;({ guard, tunnel, tunnelPost, webpassCommand, tunnelCommand } = web)
-  web.autoStart()
+  ;({ guard, webpassCommand } = webSetup({ prefix: PREFIX, log, web: () => mgr.web, setWeb: v => { mgr.web = v; save() } }))
   const page = () => fs.readFileSync(path.join(ROOT, 'status.html'))
 
   const handler = (req, res) => {
@@ -457,9 +450,6 @@ function startWeb () {
     const readJson = handle => readJsonFrom(req, res, handle)
     const url = new URL(req.url, 'http://x')
     if (guardRequest(guard, req, res, url.pathname, p => p.startsWith('/api/') || /^\/b\/[^/]+\/api\//.test(p))) return
-    if (url.pathname === '/api/tunnel' && req.method === 'POST') {
-      return readJson(b => tunnelPost(req, b))
-    }
     if (url.pathname === '/api/bots') {
       if (req.method === 'POST') {
         return readJson(b => {
@@ -468,7 +458,7 @@ function startWeb () {
           return { ok: true, message, bots: botList().map(x => x.info()) }
         })
       }
-      return sendJson(200, { bots: botList().map(b => b.info()), web: webInfo(req), discord: discord.info() })
+      return sendJson(200, { bots: botList().map(b => b.info()), web: webInfo(), discord: discord.info() })
     }
     // the map tab: one map for all the bots (not under any bot's address)
     if (url.pathname === '/map') { res.writeHead(301, { location: '/map/' }); return res.end() }
@@ -493,12 +483,9 @@ function startWeb () {
       })()
     }
     if ((url.pathname === '/map/api/places' || url.pathname === '/map/api/chests' || url.pathname === '/map/api/goto') && req.method === 'POST') return mapEdit(req, url.pathname.slice(4), sendJson)
-    // the map tab's shared settings: alerts & chat for every bot, the shared config.json, Discord, the web password, the tunnel
+    // the map tab's shared settings: alerts & chat for every bot, the shared config.json, Discord, the web password
     if (url.pathname === '/map/api/common' && req.method === 'GET') return commonInfo(req, sendJson)
     if (url.pathname === '/map/api/common' && req.method === 'POST') return readJson(b => commonSet(b, req))
-    if (url.pathname === '/map/api/tunnel' && req.method === 'POST') {
-      return readJson(b => tunnelPost(req, b))
-    }
     if (url.pathname.startsWith('/map/api/')) return sendJson(404, { error: '지도 탭에서는 쓸 수 없는 요청이에요' })
     if (url.pathname === '/' || url.pathname === '/index.html') {
       const first = botList()[0]
@@ -546,7 +533,7 @@ function startWeb () {
       pres.on('end', () => {
         try {
           const d = JSON.parse(body)
-          d.web = webInfo(req); d.discord = discord.info(); d.alias = bot.alias
+          d.web = webInfo(); d.discord = discord.info(); d.alias = bot.alias
           sendJson(200, d)
         } catch { sendJson(502, { error: '봇 응답을 읽지 못했어요' }) }
       })
@@ -694,13 +681,13 @@ async function commonInfo (req, sendJson) {
     mobWatch: { list: mgr.mobWatch.list, radiusMax: MobWatch.RADIUS_MAX, radiusDefault: MobWatch.RADIUS_DEFAULT },
     roadBlocks: { list: mgr.roadBlocks, presets: WorldMaps.ROAD_PRESETS, defaults: WorldMaps.ROAD_DEFAULT },
     discord: { enabled: !!d.enabled, hasToken: !!d.token, channelId: d.channelId || '', alerts: d.alerts !== false, chat: d.chat !== false, commands: d.commands !== false, ...discord.info() },
-    web: webInfo(req),
-    guard: { viaTunnel: WebGuard.viaTunnel(req), needCurrent: guard.hasPassword() } // (password / Discord token / channel: see commonSet)
+    web: webInfo(),
+    guard: { needCurrent: guard.hasPassword() } // (password / Discord token / channel: see commonSet)
   })
 }
 // POST /map/api/common { settings? | config? | discord? | webpass? }
-// The web password and the Discord token / channel are guarded twice: never through the tunnel (only from this PC
-// or its network), and with the current web password again (a login left open elsewhere is not enough).
+// The web password and the Discord token / channel need the current web password again (a login left open
+// elsewhere is not enough).
 function commonSensitive (b) {
   const d = b.discord || {}
   return [
@@ -713,7 +700,6 @@ function commonSet (b, req) {
   const out = []
   const sensitive = commonSensitive(b)
   if (sensitive.length) {
-    if (WebGuard.viaTunnel(req)) throw new Error(`외부 주소(터널)로는 바꿀 수 없어요 (${sensitive.join(', ')}). 이 PC나 같은 네트워크에서 열어 바꿔 주세요`)
     if (guard.hasPassword()) {
       if (!b.currentPassword) throw new Error(`바꾸려면 지금 웹 비밀번호를 적어 주세요 (${sensitive.join(', ')})`)
       const v = guard.verify(req, b.currentPassword)
@@ -806,7 +792,7 @@ async function worldLive (self, url, res, sendJson) {
 }
 
 // ---------- terminal ----------
-// !bots [add|remove|restart <이름> | rename <이름> <새 이름>], !webpass, !tunnel, !discord: the manager's own
+// !bots [add|remove|restart <이름> | rename <이름> <새 이름>], !webpass, !discord: the manager's own
 // !<이름> 명령 → that bot, !all 명령 / !명령 → every bot, @<이름> <줄> → that bot's terminal as is (/명령, chat)
 // /명령 and plain chat → one bot per world
 function terminalLine (line, reply) {
@@ -839,7 +825,6 @@ function terminalLine (line, reply) {
         }
         case 'discord': return discordSettingsCommand({ args, reply, d: mgr.discord, save, link: discord, send: t => discord.send(t), prefix: PREFIX })
         case 'webpass': return reply(webpassCommand(arg))
-        case 'tunnel': return reply(tunnelCommand(args))
       }
     } catch (err) { return reply(err.message) }
     const { targets, line: rest } = parseTarget(whole)
@@ -863,7 +848,6 @@ function shutdown () {
   log('info', '관리자 종료: 봇들을 끄는 중')
   saveWorldMaps()
   for (const b of botList()) b.stop()
-  if (tunnel) tunnel.stop()
   discord.stop()
   setTimeout(() => process.exit(0), 1500).unref()
 }

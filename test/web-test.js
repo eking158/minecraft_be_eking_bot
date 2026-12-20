@@ -1,12 +1,10 @@
-// Web page: password login, rate limit, tunnel (fake cloudflared), connect / disconnect.  Run: node test/web-test.js
-const fs = require('fs'); const path = require('path'); const os = require('os')
-const fake = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cfd-')), 'cloudflared')
-fs.writeFileSync(fake, '#!/bin/sh\necho "INF |  https://test-tunnel-abc.trycloudflare.com  |" >&2\nexec sleep 600\n', { mode: 0o755 })
+// Web page: password login, rate limit, connect / disconnect.  Run: node test/web-test.js
+const fs = require('fs'); const path = require('path')
 const { loadBot, tester } = require('./mock')
-const m = loadBot({ port: 18092, config: { cloudflaredPath: fake, reconnectDelaySec: 1 } })
+const m = loadBot({ port: 18092, config: { reconnectDelaySec: 1 } })
 const { check, done } = tester(m.print)
 const URL0 = 'http://127.0.0.1:18092'
-const req = (p, { body, cookie, headers = {} } = {}) => fetch(URL0 + p, {
+const req = (p, { body, cookie, headers = {}, base = URL0 } = {}) => fetch(base + p, {
   method: body ? 'POST' : 'GET',
   headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...(cookie ? { cookie } : {}), ...headers },
   body: body ? JSON.stringify(body) : undefined
@@ -17,9 +15,6 @@ const term = cmd => new Promise(resolve => { const out = []; global.__botGlobal.
   await m.spawn()
   let r = await req('/api/status'); let d = await r.json()
   check('no password: open on this PC', r.status === 200 && d.conn.status === 'connected' && d.web.password === false)
-  r = await req('/api/status', { headers: { 'cf-connecting-ip': '1.2.3.4' } })
-  check('no password: refused through the tunnel', r.status === 403)
-  check('tunnel refuses to start without a password', (await term('tunnel on')).includes('webpass'))
   check('short password refused', (await term('webpass 1234')).includes('8글자'))
   check('password set', (await term('webpass correct-horse')).includes('바꿨어요'))
   check('stored only as a hash', !fs.readFileSync(path.join(m.tmp, 'data.json'), 'utf8').includes('correct-horse'))
@@ -36,20 +31,15 @@ const term = cmd => new Promise(resolve => { const out = []; global.__botGlobal.
   check('logged in: status works', r.status === 200 && d.web.password === true)
   r = await req('/api/login', { body: { password: 'correct-horse' }, headers: { 'content-type': 'text/plain' } })
   check('login must be JSON (no cross-site form posts)', r.status === 415)
-  for (let i = 0; i < 5; i++) await req('/api/login', { body: { password: 'nope' }, headers: { 'cf-connecting-ip': '9.9.9.9' } })
-  r = await req('/api/login', { body: { password: 'correct-horse' }, headers: { 'cf-connecting-ip': '9.9.9.9' } })
+  const V6 = 'http://[::1]:18092' // another address (::1) for the lockout
+  for (let i = 0; i < 5; i++) await req('/api/login', { body: { password: 'nope' }, base: V6 })
+  r = await req('/api/login', { body: { password: 'correct-horse' }, base: V6 })
   check('5 wrong tries: locked out, even with the right one', r.status === 429)
-  r = await req('/api/login', { body: { password: 'correct-horse' }, headers: { 'cf-connecting-ip': '8.8.8.8' } })
+  r = await req('/api/login', { body: { password: 'correct-horse' } })
   check('other visitors are not locked out', r.status === 200)
-
-  // tunnel
-  r = await req('/api/tunnel', { body: { on: true }, cookie })
-  await m.wait(800)
   d = await (await req('/api/status', { cookie })).json()
-  check('tunnel: starts and shows its address', d.web.tunnel.state === 'on' && d.web.tunnel.url === 'https://test-tunnel-abc.trycloudflare.com', JSON.stringify(d.web.tunnel))
-  await req('/api/tunnel', { body: { on: false }, cookie }); await m.wait(500)
-  d = await (await req('/api/status', { cookie })).json()
-  check('tunnel: turns off', d.web.tunnel.state === 'off')
+  check('no tunnel left in the status', !('tunnel' in d.web) && (await req('/api/tunnel', { body: { on: true }, cookie })).status !== 200)
+  check('!tunnel is gone', !(await term('tunnel on')).includes('터널'))
 
   // leave / join
   const firstClient = m.client

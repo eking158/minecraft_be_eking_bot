@@ -392,12 +392,6 @@
       </div>
       <div class="sub" id="connMsg" style="margin-top:6px"></div>
       <div class="sub managedhide" id="discordState" style="margin-top:6px"></div>
-      <h2 class="managedhide" style="margin-top:14px">외부 접속 (터널)</h2>
-      <div id="tunnelState" class="sub managedhide"></div>
-      <div class="addplace managedhide">
-        <button type="button" id="tunnelOn">터널 켜기</button>
-        <button type="button" id="tunnelOff" class="danger">터널 끄기</button>
-      </div>
     </section>
 
     <section class="card" id="acctCard">
@@ -583,7 +577,6 @@
           <label for="cmDcCmds">디스코드에서 명령어</label><input type="checkbox" id="cmDcCmds">
           <label for="cmDcCur" class="cmcur">지금 웹 비밀번호 <span class="sub">(토큰·채널을 바꿀 때만)</span></label><input type="password" id="cmDcCur" class="cmcur" autocomplete="current-password">
         </div>
-        <div class="sub cmtunnelnote" hidden>외부 주소(터널)로 보고 있어서 토큰·채널은 바꿀 수 없어요. 이 PC나 같은 네트워크에서 열어 주세요</div>
         <div class="savebar"><button type="button" class="primary" id="cmSaveDiscord">저장</button><button type="button" id="cmDcTest">테스트 메시지</button><span id="cmDiscordMsg"></span></div>
       </div>
       <div class="cmsec">
@@ -591,10 +584,7 @@
         <div class="kv">
           <label for="cmPassCur" class="cmcur">지금 비밀번호</label><input type="password" id="cmPassCur" class="cmcur" autocomplete="current-password">
           <label for="cmPass">새 비밀번호 <span class="sub">(8글자 이상)</span></label><input type="password" id="cmPass" autocomplete="new-password">
-          <span>외부 접속 (터널)</span><span class="ownrow"><button type="button" id="cmTunnelOn">켜기</button><button type="button" id="cmTunnelOff" class="danger">끄기</button></span>
         </div>
-        <div class="sub cmtunnelnote" hidden>외부 주소(터널)로 보고 있어서 비밀번호는 바꿀 수 없어요. 이 PC나 같은 네트워크에서 열어 주세요</div>
-        <div class="sub" id="cmTunnelState" style="margin-top:4px"></div>
         <div class="savebar"><button type="button" class="primary" id="cmSavePass">비밀번호 저장</button><span id="cmWebMsg"></span></div>
       </div>
       <div class="sub" id="cmLearned" style="margin-top:8px"></div>
@@ -1431,16 +1421,9 @@ function renderCommon (only) {
     $('cmDcOn').checked = !!d.enabled; $('cmDcTokenNote').textContent = d.hasToken ? '(저장됨)' : '(없음)'; $('cmDcToken').value = ''
     $('cmDcChannel').value = d.channelId || ''; $('cmDcAlerts').checked = d.alerts !== false; $('cmDcChat').checked = d.chat !== false; $('cmDcCmds').checked = d.commands !== false
   }
-  if (!only || only === 'web') {
-    const w = c.web || {}; const t = w.tunnel || {}; const box = $('cmTunnelState'); box.replaceChildren()
-    if (t.state === 'on' && t.url) { const a = el('a', null, t.url); a.href = t.url; a.target = '_blank'; a.rel = 'noopener'; box.append('켜짐: ', a) } else box.textContent = t.state === 'starting' ? '켜는 중…' : !w.password ? '꺼짐 · 먼저 비밀번호를 정해야 켤 수 있어요' : !w.tunnelAvailable ? '꺼짐 · cloudflared 프로그램이 없어요' : `꺼짐${t.error ? ' · ' + t.error : ''}`
-    $('cmTunnelOn').disabled = !w.password || !w.tunnelAvailable || t.state !== 'off'; $('cmTunnelOff').disabled = t.state === 'off'
-  }
-  if (!only || only === 'web' || only === 'discord') { // (password, Discord token / channel: not through the tunnel, and with the current password)
+  if (!only || only === 'web' || only === 'discord') { // (password, Discord token / channel: with the current password)
     const g = c.guard || {}
-    document.querySelectorAll('#commonCard .cmcur').forEach(x => { x.hidden = !g.needCurrent || !!g.viaTunnel })
-    document.querySelectorAll('#commonCard .cmtunnelnote').forEach(x => { x.hidden = !g.viaTunnel })
-    for (const id of ['cmDcToken', 'cmDcChannel', 'cmPass', 'cmSavePass']) $(id).disabled = !!g.viaTunnel
+    document.querySelectorAll('#commonCard .cmcur').forEach(x => { x.hidden = !g.needCurrent })
   }
   if (!only || only === 'settings') {
     const w = c.mobWatch || {}; CMW = (w.list || []).map(x => ({ ...x }))
@@ -1556,11 +1539,9 @@ $('cmSaveDiscord').onclick = async () => {
 }
 $('cmDcTest').onclick = () => cmPost({ discord: { test: true } }, 'cmDiscordMsg')
 $('cmSavePass').onclick = async () => { if (await cmPost({ webpass: $('cmPass').value, ...($('cmPassCur').value ? { currentPassword: $('cmPassCur').value } : {}) }, 'cmWebMsg')) { $('cmPass').value = ''; $('cmPassCur').value = '' } }
-$('cmTunnelOn').onclick = async () => { try { $('cmWebMsg').textContent = (await post('api/tunnel', { on: true })).message; loadCommon() } catch (err) { $('cmWebMsg').textContent = err.message } }
-$('cmTunnelOff').onclick = async () => { if (!confirm('외부 접속(터널)을 끌까요? 지금 바깥 주소로 보고 있다면 이 페이지도 끊겨요')) return; try { $('cmWebMsg').textContent = (await post('api/tunnel', { on: false })).message; loadCommon() } catch (err) { $('cmWebMsg').textContent = err.message } }
 setTimeout(() => { if (!MAP_ONLY) return; loadCommon(); setInterval(() => { if (!document.hidden && !$('commonCard').contains(document.activeElement)) { fetch('api/common', { cache: 'no-store' }).then(r => r.ok && r.json()).then(d => { if (!d) return; CM = { ...d }; renderCommon('discord'); renderCommon('web') }).catch(() => {}) } }, 15000) }, 600) // (MAP_ONLY is declared further down: after the whole script has run)
 
-// ---- connection / world / tunnel ----
+// ---- connection / world ----
 async function post (url, body) {
   const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) })
   const res = await r.json().catch(() => ({}))
@@ -1577,16 +1558,6 @@ function renderConn (d) {
   if (!worldsLoaded) { worldsLoaded = true; loadWorlds(false) }
   const w = d.web || {}
   $('logout').hidden = !w.password
-  const t = w.tunnel || {}
-  $('tunnelState').replaceChildren()
-  if (t.state === 'on' && t.url) {
-    const a = el('a', null, t.url); a.href = t.url; a.target = '_blank'; a.rel = 'noopener'
-    $('tunnelState').append('켜짐: ', a, ' (다른 곳에서 이 주소로 접속하고 비밀번호로 로그인)')
-  } else {
-    $('tunnelState').textContent = t.state === 'starting' ? '켜는 중…' : !w.password ? '꺼짐 · 먼저 터미널에서 !webpass <비밀번호> 로 비밀번호를 정해야 켤 수 있어요' : !w.tunnelAvailable ? '꺼짐 · cloudflared 프로그램이 없어요 (README 참고)' : `꺼짐${t.error ? ' · ' + t.error : ''}`
-  }
-  $('tunnelOn').disabled = !w.password || !w.tunnelAvailable || t.state !== 'off'
-  $('tunnelOff').disabled = t.state === 'off'
 }
 async function loadWorlds (force) {
   const sel = $('worldSel'); const msg = $('connMsg')
@@ -1616,11 +1587,6 @@ $('connectBtn').addEventListener('click', async () => {
 $('disconnectBtn').addEventListener('click', async () => {
   if (!confirm('봇을 월드에서 내보낼까요? (다시 접속 버튼을 누를 때까지 안 들어가요)')) return
   try { $('connMsg').textContent = (await post('api/disconnect')).message; refresh() } catch (err) { $('connMsg').textContent = err.message }
-})
-$('tunnelOn').addEventListener('click', async () => { try { $('connMsg').textContent = (await post('/api/tunnel', { on: true })).message; refresh() } catch (err) { $('connMsg').textContent = err.message } })
-$('tunnelOff').addEventListener('click', async () => {
-  if (last?.web?.viaTunnel && !confirm('지금 터널로 보고 있어요. 끄면 이 페이지도 끊겨요. 끌까요?')) return
-  try { $('connMsg').textContent = (await post('/api/tunnel', { on: false })).message; refresh() } catch (err) { $('connMsg').textContent = err.message }
 })
 // ---- Xbox account (device-code login: code + microsoft.com/link) ----
 function renderAccount (a) {
