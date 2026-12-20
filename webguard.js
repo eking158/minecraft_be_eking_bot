@@ -203,4 +203,103 @@ class Tunnel {
   }
 }
 
-module.exports = { WebGuard, Tunnel, LOGIN_PAGE, MIN_PASSWORD }
+// ---- shared by bot.js (one bot on its own) and manager.js (the page in front of several bots) ----
+
+const sendJson = (res, code, obj, headers = {}) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers }); res.end(JSON.stringify(obj)) }
+
+// JSON only: browsers must preflight a cross-site JSON POST, which these servers never approve,
+// so other websites can't change anything through your browser. handle(body) may return a promise.
+function readJson (req, res, handle) {
+  if (!String(req.headers['content-type'] || '').startsWith('application/json')) return sendJson(res, 415, { error: 'JSON 으로 보내주세요' })
+  let body = ''
+  req.on('data', c => { body += c; if (body.length > 20000) req.destroy() })
+  req.on('end', async () => {
+    try { sendJson(res, 200, await handle(JSON.parse(body || '{}'))) } catch (err) { sendJson(res, 400, { error: err.message }) }
+  })
+}
+
+// login, the login page for anyone not logged in, and logout. true = answered here (the caller stops).
+// isApi(pathname): which paths answer 401 JSON instead of the login page
+function guardRequest (guard, req, res, pathname, isApi) {
+  if (pathname === '/api/login' && req.method === 'POST') {
+    if (!String(req.headers['content-type'] || '').startsWith('application/json')) { sendJson(res, 415, { error: 'JSON 으로 보내주세요' }); return true }
+    if (!guard.hasPassword()) { sendJson(res, 400, { error: '비밀번호가 정해지지 않았어요' }); return true }
+    let body = ''
+    req.on('data', c => { body += c; if (body.length > 2000) req.destroy() })
+    req.on('end', () => {
+      let pw = ''
+      try { pw = JSON.parse(body).password } catch {}
+      const r = guard.login(req, pw)
+      if (r.ok) sendJson(res, 200, { ok: true }, { 'set-cookie': r.cookie }); else sendJson(res, r.retryAfterSec ? 429 : 401, { error: r.error })
+    })
+    return true
+  }
+  if (!guard.allowed(req)) {
+    if (!guard.hasPassword()) { res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' }); res.end('비밀번호가 정해지지 않아서 외부에서는 열 수 없어요'); return true }
+    if (isApi(pathname)) { sendJson(res, 401, { error: '로그인이 필요해요', login: true }); return true }
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
+    res.end(LOGIN_PAGE); return true
+  }
+  if (pathname === '/api/logout' && req.method === 'POST') { guard.logout(req); sendJson(res, 200, { ok: true }, { 'set-cookie': 'botsid=; Path=/; Max-Age=0' }); return true }
+  return false
+}
+
+// One web page's password guard and tunnel, with the !webpass / !tunnel commands and the tunnel switch on the page.
+// web() is where its settings live (data.web or mgr.web), setWeb(v) replaces and saves them, announce(text) tells
+// the Discord channel a new tunnel address.
+function webSetup ({ port, root, cloudflaredPath, prefix, log, web, setWeb, announce }) {
+  const cur = () => web() || {}
+  const guard = new WebGuard({ get: () => cur().password || null, set: v => setWeb({ ...cur(), password: v }) }, log)
+  let toldUrl = null // a new tunnel address (the free tunnel's changes every time it starts): tell the channel once
+  const tunnel = new Tunnel({
+    port,
+    bin: Tunnel.findBin(root, cloudflaredPath),
+    log,
+    onChange: info => {
+      if (info.state !== 'on' || !info.url || info.url === toldUrl) return
+      toldUrl = info.url
+      announce(`🌐 웹 페이지 주소${cur().tunnelToken ? '' : '가 바뀌었어요'}: ${info.url} (비밀번호로 로그인)`)
+    },
+    named: () => (cur().tunnelToken ? { token: cur().tunnelToken, url: cur().tunnelUrl } : null)
+  })
+  const setWanted = on => setWeb({ ...cur(), tunnel: on })
+  function startTunnel (by) {
+    if (!guard.hasPassword()) throw new Error(`먼저 웹 비밀번호를 정해주세요: 터미널에서 ${prefix}webpass <8글자 이상>`)
+    tunnel.bin = tunnel.bin || Tunnel.findBin(root, cloudflaredPath)
+    tunnel.start(); setWanted(true)
+    log('info', `터널 켜기 (${by})`)
+    return '터널을 켜는 중이에요. 몇 초 뒤 주소가 나와요 (웹 페이지 / 로그)'
+  }
+  function stopTunnel () { tunnel.stop(); setWanted(false) }
+  // the tunnel was on when we stopped last time: on again
+  function autoStart () { if (cur().tunnel && guard.hasPassword()) { try { tunnel.start() } catch (err) { log('warn', `터널을 못 켰어요: ${err.message}`) } } }
+  // POST /api/tunnel { on }
+  function tunnelPost (req, b) {
+    if (b.on) return { ok: true, message: startTunnel('웹') }
+    stopTunnel()
+    return { ok: true, message: '터널을 껐어요' + (WebGuard.viaTunnel(req) ? ' (이 페이지도 곧 끊겨요)' : '') }
+  }
+  // !webpass [<password>|off] → the answer (throws if the password is too short)
+  function webpassCommand (arg) {
+    if (/^(off|끔)$/i.test(arg)) { if (tunnel.want) tunnel.stop(); guard.setPassword(null); return '웹 비밀번호를 지웠어요 (이 PC에서만 열려요, 터널도 껐어요)' }
+    if (!arg) return `웹 비밀번호: ${guard.hasPassword() ? '설정됨' : '없음'} (${prefix}webpass <8글자 이상> / ${prefix}webpass off)`
+    guard.setPassword(arg); return '웹 비밀번호를 바꿨어요. 로그인한 사람은 모두 다시 로그인해야 해요'
+  }
+  // !tunnel [on|off] · !tunnel token <Cloudflare tunnel token> [https://fixed address] | off → the answer
+  function tunnelCommand (args) {
+    const [sub, ...rest] = args; const arg = args.join(' ')
+    if (/^token$/i.test(sub || '')) {
+      if (/^(off|끔)$/i.test(rest[0] || '')) { setWeb({ ...cur(), tunnelToken: undefined, tunnelUrl: undefined }); return '고정 터널 설정을 지웠어요 (다음부터 임시 주소)' }
+      if (!rest[0] || rest[0].length < 50) return `사용법: ${prefix}tunnel token <Cloudflare 터널 토큰> [https://내주소]`
+      setWeb({ ...cur(), tunnelToken: rest[0], tunnelUrl: rest[1] || undefined })
+      return `고정 터널 토큰을 저장했어요${rest[1] ? ` (주소 ${rest[1]})` : ''}. ${prefix}tunnel off 후 on 하면 적용돼요`
+    }
+    if (/^(on|켬|켜)$/i.test(arg)) return startTunnel('터미널')
+    if (/^(off|끔|꺼)$/i.test(arg)) { stopTunnel(); return '터널을 껐어요' }
+    const t = tunnel.info()
+    return `터널: ${t.state === 'on' ? '켜짐 ' + t.url : t.state === 'starting' ? '켜는 중' : '꺼짐'}${t.error ? ' (' + t.error + ')' : ''} (${prefix}tunnel on/off)`
+  }
+  return { guard, tunnel, startTunnel, stopTunnel, autoStart, tunnelPost, webpassCommand, tunnelCommand }
+}
+
+module.exports = { WebGuard, Tunnel, LOGIN_PAGE, MIN_PASSWORD, sendJson, readJson, guardRequest, webSetup }

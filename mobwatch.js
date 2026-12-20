@@ -34,9 +34,7 @@ function matches (term, { id, base, ko }) {
   return j === tt.length
 }
 
-const hangulLast = w => { const m = /([가-힣])[^가-힣]*$/.exec(String(w)); return m ? m[1].charCodeAt(0) - 0xac00 : -1 }
-const withI = w => `${w}${hangulLast(w) >= 0 && hangulLast(w) % 28 ? '이' : '가'}`
-const withEun = w => `${w}${hangulLast(w) >= 0 && hangulLast(w) % 28 ? '은' : '는'}`
+const { withI, withEun } = require('./korean')
 
 // "Yee 158 주변 32블록 이내에 샴 고양이 2마리가 있습니다" (no coordinates: asked for 2026-12-18)
 function hitText ({ who, radius, ko, count }) {

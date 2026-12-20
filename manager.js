@@ -17,7 +17,8 @@ const http = require('http')
 const crypto = require('crypto')
 const readline = require('readline')
 const { fork } = require('child_process')
-const { WebGuard, Tunnel, LOGIN_PAGE } = require('./webguard')
+const { WebGuard, Tunnel, sendJson: sendJsonTo, readJson: readJsonFrom, guardRequest, webSetup } = require('./webguard')
+const { CONFIG_KEYS, cleanConfig } = require('./configkeys')
 const WebAssets = require('./webassets')
 const WorldMaps = require('./worldmap')
 // the whole-world maps: one per server world, fed by every bot (IPC 'worldmap'), saved to worldmaps/<world>.wmap
@@ -92,22 +93,6 @@ function setRoadBlocks (list, by) {
   WorldMaps.setRoadBlocks(mgr.roadBlocks); save()
   for (const b of botList()) b.send({ t: 'roadBlocks', list: mgr.roadBlocks })
   log('info', `지옥 도로 블록 (${by}): ${mgr.roadBlocks.join(', ') || '없음'}`)
-}
-// the shared config.json keys the map tab may change (each bot can still have its own in bots/<name>/config.json)
-const CONFIG_KEYS = {
-  friendGamertag: 'text', defaultFollow: 'text', followDistance: [1, 16], reconnectDelaySec: [5, 600], antiAfk: 'bool', greet: 'bool',
-  timeAlerts: 'bool', lookAtPlayers: 'bool', lookRange: [1, 64], stayUseTp: 'bool', stayTpDistance: [4, 256]
-}
-function cleanConfig (body) {
-  const out = {}
-  for (const [k, kind] of Object.entries(CONFIG_KEYS)) {
-    if (body?.[k] === undefined) continue
-    const v = body[k]
-    if (kind === 'bool') out[k] = !!v
-    else if (kind === 'text') out[k] = String(v ?? '').trim().slice(0, 64)
-    else { const n = Math.round(Number(v)); if (!Number.isFinite(n) || n < kind[0] || n > kind[1]) throw new Error(`${k} 는 ${kind[0]}~${kind[1]} 이어야 해요`); out[k] = n }
-  }
-  return out
 }
 const LEARNED_KEYS = ['digMethod', 'eatMethod', 'invSlotStyle', 'dropMethod', 'boatPlaceMethod', 'boatSteer', 'tradeBadVer', 'tradeBadMethods', 'tradeSending']
 mgr.discord = { enabled: false, token: null, channelId: null, alerts: true, chat: true, commands: true, ...(mgr.discord || {}) }
@@ -454,73 +439,26 @@ function restartBot (alias, by) {
 
 // ---------- web page (one address for every bot) ----------
 let guard = null; let tunnel = null; let webPort = null
-function setTunnelWanted (on) { mgr.web = { ...(mgr.web || {}), tunnel: on }; save() }
-function startTunnel (by) {
-  if (!guard.hasPassword()) throw new Error(`먼저 웹 비밀번호를 정해주세요: 터미널에서 ${PREFIX}webpass <8글자 이상>`)
-  tunnel.bin = tunnel.bin || Tunnel.findBin(ROOT, config.cloudflaredPath)
-  tunnel.start(); setTunnelWanted(true)
-  log('info', `터널 켜기 (${by})`)
-  return '터널을 켜는 중이에요. 몇 초 뒤 주소가 나와요 (웹 페이지 / 로그)'
-}
+let tunnelPost, webpassCommand, tunnelCommand // (webSetup in webguard.js, made in startWeb)
 const webInfo = req => ({ password: guard.hasPassword(), tunnel: tunnel.info(), tunnelAvailable: !!(tunnel.bin || Tunnel.findBin(ROOT, config.cloudflaredPath)), viaTunnel: WebGuard.viaTunnel(req), managed: true })
 
 function startWeb () {
   const port = process.env.MANAGER_WEB_PORT ? Number(process.env.MANAGER_WEB_PORT) : config.webPort || 8080
   const host = config.webHost || '127.0.0.1'
-  guard = new WebGuard({ get: () => mgr.web?.password || null, set: v => { mgr.web = { ...(mgr.web || {}), password: v }; save() } }, log)
-  let toldUrl = null
-  tunnel = new Tunnel({
-    port,
-    bin: Tunnel.findBin(ROOT, config.cloudflaredPath),
-    log,
-    onChange: info => {
-      if (info.state !== 'on' || !info.url || info.url === toldUrl) return
-      toldUrl = info.url
-      discord.send(`🌐 웹 페이지 주소${mgr.web?.tunnelToken ? '' : '가 바뀌었어요'}: ${info.url} (비밀번호로 로그인)`)
-    },
-    named: () => (mgr.web?.tunnelToken ? { token: mgr.web.tunnelToken, url: mgr.web.tunnelUrl } : null)
-  })
-  if (mgr.web?.tunnel && guard.hasPassword()) { try { tunnel.start() } catch (err) { log('warn', `터널을 못 켰어요: ${err.message}`) } }
+  const web = webSetup({ port, root: ROOT, cloudflaredPath: config.cloudflaredPath, prefix: PREFIX, log, web: () => mgr.web, setWeb: v => { mgr.web = v; save() }, announce: t => discord.send(t) })
+  ;({ guard, tunnel, tunnelPost, webpassCommand, tunnelCommand } = web)
+  web.autoStart()
   const page = () => fs.readFileSync(path.join(ROOT, 'status.html'))
 
   const handler = (req, res) => {
     res.setHeader('x-frame-options', 'DENY')
     res.setHeader('referrer-policy', 'no-referrer')
-    const sendJson = (code, obj, headers = {}) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers }); res.end(JSON.stringify(obj)) }
-    // JSON only: browsers must preflight a cross-site JSON POST, which this server never approves
-    const readJson = handle => {
-      if (!String(req.headers['content-type'] || '').startsWith('application/json')) return sendJson(415, { error: 'JSON 으로 보내주세요' })
-      let body = ''
-      req.on('data', c => { body += c; if (body.length > 20000) req.destroy() })
-      req.on('end', () => { try { sendJson(200, handle(JSON.parse(body || '{}'))) } catch (err) { sendJson(400, { error: err.message }) } })
-    }
+    const sendJson = (code, obj, headers = {}) => sendJsonTo(res, code, obj, headers)
+    const readJson = handle => readJsonFrom(req, res, handle)
     const url = new URL(req.url, 'http://x')
-    if (url.pathname === '/api/login' && req.method === 'POST') {
-      if (!String(req.headers['content-type'] || '').startsWith('application/json')) return sendJson(415, { error: 'JSON 으로 보내주세요' })
-      if (!guard.hasPassword()) return sendJson(400, { error: '비밀번호가 정해지지 않았어요' })
-      let body = ''
-      req.on('data', c => { body += c; if (body.length > 2000) req.destroy() })
-      req.on('end', () => {
-        let pw = ''
-        try { pw = JSON.parse(body).password } catch {}
-        const r = guard.login(req, pw)
-        if (r.ok) sendJson(200, { ok: true }, { 'set-cookie': r.cookie }); else sendJson(r.retryAfterSec ? 429 : 401, { error: r.error })
-      })
-      return
-    }
-    if (!guard.allowed(req)) {
-      if (!guard.hasPassword()) { res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' }); return res.end('비밀번호가 정해지지 않아서 외부에서는 열 수 없어요') }
-      if (url.pathname.startsWith('/api/') || /^\/b\/[^/]+\/api\//.test(url.pathname)) return sendJson(401, { error: '로그인이 필요해요', login: true })
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
-      return res.end(LOGIN_PAGE)
-    }
-    if (url.pathname === '/api/logout' && req.method === 'POST') { guard.logout(req); return sendJson(200, { ok: true }, { 'set-cookie': 'botsid=; Path=/; Max-Age=0' }) }
+    if (guardRequest(guard, req, res, url.pathname, p => p.startsWith('/api/') || /^\/b\/[^/]+\/api\//.test(p))) return
     if (url.pathname === '/api/tunnel' && req.method === 'POST') {
-      return readJson(b => {
-        if (b.on) return { ok: true, message: startTunnel('웹') }
-        tunnel.stop(); setTunnelWanted(false)
-        return { ok: true, message: '터널을 껐어요' + (WebGuard.viaTunnel(req) ? ' (이 페이지도 곧 끊겨요)' : '') }
-      })
+      return readJson(b => tunnelPost(req, b))
     }
     if (url.pathname === '/api/bots') {
       if (req.method === 'POST') {
@@ -559,11 +497,7 @@ function startWeb () {
     if (url.pathname === '/map/api/common' && req.method === 'GET') return commonInfo(req, sendJson)
     if (url.pathname === '/map/api/common' && req.method === 'POST') return readJson(b => commonSet(b, req))
     if (url.pathname === '/map/api/tunnel' && req.method === 'POST') {
-      return readJson(b => {
-        if (b.on) return { ok: true, message: startTunnel('웹') }
-        tunnel.stop(); setTunnelWanted(false)
-        return { ok: true, message: '터널을 껐어요' + (WebGuard.viaTunnel(req) ? ' (이 페이지도 곧 끊겨요)' : '') }
-      })
+      return readJson(b => tunnelPost(req, b))
     }
     if (url.pathname.startsWith('/map/api/')) return sendJson(404, { error: '지도 탭에서는 쓸 수 없는 요청이에요' })
     if (url.pathname === '/' || url.pathname === '/index.html') {
@@ -904,23 +838,8 @@ function terminalLine (line, reply) {
           return reply(`${PREFIX}bots add|remove|restart <이름> · ${PREFIX}bots rename <이름> <새 이름> · ${PREFIX}<이름> <명령> · ${PREFIX}all <명령> · @<이름> <터미널 입력>`)
         }
         case 'discord': return discordSettingsCommand({ args, reply, d: mgr.discord, save, link: discord, send: t => discord.send(t), prefix: PREFIX })
-        case 'webpass':
-          if (/^(off|끔)$/i.test(arg)) { if (tunnel.want) tunnel.stop(); guard.setPassword(null); return reply('웹 비밀번호를 지웠어요 (이 PC에서만 열려요, 터널도 껐어요)') }
-          if (!arg) return reply(`웹 비밀번호: ${guard.hasPassword() ? '설정됨' : '없음'} (${PREFIX}webpass <8글자 이상> / ${PREFIX}webpass off)`)
-          guard.setPassword(arg); return reply('웹 비밀번호를 바꿨어요. 로그인한 사람은 모두 다시 로그인해야 해요')
-        case 'tunnel': {
-          const [sub, ...rest] = args
-          if (/^token$/i.test(sub || '')) {
-            if (/^(off|끔)$/i.test(rest[0] || '')) { mgr.web = { ...mgr.web, tunnelToken: undefined, tunnelUrl: undefined }; save(); return reply('고정 터널 설정을 지웠어요 (다음부터 임시 주소)') }
-            if (!rest[0] || rest[0].length < 50) return reply(`사용법: ${PREFIX}tunnel token <Cloudflare 터널 토큰> [https://내주소]`)
-            mgr.web = { ...mgr.web, tunnelToken: rest[0], tunnelUrl: rest[1] || undefined }; save()
-            return reply(`고정 터널 토큰을 저장했어요. ${PREFIX}tunnel off 후 on 하면 적용돼요`)
-          }
-          if (/^(on|켬|켜)$/i.test(arg)) return reply(startTunnel('터미널'))
-          if (/^(off|끔|꺼)$/i.test(arg)) { tunnel.stop(); setTunnelWanted(false); return reply('터널을 껐어요') }
-          const t = tunnel.info()
-          return reply(`터널: ${t.state === 'on' ? '켜짐 ' + t.url : t.state === 'starting' ? '켜는 중' : '꺼짐'}${t.error ? ' (' + t.error + ')' : ''} (${PREFIX}tunnel on/off)`)
-        }
+        case 'webpass': return reply(webpassCommand(arg))
+        case 'tunnel': return reply(tunnelCommand(args))
       }
     } catch (err) { return reply(err.message) }
     const { targets, line: rest } = parseTarget(whole)

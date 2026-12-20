@@ -5,6 +5,7 @@
 // Setup (terminal): !discord token <bot token>, !discord channel <channel id>. The token lives in data.json only.
 // The bot needs the "Message Content Intent" (Developer Portal → Bot) to read what people type.
 
+const { onoff } = require('./korean')
 const GATEWAY = process.env.DISCORD_GATEWAY || 'wss://gateway.discord.gg/?v=10&encoding=json'
 const API = process.env.DISCORD_API || 'https://discord.com/api/v10'
 const INTENTS = (1 << 0) | (1 << 9) | (1 << 15) // GUILDS, GUILD_MESSAGES, MESSAGE_CONTENT
@@ -141,7 +142,6 @@ class DiscordLink {
 function discordSettingsCommand ({ args, reply, d, save, link, send, prefix: PREFIX }) {
   const [sub = '', val = ''] = args
   const discord = link; const saveData = save
-  const onoff = v => (/^(on|켬|켜)$/i.test(v) ? true : /^(off|끔|꺼)$/i.test(v) ? false : null)
   switch (sub.toLowerCase()) {
     case 'token':
       if (!val || val.length < 50) return reply(`사용법: ${PREFIX}discord token <봇 토큰> (Developer Portal → Bot → Reset Token)`)

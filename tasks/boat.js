@@ -11,7 +11,6 @@ module.exports = function install (bot) {
   bot.state.boat = null // { phase, boatId, reply, ... }
   const isBoatType = t => /(boat|raft)$/.test(String(t || '')) // minecraft:boat, minecraft:chest_boat (wood type is in its data)
   const isBoatItem = name => /(_boat|_raft|^boat)$/.test(String(name || ''))
-  const BOAT_SPEED = 0.25 // blocks per tick we predict while paddling (a real boat on water tops out ~0.4)
   function nearestBoat (r = 5) {
     let best = null
     for (const [id, m] of bot.state.mobs) {
@@ -21,7 +20,6 @@ module.exports = function install (bot) {
     }
     return best
   }
-  function waterSpotNear () { return waterSpots()[0] || null }
   // open water cells (air right above) around us, best first: not right under our feet, close, at about our level
   function waterSpots (max = 4) {
     const f = bot.toFeet(bot.state.me.pos); const all = []
@@ -349,30 +347,6 @@ module.exports = function install (bot) {
   function saveBoatModel (m, why) {
     bot.data.boatSteer = { v: 2, s: m.s, off: m.off, mode: m.mode || null, turn: m.turn === -1 ? -1 : 1, rotOff: Number.isFinite(m.rotOff) ? m.rotOff : undefined }; bot.saveData()
     bot.log('boat', `보트 조종 방식: ${bot.data.boatSteer.mode || '?'}, 좌우 입력 ${bot.data.boatSteer.turn === 1 ? '그대로' : '반대로'} (${why})`)
-  }
-  function learnSteering (b, sample) {
-    // a sample right after boarding / a mode switch can be the server settling the boat: ignore those
-    if (Date.now() - (b.steerSince || 0) < 1200) return
-    b.samples = [...(b.samples || []), sample].slice(-8)
-    const cur = { ...boatModel() }
-    const before = { ...cur }
-    const res = norm180(sample.actual - (cur.s * sample.cmd + cur.off))
-    if (Math.abs(res) > 60) return // a big surprise: if it's real we'll stall and re-test properly
-    if (Math.abs(res) > 6) cur.off = Math.round(norm180(cur.off + res * 0.5))
-    const spread = Math.max(...b.samples.map(p => Math.abs(norm180(p.cmd - b.samples[0].cmd))))
-    if (b.samples.length >= 3 && spread > 25) {
-      const fit = sgn => {
-        let sx = 0; let sz = 0
-        for (const p of b.samples) { const r = (p.actual - sgn * p.cmd) * Math.PI / 180; sx += Math.cos(r); sz += Math.sin(r) }
-        const off = Math.atan2(sz, sx) * 180 / Math.PI
-        return { s: sgn, off: Math.round(off), err: b.samples.reduce((t, p) => t + Math.abs(norm180(p.actual - sgn * p.cmd - off)), 0) / b.samples.length }
-      }
-      const a1 = fit(cur.s); const a2 = fit(-cur.s)
-      const best = a2.err < a1.err * 0.5 && a2.err < 20 ? a2 : a1
-      if (best.err < 20) { cur.s = best.s; cur.off = best.off }
-      if (best === a2) b.samples = b.samples.slice(-2)
-    }
-    if (cur.s !== before.s || Math.abs(norm180(cur.off - before.off)) > 4) saveBoatModel(cur, '움직임을 보고 학습')
   }
   // the next point to paddle to (manual target, or the planned water crossing)
   // a boat turns in a wide circle, so aim a few blocks ahead along the route (never at a point right next to us)

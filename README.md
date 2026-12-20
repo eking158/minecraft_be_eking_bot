@@ -30,6 +30,7 @@
 | `stayUseTp`, `stayTpDistance` | `stayUseTp: true` 면 자리 지키기 중 이 거리보다 멀어질 때 `/tp` 로 돌아감 (기본 `false`: 항상 걸어서) |
 | `terminalInput` | 터미널에서 명령어/채팅 입력 허용 |
 | `webPort`, `webHost` | 웹 상태 페이지 주소 (기본 `127.0.0.1:8080`, `webPort: 0` 이면 끔) |
+| `logKeepDays` | 이 날수보다 오래된 `logs/<날짜>.log` 는 하루에 한 번 지워요 (기본 `14`, `0` 이면 안 지움). 지옥 도로를 닦는 날은 봇 하나가 하루 16MB쯤 써요 |
 
 ## 실행
 ```bash
