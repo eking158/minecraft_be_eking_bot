@@ -1837,15 +1837,18 @@ $('botRemove').addEventListener('click', async () => {
   try { await post('/api/bots', { action: 'remove', alias: currentBot }); location.href = '/' } catch (err) { $('botToolsMsg').textContent = err.message }
 })
 loadBots()
-setInterval(loadBots, 3000)
+setInterval(() => { if (Date.now() >= selectHold) loadBots() }, 3000)
 const noBotPage = () => !currentBot && !$('botbar').hidden // several bots but none chosen: no bot to ask
 if (!MAP_ONLY) refresh()
-// a drop-down open: no redrawing meanwhile — the cards above it change height, the page moves and the browser closes
-// the list before a choice is made (live: the plan blocks' selects). Until it's chosen / left, at most 15s.
-let selectHold = 0
-document.addEventListener('focusin', e => { if (e.target.tagName === 'SELECT') selectHold = Date.now() + 15000 })
+// a drop-down open: no redrawing anywhere meanwhile (status, the bot tabs, the map) — the page changes and the browser
+// closes the list before a choice is made (live: the plan blocks' selects; on a phone too). Until it's chosen / left, at
+// most 60s. (pointerdown too: a phone's picker may open before focus moves)
+let selectHold = 0, selectHeldAt = 0
+const holdSelect = e => { if (e.target.tagName === 'SELECT') { selectHold = Date.now() + 60000; selectHeldAt = Date.now() } }
+document.addEventListener('focusin', holdSelect); document.addEventListener('pointerdown', holdSelect, true)
 document.addEventListener('change', e => { if (e.target.tagName === 'SELECT') selectHold = 0 }, true)
-document.addEventListener('focusout', e => { if (e.target.tagName === 'SELECT') selectHold = 0 })
+// (left without choosing; not right after opening — a phone may move focus away as its picker opens)
+document.addEventListener('focusout', e => { if (e.target.tagName === 'SELECT' && Date.now() - selectHeldAt > 1500) selectHold = 0 })
 setInterval(() => { if (!noBotPage() && !MAP_ONLY && Date.now() >= selectHold) refresh() }, 2000)
 
 // ---- the map tab: the chosen world's places and chests (the manager keeps them per world; changes go through a bot
@@ -1862,7 +1865,7 @@ async function loadLists () {
     renderPlaces(d); renderChests(d)
   } catch {}
 }
-if (MAP_ONLY) { setInterval(loadLists, 3000); setTimeout(loadLists, 800) }
+if (MAP_ONLY) { setInterval(() => { if (Date.now() >= selectHold) loadLists() }, 3000); setTimeout(loadLists, 800) }
 // each bot's tab: stay / unstay
 const stayCmd = async line => { try { const r = await post('api/console', { line }); $('botToolsMsg').textContent = (r.replies || []).join(' ') || '보냈어요'; refresh() } catch (err) { $('botToolsMsg').textContent = err.message } }
 $('botStay').addEventListener('click', () => stayCmd('!stay'))
@@ -2502,7 +2505,7 @@ const mapDragEnd = e => {
 cvMap.addEventListener('pointerup', mapDragEnd); cvMap.addEventListener('pointercancel', mapDragEnd)
 window.addEventListener('resize', drawMap)
 loadMeta(); loadMap()
-setInterval(loadMap, 2000); setInterval(loadMeta, 10000)
+setInterval(() => { if (Date.now() >= selectHold) loadMap() }, 2000); setInterval(() => { if (Date.now() >= selectHold) loadMeta() }, 10000)
 </script>
 </body>
 </html>
