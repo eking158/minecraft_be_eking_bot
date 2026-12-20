@@ -371,7 +371,10 @@ module.exports = function install (bot) {
   function closeDoorsBehind () {
     if (!bot.state.openedDoors.length || !bot.state.me.pos) return
     const now = Date.now()
-    const inDoorway = (pos, feetY, d) => Math.abs(pos.x - (d.x + 0.5)) < 0.7 && Math.abs(pos.z - (d.z + 0.5)) < 0.7 && feetY > d.y - 2.2 && feetY < d.y + 2
+    // (0.8: the panel sits on an edge of the door's cell and we're 0.6 wide — nearer than that our body still crosses
+    //  its line; live 2026-12-20: closed at ~0.75, the panel caught us half in the doorway and 30s later the way in was
+    //  marked blocked)
+    const inDoorway = (pos, feetY, d) => Math.abs(pos.x - (d.x + 0.5)) < 0.79 && Math.abs(pos.z - (d.z + 0.5)) < 0.79 && feetY > d.y - 2.2 && feetY < d.y + 2
     bot.state.openedDoors = bot.state.openedDoors.filter(o => {
       const d = o.door
       const dist = bot.dist2d(bot.state.me.pos, { x: d.x + 0.5, z: d.z + 0.5 })
@@ -381,11 +384,24 @@ module.exports = function install (bot) {
         return now - o.at < 3000 // the server hasn't shown it open yet: wait a little
       }
       if (dist > 5 || now - o.at > 300000) { bot.log('move', `문을 못 닫고 지나왔어요 (${o.key}, ${dist.toFixed(1)}블록)`); return false }
-      if (inDoorway(bot.state.me.pos, bot.state.me.pos.y - bot.EYE_HEIGHT, d)) { // still in it: wait, unless we've stopped here
+      if (inDoorway(bot.state.me.pos, bot.state.me.pos.y - bot.EYE_HEIGHT, d)) { // still in it: wait, unless we've stopped here for good
         const still = o.lastPos && bot.dist3d(o.lastPos, bot.state.me.pos) < 0.1
         o.lastPos = { ...bot.state.me.pos }; o.stillChecks = still ? (o.stillChecks || 0) + 1 : 0
         const hatch = /trapdoor$/.test(bot.state.world.blockAt(d.x, d.y, d.z)?.name || '')
-        if (hatch || o.stillChecks < 4) return true
+        const walking = bot.gotoTarget || bot.state.nav || bot.followTarget // (a pause on the way isn't stopping here)
+        if (hatch || walking || o.stillChecks < 4) { o.at = Math.max(o.at, now - 240000); return true } // (waiting in it doesn't use up the 5 minutes)
+        // stopped in the doorway (a goal just behind it): a step out on the side we're on first, then it's closed
+        if ((o.stepOuts || 0) < 2) {
+          o.stepOuts = (o.stepOuts || 0) + 1; o.stillChecks = 0
+          const me = bot.state.me.pos; const dx = me.x - (d.x + 0.5); const dz = me.z - (d.z + 0.5)
+          const alongX = Math.abs(dx) >= Math.abs(dz)
+          const side = Math.sign(alongX ? dx : dz) || 1
+          // (2 out: a walk counts as arrived within 1 block, and that still has to be clear of the doorway)
+          const out = { x: d.x + 0.5 + (alongX ? 2 * side : 0), y: Math.floor(me.y - bot.EYE_HEIGHT + 0.01), z: d.z + 0.5 + (alongX ? 0 : 2 * side) }
+          bot.log('move', `문 칸에 멈춰서 한 칸 비켜서 닫을게요 (${o.key})`)
+          startGoto(out, { silent: true, task: true, timeoutSec: 10 })
+          return true
+        }
       }
       if (o.tries >= 3) { bot.log('move', `문이 안 닫혀요 (${o.key})`); return false }
       if (now - (o.closedAt || 0) < 1000) return true // wait for the server

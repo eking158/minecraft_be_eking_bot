@@ -13,7 +13,12 @@ m.hooks.push((name, p) => {
   const open = st.properties.open_bit ? 0 : 1
   m.put(b.x, b.y, b.z, st.name, { ...st.properties, open_bit: open })
   m.opened = (m.opened || 0) + (open ? 1 : 0); m.closed = (m.closed || 0) + (open ? 0 : 1)
+  if (!open) { const me = m.botState().me.pos; closedAt.push({ door: b, dx: Math.abs(me.x - (b.x + 0.5)), dz: Math.abs(me.z - (b.z + 0.5)) }) }
 })
+// where the bot stood each time it closed a door: never with its body across the panel's line (0.5 + 0.3 from the
+// door's middle; live 2026-12-20: closed half in the doorway, the panel caught it)
+const closedAt = []
+const clearOfDoor = () => closedAt.every(c => c.dx >= 0.78 || c.dz >= 0.78)
 let track = []
 m.hooks.push((name, p) => { if (name === 'player_auth_input') track.push({ ...p.position, in: p.input_data }) })
 const has = (p, f) => p.in && (Array.isArray(p.in) ? p.in.includes(f) : p.in[f])
@@ -66,6 +71,16 @@ const B = (x, y, z, name, states, solid) => ({ x, y, z, name, states, solid })
     check('door next to the goal: arrives', r.startsWith('도착'), r)
     check('door next to the goal: closed it anyway', m.opened >= 1 && m.closed >= 1 && !m.world().blockAt(5, 64, 0).properties.open_bit, `opened ${m.opened}, closed ${m.closed}`)
   }
+  { // the goal one block behind the door: waits until its body is out of the doorway, then closes it
+    const w = []; for (let z = -10; z <= 10; z++) if (z !== 0) for (let y = 64; y <= 66; y++) w.push(B(5, y, z, 'stone'))
+    w.push(B(5, 64, 0, 'wooden_door', { open_bit: 0, upper_block_bit: 0 }, false), B(5, 65, 0, 'wooden_door', { open_bit: 0, upper_block_bit: 1 }, false), B(5, 66, 0, 'stone'))
+    m.opened = m.closed = 0
+    await scene(w)
+    const r = await go('!goto 6 64 0')
+    await m.waitFor(() => !m.world().blockAt(5, 64, 0).properties.open_bit, 10000)
+    check('goal right behind the door: arrives, closes it', r.startsWith('도착') && m.closed >= 1 && !m.world().blockAt(5, 64, 0).properties.open_bit, `${r} / opened ${m.opened}, closed ${m.closed}`)
+    check('doors closed only with the body clear of the doorway', clearOfDoor(), JSON.stringify(closedAt.map(c => [c.dx.toFixed(2), c.dz.toFixed(2)])))
+  }
   { // a door someone else left open: walks through and closes it behind anyway
     const w = []; for (let z = -10; z <= 10; z++) if (z !== 0) for (let y = 64; y <= 66; y++) w.push(B(5, y, z, 'stone'))
     w.push(B(5, 64, 0, 'wooden_door', { open_bit: 1, upper_block_bit: 0 }, false), B(5, 65, 0, 'wooden_door', { open_bit: 0, upper_block_bit: 1 }, false), B(5, 66, 0, 'stone'))
@@ -76,12 +91,12 @@ const B = (x, y, z, name, states, solid) => ({ x, y, z, name, states, solid })
     check('open door: walks through', r.startsWith('도착'), r)
     check('open door: closes it behind', m.opened === 0 && m.closed >= 1 && !m.world().blockAt(5, 64, 0).properties.open_bit, `opened ${m.opened}, closed ${m.closed}`)
   }
-  { // standing still inside an open fence gate: closes it anyway after a moment
+  { // standing still inside an open fence gate: steps out of it and closes it after a moment
     const w = []; for (let z = -10; z <= 10; z++) if (z !== 0) for (let y = 64; y <= 66; y++) w.push(B(5, y, z, 'stone'))
     w.push(B(5, 64, 0, 'fence_gate', { open_bit: 1, 'minecraft:cardinal_direction': 'east', in_wall_bit: 0 }, false), B(5, 65, 0, 'air', {}, false))
     m.opened = m.closed = 0
     await scene(w, [5.5, 0.5])
-    await m.wait(3500)
+    await m.waitFor(() => !m.world().blockAt(5, 64, 0).properties.open_bit, 10000)
     check('gate: closes the one we stand in after standing still', m.closed >= 1 && !m.world().blockAt(5, 64, 0).properties.open_bit, `opened ${m.opened}, closed ${m.closed}`)
   }
   { // goal on top of a 2-high pillar we can't climb: right next to it counts as arrived (not "no way")
