@@ -311,6 +311,7 @@ module.exports = function install (bot) {
   // doorway we always close it again.
   bot.state.doorTry = null
   bot.state.openedDoors = []
+  bot.state.closedDoors = [] // (just closed: { key, door, at } — opened again if the server puts us back in it)
   function faceToward (b) { // the face of block b that points at us, and where on that face we click
     const dx = bot.state.me.pos.x - (b.x + 0.5); const dz = bot.state.me.pos.z - (b.z + 0.5)
     if (Math.abs(dx) < 0.7 && Math.abs(dz) < 0.7) { // a hatch right above or below us
@@ -369,18 +370,32 @@ module.exports = function install (bot) {
   // Stopped inside a door/gate for 2s: close it anyway (we stay put); a trapdoor only once we're out from under it.
   // The click is checked: still open a second later → try again.
   function closeDoorsBehind () {
-    if (!bot.state.openedDoors.length || !bot.state.me.pos) return
+    if (!bot.state.me.pos) return
     const now = Date.now()
     // (0.8: the panel sits on an edge of the door's cell and we're 0.6 wide — nearer than that our body still crosses
     //  its line; live 2026-12-20: closed at ~0.75, the panel caught us half in the doorway and 30s later the way in was
     //  marked blocked)
     const inDoorway = (pos, feetY, d) => Math.abs(pos.x - (d.x + 0.5)) < 0.79 && Math.abs(pos.z - (d.z + 0.5)) < 0.79 && feetY > d.y - 2.2 && feetY < d.y + 2
+    // closed it, then the server put us back in its doorway (we were further on in our own reckoning than on the
+    // server — live 2026-12-20: 2.5 blocks, the fence gate shut on us, 30s stuck and "no way"): open it again
+    const feet = bot.state.me.pos.y - bot.EYE_HEIGHT
+    for (const c of bot.state.closedDoors) {
+      if (now - c.at > 10000 || c.reopened >= 2 || now - (c.reopenAt || 0) < 1500 || !inDoorway(bot.state.me.pos, feet, c.door)) continue
+      if (bot.state.world.registry.blockStates[bot.state.world.stateIdAt(c.door.x, c.door.y, c.door.z)]?.states?.open_bit?.value) continue
+      c.reopened = (c.reopened || 0) + 1; c.reopenAt = now
+      useDoor(c.door); bot.log('move', `닫은 문 칸에 서버가 우리를 되돌려 놨어요 → 다시 열어요 (${c.key})`)
+    }
+    bot.state.closedDoors = bot.state.closedDoors.filter(c => now - c.at < 10000)
+    if (!bot.state.openedDoors.length) return
+    // the server just told us we're somewhere else by a block or more: where we think we are isn't sure yet
+    const ls = bot.state.moveDiag?.lastServer
+    const unsure = ls && ls.off >= 1 && now - ls.at < 2000
     bot.state.openedDoors = bot.state.openedDoors.filter(o => {
       const d = o.door
       const dist = bot.dist2d(bot.state.me.pos, { x: d.x + 0.5, z: d.z + 0.5 })
       const open = !!bot.state.world.registry.blockStates[bot.state.world.stateIdAt(d.x, d.y, d.z)]?.states?.open_bit?.value
       if (!open) {
-        if (o.tries) { bot.log('move', `문 닫힘 (${o.key})`); return false }
+        if (o.tries) { bot.log('move', `문 닫힘 (${o.key})`); bot.state.closedDoors.push({ key: o.key, door: d, at: now }); return false }
         return now - o.at < 3000 // the server hasn't shown it open yet: wait a little
       }
       if (dist > 5 || now - o.at > 300000) { bot.log('move', `문을 못 닫고 지나왔어요 (${o.key}, ${dist.toFixed(1)}블록)`); return false }
@@ -404,7 +419,7 @@ module.exports = function install (bot) {
         }
       }
       if (o.tries >= 3) { bot.log('move', `문이 안 닫혀요 (${o.key})`); return false }
-      if (now - (o.closedAt || 0) < 1000) return true // wait for the server
+      if (now - (o.closedAt || 0) < 1000 || unsure) return true // wait for the server
       o.tries = (o.tries || 0) + 1; o.closedAt = now
       useDoor(d); bot.log('move', `문 닫기 (${o.key})${o.tries > 1 ? ` ${o.tries}번째` : ''}`)
       return true
