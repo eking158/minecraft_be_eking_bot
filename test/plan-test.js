@@ -142,6 +142,23 @@ const W = 'host|world a'
   r = await ask('!every off 2', ['지웠어요'])
   check('!every off 2: removed', !saved().plans[W].some(p => p.name === 'route 밭, 0 0'), JSON.stringify(saved().plans[W].map(p => p.name)))
 
+  // a walk dropped by something else (as 구덩이 탈출 does): walk again, don't fail; another !goto: fail, say why
+  await api({ action: 'save', plans: [{ name: '끊김', steps: [{ type: 'go', place: '0 25' }] }] })
+  since = m.chats().length
+  await ask('!plan run 끊김', ['계획 시작'])
+  await m.waitFor(() => global.__botKit.gotoTarget, 3000); await m.wait(600)
+  global.__botKit.gotoTarget = null; global.__botState.nav = null // (dropped without its onDone)
+  r = await m.waitFor(() => said(since, '[계획 끊김] 끝') || said(since, '[계획 끊김] 실패'), 30000)
+  check('walk dropped by something else: walks again and gets there', !!r && r.includes('끝') && near(0, 25), r || m.chats().slice(since).join(' | '))
+  await api({ action: 'save', plans: [{ name: '덮어씀', steps: [{ type: 'go', place: '밭' }] }] })
+  since = m.chats().length
+  await ask('!plan run 덮어씀', ['계획 시작'])
+  await m.waitFor(() => global.__botKit.gotoTarget, 3000); await m.wait(300)
+  m.say('Eking The God', '!goto 0 10')
+  r = await m.waitFor(() => said(since, '[계획 덮어씀] 실패'), 5000)
+  check('another !goto during the walk: fails, says so', !!r && r.includes('다른 이동 명령'), r || m.chats().slice(since).join(' | '))
+  await m.waitFor(() => !global.__botKit.gotoTarget, 15000)
+
   // until a mob is seen (a zombie nautilus): the blocks again and again, then stop where it is
   r = await api({ action: 'save', plans: [{ name: 'x', until: { mob: '없는몹이름', radius: 32 }, steps: [{ type: 'wait', sec: 1 }] }] })
   check('until: an unknown mob is refused', r.status === 400 && r.body.error.includes('모르는 몹'), JSON.stringify(r.body))

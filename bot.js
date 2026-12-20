@@ -2024,7 +2024,7 @@ async function start () {
     ['블록 계획', { order: 3, text: () => planText(), active: () => state.plan, tags: ['work'] }], // (tasks/plan.js; !stop stops it, not cancelTasks: its steps cancel what went before)
     ['자리 지키기', { order: 99, alone: true, text: () => '자리 지키는 중', active: () => stayHere() && !state.road, tags: ['holdsHunt', 'letsDefend'], priority: 10 }]
   ]) brain.track(new Tracked(name, o))
-  if (process.env.BOT_TEST) global.__botBrain = brain
+  if (process.env.BOT_TEST) { global.__botBrain = brain; global.__botKit = bot }
   const busyOtherwise = () => brain.any('holdsHunt')
   // holding hunting, but only things that still let a mob on us be hit back (a chest: not once its window is open)
   const onlyDefend = () => !brain.activeTracked('holdsHunt').some(j => !j.tags.has('letsDefend')) && !(state.chestTask && state.chestTask.phase !== 'walk')

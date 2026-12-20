@@ -128,16 +128,23 @@ module.exports = function install (bot) {
         } else this.walk(S)
       },
       walk (S) {
-        S.walks++; S.walking = true
+        S.walks++; S.walking = true; S.waitAt = 0
         bot.startGoto(S.P.pos, { silent: true, onDone: r => { S.walking = false; if (r === 'arrived') S.res = { ok: true, msg: `${S.P.name} 도착` }; else S.last = r } })
+        S.target = bot.gotoTarget
       },
       poll (s, S) {
         if (S.res || S.travel || bot.state.dead) return S.res || null
-        if (S.walking && bot.gotoTarget) return null
-        // the walk ended without arriving: timed out / no way (again, up to 3 walks), stopped by something else or
-        // by dying (walk again once we're back)
-        if (S.walking) { S.walking = false; if (!S.died) return { ok: false, msg: '이동이 멈췄어요' } }
-        if (S.walks >= 3) return { ok: false, msg: `${S.P.name}에 못 갔어요 (${S.last === 'noway' ? '길이 없어요' : '시간이 너무 걸려요'})` }
+        if (S.walking && bot.gotoTarget === S.target) return null
+        // someone told it to go elsewhere / follow (a !goto, the web's 걸어가기, !come): theirs wins
+        if ((bot.gotoTarget && bot.gotoTarget !== S.target) || bot.followTarget) return { ok: false, msg: '다른 이동 명령이 들어왔어요' }
+        // our walk was dropped without ending (live 2026-12-20: 구덩이 탈출 took over at the first step, three plans in a
+        // row failed with "이동이 멈췄어요"): wait for whatever took over, then walk again (it counts as one of the 3)
+        if (S.walking) {
+          S.walking = false; S.last = 'cut'
+          if (!S.died) S.cutBy = [...bot.brain.stack, ...bot.brain.activeTracked('work')].map(j => j?.name).filter(n => n && n !== '블록 계획')[0] || S.cutBy || ''
+        }
+        if (S.walks >= 3) return { ok: false, msg: `${S.P.name}에 못 갔어요 (${S.last === 'noway' ? '길이 없어요' : S.last === 'cut' ? `이동이 자꾸 끊겼어요${S.cutBy ? `: ${S.cutBy}` : ''}` : '시간이 너무 걸려요'})` }
+        if (!quiet()) { S.waitAt = S.waitAt || Date.now(); return Date.now() - S.waitAt > 180000 ? { ok: false, msg: `${bot.withI(S.cutBy || '다른 일')} 3분 넘게 안 끝나요` } : null }
         S.died = false; this.walk(S); return null
       }
     },
