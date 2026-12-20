@@ -1,9 +1,14 @@
-// Web page protection (password login).
+// Web page protection (password login) and the Cloudflare quick tunnel that makes the page reachable from
+// other networks.
 //
 // - The password is stored only as a scrypt hash (in data.json, which git ignores). Once a password is set, every
-//   page and API call needs a login, from this PC too.
+//   page and API call needs a login, from this PC too (through the tunnel everything arrives from localhost).
 // - Logins live in memory (a restart logs everyone out) and last 7 days. Wrong passwords are rate limited.
+// - Without a password the tunnel refuses to start, and requests that came through a tunnel are refused.
 const crypto = require('crypto')
+const fs = require('fs')
+const path = require('path')
+const { spawn } = require('child_process')
 
 const SESSION_MS = 7 * 24 * 3600 * 1000
 const MIN_PASSWORD = 8
@@ -15,7 +20,7 @@ class WebGuard {
     this.log = log
     this.sessions = new Map() // sid -> expires
     this.fails = new Map() // ip -> { count, until }
-    this.recentFails = [] // timestamps, all ips
+    this.recentFails = [] // timestamps, all ips (a tunnel hides the real address)
   }
 
   hasPassword () { return !!this.store.get()?.hash }
@@ -36,7 +41,13 @@ class WebGuard {
     return crypto.timingSafeEqual(got, Buffer.from(s.hash, 'hex'))
   }
 
-  static clientIp (req) { return req.socket.remoteAddress || '' }
+  static clientIp (req) {
+    const ip = req.socket.remoteAddress || ''
+    const loop = /^(127\.|::1$|::ffff:127\.)/.test(ip)
+    return (loop && req.headers['cf-connecting-ip']) || ip // through the tunnel: the visitor's address
+  }
+
+  static viaTunnel (req) { return !!(req.headers['cf-connecting-ip'] || req.headers['cf-ray']) }
 
   // the current password again, before a sensitive change (same wrong-password limits as the login):
   // { ok } or { error, retryAfterSec }
@@ -88,7 +99,10 @@ class WebGuard {
   logout (req) { const sid = this.sid(req); if (sid) this.sessions.delete(sid) }
 
   // may this request see the page / call the API?
-  allowed (req) { return !this.hasPassword() || this.authed(req) }
+  allowed (req) {
+    if (this.hasPassword()) return this.authed(req)
+    return !WebGuard.viaTunnel(req) // no password: this PC only
+  }
 }
 
 const LOGIN_PAGE = `<!doctype html>
@@ -120,6 +134,59 @@ document.getElementById('f').addEventListener('submit', async e => {
   } catch (err) { msg.textContent = err.message }
 })
 </script></body></html>`
+
+// ---- Cloudflare quick tunnel: `cloudflared tunnel --url http://127.0.0.1:<port>` gives a random https URL ----
+class Tunnel {
+  constructor ({ port, bin, log, onChange }) {
+    this.port = port; this.bin = bin; this.log = log; this.onChange = onChange || (() => {})
+    this.proc = null; this.url = null; this.want = false; this.state = 'off'; this.error = null; this.restarts = 0
+  }
+
+  static findBin (root, configured) {
+    for (const p of [configured, path.join(root, 'bin', 'cloudflared')]) if (p && fs.existsSync(p)) return p
+    for (const dir of (process.env.PATH || '').split(path.delimiter)) {
+      const p = path.join(dir, 'cloudflared')
+      if (dir && fs.existsSync(p)) return p
+    }
+    return null
+  }
+
+  info () { return { state: this.state, url: this.url, error: this.error } }
+
+  set (state, extra = {}) { Object.assign(this, { state }, extra); this.onChange(this.info()) }
+
+  start () {
+    if (this.proc) return
+    if (!this.bin) { this.set('off', { error: 'cloudflared 프로그램이 없어요 (bin/cloudflared)' }); throw new Error(this.error) }
+    this.want = true
+    this.set('starting', { url: null, error: null })
+    const p = this.proc = spawn(this.bin, ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${this.port}`], { stdio: ['ignore', 'pipe', 'pipe'] })
+    const scan = buf => {
+      const m = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/.exec(String(buf))
+      if (m && this.url !== m[0]) {
+        this.restarts = 0
+        this.set('on', { url: m[0] })
+        this.log('info', `외부 접속 주소(터널): ${m[0]}`)
+      }
+    }
+    p.stdout.on('data', scan); p.stderr.on('data', scan)
+    p.on('error', err => { this.log('error', `터널 실행 실패: ${err.message}`); this.error = err.message })
+    p.on('exit', code => {
+      this.proc = null
+      if (!this.want) { this.set('off', { url: null }); return }
+      // dropped by itself: try again a few times
+      if (++this.restarts > 5) { this.want = false; this.set('off', { url: null, error: `터널이 계속 꺼져요 (코드 ${code})` }); this.log('error', this.error); return }
+      this.set('starting', { url: null })
+      this.log('warn', `터널이 꺼졌어요 (코드 ${code}). 10초 후 다시 켜요 (주소가 바뀌어요)`)
+      setTimeout(() => { if (this.want && !this.proc) this.start() }, 10000)
+    })
+  }
+
+  stop () {
+    this.want = false
+    if (this.proc) { try { this.proc.kill() } catch {} } else this.set('off', { url: null })
+  }
+}
 
 // ---- shared by bot.js (one bot on its own) and manager.js (the page in front of several bots) ----
 
@@ -153,6 +220,7 @@ function guardRequest (guard, req, res, pathname, isApi) {
     return true
   }
   if (!guard.allowed(req)) {
+    if (!guard.hasPassword()) { res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' }); res.end('비밀번호가 정해지지 않아서 외부에서는 열 수 없어요'); return true }
     if (isApi(pathname)) { sendJson(res, 401, { error: '로그인이 필요해요', login: true }); return true }
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
     res.end(LOGIN_PAGE); return true
@@ -161,20 +229,57 @@ function guardRequest (guard, req, res, pathname, isApi) {
   return false
 }
 
-// One web page's password guard, with the !webpass command. web() is where its settings live (data.web or
-// mgr.web), setWeb(v) replaces and saves them.
-function webSetup ({ prefix, log, web, setWeb }) {
+// One web page's password guard and tunnel, with the !webpass / !tunnel commands and the tunnel switch on the page.
+// web() is where its settings live (data.web or mgr.web), setWeb(v) replaces and saves them, announce(text) tells
+// the Discord channel a new tunnel address.
+function webSetup ({ port, root, cloudflaredPath, prefix, log, web, setWeb, announce }) {
   const cur = () => web() || {}
-  // settings left from the removed Cloudflare tunnel (its token is a secret): drop them
-  if (['tunnel', 'tunnelToken', 'tunnelUrl'].some(k => k in cur())) { const { tunnel, tunnelToken, tunnelUrl, ...rest } = cur(); setWeb(rest) }
+  // the removed fixed-address tunnel's token (a secret) and address, left in saved settings: drop them
+  if ('tunnelToken' in cur() || 'tunnelUrl' in cur()) { const { tunnelToken, tunnelUrl, ...rest } = cur(); setWeb(rest) }
   const guard = new WebGuard({ get: () => cur().password || null, set: v => setWeb({ ...cur(), password: v }) }, log)
+  let toldUrl = null // a new tunnel address (the free tunnel's changes every time it starts): tell the channel once
+  const tunnel = new Tunnel({
+    port,
+    bin: Tunnel.findBin(root, cloudflaredPath),
+    log,
+    onChange: info => {
+      if (info.state !== 'on' || !info.url || info.url === toldUrl) return
+      toldUrl = info.url
+      announce(`🌐 웹 페이지 주소가 바뀌었어요: ${info.url} (비밀번호로 로그인)`)
+    }
+  })
+  const setWanted = on => setWeb({ ...cur(), tunnel: on })
+  function startTunnel (by) {
+    if (!guard.hasPassword()) throw new Error(`먼저 웹 비밀번호를 정해주세요: 터미널에서 ${prefix}webpass <8글자 이상>`)
+    tunnel.bin = tunnel.bin || Tunnel.findBin(root, cloudflaredPath)
+    tunnel.start(); setWanted(true)
+    log('info', `터널 켜기 (${by})`)
+    return '터널을 켜는 중이에요. 몇 초 뒤 주소가 나와요 (웹 페이지 / 로그)'
+  }
+  function stopTunnel () { tunnel.stop(); setWanted(false) }
+  // the tunnel was on when we stopped last time: on again
+  function autoStart () { if (cur().tunnel && guard.hasPassword()) { try { tunnel.start() } catch (err) { log('warn', `터널을 못 켰어요: ${err.message}`) } } }
+  // POST /api/tunnel { on }
+  function tunnelPost (req, b) {
+    if (b.on) return { ok: true, message: startTunnel('웹') }
+    stopTunnel()
+    return { ok: true, message: '터널을 껐어요' + (WebGuard.viaTunnel(req) ? ' (이 페이지도 곧 끊겨요)' : '') }
+  }
   // !webpass [<password>|off] → the answer (throws if the password is too short)
   function webpassCommand (arg) {
-    if (/^(off|끔)$/i.test(arg)) { guard.setPassword(null); return '웹 비밀번호를 지웠어요' }
+    if (/^(off|끔)$/i.test(arg)) { if (tunnel.want) tunnel.stop(); guard.setPassword(null); return '웹 비밀번호를 지웠어요 (이 PC에서만 열려요, 터널도 껐어요)' }
     if (!arg) return `웹 비밀번호: ${guard.hasPassword() ? '설정됨' : '없음'} (${prefix}webpass <8글자 이상> / ${prefix}webpass off)`
     guard.setPassword(arg); return '웹 비밀번호를 바꿨어요. 로그인한 사람은 모두 다시 로그인해야 해요'
   }
-  return { guard, webpassCommand }
+  // !tunnel [on|off] → the answer
+  function tunnelCommand (args) {
+    const arg = args.join(' ')
+    if (/^(on|켬|켜)$/i.test(arg)) return startTunnel('터미널')
+    if (/^(off|끔|꺼)$/i.test(arg)) { stopTunnel(); return '터널을 껐어요' }
+    const t = tunnel.info()
+    return `터널: ${t.state === 'on' ? '켜짐 ' + t.url : t.state === 'starting' ? '켜는 중' : '꺼짐'}${t.error ? ' (' + t.error + ')' : ''} (${prefix}tunnel on/off)`
+  }
+  return { guard, tunnel, startTunnel, stopTunnel, autoStart, tunnelPost, webpassCommand, tunnelCommand }
 }
 
-module.exports = { WebGuard, LOGIN_PAGE, MIN_PASSWORD, sendJson, readJson, guardRequest, webSetup }
+module.exports = { WebGuard, Tunnel, LOGIN_PAGE, MIN_PASSWORD, sendJson, readJson, guardRequest, webSetup }

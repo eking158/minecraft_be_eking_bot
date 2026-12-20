@@ -24,8 +24,11 @@ const fromDiscord = (content, name = 'Friend') => sock.send(JSON.stringify({ op:
 process.env.DISCORD_GATEWAY = 'ws://127.0.0.1:18198'
 process.env.DISCORD_API = 'http://127.0.0.1:18197'
 
+const fs = require('fs'); const os = require('os'); const path = require('path')
+const fake = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cfd-')), 'cloudflared')
+fs.writeFileSync(fake, '#!/bin/sh\necho "INF |  https://new-address-xyz.trycloudflare.com  |" >&2\nexec sleep 600\n', { mode: 0o755 })
 const { loadBot, tester } = require('./mock')
-const m = loadBot({ port: 18096 })
+const m = loadBot({ port: 18096, config: { cloudflaredPath: fake } })
 const { check, done } = tester(m.print)
 const term = cmd => new Promise(resolve => { const out = []; global.__botGlobal.globalCommand(cmd, msg => out.push(msg)); setTimeout(() => resolve(out.join(' | ')), 200) })
 const posted = since => sent.slice(since).map(x => x.content).join('\n')
@@ -123,6 +126,17 @@ const waitPosted = async (since, re, ms = 4000) => (await m.waitFor(() => re.tes
   fromDiscord('!connect')
   await m.waitFor(() => m.client !== before, 3000)
   check('Discord !connect: joins again', m.client !== before)
+
+  // the web page address: posted when the tunnel comes up, and on request with !web (link left clickable)
+  n = sent.length
+  await term('webpass correct-horse'); await term('tunnel on')
+  out = await waitPosted(n, /trycloudflare/)
+  check('tunnel address is posted to Discord when it appears', /🌐 웹 페이지 주소가 바뀌었어요: https:\/\/new-address-xyz\.trycloudflare\.com /.test(out), out)
+  n = sent.length
+  fromDiscord('!web')
+  out = await waitPosted(n, /trycloudflare/)
+  check('!web in Discord: current address, not escaped', /https:\/\/new-address-xyz\.trycloudflare\.com /.test(out) && !/\\-/.test(out), out)
+  await term('tunnel off')
 
   m.cleanup(); wss.close(); api.close()
   process.exit(done() ? 1 : 0)
