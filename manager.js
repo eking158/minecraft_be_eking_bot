@@ -77,7 +77,8 @@ mgr.common = { settings: null, learned: {}, ...(mgr.common || {}) }
 mgr.mobWatch = { list: [], seen: {}, ...(mgr.mobWatch || {}) }
 try { mgr.mobWatch.list = MobWatch.cleanList(mgr.mobWatch.list) } catch { mgr.mobWatch.list = [] }
 const watchTellers = new Map() // "<term>|<mob uid>" → the bot that told it (this run): who reports it gone
-const watchGone = {} // world key → the "last seen" marks of told mobs gone out of sight (an hour; the map tab draws them)
+const watchGone = {} // world key → the "last seen" marks of told mobs gone out of sight, with their way (10 minutes; the map tab draws them)
+const cleanTrail = t => (Array.isArray(t) ? t.slice(-300).map(p => [Number(p?.[0]), Number(p?.[1])]).filter(p => p.every(Number.isFinite)) : []) // (a told mob's way: [[x, z]])
 function setMobWatch (list, reset, by) {
   mgr.mobWatch.list = MobWatch.cleanList(list)
   if (reset) mgr.mobWatch.seen = {}
@@ -266,7 +267,7 @@ function onBotMessage (bot, msg) {
       if (!r || watchTellers.get(String(msg.key)) !== bot.alias) break
       watchTellers.delete(String(msg.key))
       const wk = String(r.worldKey || '')
-      watchGone[wk] = MobWatch.keepGone(watchGone[wk], { u: String(r.u || ''), ko: String(r.ko || '?'), x: Number(r.x), y: Number(r.y), z: Number(r.z), dim: String(r.dim || 'overworld'), at: Number(r.at) || Date.now(), why: String(r.why || ''), d: Number(r.d) || 0, who: String(r.who || bot.alias) })
+      watchGone[wk] = MobWatch.keepGone(watchGone[wk], { u: String(r.u || ''), ko: String(r.ko || '?'), x: Number(r.x), y: Number(r.y), z: Number(r.z), dim: String(r.dim || 'overworld'), at: Number(r.at) || Date.now(), why: String(r.why || ''), d: Number(r.d) || 0, who: String(r.who || bot.alias), trail: cleanTrail(r.trail) })
       const text = MobWatch.goneText({ who: String(r.who || bot.alias), ko: String(r.ko || '?'), d: Number(r.d) || 0, why: r.why, mins: Number(msg.mins) || 0 })
       const w = worldsInUse().size > 1 && bot.state.world ? `[${escapeMd(bot.state.world)}] ` : ''
       discord.send(`🔕 ${w}모을 몹: ${escapeMd(text)} (마지막 위치는 웹 지도에)`)
@@ -602,7 +603,7 @@ async function mapAll (url, res, sendJson) {
     const here = b.mapPos && b.mapPos.worldKey === world && b.mapPos.dim === dim && near(b.mapPos)
     return { b, here, data: b.ready() ? await botLive(b, here ? R : 8) : null }
   }))
-  const mobs = new Map(); const players = new Map(); const items = new Map(); const bots = []; const spawnLists = []
+  const mobs = new Map(); const players = new Map(); const items = new Map(); const bots = []; const spawnLists = []; const trails = new Map()
   for (const { b, here, data } of got) {
     const me = data?.me
     bots.push({ path: (data?.path || []).slice(0, 300), goto: data?.goto || null, stay: data?.stay || null, name: b.alias, gamertag: me?.name || b.gamertag || null, world: b.mapPos?.worldKey || null, worldName: worldMaps.get(b.mapPos?.worldKey)?.name || null, dim: data?.dimension || b.mapPos?.dim || null, online: !!data, x: me?.x ?? null, z: me?.z ?? null, y: me?.y ?? null, yaw: me?.yaw ?? 0, health: me?.health ?? null, maxHealth: me?.maxHealth ?? 20, hunger: me?.hunger ?? null, air: me?.air ?? null })
@@ -613,6 +614,7 @@ async function mapAll (url, res, sendJson) {
     for (const m of data.mobs || []) if (inR(m)) { const k = m.u || `${b.alias}:${m.x},${m.z}`; if (!(mobs.get(k)?.keep === true)) mobs.set(k, m) } // (one bot saw it become persistent: persistent)
     for (const p of data.players || []) if (inR(p)) players.set(p.name, p)
     for (const it of data.items || []) if (inR(it)) items.set(it.u || `${b.alias}:${it.x},${it.z}`, it)
+    for (const t of data.watchTrails || []) if (t?.u && (trails.get(t.u)?.trail.length || 0) < (t.trail?.length || 0)) trails.set(t.u, { u: t.u, ko: t.ko, trail: cleanTrail(t.trail) }) // (two bots following one: the longer way)
   }
   // the world's saved places and chests (kept here for all the bots), in this dimension
   const sameDim = o => (o?.dim || 'overworld').replace('the_end', 'end') === dim.replace('the_end', 'end')
@@ -620,7 +622,7 @@ async function mapAll (url, res, sendJson) {
   const chests = Object.entries(mgr.chests?.[world] || {}).filter(([, c]) => c && Number.isFinite(c.x) && sameDim(c)).map(([name, c]) => ({ name, x: c.x + 0.5, z: c.z + 0.5 }))
   const gone = MobWatch.freshGone(watchGone[world]).filter(g => sameDim(g))
   const spawn = { ...SpawnCap.addUp(spawnLists), bots: spawnLists.length, cap: 200 }
-  sendJson(200, { r: R, bots, spawn, mobs: [...mobs.values()], players: [...players.values()], items: [...items.values()], places, chests, watchGone: gone })
+  sendJson(200, { r: R, bots, spawn, mobs: [...mobs.values()], players: [...players.values()], items: [...items.values()], places, chests, watchGone: gone, watchTrails: [...trails.values()] })
 }
 // the map tab's places and chests, per world (kept here for all the bots); a version so the page redraws only on change
 const fp = o => { const t = JSON.stringify(o || {}); let h = 0; for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return `${t.length}:${h}` }

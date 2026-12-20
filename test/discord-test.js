@@ -92,6 +92,9 @@ const waitPosted = async (since, re, ms = 4000) => (await m.waitFor(() => re.tes
   await m.wait(1200) // (data.json is written a little later)
   const seenW = Object.values(JSON.parse(require('fs').readFileSync(require('path').join(m.tmp, 'data.json'), 'utf8')).mobWatch?.seen || {})[0] || {}
   check('… remembered in data.json', Object.keys(seenW).sort().join() === '샴 고양이|-954,샴 고양이|-955', JSON.stringify(seenW))
+  const mapL = await (await fetch('http://127.0.0.1:18096/api/map?r=16')).json()
+  const t954 = (mapL.watchTrails || []).find(t => t.u === '-954')
+  check('the map: a told cat still in sight, with the way it went', t954?.trail.length >= 2 && t954.trail[0][0] === 5.5 && t954.trail.at(-1)[0] === 7.5, JSON.stringify(mapL.watchTrails))
   // told cats going out of sight: died / removed close by / gone far — Discord (no coordinates), the map's marks
   const gone = async (fn, re) => { const k = sent.length; fn(); return waitPosted(k, re) }
   out = await gone(() => { m.client.emit('entity_event', { runtime_entity_id: 954n, event_id: 'death_animation', data: 0 }); m.client.emit('remove_entity', { entity_id_self: -954n }) }, /🔕/)
@@ -108,6 +111,7 @@ const waitPosted = async (since, re, ms = 4000) => (await m.waitFor(() => re.tes
   check('… a mob never told: nothing', sent.length === n)
   const mapG = await (await fetch("http://127.0.0.1:18096/api/map?r=16")).json()
   check('… the page\'s map: their last spots, with why', mapG.watchGone?.map(g => `${g.why}@${Math.round(g.x)}`).join() === 'died@8,despawn@7,far@141', JSON.stringify(mapG.watchGone))
+  check('… the dead one keeps its way on the map', mapG.watchGone?.find(g => g.why === 'died')?.trail?.length >= 2, JSON.stringify(mapG.watchGone?.map(g => g.trail)))
   check('!watch remove', (await chatCmd('!watch remove 샴 고양이', /뺐어요/)).includes("'샴 고양이' 알림을 뺐어요"))
 
   n = sent.length

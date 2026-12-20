@@ -2252,7 +2252,15 @@ function drawMap () {
     for (const c of MV.others.chests || []) { box(c.x, c.z, Math.max(unit, 6 * dpr), '#a0522d', '#fff'); if (MV.ppb >= 1) label(c.x, c.z, c.name, '#fcd9b6') }
     for (const p of MV.others.places || []) { box(p.x, p.z, Math.max(unit, 7 * dpr), p.portal ? '#d946ef' : '#a855f7', p.portal ? '#3b0764' : '#fff'); if (named) label(p.x, p.z, p.portal ? `${p.name} (지옥문)` : p.name, p.portal ? '#f5d0fe' : '#e9d5ff') }
   }
-  // told 모을 몹 that went out of sight: their last spot (a dashed grey circle with ✕, an hour) and why
+  // told 모을 몹: the way each went (orange; still in sight: solid, gone: dashed — 10 minutes)
+  const live = (MAP_ONLY ? (MV.others && MV.others.world === MV.world && MV.others.dim === MV.dim ? MV.others.watchTrails : null) : (sameWorld() ? MV.live?.watchTrails : null)) || []
+  for (const t of [...live, ...goneMarks().map(g => ({ ...g, gone: true }))]) {
+    if (!(t.trail?.length > 1)) continue
+    ctx.save(); if (t.gone) ctx.setLineDash([5 * dpr, 4 * dpr]); ctx.lineWidth = 2 * dpr; ctx.strokeStyle = '#fb923c'; ctx.beginPath()
+    t.trail.forEach(([x, z], i) => i ? ctx.lineTo(X(x), Z(z)) : ctx.moveTo(X(x), Z(z))); ctx.stroke(); ctx.restore()
+    const [sx, sz] = t.trail[0]; ctx.fillStyle = '#fb923c'; ctx.beginPath(); ctx.arc(X(sx), Z(sz), 3 * dpr, 0, Math.PI * 2); ctx.fill() // (where it was told)
+  }
+  // told 모을 몹 that went out of sight: their last spot (a dashed grey circle with ✕, 10 minutes) and why
   for (const g of goneMarks()) {
     const r = Math.max(unit * 1.2, 7 * dpr); const x = X(g.x); const z = Z(g.z)
     ctx.save(); ctx.setLineDash([4 * dpr, 3 * dpr]); ctx.lineWidth = 2 * dpr; ctx.strokeStyle = '#e5e7eb'; ctx.beginPath(); ctx.arc(x, z, r, 0, Math.PI * 2); ctx.stroke(); ctx.restore()
