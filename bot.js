@@ -967,6 +967,8 @@ async function start () {
     get setupRoad () { return setupRoad },
     get shared () { return shared },
     get shortName () { return shortName },
+    get mobVariant () { return mobVariant },
+    get WATCH_CATALOG () { return WATCH_CATALOG },
     get startBoatRide () { return startBoatRide },
     get startChest () { return startChest },
     get startChestJob () { return startChestJob },

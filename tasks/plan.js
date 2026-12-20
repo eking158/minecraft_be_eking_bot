@@ -1,7 +1,10 @@
 // plan: blocks of what to do, one after another (asked 2026-12-20: "a 위치의 x 상자에서 아이템을 꺼내고 b 로 가서 주민과
 // 거래한 뒤 에메랄드를 c 의 y 상자에 넣기 — 시간 예약으로"). Made on the web page (or !every for one command), kept per
 // world in data.json (data.plans[worldKey]: place and chest names belong to a world).
-//   plan: { id, name, every (ms, 0 = only when asked), next (when it's due), onFail: 'stop' | 'skip', steps: [step] }
+//   plan: { id, name, every (ms, 0 = only when asked), next (when it's due), onFail: 'stop' | 'skip', steps: [step],
+//           until: { mob, radius } (optional: the blocks again and again until the bot sees that mob that close, then it
+//           stops where it is — asked 2026-12-20 for a zombie nautilus: a bot standing still keeps the mobs round it from
+//           despawning, so it walks between spots, and must stop on seeing one or it walks off and that one may go too) }
 //   step: { type: 'go', place } · { type: 'take', chest, item, count } · { type: 'put', chest, item }
 //         · { type: 'trade', area, prof, give, get, radius } · { type: 'wait', sec } · { type: 'cmd', line }
 // The runner is outside the Brain: each step starts something the bot already does (walking, the chest job, the trading
@@ -9,6 +12,7 @@
 // whatever was going on (most commands do) doesn't cancel the plan. !stop stops it.
 // bot is the bot's kit (start()): everything this file uses from the rest of the bot goes through it.
 const { randomUUID } = require('crypto')
+const MobWatch = require('../mobwatch')
 
 const TYPES = ['go', 'take', 'put', 'trade', 'wait', 'cmd']
 const MAX_STEPS = 30
@@ -56,7 +60,13 @@ module.exports = function install (bot) {
     let cleaned
     try { cleaned = steps.map((s, i) => cleanStep(s, i + 1)) } catch (err) { throw new Error(`'${name}' ${err.message}`) }
     const next = every ? (old && old.every === every && old.next ? old.next : Date.now() + every) : 0
-    return { id: old?.id || String(p.id || randomUUID().slice(0, 8)), name, every, next, onFail: p.onFail === 'skip' ? 'skip' : 'stop', steps: cleaned, ...(old?.who ? { who: old.who } : {}), ...(old?.last ? { last: old.last } : {}) }
+    let until = null
+    if (p.until && String(p.until.mob ?? '').trim()) {
+      const mob = String(p.until.mob).trim().slice(0, 40)
+      if (!MobWatch.knownTerm(mob, bot.WATCH_CATALOG)) throw new Error(`'${name}': '${mob}' 모르는 몹이에요 (몹 이름으로 끝나게: 좀비 앵무조개, 샴 고양이…)`)
+      try { until = { mob, radius: num(p.until.radius ?? 32, 4, 64, '몹 반경') } } catch (err) { throw new Error(`'${name}' ${err.message}`) }
+    }
+    return { id: old?.id || String(p.id || randomUUID().slice(0, 8)), name, every, next, onFail: p.onFail === 'skip' ? 'skip' : 'stop', steps: cleaned, ...(until ? { until } : {}), ...(old?.who ? { who: old.who } : {}), ...(old?.last ? { last: old.last } : {}) }
   }
   // the whole list from the web page (same ids keep their next time)
   function savePlans (plans) {
@@ -187,7 +197,7 @@ module.exports = function install (bot) {
   function runPlan (plan, reply = () => {}, { auto = false } = {}) {
     if (bot.state.plan) { reply(`이미 '${bot.state.plan.plan.name}' 계획을 하는 중이에요 (${bot.PREFIX}stop 으로 멈춰요)`); return false }
     bot.followTarget = ''; bot.gotoTarget = null; bot.cancelTasks()
-    bot.state.plan = { plan, i: -1, S: null, startedAt: Date.now(), auto, done: [] }
+    bot.state.plan = { plan, i: -1, S: null, startedAt: Date.now(), auto, done: [], round: 1, roundAt: Date.now() }
     const msg = `'${plan.name}' 계획 시작 (블록 ${plan.steps.length}개)`
     if (auto) tell(bot.state.plan, `${auto === 'schedule' ? '예약된 시간이에요. ' : ''}시작 (블록 ${plan.steps.length}개)`); else { reply(msg); bot.log('info', msg) }
     nextStep()
@@ -197,7 +207,11 @@ module.exports = function install (bot) {
     const R = bot.state.plan
     if (!R) return
     R.i++
-    if (R.i >= R.plan.steps.length) return endPlan('done')
+    if (R.i >= R.plan.steps.length) {
+      if (!R.plan.until) return endPlan('done')
+      if (Date.now() - R.roundAt < 1000) { R.i--; return endPlan('stopped', '한 바퀴가 1초도 안 걸려요, 가기·기다리기 블록을 넣어 주세요') } // (or it spins)
+      R.round++; R.roundAt = Date.now(); R.i = 0
+    }
     const s = R.plan.steps[R.i]
     R.S = { who: R.plan.who || '', since: Date.now() }
     bot.log('info', `[계획 ${R.plan.name}] ${R.i + 1}/${R.plan.steps.length}: ${stepText(s)}`)
@@ -210,6 +224,7 @@ module.exports = function install (bot) {
     const fails = R.done.filter(d => !d.ok).length
     const text = result === 'done'
       ? `끝 (블록 ${R.plan.steps.length}개${fails ? `, 실패 ${fails}개 건너뜀` : ''}, ${bot.formatDuration(Date.now() - R.startedAt)})`
+      : result === 'found' ? `${why} — 그 자리에 멈췄어요 (${R.round}바퀴째, ${bot.formatDuration(Date.now() - R.startedAt)})`
       : result === 'stopped' ? `멈췄어요 (${R.i + 1}/${R.plan.steps.length}번째 블록에서${why ? `: ${why}` : ''})` : `실패: ${R.i + 1}번째 블록 '${stepText(R.plan.steps[R.i])}' — ${why}`
     tell(R, text)
     R.plan.last = { at: Date.now(), result, text }
@@ -222,11 +237,30 @@ module.exports = function install (bot) {
     return true
   }
 
+  // the until mob, seen (no x-ray: only one the bot can see) within the radius → { ko, d } | null
+  function untilSeen ({ mob: term, radius }) {
+    const me = bot.state.me.pos; if (!me) return null
+    for (const m of bot.state.mobs.values()) {
+      if (!m.pos || m.tamed || m.owned || m.named) continue // (someone's already: as !watch)
+      const d = bot.dist3d(m.pos, me); if (d > radius) continue
+      const id = bot.shortName(m.type); const v = bot.mobVariant(m)
+      const it = { id, base: bot.mobLabel(id), ko: v?.ko || bot.mobLabel(id) }
+      if (MobWatch.matches(term, it) && bot.canSeeMob(m)) return { ko: it.ko, d }
+    }
+    return null
+  }
+
   // (every 5 ticks) the running step: has it ended? — and plans that are due
   function planTick () {
     const R = bot.state.plan
     if (R) {
       if (bot.state.dead) { R.S.died = true; return }
+      const seen = R.plan.until && untilSeen(R.plan.until)
+      if (seen) {
+        bot.gotoTarget = null; bot.followTarget = ''; bot.state.nav = null; bot.cancelTasks()
+        bot.state.stayCooldownUntil = Date.now() + 30 * 60000 // (not straight back to its !stay spot: away from that mob)
+        return endPlan('found', `${bot.withI(seen.ko)} 보여요 (${Math.round(seen.d)}블록)`)
+      }
       const s = R.plan.steps[R.i]
       let r = null
       try { r = STEPS[s.type].poll(s, R.S) } catch (err) { r = { ok: false, msg: err.message } }
@@ -262,7 +296,7 @@ module.exports = function install (bot) {
       case 'stop': case '멈춤': reply(stopPlan(`${bot.withI(from || '터미널')} 멈춤`) ? '계획을 멈췄어요' : '하는 중인 계획이 없어요'); return
       case 'show': case '보기': {
         const p = findPlan(arg); if (!p) { reply(`'${arg}' 계획이 없어요`); return }
-        reply(`'${p.name}': ${p.steps.map((s, i) => `${i + 1}. ${stepText(s)}`).join(' → ')}${p.every ? ` · ${bot.formatDuration(p.every)}마다` : ''} · 실패하면 ${p.onFail === 'skip' ? '건너뛰기' : '멈추기'}`.slice(0, 480)); return
+        reply(`'${p.name}': ${p.steps.map((s, i) => `${i + 1}. ${stepText(s)}`).join(' → ')}${p.every ? ` · ${bot.formatDuration(p.every)}마다` : ''}${p.until ? ` · ${p.until.radius}블록 안에 ${bot.withI(p.until.mob)} 보일 때까지 반복` : ''} · 실패하면 ${p.onFail === 'skip' ? '건너뛰기' : '멈추기'}`.slice(0, 480)); return
       }
       case 'del': case 'off': case '지우기': {
         if (/^(all|전부)$/i.test(arg)) { setList([]); reply('계획을 모두 지웠어요'); return }
@@ -294,11 +328,11 @@ module.exports = function install (bot) {
     const R = bot.state.plan
     return {
       plans: list(),
-      running: R ? { id: R.plan.id, name: R.plan.name, i: R.i, of: R.plan.steps.length, step: stepText(R.plan.steps[R.i] || {}), since: Date.now() - R.startedAt } : null,
+      running: R ? { id: R.plan.id, name: R.plan.name, i: R.i, of: R.plan.steps.length, round: R.round, until: R.plan.until || null, step: stepText(R.plan.steps[R.i] || {}), since: Date.now() - R.startedAt } : null,
       profs: bot.PROFS
     }
   }
-  const planText = () => { const R = bot.state.plan; return R ? `'${R.plan.name}' 계획 ${R.i + 1}/${R.plan.steps.length}: ${stepText(R.plan.steps[R.i] || {})}` : '' }
+  const planText = () => { const R = bot.state.plan; return R ? `'${R.plan.name}' 계획${R.plan.until ? ` ${R.round}바퀴째` : ''} ${R.i + 1}/${R.plan.steps.length}: ${stepText(R.plan.steps[R.i] || {})}` : '' }
   function planWeb (body) {
     switch (body.action) {
       case 'save': { const out = savePlans(body.plans); return { ok: true, message: `계획 ${out.length}개를 저장했어요`, plans: out } }

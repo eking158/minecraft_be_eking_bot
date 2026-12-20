@@ -1600,7 +1600,7 @@ function planEdited () { planDirty = true; $('planSave').disabled = false; $('pl
 function renderPlans (d) {
   const P = d.plan; planData = d
   const R = P?.running
-  $('planRun').textContent = !P ? '봇이 월드에 없어요' : R ? `지금: '${R.name}' ${R.i + 1}/${R.of} — ${R.step} (${dur(R.since)})` : ''
+  $('planRun').textContent = !P ? '봇이 월드에 없어요' : R ? `지금: '${R.name}'${R.until ? ` ${R.round}바퀴째` : ''} ${R.i + 1}/${R.of} — ${R.step} (${dur(R.since)})` : ''
   if (R && !$('planStop')) { const b = el('button', '', '멈추기'); b.id = 'planStop'; b.type = 'button'; b.style.marginLeft = '8px'; b.onclick = () => planPost({ action: 'stop' }); $('planRun').append(b) }
   document.querySelectorAll('.pstep.on').forEach(x => x.classList.remove('on'))
   if (R) document.querySelector(`.plan[data-id="${R.id}"] .pstep[data-i="${R.i}"]`)?.classList.add('on')
@@ -1627,8 +1627,14 @@ function drawPlans () {
     unit.onchange = setEvery; n.oninput = setEvery
     const fail = el('select'); for (const [v, t] of [['stop', '실패하면 멈추기'], ['skip', '실패하면 건너뛰기']]) { const o = el('option', '', t); o.value = v; fail.append(o) }
     fail.value = p.onFail || 'stop'; fail.onchange = () => { p.onFail = fail.value; planEdited() }
+    const um = el('input'); um.placeholder = '몹 (비우면 한 번만)'; um.style.width = '11em'; um.value = p.until?.mob || ''
+    um.title = '이 몹이 봇 눈에 반경 안에 보일 때까지 블록을 처음부터 계속 반복하고, 보이면 그 자리에 멈춰요'
+    const ur = el('input'); ur.type = 'number'; ur.min = 4; ur.max = 64; ur.style.width = '4em'; ur.value = p.until?.radius ?? 32; ur.title = '몹 반경 (블록)'
+    const setUntil = () => { p.until = um.value.trim() ? { mob: um.value.trim(), radius: Number(ur.value) || 32 } : null; planEdited() }
+    um.oninput = setUntil; ur.oninput = setUntil
+    const until = el('span', 'sub'); until.append('보일 때까지 반복:', um, ur, '블록')
     const info = el('span', 'sub', [p.every && p.next ? `다음: ${dur(p.next - Date.now())} 뒤` : '', p.last ? `지난번: ${p.last.text}` : ''].filter(Boolean).join(' · '))
-    head.append(nm, n, unit, fail, info)
+    head.append(nm, n, unit, fail, until, info)
     const steps = el('div', 'psteps')
     ;(p.steps || []).forEach((s, si) => {
       const row = el('div', 'pstep'); row.dataset.t = s.type; row.dataset.i = si
