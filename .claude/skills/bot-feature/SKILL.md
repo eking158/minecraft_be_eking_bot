@@ -17,7 +17,7 @@ description: Checklist for adding or changing a bot task/command in be-friend-bo
 - Korean user-facing text; particles 을/를, 이/가 must match — use `withEul(word)` / `withI(word)` in bot.js.
 
 ## Done means
-1. A test in `test/` using `test/mock.js` (fake server, real encoder) covering the happy path and one failure path; add it to `npm test` in package.json.
+1. A test in `test/` using `test/mock.js` (fake server, real encoder) covering the happy path and one failure path; name it `test/<x>-test.js` with a web port no other test uses (`npm test` picks it up on its own).
 2. `npm test` passes.
 3. README.md `## 명령어` documents the command (Korean, same style).
 4. Web page (`status.html`) / Discord updated if the feature has state worth showing.

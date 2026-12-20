@@ -16,7 +16,7 @@ function loadBot ({ port = 18090, config = {} } = {}) {
   fs.readFileSync = (f, ...a) => {
     if (f === DATA) f = path.join(tmp, 'data.json')
     const out = oR(f, ...a)
-    if (f === CONF) return JSON.stringify({ ...JSON.parse(out), webPort: port, saveChunkSamples: false, timeAlerts: false, terminalInput: false, authCacheDir: path.join(tmp, 'auth-cache'), ...config })
+    if (f === CONF) return JSON.stringify({ ...JSON.parse(out), webPort: port, saveChunkSamples: false, logKeepDays: 0, timeAlerts: false, terminalInput: false, authCacheDir: path.join(tmp, 'auth-cache'), ...config })
     return out
   }
   fs.writeFileSync = (f, ...a) => oW(f === DATA ? path.join(tmp, 'data.json') : f, ...a)

@@ -1,6 +1,7 @@
 // core/commands: moved out of bot.js's start() (docs/statemachine-plan.md, file split; tools/split-task.js).
 // bot is the bot's kit (start()): everything this file uses from the rest of the bot goes through it.
 const { randomUUID } = require('crypto')
+const { onoff } = require('../korean')
 
 module.exports = function install (bot) {
   // ---- commands (from game chat or the terminal) ----
@@ -530,7 +531,6 @@ module.exports = function install (bot) {
       case 'timeout': return handleCommand(from, `move time ${arg}`, reply)
       case 'move': {
         const [what = '', val = ''] = args.map(a => a.toLowerCase())
-        const onoff = v => (/^(on|켬|켜|true|1)$/.test(v) ? true : /^(off|끔|꺼|false|0)$/.test(v) ? false : null)
         try {
           if (!what) { reply(`${bot.moveSummary()} (바꾸기: ${bot.PREFIX}move time <초|off>, ${bot.PREFIX}move sprint|swim|avoid|boat|escape on/off)`); break }
           if (what === 'time') {

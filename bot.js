@@ -17,7 +17,8 @@ const RoadMap = require('./worldmap') // (the nether road's blocks: a setting; t
 const { ROAD_Y } = RoadMap
 const { Brain, Tracked, Job, Phases } = require('./brain')
 const { Pathfinder } = require('./pathfinder')
-const { WebGuard, Tunnel, LOGIN_PAGE } = require('./webguard')
+const { WebGuard, Tunnel, sendJson: sendJsonTo, readJson, guardRequest, webSetup } = require('./webguard')
+const { CONFIG_KEYS, cleanConfig } = require('./configkeys')
 const WebAssets = require('./webassets')
 const { XboxAccount } = require('./xboxaccount')
 const { DiscordLink, escapeMd, discordSettingsCommand } = require('./discordlink')
@@ -86,21 +87,11 @@ function reloadConfig () {
   Object.assign(config, root, readOwnConfig())
   if (MANAGED) config.terminalInput = false
 }
-// the keys a bot may keep its own value of (the same list the manager offers for the shared file)
-const OWN_CONFIG_KEYS = {
-  friendGamertag: 'text', defaultFollow: 'text', followDistance: [1, 16], reconnectDelaySec: [5, 600], antiAfk: 'bool', greet: 'bool',
-  timeAlerts: 'bool', lookAtPlayers: 'bool', lookRange: [1, 64], stayUseTp: 'bool', stayTpDistance: [4, 256]
-}
+// the keys a bot may keep its own value of (the same list the manager offers for the shared file: configkeys.js)
 function setOwnConfig (own) {
   if (HOME === ROOT) throw new Error('봇 하나만 쓸 때는 config.json 을 직접 고쳐요')
-  const out = {}
-  for (const [k, v] of Object.entries(own || {})) {
-    const kind = OWN_CONFIG_KEYS[k]; if (!kind || v === null || v === undefined) continue
-    if (kind === 'bool') out[k] = !!v
-    else if (kind === 'text') out[k] = String(v).trim().slice(0, 64)
-    else { const n = Math.round(Number(v)); if (!Number.isFinite(n) || n < kind[0] || n > kind[1]) throw new Error(`${k} 는 ${kind[0]}~${kind[1]} 이어야 해요`); out[k] = n }
-  }
-  const keep = Object.fromEntries(Object.entries(readOwnConfig()).filter(([k]) => !OWN_CONFIG_KEYS[k])) // (other keys in the file stay)
+  const out = cleanConfig(own)
+  const keep = Object.fromEntries(Object.entries(readOwnConfig()).filter(([k]) => !CONFIG_KEYS[k])) // (other keys in the file stay)
   const all = { ...keep, ...out }
   if (Object.keys(all).length) fs.writeFileSync(OWN_CONFIG, JSON.stringify(all, null, 2) + '\n'); else { try { fs.unlinkSync(OWN_CONFIG) } catch {} }
   reloadConfig()
@@ -113,14 +104,27 @@ fs.mkdirSync(LOG_DIR, { recursive: true })
 
 // ---------- logging ----------
 const recentLog = [] // last lines, shown on the web status page
+let logsPrunedDay = null // (pruneLogs, below)
 function log (kind, msg) {
   const now = new Date()
   const line = `[${now.toLocaleString('ko-KR')}] [${kind}] ${msg}`
   console.log(ALIAS ? `[${ALIAS}] ${line}` : line)
   recentLog.push({ at: now.getTime(), kind, msg })
   if (recentLog.length > 200) recentLog.shift()
-  const file = path.join(LOG_DIR, `${now.toISOString().slice(0, 10)}.log`)
-  try { fs.appendFileSync(file, line + '\n') } catch {}
+  const day = now.toISOString().slice(0, 10)
+  if (day !== logsPrunedDay) pruneLogs(day)
+  try { fs.appendFileSync(path.join(LOG_DIR, `${day}.log`), line + '\n') } catch {}
+}
+// logs/<date>.log older than config.logKeepDays days are deleted, once a day (default 14; 0 = keep them all).
+// A bot digging a nether road writes ~16 MB a day.
+function pruneLogs (today) {
+  logsPrunedDay = today
+  const days = config.logKeepDays ?? 14
+  if (!(days > 0)) return
+  const cutoff = new Date(Date.parse(today) - days * 86400000).toISOString().slice(0, 10)
+  try {
+    for (const f of fs.readdirSync(LOG_DIR)) if (/^\d{4}-\d{2}-\d{2}\.log$/.test(f) && f.slice(0, 10) < cutoff) fs.unlinkSync(path.join(LOG_DIR, f))
+  } catch {}
 }
 
 // ---------- session picking ----------
@@ -609,11 +613,7 @@ function itemEnglish (id) {
   return itemEnNames[id] || ''
 }
 // '철 삽' → '철 삽으로', '돌 곡괭이' → '돌 곡괭이로' (a final consonant other than ㄹ takes 으로)
-// '좀비' → '좀비가', '스켈레톤' → '스켈레톤이'
-const withI = w => { const c = String(w).charCodeAt(String(w).length - 1) - 0xac00; return `${w}${c >= 0 && c < 11172 && c % 28 ? '이' : '가'}` }
-// '소' → '소를', '허스크' → '허스크를', '다이아몬드 검' → '다이아몬드 검을'
-const withEul = w => { const c = String(w).charCodeAt(String(w).length - 1) - 0xac00; return `${w}${c >= 0 && c < 11172 && c % 28 ? '을' : '를'}` }
-const withRo = w => { const c = String(w).charCodeAt(String(w).length - 1) - 0xac00; return `${w}${c >= 0 && c < 11172 && c % 28 && c % 28 !== 8 ? '으로' : '로'}` }
+const { withI, withEul, withRo } = require('./korean') // '좀비' → '좀비가', '다이아몬드 검' → '다이아몬드 검을', '집' → '집으로'
 const cleanItemKey = t => String(t || '').trim().toLowerCase().replace(/^minecraft:/, '').replace(/\s+/g, '_').slice(0, 40)
 function chestsChanged () {
   data.chestsVersion++
@@ -2788,29 +2788,9 @@ function globalCommand (line, reply) {
       discordCommand(args, reply)
       return true
     case 'webpass':
-      if (!guard) { reply('웹 페이지가 꺼져 있어요 (config webPort)'); return true }
-      try {
-        if (/^(off|끔)$/i.test(arg)) {
-          if (tunnel?.want) tunnel.stop()
-          guard.setPassword(null); reply('웹 비밀번호를 지웠어요 (이 PC에서만 열려요, 터널도 껐어요)')
-        } else if (!arg) reply(`웹 비밀번호: ${guard.hasPassword() ? '설정됨' : '없음'} (${PREFIX}webpass <8글자 이상> / ${PREFIX}webpass off)`)
-        else { guard.setPassword(arg); reply('웹 비밀번호를 바꿨어요. 로그인한 사람은 모두 다시 로그인해야 해요') }
-      } catch (err) { reply(err.message) }
-      return true
     case 'tunnel':
-      if (!tunnel) { reply('웹 페이지가 꺼져 있어요 (config webPort)'); return true }
-      try {
-        const [sub, ...rest] = args
-        if (/^token$/i.test(sub || '')) { // !tunnel token <cloudflare tunnel token> [https://고정 주소] | !tunnel token off
-          if (/^(off|끔)$/i.test(rest[0] || '')) { data.web = { ...(data.web || {}), tunnelToken: undefined, tunnelUrl: undefined }; saveData(); reply('고정 터널 설정을 지웠어요 (다음부터 임시 주소)') } else if (!rest[0] || rest[0].length < 50) reply(`사용법: ${PREFIX}tunnel token <Cloudflare 터널 토큰> [https://내주소]`)
-          else { data.web = { ...(data.web || {}), tunnelToken: rest[0], tunnelUrl: rest[1] || undefined }; saveData(); reply(`고정 터널 토큰을 저장했어요${rest[1] ? ` (주소 ${rest[1]})` : ''}. ${PREFIX}tunnel off 후 on 하면 적용돼요`) }
-          return true
-        }
-        if (/^(on|켬|켜)$/i.test(arg)) { reply(startTunnel('터미널')) } else if (/^(off|끔|꺼)$/i.test(arg)) { tunnel.stop(); setTunnelWanted(false); reply('터널을 껐어요') } else {
-          const t = tunnel.info()
-          reply(`터널: ${t.state === 'on' ? '켜짐 ' + t.url : t.state === 'starting' ? '켜는 중' : '꺼짐'}${t.error ? ' (' + t.error + ')' : ''} (${PREFIX}tunnel on/off)`)
-        }
-      } catch (err) { reply(err.message) }
+      if (!guard) { reply('웹 페이지가 꺼져 있어요 (config webPort)'); return true }
+      try { reply(cmd === 'webpass' ? webpassCommand(arg) : tunnelCommand(args)) } catch (err) { reply(err.message) }
       return true
   }
   return false
@@ -2953,78 +2933,24 @@ if (process.env.BOT_TEST) global.__botGlobal = { globalCommand, connectBot, disc
 
 // ---------- web status page ----------
 let guard = null; let tunnel = null
-function setTunnelWanted (on) { data.web = { ...(data.web || {}), tunnel: on }; saveData() }
-function startTunnel (by) {
-  if (!guard.hasPassword()) throw new Error(`먼저 웹 비밀번호를 정해주세요: 터미널에서 ${PREFIX}webpass <8글자 이상>`)
-  tunnel.bin = tunnel.bin || Tunnel.findBin(ROOT, config.cloudflaredPath)
-  tunnel.start()
-  setTunnelWanted(true)
-  log('info', `터널 켜기 (${by})`)
-  return '터널을 켜는 중이에요. 몇 초 뒤 주소가 나와요 (웹 페이지 / 로그)'
-}
+let tunnelPost, webpassCommand, tunnelCommand // (webSetup in webguard.js)
 if (config.webPort !== 0 || MANAGED) {
   // managed: an internal port on this PC only; the manager checks the password and forwards with BOT_WEB_KEY
   const port = MANAGED ? Number(process.env.BOT_WEB_PORT || 0) : config.webPort || 8080
   const host = MANAGED ? '127.0.0.1' : config.webHost || '127.0.0.1'
-  guard = new WebGuard({ get: () => data.web?.password || null, set: v => { data.web = { ...(data.web || {}), password: v }; saveData() } }, log)
-  // a new tunnel address (it changes every time the free tunnel starts): tell the Discord channel
-  let toldUrl = null
-  const onTunnelChange = info => {
-    if (info.state !== 'on' || !info.url || info.url === toldUrl) return
-    toldUrl = info.url
-    discordOut('web', `🌐 웹 페이지 주소${data.web?.tunnelToken ? '' : '가 바뀌었어요'}: ${info.url} (비밀번호로 로그인)`)
-  }
-  tunnel = new Tunnel({ port, bin: Tunnel.findBin(ROOT, config.cloudflaredPath), log, onChange: onTunnelChange, named: () => (data.web?.tunnelToken ? { token: data.web.tunnelToken, url: data.web.tunnelUrl } : null) })
-  if (data.web?.tunnel && guard.hasPassword() && !MANAGED) { try { tunnel.start() } catch (err) { log('warn', `터널을 못 켰어요: ${err.message}`) } }
+  const web = webSetup({ port, root: ROOT, cloudflaredPath: config.cloudflaredPath, prefix: PREFIX, log, web: () => data.web, setWeb: v => { data.web = v; saveData() }, announce: t => discordOut('web', t) })
+  ;({ guard, tunnel, tunnelPost, webpassCommand, tunnelCommand } = web)
+  if (!MANAGED) web.autoStart() // (under the manager this tunnel is never used: the manager has the one tunnel)
   const page = fs.readFileSync(path.join(ROOT, 'status.html'))
-  // JSON only: browsers must preflight a cross-site JSON POST, which this server never approves,
-  // so other websites can't change anything through your browser.
-  function readJson (req, res, handle) {
-    const json = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(obj)) }
-    if (!String(req.headers['content-type'] || '').startsWith('application/json')) return json(415, { error: 'JSON 으로 보내주세요' })
-    let body = ''
-    req.on('data', c => { body += c; if (body.length > 20000) req.destroy() })
-    req.on('end', () => {
-      try { json(200, handle(JSON.parse(body || '{}'))) } catch (err) { json(400, { error: err.message }) }
-    })
-  }
-  function readJsonAsync (req, res, handle) {
-    const json = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(obj)) }
-    if (!String(req.headers['content-type'] || '').startsWith('application/json')) return json(415, { error: 'JSON 으로 보내주세요' })
-    let body = ''
-    req.on('data', c => { body += c; if (body.length > 20000) req.destroy() })
-    req.on('end', async () => {
-      try { json(200, await handle(JSON.parse(body || '{}'))) } catch (err) { json(400, { error: err.message }) }
-    })
-  }
   const handler = (req, res) => {
     res.setHeader('x-frame-options', 'DENY')
     res.setHeader('referrer-policy', 'no-referrer')
-    const sendJson = (code, obj, headers = {}) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers }); res.end(JSON.stringify(obj)) }
+    const sendJson = (code, obj, headers = {}) => sendJsonTo(res, code, obj, headers)
     if (MANAGED) { // only the manager may talk to us (it did the login check)
       const key = Buffer.from(String(req.headers['x-bot-key'] || ''))
       const want = Buffer.from(String(process.env.BOT_WEB_KEY || ''))
       if (!want.length || key.length !== want.length || !require('crypto').timingSafeEqual(key, want)) return sendJson(403, { error: 'forbidden' })
-    } else if (req.url === '/api/login' && req.method === 'POST') {
-      if (!String(req.headers['content-type'] || '').startsWith('application/json')) return sendJson(415, { error: 'JSON 으로 보내주세요' })
-      if (!guard.hasPassword()) return sendJson(400, { error: '비밀번호가 정해지지 않았어요' })
-      let body = ''
-      req.on('data', c => { body += c; if (body.length > 2000) req.destroy() })
-      req.on('end', () => {
-        let pw = ''
-        try { pw = JSON.parse(body).password } catch {}
-        const r = guard.login(req, pw)
-        if (r.ok) sendJson(200, { ok: true }, { 'set-cookie': r.cookie }); else sendJson(r.retryAfterSec ? 429 : 401, { error: r.error })
-      })
-      return
-    }
-    if (!MANAGED && !guard.allowed(req)) {
-      if (!guard.hasPassword()) { res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' }); return res.end('비밀번호가 정해지지 않아서 외부에서는 열 수 없어요') }
-      if (req.url.startsWith('/api/')) return sendJson(401, { error: '로그인이 필요해요', login: true })
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
-      return res.end(LOGIN_PAGE)
-    }
-    if (req.url === '/api/logout' && req.method === 'POST') { guard.logout(req); return sendJson(200, { ok: true }, { 'set-cookie': 'botsid=; Path=/; Max-Age=0' }) }
+    } else if (guardRequest(guard, req, res, req.url, p => p.startsWith('/api/'))) return
     // the whole-world map (on our own; under the manager it answers these itself): tasks/mapper.js
     if (req.url.startsWith('/api/worldmap/')) { if (!current) { res.writeHead(503); return res.end() } return current.worldMapRequest(new URL(req.url, 'http://x'), res) }
     // the game's textures (item icons, mob textures for their faces): webassets.js
@@ -3038,7 +2964,7 @@ if (config.webPort !== 0 || MANAGED) {
     }
     // a terminal line (same as typing it in the bot's / manager's terminal): answers that come within a second
     if (req.url === '/api/console' && req.method === 'POST') {
-      return readJsonAsync(req, res, async b => {
+      return readJson(req, res, async b => {
         const replies = []
         terminalLine(String(b.line || ''), t => replies.push(String(t)))
         await new Promise(resolve => setTimeout(resolve, 1000))
@@ -3052,7 +2978,7 @@ if (config.webPort !== 0 || MANAGED) {
     if (req.url === '/api/disconnect' && req.method === 'POST') return readJson(req, res, () => { disconnectBot('웹'); return { ok: true, message: '접속을 끊었어요' } })
     if (req.url === '/api/account' && req.method === 'POST') {
       // Xbox account: { action: 'login' | 'cancel' | 'logout' }. Answers never contain tokens (see xboxaccount.js).
-      return readJsonAsync(req, res, async b => {
+      return readJson(req, res, async b => {
         switch (b.action) {
           case 'login': {
             const info = await account.startLogin('웹')
@@ -3065,11 +2991,7 @@ if (config.webPort !== 0 || MANAGED) {
       })
     }
     if (req.url === '/api/tunnel' && req.method === 'POST') {
-      return readJson(req, res, b => {
-        if (b.on) return { ok: true, message: startTunnel('웹') }
-        tunnel.stop(); setTunnelWanted(false)
-        return { ok: true, message: '터널을 껐어요' + (WebGuard.viaTunnel(req) ? ' (이 페이지도 곧 끊겨요)' : '') }
-      })
+      return readJson(req, res, b => tunnelPost(req, b))
     }
     if (req.url === '/api/items') { res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); return res.end(JSON.stringify({ items: itemChoices(), groups: RECOVER_GROUPS })) }
     if (req.url === '/api/status') {
@@ -3093,7 +3015,7 @@ if (config.webPort !== 0 || MANAGED) {
         settings: data.settings,
         settingsOwn: data.settingsOwn, commonSettings: !!commonSettings, managed: MANAGED,
         // the shared config.json values this bot uses and the ones it keeps its own (bots/<name>/config.json)
-        config: MANAGED ? { kinds: OWN_CONFIG_KEYS, values: Object.fromEntries(Object.keys(OWN_CONFIG_KEYS).map(k => [k, config[k] ?? null])), own: Object.fromEntries(Object.entries(readOwnConfig()).filter(([k]) => OWN_CONFIG_KEYS[k])) } : null,
+        config: MANAGED ? { kinds: CONFIG_KEYS, values: Object.fromEntries(Object.keys(CONFIG_KEYS).map(k => [k, config[k] ?? null])), own: Object.fromEntries(Object.entries(readOwnConfig()).filter(([k]) => CONFIG_KEYS[k])) } : null,
         mobCatalog: MOB_CATALOG.map(([id, ko, hostile]) => ({ id, ko, hostile })),
         watchCatalog: WATCH_CATALOG, watchSuggest: WATCH_SUGGEST, mobWatch: watchList,
         radiusRange: [RADIUS_MIN, RADIUS_MAX],

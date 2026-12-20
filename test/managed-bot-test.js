@@ -6,7 +6,7 @@ process.env.BOT_MANAGED = '1'
 process.env.BOT_ALIAS = '봇1'
 process.env.BOT_WEB_KEY = 'k'.repeat(48)
 const { loadBot, tester } = require('./mock')
-const m = loadBot({ port: 18094 })
+const m = loadBot({ port: 18104 })
 const { check, done } = tester(m.print)
 const fromManager = msg => process.emit('message', msg)
 const sentOf = (t, since = 0) => ipcOut.slice(since).filter(x => x.t === t)

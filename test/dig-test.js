@@ -1,7 +1,7 @@
 // Breaking one block / placing one under our feet (the pieces pit escape is built from), against a fake server
 // that does what the real 1.26.65 one did in live tests.  Run: node test/dig-test.js
 const { loadBot, tester } = require('./mock')
-const m = loadBot({ port: 18096 })
+const m = loadBot({ port: 18105 })
 const { check, done } = tester(m.print)
 const EMPTY = { network_id: 0 }
 const dirtItem = n => ({ network_id: 502, count: n, metadata: 0, has_stack_id: true, stack_id: 11, block_runtime_id: 0, extra: { has_nbt: false, can_place_on: [], can_destroy: [] } })
