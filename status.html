@@ -66,6 +66,21 @@
   #mapTip { min-height: 1.5em; font-size: 13px; font-variant-numeric: tabular-nums; margin-top: 6px; }
   .legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--muted); margin-top: 6px; }
   .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
+  /* blocks of what to do (tasks/plan.js) */
+  .plan { border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin-bottom: 10px; }
+  .plan .phead, .plan .pfoot, .pstep, .padd { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .plan input, .plan select { font: inherit; font-size: 13px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); min-width: 0; }
+  .plan .pname { font-weight: 600; width: 12em; }
+  .plan .psteps { margin: 8px 0; display: flex; flex-direction: column; gap: 4px; }
+  .pstep { border: 1px solid var(--line); border-left: 6px solid var(--pc, var(--muted)); border-radius: 6px; padding: 5px 8px; background: var(--bg); }
+  .pstep.on { outline: 2px solid var(--accent); }
+  .pstep .pn { font-variant-numeric: tabular-nums; color: var(--muted); width: 1.6em; }
+  .pstep .pk { font-weight: 600; min-width: 5.5em; }
+  .pstep .sp { flex: 1; }
+  .pstep button, .padd button, .plan .pfoot button { font-size: 12px; padding: 2px 8px; }
+  .pstep[data-t=go] { --pc: #3b82f6; } .pstep[data-t=take] { --pc: #f59e0b; } .pstep[data-t=put] { --pc: #a16207; }
+  .pstep[data-t=trade] { --pc: #10b981; } .pstep[data-t=wait] { --pc: #9ca3af; } .pstep[data-t=cmd] { --pc: #8b5cf6; }
+  .padd button { border-left: 4px solid var(--pc); }
   .addplace { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 12px; }
   .addplace input { padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; width: 80px; }
   .addplace #addName { width: 150px; }
@@ -529,6 +544,15 @@
       </dialog>
     </section>
 
+    <section class="card wide" id="planCard">
+      <h2>블록 계획 <span class="sub">(이 봇이 차례로 할 일 · 정한 간격마다 또는 지금 · 월드마다 따로 · 게임에서 !plan, !every)</span></h2>
+      <div class="sub" id="planRun"></div>
+      <div id="planList"></div>
+      <div class="padd"><button type="button" id="planNew">+ 새 계획</button><button type="button" class="primary" id="planSave" disabled>저장</button><span id="planMsg" class="sub"></span></div>
+      <div class="sub" style="margin-top:6px">블록은 위에서부터 하나씩 해요. 하나가 끝나야 다음으로 가요 · 꺼내기: 가방에 그만큼 더 생기게 꺼내요 · 넣기: 가진 것을 전부 넣어요 · 거래: 그 장소 근처의 주민마다 그 거래를 다 할 때까지 · 명령: 아무 !명령 (그 일이 끝나면 다음으로) · 정한 시간에 봇이 다른 일 중이면 끝날 때까지 기다려요</div>
+      <datalist id="planPlaces"></datalist>
+    </section>
+
     <section class="card wide" id="ownCfgCard" hidden>
       <h2>기본 설정 <span class="sub">(모든 봇 공통 값은 지도 탭 "공통 설정"에서 · 여기서 "이 봇만"을 켜면 이 봇은 따로)</span></h2>
       <div class="kv" id="ownCfg"></div>
@@ -771,6 +795,7 @@ async function refresh () {
   $('mobCount').textContent = b ? `보이는 엔티티 ${b.mobCount}개` : ''
   renderPlaces(d)
   renderChests(d)
+  renderPlans(d)
   $('stay').textContent = d.stay ? `자리 지키는 중: ${fmt(d.stay)}` : ''
   $('stayState').textContent = d.stay ? `지키는 자리: ${fmt(d.stay)}` : '지키는 자리 없음'
   list($('reminders'), (d.reminders || []).sort((x, y) => x.inMs - y.inMs).map(r => [r.text, `${dur(r.inMs)} 뒤`]), '예약된 알림이 없어요')
@@ -1561,6 +1586,91 @@ $('cmTunnelOff').onclick = async () => { if (!confirm('외부 접속(터널)을 
 setTimeout(() => { if (!MAP_ONLY) return; loadCommon(); setInterval(() => { if (!document.hidden && !$('commonCard').contains(document.activeElement)) { fetch('api/common', { cache: 'no-store' }).then(r => r.ok && r.json()).then(d => { if (!d) return; CM = { ...d }; renderCommon('discord'); renderCommon('web') }).catch(() => {}) } }, 15000) }, 600) // (MAP_ONLY is declared further down: after the whole script has run)
 
 // ---- connection / world / tunnel ----
+// ---- blocks of what to do (tasks/plan.js): a local copy is edited, "저장" sends the whole list ----
+const PT = { go: '가기', take: '꺼내기', put: '넣기', trade: '주민 거래', wait: '기다리기', cmd: '명령' }
+const PNEW = { go: { place: '' }, take: { chest: '', item: '', count: 64 }, put: { chest: '', item: '' }, trade: { area: '', prof: 'cleric', give: 'rotten_flesh', get: 'emerald', radius: 24 }, wait: { sec: 10 }, cmd: { line: '' } }
+let PL = null, planDirty = false, planShown = '', planData = null
+function planEdited () { planDirty = true; $('planSave').disabled = false; $('planMsg').textContent = '저장하지 않은 변경이 있어요' }
+function renderPlans (d) {
+  const P = d.plan; planData = d
+  const R = P?.running
+  $('planRun').textContent = !P ? '봇이 월드에 없어요' : R ? `지금: '${R.name}' ${R.i + 1}/${R.of} — ${R.step} (${dur(R.since)})` : ''
+  if (R && !$('planStop')) { const b = el('button', '', '멈추기'); b.id = 'planStop'; b.type = 'button'; b.style.marginLeft = '8px'; b.onclick = () => planPost({ action: 'stop' }); $('planRun').append(b) }
+  document.querySelectorAll('.pstep.on').forEach(x => x.classList.remove('on'))
+  if (R) document.querySelector(`.plan[data-id="${R.id}"] .pstep[data-i="${R.i}"]`)?.classList.add('on')
+  const pn = Object.keys(d.places || {}).sort()
+  if ($('planPlaces').dataset.k !== pn.join('|')) { $('planPlaces').dataset.k = pn.join('|'); $('planPlaces').replaceChildren(...pn.map(n => { const o = el('option'); o.value = n; return o })) }
+  if (!itemsLoadedAt) loadItems()
+  const sig = JSON.stringify(P?.plans || []) + Object.keys(d.chests || {}).join()
+  if (planDirty || planShown === sig) return
+  planShown = sig; PL = structuredClone(P?.plans || []); drawPlans()
+}
+function drawPlans () {
+  const box = $('planList'); box.replaceChildren()
+  if (!PL.length) box.append(el('div', 'empty', "계획이 없어요. '+ 새 계획'으로 만들어요"))
+  const chests = Object.keys(planData?.chests || {}).sort(); const profs = planData?.plan?.profs || { cleric: '성직자' }
+  PL.forEach((p, pi) => {
+    const card = el('div', 'plan'); card.dataset.id = p.id || ''
+    const head = el('div', 'phead')
+    const nm = el('input', 'pname'); nm.value = p.name || ''; nm.placeholder = '계획 이름'; nm.maxLength = 40; nm.oninput = () => { p.name = nm.value; planEdited() }
+    const unit = el('select'); for (const [v, t] of [['0', '예약 없음'], ['60000', '분마다'], ['3600000', '시간마다']]) { const o = el('option', '', t); o.value = v; unit.append(o) }
+    const n = el('input'); n.type = 'number'; n.min = 1; n.style.width = '4.5em'
+    const u = !p.every ? 0 : p.every % 3600000 === 0 ? 3600000 : 60000
+    unit.value = String(u); n.value = u ? p.every / u : ''; n.hidden = !u
+    const setEvery = () => { const k = Number(unit.value); n.hidden = !k; if (k && !n.value) n.value = 1; p.every = k ? Math.max(1, Number(n.value) || 1) * k : 0; planEdited() }
+    unit.onchange = setEvery; n.oninput = setEvery
+    const fail = el('select'); for (const [v, t] of [['stop', '실패하면 멈추기'], ['skip', '실패하면 건너뛰기']]) { const o = el('option', '', t); o.value = v; fail.append(o) }
+    fail.value = p.onFail || 'stop'; fail.onchange = () => { p.onFail = fail.value; planEdited() }
+    const info = el('span', 'sub', [p.every && p.next ? `다음: ${dur(p.next - Date.now())} 뒤` : '', p.last ? `지난번: ${p.last.text}` : ''].filter(Boolean).join(' · '))
+    head.append(nm, n, unit, fail, info)
+    const steps = el('div', 'psteps')
+    ;(p.steps || []).forEach((s, si) => {
+      const row = el('div', 'pstep'); row.dataset.t = s.type; row.dataset.i = si
+      const set = k => e => { s[k] = e.target.type === 'number' ? Number(e.target.value) : e.target.value; planEdited() }
+      const inp = (k, ph, { list, type = 'text', w } = {}) => { const x = el('input'); x.type = type; x.placeholder = ph; x.value = list === 'itemList' && s[k] ? itemText(s[k]) : s[k] ?? ''; if (list) x.setAttribute('list', list); if (w) x.style.width = w; x.oninput = set(k); return x }
+      const sel = (k, opts) => { const x = el('select'); for (const [v, t] of opts) { const o = el('option', '', t); o.value = v; x.append(o) } x.value = s[k] ?? ''; x.onchange = set(k); return x }
+      const chestSel = () => sel('chest', [['', '상자 고르기'], ...chests.map(c => [c, c]), ...(s.chest && !chests.includes(s.chest) ? [[s.chest, `${s.chest} (없음)`]] : [])])
+      const f = {
+        go: () => [inp('place', '장소 이름 또는 x y z', { list: 'planPlaces', w: '14em' })],
+        take: () => [chestSel(), el('span', '', '에서'), inp('item', '아이템', { list: 'itemList', w: '11em' }), inp('count', '개수', { type: 'number', w: '5em' }), el('span', '', '개')],
+        put: () => [chestSel(), el('span', '', '에'), inp('item', '아이템', { list: 'itemList', w: '11em' })],
+        trade: () => [inp('area', '장소', { list: 'planPlaces', w: '9em' }), el('span', '', '근처'), sel('prof', Object.entries(profs)), el('span', '', '에게'), inp('give', '줄 것 (비우면 아무거나)', { list: 'itemList', w: '10em' }), el('span', '', '→'), inp('get', '받을 것', { list: 'itemList', w: '8em' }), el('span', '', '반경'), inp('radius', '24', { type: 'number', w: '4em' })],
+        wait: () => [inp('sec', '초', { type: 'number', w: '5em' }), el('span', '', '초')],
+        cmd: () => [el('span', '', '!'), inp('line', 'route a, b · chest go 창고 · sleep …', { w: '18em' })]
+      }[s.type]
+      const mv = (t, dir) => { const b = el('button', '', t); b.type = 'button'; b.onclick = () => { const j = si + dir; if (j < 0 || j >= p.steps.length) return; [p.steps[si], p.steps[j]] = [p.steps[j], p.steps[si]]; planEdited(); drawPlans() }; return b }
+      const del = el('button', 'danger', '✕'); del.type = 'button'; del.title = '이 블록 지우기'; del.onclick = () => { p.steps.splice(si, 1); planEdited(); drawPlans() }
+      row.append(el('span', 'pn', `${si + 1}`), el('span', 'pk', PT[s.type] || s.type), ...(f ? f() : []), el('span', 'sp'), mv('↑', -1), mv('↓', 1), del)
+      steps.append(row)
+    })
+    const add = el('div', 'padd'); add.append(el('span', 'sub', '블록 넣기:'))
+    for (const t of Object.keys(PT)) { const b = el('button', '', `+ ${PT[t]}`); b.type = 'button'; b.onclick = () => { (p.steps = p.steps || []).push({ type: t, ...structuredClone(PNEW[t]) }); planEdited(); drawPlans() }; add.append(b); b.classList.add('pstep'); b.dataset.t = t }
+    const foot = el('div', 'pfoot')
+    const run = el('button', 'primary', '지금 하기'); run.type = 'button'; run.disabled = !p.id; run.title = p.id ? '저장된 이 계획을 지금 해요' : '먼저 저장해 주세요'
+    run.onclick = () => planPost({ action: 'run', id: p.id })
+    const rm = el('button', 'danger', '계획 지우기'); rm.type = 'button'; rm.onclick = () => { if (!confirm(`'${p.name || '이름 없음'}' 계획을 지울까요? (저장해야 지워져요)`)) return; PL.splice(pi, 1); planEdited(); drawPlans() }
+    foot.append(run, rm)
+    card.append(head, steps, add, foot)
+    box.append(card)
+  })
+}
+// item fields: typed names → ids (resolveItem: the chest picker's)
+function planForSave () {
+  return PL.map(p => ({ ...p, steps: (p.steps || []).map(s => {
+    const o = { ...s }
+    for (const k of ['item', 'give', 'get']) if (o[k]) { const r = resolveItem(o[k]); if (r.error) throw new Error(`'${p.name}' ${PT[s.type]}: ${r.error}`); o[k] = r.id }
+    return o
+  }) }))
+}
+async function planPost (body) {
+  try { const r = await post('api/plans', body); $('planMsg').textContent = r.message || ''; return r } catch (err) { $('planMsg').textContent = err.message; return null }
+}
+$('planNew').onclick = () => { PL = PL || []; PL.push({ name: `계획 ${PL.length + 1}`, every: 0, onFail: 'stop', steps: [] }); planEdited(); drawPlans() }
+$('planSave').onclick = async () => {
+  let plans; try { plans = planForSave() } catch (err) { $('planMsg').textContent = err.message; return }
+  const r = await planPost({ action: 'save', plans })
+  if (r) { planDirty = false; $('planSave').disabled = true; planShown = ''; PL = r.plans; drawPlans() }
+}
 async function post (url, body) {
   const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) })
   const res = await r.json().catch(() => ({}))
@@ -1730,7 +1840,13 @@ loadBots()
 setInterval(loadBots, 3000)
 const noBotPage = () => !currentBot && !$('botbar').hidden // several bots but none chosen: no bot to ask
 if (!MAP_ONLY) refresh()
-setInterval(() => { if (!noBotPage() && !MAP_ONLY) refresh() }, 2000)
+// a drop-down open: no redrawing meanwhile — the cards above it change height, the page moves and the browser closes
+// the list before a choice is made (live: the plan blocks' selects). Until it's chosen / left, at most 15s.
+let selectHold = 0
+document.addEventListener('focusin', e => { if (e.target.tagName === 'SELECT') selectHold = Date.now() + 15000 })
+document.addEventListener('change', e => { if (e.target.tagName === 'SELECT') selectHold = 0 }, true)
+document.addEventListener('focusout', e => { if (e.target.tagName === 'SELECT') selectHold = 0 })
+setInterval(() => { if (!noBotPage() && !MAP_ONLY && Date.now() >= selectHold) refresh() }, 2000)
 
 // ---- the map tab: the chosen world's places and chests (the manager keeps them per world; changes go through a bot
 // of ours in that world — the one chosen under "이동할 봇", which is also the one that walks / teleports there) ----

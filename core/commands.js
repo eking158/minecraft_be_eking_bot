@@ -26,7 +26,7 @@ module.exports = function install (bot) {
         reply(`타기: ${bot.PREFIX}ride [보트|마인카트|말|당나귀|노새|돼지|낙타|라마|스트라이더|...] (근처에 보이는 것에 타기, 기본 보트), ${bot.PREFIX}ride leave (내리기), 보트 조종은 ${bot.PREFIX}boat`)
         reply(`상태: ${bot.PREFIX}status (한눈에 보기), ${bot.PREFIX}health (체력·배고픔·공기), ${bot.PREFIX}air (공기방울)`)
         reply(`블록: ${bot.PREFIX}block [x y z], ${bot.PREFIX}find <블록> [반경], ${bot.PREFIX}world, ${bot.PREFIX}biome [이름|all|alert on/off], ${bot.PREFIX}sleep [반경], ${bot.PREFIX}wake`)
-        reply(`정보: ${bot.PREFIX}pos, ${bot.PREFIX}where <이름>, ${bot.PREFIX}players, ${bot.PREFIX}time, ${bot.PREFIX}health, ${bot.PREFIX}inv [all|log], ${bot.PREFIX}remind <10m> <내용>, ${bot.PREFIX}reminders`)
+        reply(`정보: ${bot.PREFIX}pos, ${bot.PREFIX}where <이름>, ${bot.PREFIX}players, ${bot.PREFIX}time, ${bot.PREFIX}health, ${bot.PREFIX}inv [all|log], ${bot.PREFIX}remind <10m> <내용>, ${bot.PREFIX}reminders, ${bot.PREFIX}every <1h> <명령> (예약, off <번호|all>), ${bot.PREFIX}plan [run|show|del|stop] (웹에서 만든 블록 계획)`)
         reply(`먹기: ${bot.PREFIX}eat (지금 먹기), ${bot.PREFIX}autoeat [on|off|<배고픔 기준>] / 버리기: ${bot.PREFIX}drop <아이템> [개수|all], ${bot.PREFIX}drop slot <칸> [개수]`)
         reply(`방어구: ${bot.PREFIX}armor (입은 것 보기), ${bot.PREFIX}armor on|off (더 좋은 방어구를 받으면 알아서 입기, 기본 켜짐)`)
         reply(`상자: ${bot.PREFIX}chest (목록), ${bot.PREFIX}chest add <이름> [x y z], ${bot.PREFIX}chest put <이름> <아이템...>, ${bot.PREFIX}chest take <이름> <아이템> <개수>, ${bot.PREFIX}chest go <이름> (가서 넣고 빼기), del/unput/untake/show`)
@@ -561,6 +561,7 @@ module.exports = function install (bot) {
         bot.state.sleepTask = null // also cancels walking to a bed
         bot.state.nav = null
         bot.state.dig = null; bot.state.place = null
+        bot.stopPlan(`${bot.withI(from || '터미널')} ${bot.PREFIX}stop`)
         reply(bot.stayHere() ? `이동을 멈췄어요 (자리 지키기는 계속돼요. 끄려면 ${bot.PREFIX}unstay)` : '이동을 멈췄어요')
         bot.log('info', '이동 중지')
         break
@@ -858,6 +859,12 @@ module.exports = function install (bot) {
         bot.log('info', `알림 예약 (${bot.formatDuration(ms)} 뒤): ${text}`)
         break
       }
+      case 'every': case '예약': // !every 1h route a, b (tasks/plan.js)
+        bot.everyCmd(args, from, reply)
+        break
+      case 'plan': case '계획': // blocks of what to do (made on the web page): tasks/plan.js
+        bot.planCmd(args, from, reply)
+        break
       case 'reminders': {
         const list = bot.data.reminders.map(r => `${r.text}(${bot.formatDuration(r.due - Date.now())} 뒤)`)
         reply(list.length ? `예약된 알림: ${list.join(', ')}` : '예약된 알림이 없어요')

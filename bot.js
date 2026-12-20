@@ -928,6 +928,11 @@ async function start () {
     get nextToWalkable () { return nextToWalkable },
     get notify () { return notify },
     get watchCmd () { return watchCmd },
+    get everyCmd () { return everyCmd },
+    get planCmd () { return planCmd },
+    get stopPlan () { return stopPlan },
+    get PROFS () { return PROFS },
+    get handleCommand () { return handleCommand },
     get roadBlocksCmd () { return roadBlocksCmd },
     get onlyDefend () { return onlyDefend },
     get onTheMove () { return onTheMove },
@@ -2014,6 +2019,7 @@ async function start () {
     ['활 쏘기', { show: 'action', active: () => state.bow, tags: ['holdsShield'] }],
     ['보트', { show: 'hidden', active: () => state.boat, tags: ['holdsShield'] }], // (getting on: the BoardJob / BoatTripJob show it)
     ['타고 있음', { order: 12, text: () => { const b = state.boat; return b.kind ? `${rideLabel(b)} 타는 중` : b.target ? `보트로 (${Math.round(b.target.x)}, ${Math.round(b.target.z)}) 가는 중` : '보트에 타 있어요' }, active: () => state.boat?.riding && !state.boatTrip }], // (sitting in it: a state of the body, not a job; shown only)
+    ['블록 계획', { order: 3, text: () => planText(), active: () => state.plan, tags: ['work'] }], // (tasks/plan.js; !stop stops it, not cancelTasks: its steps cancel what went before)
     ['자리 지키기', { order: 99, alone: true, text: () => '자리 지키는 중', active: () => stayHere() && !state.road, tags: ['holdsHunt', 'letsDefend'], priority: 10 }]
   ]) brain.track(new Tracked(name, o))
   if (process.env.BOT_TEST) global.__botBrain = brain
@@ -2077,7 +2083,7 @@ async function start () {
   const { ROAD_JUNK, cobbleCount, digWalkTo, inRoad, noteTrail, roadCell, roadHere, roadNeeds, roadStatus, setupRoad, stopRoad } = require('./tasks/road')(bot)
 
   const { deadlyDrop, startSuicide, suicidePlan, suicideTick } = require('./tasks/suicide')(bot)
-  const { craftCommand, finishTradeRequest, listVillagers, startTradeRun, tradeLook, tradeSchedule, tradeSettings } = require('./tasks/trade')(bot)
+  const { PROFS, craftCommand, finishTradeRequest, listVillagers, startTradeRun, tradeLook, tradeSchedule, tradeSettings } = require('./tasks/trade')(bot)
   const { mapTick, worldMapRequest } = require('./tasks/mapper')(bot)
 
   // a new order / !stop: what each task does is in its row of the task table (brain.track, near busyOtherwise)
@@ -2090,6 +2096,7 @@ async function start () {
   const { ExploreJob, parseStops, startExplore, startRoute, teleportTo } = require('./tasks/explore')(bot)
 
   const { handleCommand } = require('./core/commands')(bot)
+  const { everyCmd, planCmd, planStatus, planText, planTick, planWeb, stopPlan } = require('./tasks/plan')(bot)
 
   // ---- periodic checks: day/night, mobs near players, stay spot ----
   function checkTime () {
@@ -2186,7 +2193,7 @@ async function start () {
 
   function checkStay () {
     const spot = stayHere()
-    if (!spot || followTarget || gotoTarget || Date.now() < state.stayCooldownUntil) return
+    if (!spot || followTarget || gotoTarget || state.plan || Date.now() < state.stayCooldownUntil) return // (a plan: back once it ends)
     if ((spot.dim || 'overworld') !== state.world.dimension || state.portalTrip || state.road) return // the spot is in the other dimension / busy
     const d = dist2d(state.me.pos, spot)
     if (d <= 2) return
@@ -2221,6 +2228,7 @@ async function start () {
     [10n, 0n, () => closeDoorsBehind()],
     [20n, 10n, () => checkBiomes()], // (exploring: the ExploreJob's tick)
     [20n, 15n, () => tradeSchedule()], // (!trade on: the twice-a-day trading round)
+    [5n, 2n, () => planTick()], // (blocks of what to do, one after another, and when they're due: tasks/plan.js)
     [100n, 37n, () => mapTick()], // (the whole-world map: changed chunks, every 5s)
     [100n, 61n, () => idleTrapCheck()], // (standing about, walled into a box: dig out, every 5s)
     // (getting on a boat, crossing water by boat: the BoardJob / BoatTripJob, every tick)
@@ -2526,6 +2534,8 @@ async function start () {
     watchSay,
     runCommand,
     handleCommand,
+    planStatus,
+    planWeb,
     name: () => myName(),
     blockAt: (x, y, z) => state.world.blockAt(x, y, z),
     // a top-down map around the bot for the web page (asked for: a way to see what the bots see). Each cell: the first
@@ -3012,6 +3022,7 @@ if (config.webPort !== 0 || MANAGED) {
         chestsVersion: data.chestsVersion,
         stay: stayHere(),
         reminders: data.reminders.map(r => ({ text: r.text, who: r.who, inMs: r.due - Date.now() })),
+        plan: current ? current.planStatus() : null, // (blocks of what to do: tasks/plan.js)
         settings: data.settings,
         settingsOwn: data.settingsOwn, commonSettings: !!commonSettings, managed: MANAGED,
         // the shared config.json values this bot uses and the ones it keeps its own (bots/<name>/config.json)
@@ -3092,6 +3103,11 @@ if (config.webPort !== 0 || MANAGED) {
           }
           default: throw new Error('알 수 없는 작업이에요')
         }
+      })
+    } else if (req.url === '/api/plans' && req.method === 'POST') { // { action: 'save', plans } | { action: 'run', id } | { action: 'stop' }
+      readJson(req, res, body => {
+        if (!current) throw new Error('봇이 월드에 없어요')
+        return current.planWeb(body)
       })
     } else if (req.url === '/api/places' && req.method === 'POST') {
       readJson(req, res, body => {

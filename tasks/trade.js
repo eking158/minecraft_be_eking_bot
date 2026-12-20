@@ -279,9 +279,9 @@ module.exports = function install (bot) {
   // used up or we run out, close) → deposit (emeralds into the dest chest) → done, with a report
   const PHASE_KO = { fetch: '재료 꺼내는 중', craft: '금 주괴 만드는 중', walk: '상점으로 가는 중', next: '성직자 찾는 중', approach: '성직자에게 가는 중', open: '거래 창 여는 중', trade: '거래하는 중', deposit: '에메랄드 넣는 중' }
   class TradeRunJob extends Job {
-    constructor (R) {
+    constructor (R, O) {
       super('주민 거래', { everyTicks: 5, offset: 3 })
-      this.R = R; this.order = 4
+      this.R = R; this.O = O; this.order = 4
       this.ph = new Phases({
         fetch: { enter: () => this.fetch() },
         craft: { tick: () => this.craft() },
@@ -301,16 +301,16 @@ module.exports = function install (bot) {
     }
 
     exit (result) { closeTrade(); if (bot.gotoTarget?.trade) { bot.gotoTarget = null; bot.state.nav = null } if (result === 'cancelled') bot.log('info', '주민 거래 중지') }
-    status () { return `주민 거래: ${PHASE_KO[this.ph.name] || this.ph.name} (성직자 ${this.R.done.size}명, 에메랄드 ${this.R.emeralds}개)` }
+    status () { return `주민 거래: ${PHASE_KO[this.ph.name] || this.ph.name} (${this.O.profKo} ${this.R.done.size}명, ${bot.itemLabel(this.O.sell)} ${this.R.emeralds}개)` }
 
     // a chest job on top of us; when it ends we hear it here
     resume (child) { if (this.ph.name === 'fetch') this.fetchNext(); else if (this.ph.name === 'deposit') this.ph.go('done') }
 
     // each source chest in turn (live: the flesh and the gold blocks were in different chests), taking what's still
     // short of the carry amounts (the chest job counts what we already hold)
-    fetch () { this.R.sources = sourceList().filter(n => bot.findChestName(n)); this.R.srcI = 0; if (!this.R.sources.length) bot.log('trade', '재료 상자가 정해지지 않았어요: 가진 것으로만 거래해요'); setTimeout(() => this.ph.name === 'fetch' && this.fetchNext(), 0) }
+    fetch () { this.R.sources = this.O.sources.filter(n => bot.findChestName(n)); this.R.srcI = 0; if (!this.R.sources.length) bot.log('trade', '재료 상자가 정해지지 않았어요: 가진 것으로만 거래해요'); setTimeout(() => this.ph.name === 'fetch' && this.fetchNext(), 0) }
     fetchNext () {
-      const s = S(); const R = this.R
+      const s = this.O; const R = this.R
       const enough = count('rotten_flesh') >= s.flesh && count('gold_block') + Math.floor(count('gold_ingot') / 9) >= s.goldBlocks
       if (R.srcI >= R.sources.length || enough) return this.ph.go('craft')
       const name = bot.findChestName(R.sources[R.srcI++]); const c = bot.data.chests[name]
@@ -321,7 +321,7 @@ module.exports = function install (bot) {
     craft () {
       const R = this.R
       if (R.crafting) return
-      if (!count('gold_block') || R.craftFailed) return this.ph.go('walk')
+      if (!this.O.craft || !count('gold_block') || R.craftFailed) return this.ph.go('walk')
       R.crafting = true
       craftGoldIngots((ok, why) => {
         R.crafting = false
@@ -331,8 +331,8 @@ module.exports = function install (bot) {
     }
 
     walk () {
-      const R = this.R; const c = areaCenter()
-      if (!c) return { result: 'failed', why: `상점 장소 '${S().area}'가 저장돼 있지 않아요 (${bot.PREFIX}save ${S().area})` }
+      const R = this.R; const c = areaCenter(this.O.area)
+      if (!c) return { result: 'failed', why: `상점 장소 '${this.O.area}'가 저장돼 있지 않아요 (${bot.PREFIX}save ${this.O.area})` }
       if (bot.dist2d(bot.state.me.pos, c) <= 6 && Math.abs(bot.toFeet(bot.state.me.pos).y - c.y) < 4) { if (bot.gotoTarget) { bot.gotoTarget = null; bot.state.nav = null } return this.ph.go('next') }
       if (bot.gotoTarget) return
       if (R.walks++ >= 3) return this.ph.go('next') // (as close as we got: look from here)
@@ -341,18 +341,18 @@ module.exports = function install (bot) {
 
     // the nearest cleric we haven't done (or a villager we don't know yet, when we don't know the clerics' value)
     next () {
-      const R = this.R; const c = areaCenter() || bot.toFeet(bot.state.me.pos); const s = S()
-      if (!count('rotten_flesh') && !count('gold_ingot')) return this.ph.go('deposit')
+      const R = this.R; const O = this.O; const c = areaCenter(O.area) || bot.toFeet(bot.state.me.pos); const s = O
+      if (O.buys && ![...O.buys].some(n => count(n))) return this.ph.go('deposit')
       const me = bot.toFeet(bot.state.me.pos)
       let best = null
       for (const [id, mob] of bot.state.mobs) {
         if (!isVillager(mob) || R.done.has(id) || R.skip.has(id)) continue
         if (bot.dist2d(mob.pos, c) > s.radius || Math.abs(mob.pos.y - c.y) > s.height) continue
-        if (bot.data.clericVariant != null && mob.variant != null && mob.variant !== bot.data.clericVariant) continue
+        if (O.cleric && bot.data.clericVariant != null && mob.variant != null && mob.variant !== bot.data.clericVariant) continue
         const d = bot.dist3d(mob.pos, me) + Math.abs(mob.pos.y - me.y) * 2 // (floors count extra: same floor first)
         if (!best || d < best.d) best = { id, d }
       }
-      if (!best) { bot.log('trade', `더 거래할 성직자가 없어요 (거래한 성직자 ${R.done.size}명)`); return this.ph.go('deposit') }
+      if (!best) { bot.log('trade', `더 거래할 ${bot.withI(O.profKo)} 없어요 (거래한 ${O.profKo} ${R.done.size}명)`); return this.ph.go('deposit') }
       R.target = best.id; R.seen.add(best.id)
       this.ph.go('approach')
     }
@@ -372,7 +372,7 @@ module.exports = function install (bot) {
       const R = this.R; const T = bot.state.trade
       if (T?.villagerId === R.target && T.windowId != null) {
         noteProfession(bot.state.mobs.get(R.target), T)
-        if (!isCleric(T)) { bot.log('trade', `성직자가 아니에요 (${T.displayName}): 다음`); closeTrade(); R.skip.add(R.target); return this.ph.go('next') }
+        if (!this.O.isProf(T)) { bot.log('trade', `${bot.withI(this.O.profKo)} 아니에요 (${T.displayName}): 다음`); closeTrade(); R.skip.add(R.target); return this.ph.go('next') }
         R.offer = null
         return this.ph.go('trade')
       }
@@ -389,8 +389,9 @@ module.exports = function install (bot) {
       const R = this.R; const T = bot.state.trade
       if (R.waiting) return
       if (!T || T.windowId == null || T.closedByServer) { R.done.add(R.target); return this.ph.go('next') }
-      const o = T.offers.find(x => x.buyA && BUYS.has(x.buyA.name) && !x.buyB?.name && x.sell?.name === 'emerald' && x.uses < x.maxUses && !R.badOffer.has(`${R.target}:${x.i}`) && count(x.buyA.name) >= priceA(x))
-      if (!o) { R.done.add(R.target); bot.log('trade', `성직자 ${R.target}: 거래 끝`); closeTrade(); return this.ph.go('next') }
+      const O = this.O
+      const o = T.offers.find(x => x.buyA && (!O.buys || O.buys.has(x.buyA.name)) && !x.buyB?.name && x.sell?.name === O.sell && x.uses < x.maxUses && !R.badOffer.has(`${R.target}:${x.i}`) && count(x.buyA.name) >= priceA(x))
+      if (!o) { R.done.add(R.target); bot.log('trade', `${O.profKo} ${R.target}: 거래 끝`); closeTrade(); return this.ph.go('next') }
       R.waiting = true
       tradeOnce(o, (ok, why) => {
         R.waiting = false
@@ -399,35 +400,48 @@ module.exports = function install (bot) {
     }
 
     deposit () {
-      const s = S(); const name = bot.findChestName(s.dest)
+      const O = this.O; const name = O.dest && bot.findChestName(O.dest)
       closeTrade()
-      if (!name) { bot.log('trade', `에메랄드 상자 '${s.dest}'가 없어요: 에메랄드는 가지고 있어요`); return setTimeout(() => this.ph.name === 'deposit' && this.ph.go('done'), 0) }
-      if (!count('emerald')) return setTimeout(() => this.ph.name === 'deposit' && this.ph.go('done'), 0)
+      if (!name) { if (O.dest) bot.log('trade', `에메랄드 상자 '${O.dest}'가 없어요: 에메랄드는 가지고 있어요`); return setTimeout(() => this.ph.name === 'deposit' && this.ph.go('done'), 0) }
+      if (!count(O.sell)) return setTimeout(() => this.ph.name === 'deposit' && this.ph.go('done'), 0)
       const c = bot.data.chests[name]
-      bot.startChestJob({ name, pos: { x: c.x, y: c.y, z: c.z }, c: { ...c, put: ['emerald'], take: {} }, reply: msg => bot.log('trade', `[에메랄드 상자] ${msg}`) }, { parent: this })
+      bot.startChestJob({ name, pos: { x: c.x, y: c.y, z: c.z }, c: { ...c, put: [O.sell], take: {} }, reply: msg => bot.log('trade', `[에메랄드 상자] ${msg}`) }, { parent: this })
     }
   }
   const sourceList = () => String(S().source || '').split(',').map(x => x.trim()).filter(Boolean)
-  function areaCenter () {
-    const s = S(); const key = bot.findPlaceName(s.area) || s.area
+  function areaCenter (area) {
+    const key = bot.findPlaceName(area) || area
     const p = bot.data.bookmarks?.[key]
     return p ? { x: p.x, y: p.y, z: p.z } : null
   }
-  const summary = R => `성직자 ${R.done.size}명, 에메랄드 ${R.emeralds}개${Object.keys(R.used).length ? ` (${Object.entries(R.used).map(([n, c]) => `${bot.itemLabel(n)} ${c}개`).join(', ')} 씀)` : ''}${R.ingotsMade ? `, 금 주괴 ${R.ingotsMade}개 만듦` : ''}`
-  function startTradeRun (reply, { auto = false } = {}) {
-    if (bot.state.tradeRun) { reply('이미 주민 거래 중이에요'); return }
+  const summary = (R, O) => `${O.profKo} ${R.done.size}명, ${bot.itemLabel(O.sell)} ${R.emeralds}개${Object.keys(R.used).length ? ` (${Object.entries(R.used).map(([n, c]) => `${bot.itemLabel(n)} ${c}개`).join(', ')} 씀)` : ''}${R.ingotsMade ? `, 금 주괴 ${R.ingotsMade}개 만듦` : ''}`
+  // the !trade settings as a trading round's options (opts: another round — a plan's trade step: tasks/plan.js)
+  const PROFS = { cleric: '성직자', librarian: '사서', farmer: '농부', fisherman: '어부', fletcher: '화살 제작자', shepherd: '양치기', butcher: '도살업자', cartographer: '지도 제작자', armorer: '갑옷 제작자', toolsmith: '도구 대장장이', weaponsmith: '무기 대장장이', leatherworker: '가죽 세공인', mason: '석공', any: '주민' }
+  function tradeOpts (o = null) {
+    const s = S()
+    if (!o) return { sources: sourceList(), dest: s.dest, area: s.area, radius: s.radius, height: s.height, flesh: s.flesh, goldBlocks: s.goldBlocks, buys: BUYS, sell: 'emerald', craft: true, cleric: true, isProf: isCleric, profKo: '성직자' }
+    const prof = PROFS[o.prof] ? o.prof : 'cleric'
+    const re = new RegExp(`${prof}|${PROFS[prof]}`, 'i')
+    return { sources: [], dest: '', area: o.area, radius: o.radius || 24, height: o.height || 8, flesh: 0, goldBlocks: 0, buys: o.give ? new Set([o.give]) : null, sell: o.get || 'emerald', craft: o.give === 'gold_ingot', cleric: prof === 'cleric', isProf: prof === 'any' ? () => true : T => re.test(T?.displayName || ''), profKo: PROFS[prof] }
+  }
+  // onDone(result, why, message): for a plan's trade step
+  function startTradeRun (reply, { auto = false, opts = null, onDone = null } = {}) {
+    if (bot.state.tradeRun) { reply('이미 주민 거래 중이에요'); onDone?.('failed', '이미 주민 거래 중이에요'); return }
+    const O = tradeOpts(opts)
     const R = bot.state.tradeRun = { startedAt: Date.now(), done: new Set(), skip: new Set(), seen: new Set(), badOffer: new Set(), emeralds: 0, used: {}, ingotsMade: 0, auto }
     bot.cancelTasks()
-    bot.brain.start(new TradeRunJob(R), {
+    bot.brain.start(new TradeRunJob(R, O), {
       onEnd: ({ result, why }) => {
         bot.state.tradeRun = null; closeTrade()
-        const msg = result === 'done' ? `주민 거래 끝: ${summary(R)}` : result === 'cancelled' ? '' : (why || `주민 거래 실패: ${summary(R)}`)
+        const msg = result === 'done' ? `주민 거래 끝: ${summary(R, O)}` : result === 'cancelled' ? '' : (why || `주민 거래 실패: ${summary(R, O)}`)
+        onDone?.(result, why, msg)
         if (!msg) return
         if (!auto) bot.log('trade', msg) // (an automatic round's reply is the log already)
         reply(msg); if (auto) bot.notify(msg)
       }
     })
-    reply(`주민 거래 시작: '${S().source || '(재료 상자 없음)'}' 상자에서 재료를 꺼내 '${S().area}' 의 성직자와 거래하고 '${S().dest || '(상자 없음)'}' 상자에 에메랄드를 넣을게요`)
+    if (opts) reply(`주민 거래 시작: '${O.area}' 의 ${O.profKo}에게 ${bot.withEul(O.buys ? bot.itemLabel([...O.buys][0]) : '가진 것')} 주고 ${bot.withEul(bot.itemLabel(O.sell))} 받을게요`)
+    else reply(`주민 거래 시작: '${S().source || '(재료 상자 없음)'}' 상자에서 재료를 꺼내 '${S().area}' 의 성직자와 거래하고 '${S().dest || '(상자 없음)'}' 상자에 에메랄드를 넣을게요`)
   }
 
   // ---- twice a day ----
@@ -468,5 +482,5 @@ module.exports = function install (bot) {
     bot.log('trade', `주민 ${list.length}명: ${list.map(v => `${v.id} 직업값 ${v.mob.variant ?? '?'} ${bot.fmt(v.mob.pos)} ${v.d.toFixed(0)}m`).join(' | ')}`)
     reply(`주민 ${list.length}명${cv != null ? ` (성직자 ${list.filter(v => v.mob.variant === cv).length}명)` : ''}, 가까운 곳: ${list.slice(0, 5).map(v => `${bot.fmt(v.mob.pos)} 직업값 ${v.mob.variant ?? '?'}`).join(', ')}`)
   }
-  return { craftCommand, finishTradeRequest, listVillagers, startTradeRun, tradeLook, tradeSchedule, tradeSettings }
+  return { PROFS, craftCommand, finishTradeRequest, listVillagers, startTradeRun, tradeLook, tradeSchedule, tradeSettings }
 }
