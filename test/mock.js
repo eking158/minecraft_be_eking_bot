@@ -5,11 +5,12 @@
 const path = require('path'); const fs = require('fs'); const os = require('os'); const { EventEmitter } = require('events')
 const BOT = path.join(__dirname, '..')
 
-function loadBot ({ port = 18090, config = {} } = {}) {
+function loadBot ({ port = 18090, config = {}, data = null } = {}) { // data: a data.json to start from (as after a restart)
   const r = m => require.resolve(m, { paths: [BOT] })
   const { createSerializer, createDeserializer } = require(r('bedrock-protocol/src/transforms/serializer'))
   const ser = createSerializer('1.26.60'); const des = createDeserializer('1.26.60')
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'botmock-'))
+  if (data) fs.writeFileSync(path.join(tmp, 'data.json'), JSON.stringify(data))
   process.env.BOT_MAP_DIR = path.join(tmp, 'worldmaps') // (the whole-world map: not into the real worldmaps/)
   const DATA = path.join(BOT, 'data.json'); const CONF = path.join(BOT, 'config.json')
   const oR = fs.readFileSync; const oW = fs.writeFileSync; const oA = fs.appendFileSync

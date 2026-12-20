@@ -760,8 +760,10 @@ async function listWorlds (force) {
   shared.worlds = { at: Date.now(), list: sessions.map(worldInfo) }
   return shared.worlds.list
 }
+// (data.offline: kept, so a restart — the bot's or the manager's — leaves a bot that was told to leave out; asked 2026-12-20)
 function disconnectBot (by) {
   shared.offline = true
+  if (!data.offline) { data.offline = true; saveData() }
   if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null }
   log('info', `접속 끊기 요청 (${by})`)
   if (current) current.leave('접속 끊기')
@@ -778,6 +780,7 @@ function connectBot (host, by) {
   log('info', `접속 요청 (${by}): ${target || '열려 있는 첫 월드'}`)
   const wasOffline = shared.offline
   shared.offline = false
+  if (data.offline) { delete data.offline; saveData() }
   const sameWorld = shared.connected && (!target || (shared.host || '').toLowerCase() === target.toLowerCase())
   if (sameWorld) return `이미 ${shared.host} 님의 월드에 있어요`
   if (current || shared.client) { // in (or joining) another world: leave it, then join the chosen one
@@ -799,6 +802,7 @@ const AUTH_OPTIONS = { authTitle: Titles.MinecraftNintendoSwitch, deviceType: 'N
 function rejoinAsNewAccount (by) {
   shared.worlds = null // the friend list belongs to the old account
   shared.offline = false
+  if (data.offline) { delete data.offline; saveData() }
   log('info', `계정이 바뀌어서 다시 접속해요 (${by})`)
   if (current || shared.client) {
     shared.switchNow = true
@@ -3222,4 +3226,4 @@ process.on('SIGINT', shutdown)
 process.on('SIGTERM', shutdown)
 process.on('uncaughtException', err => log('error', err.stack || err.message))
 process.on('unhandledRejection', err => log('error', `처리되지 않은 오류: ${err?.stack || err}`))
-start()
+if (data.offline) { shared.offline = true; shared.status = 'offline'; log('info', `지난번에 접속을 끊어 둔 상태라 접속하지 않아요. 들어가려면 웹의 접속 버튼이나 ${PREFIX}connect`) } else start()

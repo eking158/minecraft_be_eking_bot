@@ -382,6 +382,7 @@ npm start
   - 웹에서 바꾼 계정은 `data.json` 의 `xbox` 에 기억돼서 `config.json` 의 `account` 보다 먼저 써요.
 - 이 명령어들은 **터미널에서만** 돼요 (게임 채팅엔 비밀번호가 보이니까): `!worlds`, `!connect [번호|친구 이름|auto]`,
   `!disconnect`, `!webpass`, `!tunnel on/off`.
+- 접속을 끊어 둔 봇(웹의 접속 끊기, `!disconnect`)은 봇이나 매니저를 다시 켜도 끊긴 채로 있어요(`data.json` 의 `offline`). 접속해 있던 봇은 고른 친구의 월드로 다시 들어가요. 접속 버튼이나 `!connect` 를 누르면 그 상태를 지워요.
 
 ## 봇 여러 개 (`npm run manager`)
 `node bot.js` 대신 `node manager.js` 로 켜면 봇 여러 개를 **웹 주소 하나, 디스코드 채널 하나**로 같이 관리해요.
