@@ -250,6 +250,7 @@
   .mcdlg::backdrop { background: rgba(0,0,0,.6); }
   .mcdlg [hidden] { display: none !important; }
   #commonCard [hidden] { display: none !important; }
+  .mtface { width: 16px; height: 16px; image-rendering: pixelated; vertical-align: -3px; margin-right: 6px; }
   .mcdlg h3 { font-size: 13px; margin: 10px 0 4px; color: #3f3f3f; }
   .dlghead { display: flex; align-items: center; gap: 10px; }
   .dlghead > div { flex: 1; min-width: 0; }
@@ -364,8 +365,13 @@
         <select id="mapFollowBot" class="maponlyshow" title="따라갈 봇"></select>
         <label title="봇 주변의 몹·플레이어·아이템·경로를 2초마다 새로 받아요"><input type="checkbox" id="mapOn" checked> 실시간</label>
         <label title="봇 주변 몇 블록까지 볼지 (지도에 점선 네모로 표시). 서버가 봇에게 약 160블록(10청크)까지 알려 줘요. 봇 페이지의 최신 블록은 64블록까지">반경 <select id="mapRadius"><option>16</option><option>32</option><option>48</option><option selected>64</option><option>96</option><option>128</option><option>160</option></select> 블록</label>
+        <button type="button" id="mobTotalBtn" title="봇마다 주변(고른 반경) 몹 수와 종류별 마릿수">현재 몹 토탈</button>
         <span id="mapInfo"></span>
       </div>
+      <dialog id="mobTotalDlg" class="mcdlg" aria-labelledby="mtTitle">
+        <div class="dlghead"><div><b id="mtTitle">현재 몹 토탈</b><div class="sub" id="mtSum"></div></div><button type="button" id="mtClose" title="닫기">✕</button></div>
+        <div id="mtBody"></div>
+      </dialog>
       <div id="mapSpawn" class="mapspawn maponlyshow" hidden title="고른 월드·보고 있는 차원에서 우리 봇들 주변에 보이는 몹을 한 마리씩 센 수예요. +@ 는 봇 주변이 아닌 곳의 몹: 봇이 못 봐서 셀 수 없어요. 200 은 Bedrock 전체 몹 한도: 돌아가는 청크(플레이어에게서 시뮬레이션 거리 6청크, 약 96블록 안)에 있는, 스폰 규칙이 있는 종류의 몹이 자연 스폰이든 아니든(번식·이름표·스폰 알) 다 들어가요. 주민·골렘·상인·벡스처럼 스폰 규칙이 없는 몹은 한도 밖. 안 사라짐: 플레이어가 멀어져도 남아서 한도를 계속 차지하는 몹. 서버가 알려 주지 않아서 이름표·길들임·목줄·번식, 원래 안 사라지는 종류, 봇이 보는 동안 아이템을 주웠는지, 플레이어 24블록 안에서 갑자기 나타났는지(스폰 알·명령어·번식)로 짐작해요. 번식해서 다 자란 동물은 구분 못 해요"><div id="mapSpawnTotal"></div><div id="mapSpawnSplit" class="sub"></div></div>
       <canvas id="map" width="760" height="760" aria-label="지도: 봇들이 다녀간 곳과 이 봇 주변" style="display:block;width:100%;max-width:760px;aspect-ratio:1/1;height:auto;border:2px solid #000;background:#1d1d1d;image-rendering:pixelated;cursor:grab;touch-action:none"></canvas>
       <div id="mapPick" class="mappick" hidden></div>
@@ -451,11 +457,6 @@
       <h2>주의할 몹</h2>
       <ul id="mobs"></ul>
       <div class="sub" id="mobCount" style="margin-top:6px"></div>
-      <div class="addplace"><button type="button" id="mobTotalBtn">현재 몹 토탈</button></div>
-      <dialog id="mobTotalDlg" class="mcdlg" aria-labelledby="mtTitle">
-        <div class="dlghead"><div><b id="mtTitle">현재 몹 토탈</b><div class="sub" id="mtSum"></div></div><button type="button" id="mtClose" title="닫기">✕</button></div>
-        <div id="mtBody"></div>
-      </dialog>
     </section>
 
     <section class="card wide" id="placesCard">
@@ -2509,25 +2510,35 @@ const mapDragEnd = e => {
 }
 cvMap.addEventListener('pointerup', mapDragEnd); cvMap.addEventListener('pointercancel', mapDragEnd)
 window.addEventListener('resize', drawMap)
-// ---- 현재 몹 토탈 (asked for 2026-12-20): every bot's mobs within 64 blocks, by kind, from each bot's api/map ----
-const MT_R = 64; const MT_KIND = { hostile: '적대', neutral: '중립', animal: '동물' }
+// ---- 현재 몹 토탈 (asked for 2026-12-20, on the map tab): every bot's mobs within the map's radius, by kind, from each bot's api/map ----
+// its face as on the map (that kind's, else the plain one, else the spawn egg), on a 16px canvas
+function mtFace (mob) {
+  const c = el('canvas', 'mtface'); c.width = c.height = 16
+  const f = faceOf(mob); const tries = f ? [['mc/tex/' + f[0], f.slice(1)]] : []
+  if (f && f !== FACES[mob.type] && FACES[mob.type]) tries.push(['mc/tex/' + FACES[mob.type][0], FACES[mob.type].slice(1)])
+  tries.push([eggIcon(mob.type), null])
+  const go = i => { if (i >= tries.length) return; const im = new Image(); im.onerror = () => go(i + 1); im.onload = () => { const x = c.getContext('2d'); x.imageSmoothingEnabled = false; const [src, crop] = tries[i]; if (crop) x.drawImage(im, ...crop, 0, 0, 16, 16); else x.drawImage(im, 0, 0, 16, 16) }; im.src = tries[i][0] }
+  go(0); return c
+}
+const MT_KIND = { hostile: '적대', neutral: '중립', animal: '동물' }
 function mtTable (mobs) {
   const by = new Map()
-  for (const m of mobs) { const k = m.ko || m.type; const g = by.get(k) || { kind: m.kind, n: 0, named: 0 }; g.n++; if (m.named) g.named++; by.set(k, g) }
+  for (const m of mobs) { const k = m.ko || m.type; const g = by.get(k) || { mob: m, kind: m.kind, n: 0, named: 0 }; g.n++; if (m.named) g.named++; by.set(k, g) }
   const ul = el('ul')
   for (const [ko, g] of [...by].sort((a, b) => b[1].n - a[1].n || a[0].localeCompare(b[0]))) {
-    const li = el('li', g.kind === 'hostile' ? 'alert' : ''); li.append(el('span', null, `${ko} (${MT_KIND[g.kind] || g.kind})`), el('span', null, `${g.n}마리${g.named ? ` · 이름표 ${g.named}` : ''}`)); ul.append(li)
+    const li = el('li', g.kind === 'hostile' ? 'alert' : ''); const nm = el('span'); nm.append(mtFace(g.mob), `${ko} (${MT_KIND[g.kind] || g.kind})`); li.append(nm, el('span', null, `${g.n}마리${g.named ? ` · 이름표 ${g.named}` : ''}`)); ul.append(li)
   }
   if (!by.size) ul.append(el('li', 'empty', '없어요'))
   return ul
 }
 async function showMobTotal () {
+  const R = Number($('mapRadius').value) || 64 // (the map's 반경)
   const body = $('mtBody'); body.replaceChildren(el('div', 'sub', '불러오는 중…')); $('mtSum').textContent = ''
   if (!$('mobTotalDlg').open) $('mobTotalDlg').showModal()
   let bots = null // (under the manager every bot; on its own just this one)
   try { const r = await fetch('/api/bots', { cache: 'no-store' }); if (r.ok) bots = (await r.json()).bots.map(b => b.alias) } catch {}
   const got = await Promise.all((bots || [null]).map(async alias => {
-    try { const r = await fetch(`${alias == null ? '' : `/b/${encodeURIComponent(alias)}/`}api/map?r=${MT_R}&t=0`, { cache: 'no-store' }); const d = await r.json(); return { alias, d: r.ok ? d : null, err: d.error } } catch (err) { return { alias, d: null, err: err.message } }
+    try { const r = await fetch(`${alias == null ? '' : `/b/${encodeURIComponent(alias)}/`}api/map?r=${R}&t=0`, { cache: 'no-store' }); const d = await r.json(); return { alias, d: r.ok ? d : null, err: d.error } } catch (err) { return { alias, d: null, err: err.message } }
   }))
   const all = new Map(); body.replaceChildren()
   for (const { alias, d, err } of got) {
@@ -2538,7 +2549,7 @@ async function showMobTotal () {
     for (const m of d.mobs) all.set(m.u ?? `${name}:${m.x},${m.z}`, m) // (two bots near each other see the same mob: count it once)
   }
   const hostile = [...all.values()].filter(m => m.kind === 'hostile').length
-  $('mtSum').textContent = `봇 주변 ${MT_R}블록 안 · 모두 ${all.size}마리 (적대 ${hostile}) · 겹친 몹은 한 번만`
+  $('mtSum').textContent = `봇 주변 ${R}블록 안 · 모두 ${all.size}마리 (적대 ${hostile}) · 겹친 몹은 한 번만`
   if (got.length > 1) body.prepend(el('h3', null, '전체 (겹친 몹 한 번만)'), mtTable([...all.values()]))
 }
 $('mobTotalBtn').onclick = showMobTotal
