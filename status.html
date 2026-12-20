@@ -451,6 +451,11 @@
       <h2>주의할 몹</h2>
       <ul id="mobs"></ul>
       <div class="sub" id="mobCount" style="margin-top:6px"></div>
+      <div class="addplace"><button type="button" id="mobTotalBtn">현재 몹 토탈</button></div>
+      <dialog id="mobTotalDlg" class="mcdlg" aria-labelledby="mtTitle">
+        <div class="dlghead"><div><b id="mtTitle">현재 몹 토탈</b><div class="sub" id="mtSum"></div></div><button type="button" id="mtClose" title="닫기">✕</button></div>
+        <div id="mtBody"></div>
+      </dialog>
     </section>
 
     <section class="card wide" id="placesCard">
@@ -2504,6 +2509,41 @@ const mapDragEnd = e => {
 }
 cvMap.addEventListener('pointerup', mapDragEnd); cvMap.addEventListener('pointercancel', mapDragEnd)
 window.addEventListener('resize', drawMap)
+// ---- 현재 몹 토탈 (asked for 2026-12-20): every bot's mobs within 64 blocks, by kind, from each bot's api/map ----
+const MT_R = 64; const MT_KIND = { hostile: '적대', neutral: '중립', animal: '동물' }
+function mtTable (mobs) {
+  const by = new Map()
+  for (const m of mobs) { const k = m.ko || m.type; const g = by.get(k) || { kind: m.kind, n: 0, named: 0 }; g.n++; if (m.named) g.named++; by.set(k, g) }
+  const ul = el('ul')
+  for (const [ko, g] of [...by].sort((a, b) => b[1].n - a[1].n || a[0].localeCompare(b[0]))) {
+    const li = el('li', g.kind === 'hostile' ? 'alert' : ''); li.append(el('span', null, `${ko} (${MT_KIND[g.kind] || g.kind})`), el('span', null, `${g.n}마리${g.named ? ` · 이름표 ${g.named}` : ''}`)); ul.append(li)
+  }
+  if (!by.size) ul.append(el('li', 'empty', '없어요'))
+  return ul
+}
+async function showMobTotal () {
+  const body = $('mtBody'); body.replaceChildren(el('div', 'sub', '불러오는 중…')); $('mtSum').textContent = ''
+  if (!$('mobTotalDlg').open) $('mobTotalDlg').showModal()
+  let bots = null // (under the manager every bot; on its own just this one)
+  try { const r = await fetch('/api/bots', { cache: 'no-store' }); if (r.ok) bots = (await r.json()).bots.map(b => b.alias) } catch {}
+  const got = await Promise.all((bots || [null]).map(async alias => {
+    try { const r = await fetch(`${alias == null ? '' : `/b/${encodeURIComponent(alias)}/`}api/map?r=${MT_R}&t=0`, { cache: 'no-store' }); const d = await r.json(); return { alias, d: r.ok ? d : null, err: d.error } } catch (err) { return { alias, d: null, err: err.message } }
+  }))
+  const all = new Map(); body.replaceChildren()
+  for (const { alias, d, err } of got) {
+    const name = alias ?? d?.me?.name ?? '봇'
+    body.append(el('h3', null, d ? `${name} — ${d.mobs.length}마리 (${d.dimension === 'nether' ? '지옥' : d.dimension === 'end' ? '엔드' : '지상'} ${Math.round(d.me.x)}, ${Math.round(d.me.z)})` : `${name} — ${err || '알 수 없어요'}`))
+    if (!d) continue
+    body.append(mtTable(d.mobs))
+    for (const m of d.mobs) all.set(m.u ?? `${name}:${m.x},${m.z}`, m) // (two bots near each other see the same mob: count it once)
+  }
+  const hostile = [...all.values()].filter(m => m.kind === 'hostile').length
+  $('mtSum').textContent = `봇 주변 ${MT_R}블록 안 · 모두 ${all.size}마리 (적대 ${hostile}) · 겹친 몹은 한 번만`
+  if (got.length > 1) body.prepend(el('h3', null, '전체 (겹친 몹 한 번만)'), mtTable([...all.values()]))
+}
+$('mobTotalBtn').onclick = showMobTotal
+$('mtClose').onclick = () => $('mobTotalDlg').close()
+
 loadMeta(); loadMap()
 setInterval(() => { if (Date.now() >= selectHold) loadMap() }, 2000); setInterval(() => { if (Date.now() >= selectHold) loadMeta() }, 10000)
 </script>
