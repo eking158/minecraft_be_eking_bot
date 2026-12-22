@@ -35,6 +35,23 @@ function roadMap (key, dir) {
     check('road route: round the L (east, north, west), ends at the road\'s end by the goal', !!r && Math.max(...xs) >= 79 && Math.abs(r.points.at(-1).x - 2.5) < 1 && Math.abs(r.points.at(-1).z + 99.5) < 1 && r.points.every(p => p.y === 15), JSON.stringify(r && { length: r.length, last: r.points.at(-1) }))
     check('… none when we are far from the road', roadRoute(map, { x: 40, z: -50 }, { x: 2, z: -100 }) === null)
     check('… none when the road takes us no nearer', roadRoute(map, { x: 2.5, z: 0.5 }, { x: 2, z: 60 }) === null)
+    // a road from x 0 to 40 with a stretch of another floor (stone bricks, same height) across it (live, 2026-12-22:
+    // five cells of stone bricks split the main road in two): short — joined; long — not
+    const broken = gap => {
+      const m2 = new WorldMap('t2', '')
+      for (const cx of [-1, 0, 1, 2, 3]) {
+        const buf = Buffer.alloc(512)
+        for (let i = 0; i < 256; i++) {
+          const x = cx * 16 + (i & 15); const z = i >> 4
+          if (z === 0 && x >= 0 && x <= 40) { buf[i] = gap(x) ? 1 : 0; buf[256 + i] = 14 + 64 } else { buf[i] = 2; buf[256 + i] = 255 }
+        }
+        m2.merge({ d: 3, x: cx, z: 0, p: ['cobblestone', 'stone_bricks', 'netherrack'], b: buf.toString('base64') })
+      }
+      return roadRoute(m2, { x: 1.5, z: 0.5 }, { x: 40.5, z: 0.5 })
+    }
+    const r5 = broken(x => x >= 18 && x <= 22)
+    check('a 5-cell stretch of another floor across the road: joined, the route goes to the far end', !!r5 && r5.points.at(-1).x === 40.5, JSON.stringify(r5 && r5.points.at(-1)))
+    check('… a 12-cell stretch: not (no road route past it)', broken(x => x >= 14 && x <= 25) === null)
   }
 
   await m.spawn()

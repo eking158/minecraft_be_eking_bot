@@ -11,20 +11,32 @@ const SOLID = 255
 const START_R = 24 // the road must be this close to where we start
 const STEP = 24 // a point every this many road cells
 
-// the road's cells: "x,z" → stand y (one above the floor block)
+const GAP = 8 // a stretch of another floor this long (at the road's height) still joins the road
+
+// the road's cells: "x,z" → stand y (one above the floor block). Plus short stretches of another floor at the road's
+// height that join it (live, 2026-12-22: five cells of stone bricks across the main road split it in two, and the walk
+// to the snowfield portal went to a dead end on the near side): open floor within GAP / 2 cells of the road
 function roadCells (map) {
-  const cells = new Map()
+  const cells = new Map(); const open = new Map()
   for (const [k, c] of map.chunks) {
     if (!k.startsWith(`${ROAD}:`)) continue
     const [cx, cz] = k.slice(2).split(',').map(Number)
     for (let i = 0; i < 256; i++) {
       const pi = colIndex(c, i); const h = colHeight(c, i)
       if (pi === NONE || h === SOLID) continue
-      if (!isRoadBlock(map.palette[pi])) continue
-      const y = h - 64
-      if (Math.abs(y + 1 - ROAD_Y) > 3) continue // (a road block somewhere else under the cut: not the road)
-      cells.set(`${cx * 16 + (i & 15)},${cz * 16 + (i >> 4)}`, y + 1)
+      const name = map.palette[pi] || ''; const y = h - 64; const key = `${cx * 16 + (i & 15)},${cz * 16 + (i >> 4)}`
+      if (isRoadBlock(name) && Math.abs(y + 1 - ROAD_Y) <= 3) cells.set(key, y + 1) // (a road block elsewhere under the cut: not the road)
+      else if (Math.abs(y + 1 - ROAD_Y) <= 1 && !/lava|water|fire|magma|cactus|berry_bush/.test(name)) open.set(key, y + 1)
     }
+  }
+  let front = [...cells.keys()]; const near = new Set(front)
+  for (let d = 1; d <= GAP / 2 && front.length; d++) {
+    const next = []
+    for (const k of front) {
+      const [x, z] = k.split(',').map(Number)
+      for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) { const n = `${x + dx},${z + dz}`; if (open.has(n) && !near.has(n)) { near.add(n); cells.set(n, open.get(n)); next.push(n) } }
+    }
+    front = next
   }
   return cells
 }
