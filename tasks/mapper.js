@@ -9,7 +9,7 @@ const { isAirLike } = require('../world')
 
 // (kept for the whole process: install() runs again on every reconnect)
 const MAP_DIR = () => process.env.BOT_MAP_DIR || path.join(__dirname, '..', 'worldmaps') // (tests: their own folder)
-const PER_TICK = 48 // chunk columns looked at per tick (a few ms; the rest next time)
+const PER_TICK = 100 // chunk columns looked at per tick, the nearest first (a few ms; the rest next time)
 const sentSig = new Map() // "d:cx,cz" → fingerprint of what we last sent
 let pending = []; let lastFlush = Date.now(); let lastKey = null; let lastSave = Date.now()
 const stores = new Map() // (on our own) world key → WorldMap
@@ -24,17 +24,18 @@ module.exports = function install (bot) {
     if (!m) { m = WorldMap.load(key, MAP_DIR(), worldName()); stores.set(key, m) }
     return m
   }
-  // every 5s (bot.js's tick table)
+  // every 2s (bot.js's tick table). A new place (~400 columns) used to take a minute to show (asked for 2026-12-22:
+  // 48 every 5s, in the order they came, sent every 10s): now the ones round the bot first, sent at once
   function mapTick () {
     const w = bot.state.world; const key = bot.shared.worldKey
     if (!w || !bot.state.spawned || !key) return
     if (key !== lastKey) { sentSig.clear(); pending = []; lastKey = key }
-    let n = 0
-    for (const [k, col] of w.columns) {
-      if (col.mapSeen === col.mapRev) continue
-      if (n++ >= PER_TICK) break
+    const me = bot.state.me.pos; const mx = me ? Math.floor(me.x) >> 4 : 0; const mz = me ? Math.floor(me.z) >> 4 : 0
+    const dirty = []
+    for (const [k, col] of w.columns) if (col.mapSeen !== col.mapRev) { const [cx, cz] = k.split(',').map(Number); dirty.push({ k, col, cx, cz, d: Math.max(Math.abs(cx - mx), Math.abs(cz - mz)) }) }
+    dirty.sort((a, b) => a.d - b.d)
+    for (const { col, cx, cz } of dirty.slice(0, PER_TICK)) {
       col.mapSeen = col.mapRev
-      const [cx, cz] = k.split(',').map(Number)
       // (in the nether also the road layer: the land cut at the road's height)
       for (const summarize of w.dimension === 'nether' ? [summarizeColumn, summarizeSlice] : [summarizeColumn]) {
         let rec = null
@@ -46,7 +47,7 @@ module.exports = function install (bot) {
       }
     }
     const now = Date.now()
-    if (pending.length >= 200 || (pending.length && now - lastFlush > 10000) || now - lastFlush > 30000) flush()
+    if (pending.length || now - lastFlush > 30000) flush()
     if (!bot.MANAGED && now - lastSave > 60000) { lastSave = now; for (const m of stores.values()) try { m.save() } catch (err) { bot.log('warn', `전체 지도 저장 실패: ${err.message}`) } }
   }
   function flush () {

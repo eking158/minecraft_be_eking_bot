@@ -2244,7 +2244,7 @@ async function start () {
     [20n, 10n, () => checkBiomes()], // (exploring: the ExploreJob's tick)
     [20n, 15n, () => tradeSchedule()], // (!trade on: the twice-a-day trading round)
     [5n, 2n, () => planTick()], // (blocks of what to do, one after another, and when they're due: tasks/plan.js)
-    [100n, 37n, () => mapTick()], // (the whole-world map: changed chunks, every 5s)
+    [40n, 37n, () => mapTick()], // (the whole-world map: changed chunks, every 2s)
     [100n, 61n, () => idleTrapCheck()], // (standing about, walled into a box: dig out, every 5s)
     // (getting on a boat, crossing water by boat: the BoardJob / BoatTripJob, every tick)
     [1n, 0n, () => { if (!state.sleeping) checkEat() }]

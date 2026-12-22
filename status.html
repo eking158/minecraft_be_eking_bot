@@ -2580,7 +2580,7 @@ $('mobTotalBtn').onclick = showMobTotal
 $('mtClose').onclick = () => $('mobTotalDlg').close()
 
 loadMeta(); loadMap()
-setInterval(() => { if (Date.now() >= selectHold) loadMap() }, 2000); setInterval(() => { if (Date.now() >= selectHold) loadMeta() }, 10000)
+setInterval(() => { if (Date.now() >= selectHold) loadMap() }, 2000); setInterval(() => { if (Date.now() >= selectHold) loadMeta() }, 3000)
 </script>
 </body>
 </html>
