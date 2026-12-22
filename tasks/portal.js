@@ -11,16 +11,22 @@ module.exports = function install (bot) {
   bot.state.portalTrip = null // { want, entry, cell, phase: 'walk' | 'in' | 'out', since, tries, done }
   bot.state.stepIn = null // { to: {x, y, z}, since, done }: walk ourselves onto the middle of one cell next to us
   const otherDim = d => (d === 'nether' ? 'overworld' : 'nether')
-  // portal cells we could step into (the bottom ones: something else below) with a cell in front to stand on
+  // portal cells we could step into (the bottom ones: something else below) with a cell in front to stand on: level
+  // with it, or one lower (live, 2026-12-22: Main Base's frame sits a block above the floor; stepInTick jumps up)
   function portalEntries (radius = 48, around = bot.toFeet(bot.state.me.pos)) {
     const pf = bot.state.pf = bot.state.pf || Object.assign(new Pathfinder(bot.state.world), { breakLeaves: true })
     const out = []
     for (const b of bot.state.world.find(['portal'], around, radius, 400)) {
       if (bot.shortName(bot.state.world.blockAt(b.x, b.y - 1, b.z)?.name || '') === 'portal') continue
       for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-        const F = pf.floorAt(b.x + dx, b.y, b.z + dz)
-        if (F == null || Math.abs(F - b.y) > 0.6) continue
-        out.push({ cell: { x: b.x, y: b.y, z: b.z }, entry: { x: b.x + dx, y: b.y, z: b.z + dz }, d: bot.dist3d(around, { x: b.x + 0.5, y: b.y, z: b.z + 0.5 }) })
+        const x = b.x + dx; const z = b.z + dz
+        for (const dy of [0, -1]) {
+          const F = pf.floorAt(x, b.y + dy, z)
+          if (F == null || Math.abs(F - (b.y + dy)) > 0.6) continue
+          if (dy && [0, 1].some(h => pf.cell(x, b.y + h, z)?.collide)) break // (no room to jump up into it)
+          out.push({ cell: { x: b.x, y: b.y, z: b.z }, entry: { x, y: b.y + dy, z }, d: bot.dist3d(around, { x: b.x + 0.5, y: b.y, z: b.z + 0.5 }) + (dy ? 1 : 0) })
+          break
+        }
       }
     }
     return out.sort((a, b) => a.d - b.d)

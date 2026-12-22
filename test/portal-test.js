@@ -180,6 +180,25 @@ m.hooks.push((name, p) => {
     for (const n of ['집 앞', '지옥 요새', '도착']) delete B()[n]
   }
 
+  { // the frame sits a block above the floor (live, 2026-12-22: Main Base's portal, bot_3 said none was there): the
+    // floor in front is one lower than the portal's bottom → it walks up to it and jumps in
+    const raised = (x, z) => [
+      { y: 63, name: x === 6 && z >= -1 && z <= 2 ? 'obsidian' : 'grass_block' },
+      ...(x === 6 && z >= -1 && z <= 2 ? [{ y: 64, name: 'obsidian' }, { y: 68, name: 'obsidian' }] : []),
+      ...(PORTAL(x, z) ? [65, 66, 67].map(y => ({ y, name: 'portal' })) : []),
+      ...(FRAME(x, z) ? [65, 66, 67].map(y => ({ y, name: 'obsidian' })) : [])
+    ]
+    serverDim = 0
+    m.client.emit('change_dimension', { dimension: 0, position: { x: 12.5, y: 64, z: 0.5 }, respawn: false })
+    await m.sendTerrain(-1, -1, 0, 0, raised)
+    await m.waitFor(() => !m.botState().dimChange, 20000)
+    const n = m.logs.length
+    const r = await ask('!portal', ['에 왔어요', '못 갔어요'], 40000)
+    check('portal a block above the floor: jumps in, gets to the nether', r.startsWith('지옥에 왔어요') && m.botState().world.dimension === 'nether', r)
+    check('… stepped in from the floor below (portal bottom y 65)', m.logs.slice(n).some(l => l.includes('지옥문 안으로 들어가요 (6, 65,')), m.logs.slice(n).filter(l => l.includes('지옥문')).map(l => l.split('] ').pop()).join(' | '))
+    await m.waitFor(() => !m.botState().portalTrip, 10000)
+  }
+
   { // no portal close by
     m.client.emit('change_dimension', { dimension: 0, position: { x: 40.5, y: 64, z: 40.5 }, respawn: false })
     await m.sendTerrain(2, 2, 3, 3, () => [{ y: 63, name: 'grass_block' }])
