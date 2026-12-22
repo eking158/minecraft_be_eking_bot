@@ -362,7 +362,7 @@
         <label id="wmRoadBox" title="지옥 땅을 높이 15에서 잘라 본 지도: 뚫린 굴(도로)은 바닥이, 막힌 돌은 어둡게 보여요. 조약돌·심층암 조약돌·심층암은 노란색" hidden><input type="checkbox" id="wmRoad"> 높이 15 도로</label>
         <button type="button" id="wmOut" title="멀리 보기">－</button><button type="button" id="wmIn" title="가까이 보기">＋</button>
         <label title="봇이 움직이면 지도도 따라가요"><input type="checkbox" id="mapFollow" checked> 봇 따라가기</label>
-        <select id="mapFollowBot" class="maponlyshow" title="따라갈 봇"></select>
+        <select id="mapFollowBot" class="maponlyshow" title="봇: 지도가 이 봇을 따라가고, 장소·지옥문·상자의 저장·이동·지나가기도 이 봇이 해요"></select>
         <label title="봇 주변의 몹·플레이어·아이템·경로를 2초마다 새로 받아요"><input type="checkbox" id="mapOn" checked> 실시간</label>
         <label title="봇 주변 몇 블록까지 볼지 (지도에 점선 네모로 표시). 서버가 봇에게 약 160블록(10청크)까지 알려 줘요. 봇 페이지의 최신 블록은 64블록까지">반경 <select id="mapRadius"><option>16</option><option>32</option><option>48</option><option selected>64</option><option>96</option><option>128</option><option>160</option></select> 블록</label>
         <button type="button" id="mobTotalBtn" title="봇마다 주변(고른 반경) 몹 수와 종류별 마릿수">현재 몹 토탈</button>
@@ -460,7 +460,7 @@
     </section>
 
     <section class="card wide" id="placesCard">
-      <h2>저장된 장소 <span class="sub">(게임에서 !save 이름 → 말한 사람 위치 저장, 차원별)</span> <label class="maponlyshow sub">이동할 봇 <select id="placeBot"></select></label></h2>
+      <h2>저장된 장소 <span class="sub">(게임에서 !save 이름 → 말한 사람 위치 저장, 차원별)</span></h2>
       <div class="cdtabs dimTabs" data-for="places"></div>
       <div class="chestGrid" id="places"></div>
       <dialog id="placeDlg" class="mcdlg" aria-labelledby="pdTitle">
@@ -942,7 +942,7 @@ const c1 = v => (Math.round(v * 10) / 10).toString()
 async function placeApi (body, msg = $('placeMsg')) {
   msg.className = ''; msg.textContent = '…'
   try {
-    if (MAP_ONLY) body = { ...body, world: MV.world, bot: $('placeBot').value } // (the map tab: that world, done by the chosen bot)
+    if (MAP_ONLY) body = { ...body, world: MV.world, bot: mapBot() } // (the map tab: that world, done by the chosen bot)
     const r = await fetch('api/places', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
     const res = await r.json()
     if (!r.ok) throw new Error(res.error || '실패')
@@ -995,11 +995,11 @@ function openPlace (name) {
   $('pdIco').src = PD.portal ? PORTAL_ICON : 'mc/item/filled_map.png'
   $('pdTitle').textContent = name; $('pdPos').textContent = `${kind} · ${c1(p.x)}, ${c1(p.y)}, ${c1(p.z)}`
   $('pdThrough').hidden = !PD.portal
-  $('pdThrough').textContent = MAP_ONLY ? `${$('placeBot').value || '봇'} 지나가기` : '지나가기'
+  $('pdThrough').textContent = MAP_ONLY ? `${mapBot() || '봇'} 지나가기` : '지나가기'
   $('pdName').value = name; $('pdX').value = c1(p.x); $('pdY').value = c1(p.y); $('pdZ').value = c1(p.z)
   $('pdDim').value = ['nether', 'end'].includes(p.dim) ? p.dim : 'overworld'
-  $('pdGo').textContent = MAP_ONLY ? `${$('placeBot').value || '봇'} 이동` : '걸어가기'
-  $('pdTp').textContent = MAP_ONLY ? `${$('placeBot').value || '봇'} 순간이동` : '순간이동'
+  $('pdGo').textContent = MAP_ONLY ? `${mapBot() || '봇'} 이동` : '걸어가기'
+  $('pdTp').textContent = MAP_ONLY ? `${mapBot() || '봇'} 순간이동` : '순간이동'
   $('pdMsg').textContent = ''
   $('placeDlg').showModal()
 }
@@ -1055,7 +1055,7 @@ let itemOpts = [], itemGroups = [], itemsLoadedAt = 0, itemsError = ''
 async function loadItems () {
   itemsLoadedAt = Date.now()
   try {
-    const r = await fetch(MAP_ONLY ? `api/items?bot=${encodeURIComponent($('placeBot').value || '')}` : 'api/items', { cache: 'no-store' })
+    const r = await fetch(MAP_ONLY ? `api/items?bot=${encodeURIComponent(mapBot() || '')}` : 'api/items', { cache: 'no-store' })
     const d = await r.json().catch(() => ({}))
     if (!r.ok) { itemsError = d.error || `아이템 목록을 못 받았어요 (${r.status})`; if ($('chestDlg').open) cdDraw(); return }
     itemsError = ''; itemOpts = d.items || []; itemGroups = d.groups || []
@@ -1144,7 +1144,7 @@ let chestsShown = null, chestEditing = false, chestsData = null
 async function chestApi (body, msg = $('chestMsg')) {
   msg.className = ''; msg.textContent = '…'
   try {
-    if (MAP_ONLY) body = { ...body, world: MV.world, bot: $('placeBot').value }
+    if (MAP_ONLY) body = { ...body, world: MV.world, bot: mapBot() }
     const r = await fetch('api/chests', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
     const res = await r.json()
     if (!r.ok) throw new Error(res.error || '실패')
@@ -1876,16 +1876,14 @@ document.addEventListener('focusout', e => { if (e.target.tagName === 'SELECT' &
 setInterval(() => { if (!noBotPage() && !MAP_ONLY && Date.now() >= selectHold) refresh() }, 2000)
 
 // ---- the map tab: the chosen world's places and chests (the manager keeps them per world; changes go through a bot
-// of ours in that world — the one chosen under "이동할 봇", which is also the one that walks / teleports there) ----
+// of ours in that world — the map's one bot (the one it follows), which is also the one that walks / teleports there) ----
+function mapBot () { const b = $('mapFollowBot').value; return !last?.bots || last.bots.includes(b) ? b : '' } // (in another world: any of ours in this one)
 async function loadLists () {
   if (!MAP_ONLY || !MV.world || document.hidden) return
   try {
     const d = await (await fetch(`api/worldmap/lists?world=${encodeURIComponent(MV.world)}`, { cache: 'no-store' })).json()
     if (d.world !== MV.world) return
     last = d // (the cards' edit/cancel redraw from it)
-    const sel = $('placeBot'); const cur = sel.value
-    if ([...sel.options].map(o => o.value).join() !== d.bots.join()) sel.replaceChildren(...(d.bots.length ? d.bots.map(n => { const o = el('option', null, n); o.value = n; return o }) : [el('option', null, '(이 월드에 봇 없음)')]))
-    if (d.bots.includes(cur)) sel.value = cur
     renderPlaces(d); renderChests(d)
   } catch {}
 }
@@ -2403,19 +2401,19 @@ async function mapClick (e) {
   if (!MAP_ONLY) return // (a bot's own page has no manager to pick a bot through)
   // send a bot here (!goto; it stops staying first): a button for every bot in this world, the nearest first (buttons,
   // not a dropdown: the map redraws every 2 s and a dropdown closed before a choice was made; asked for 2026-12-19 —
-  // only the bot chosen under "이동할 봇" could be sent from here). A bot in the other dimension can't walk there.
+  // only the one chosen bot could be sent from here). A bot in the other dimension can't walk there.
   // The height is optional: empty → it finds the ground
   const mv = el('form', 'picksave'); mv.autocomplete = 'off'
   const my = el('input'); my.type = 'number'; my.step = '1'; my.placeholder = '높이 (비우면 자동)'; my.title = '비워 두면 봇이 그 x,z 의 땅을 찾아가요'
   const mmsg = el('span', 'sub')
   const all = (MV.others?.bots || []).filter(b => b.online && b.world === MV.world)
-  const list = all.length ? all : [...$('placeBot').options].filter(o => o.value).map(o => ({ name: o.value, dim: MV.dim }))
+  const list = all.length ? all : (last?.bots || []).map(n => ({ name: n, dim: MV.dim }))
   const dist = b => (b.x != null && b.dim === MV.dim ? Math.hypot(b.x - (bx + 0.5), b.z - (bz + 0.5)) : Infinity)
   list.sort((a, b) => dist(a) - dist(b) || String(a.name).localeCompare(String(b.name)))
   const goBtns = list.map(b => {
     const here = !b.dim || b.dim === MV.dim
     const d = dist(b)
-    const btn = el('button', b.name === $('placeBot').value ? 'primary' : '', `${b.name} 여기로${Number.isFinite(d) ? ` (${Math.round(d)}블록)` : ''}`)
+    const btn = el('button', b.name === mapBot() ? 'primary' : '', `${b.name} 여기로${Number.isFinite(d) ? ` (${Math.round(d)}블록)` : ''}`)
     btn.type = 'button'; btn.disabled = !here
     btn.title = here ? `${b.name} 봇을 이 자리로 걸어가게 해요 (자리를 지키는 중이면 먼저 풀어요)` : `${b.name} 봇은 지금 다른 차원(${{ overworld: '지상', nether: '지옥', end: '엔드' }[b.dim] || b.dim})에 있어요`
     btn.onclick = async () => {
