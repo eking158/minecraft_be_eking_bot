@@ -316,7 +316,7 @@ if (!data.mobWatch.seen || typeof data.mobWatch.seen !== 'object') data.mobWatch
 let watchList = []
 if (!MANAGED) { try { watchList = MobWatch.cleanList(data.mobWatch.list || []) } catch { watchList = [] } }
 const watchSent = new Set() // "<term>|<mob uid>" handed on this run (managed: the manager knows which were told before)
-const watchTrack = new Map() // mob unique id → { key, ko, at }: told mobs we keep an eye on until they're gone
+const watchTrack = new Map() // mob unique id → { key, ko, at, trail: [[x, z]] }: told mobs we keep an eye on until they're gone (trail: where it swam, for the map)
 let watchGoneMarks = [] // the map's "last seen" marks of told mobs that went out of sight (mobwatch.js keepGone; an hour)
 function watchCmd (args, reply) {
   const r = MobWatch.watchCommand(args, watchList, WATCH_CATALOG, PREFIX)
@@ -760,8 +760,10 @@ async function listWorlds (force) {
   shared.worlds = { at: Date.now(), list: sessions.map(worldInfo) }
   return shared.worlds.list
 }
+// (data.offline: kept, so a restart — the bot's or the manager's — leaves a bot that was told to leave out; asked 2026-12-20)
 function disconnectBot (by) {
   shared.offline = true
+  if (!data.offline) { data.offline = true; saveData() }
   if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null }
   log('info', `접속 끊기 요청 (${by})`)
   if (current) current.leave('접속 끊기')
@@ -778,6 +780,7 @@ function connectBot (host, by) {
   log('info', `접속 요청 (${by}): ${target || '열려 있는 첫 월드'}`)
   const wasOffline = shared.offline
   shared.offline = false
+  if (data.offline) { delete data.offline; saveData() }
   const sameWorld = shared.connected && (!target || (shared.host || '').toLowerCase() === target.toLowerCase())
   if (sameWorld) return `이미 ${shared.host} 님의 월드에 있어요`
   if (current || shared.client) { // in (or joining) another world: leave it, then join the chosen one
@@ -799,6 +802,7 @@ const AUTH_OPTIONS = { authTitle: Titles.MinecraftNintendoSwitch, deviceType: 'N
 function rejoinAsNewAccount (by) {
   shared.worlds = null // the friend list belongs to the old account
   shared.offline = false
+  if (data.offline) { delete data.offline; saveData() }
   log('info', `계정이 바뀌어서 다시 접속해요 (${by})`)
   if (current || shared.client) {
     shared.switchNow = true
@@ -967,6 +971,8 @@ async function start () {
     get setupRoad () { return setupRoad },
     get shared () { return shared },
     get shortName () { return shortName },
+    get mobVariant () { return mobVariant },
+    get WATCH_CATALOG () { return WATCH_CATALOG },
     get startBoatRide () { return startBoatRide },
     get startChest () { return startChest },
     get startChestJob () { return startChestJob },
@@ -2022,7 +2028,7 @@ async function start () {
     ['블록 계획', { order: 3, text: () => planText(), active: () => state.plan, tags: ['work'] }], // (tasks/plan.js; !stop stops it, not cancelTasks: its steps cancel what went before)
     ['자리 지키기', { order: 99, alone: true, text: () => '자리 지키는 중', active: () => stayHere() && !state.road, tags: ['holdsHunt', 'letsDefend'], priority: 10 }]
   ]) brain.track(new Tracked(name, o))
-  if (process.env.BOT_TEST) global.__botBrain = brain
+  if (process.env.BOT_TEST) { global.__botBrain = brain; global.__botKit = bot }
   const busyOtherwise = () => brain.any('holdsHunt')
   // holding hunting, but only things that still let a mob on us be hit back (a chest: not once its window is open)
   const onlyDefend = () => !brain.activeTracked('holdsHunt').some(j => !j.tags.has('letsDefend')) && !(state.chestTask && state.chestTask.phase !== 'walk')
@@ -2134,6 +2140,15 @@ async function start () {
 
   // 모을 몹 알림: wild mobs of the watch list within their radius, each told once (game chat + Discord @everyone)
   function checkWatch () {
+    // (every second) where each told mob is now: a point a block or more on from the last (asked 2026-12-20: by the time
+    // the alert was read the mob was gone from the map — its way shows where it went)
+    if (watchTrack.size) {
+      for (const mob of state.mobs.values()) {
+        const t = mob.uid && watchTrack.get(mob.uid); if (!t || !mob.pos) continue
+        const tr = t.trail || (t.trail = []); const l = tr[tr.length - 1]
+        if (!l || Math.hypot(mob.pos.x - l[0], mob.pos.z - l[1]) >= 1) { tr.push([+mob.pos.x.toFixed(1), +mob.pos.z.toFixed(1)]); if (tr.length > 300) tr.shift() }
+      }
+    }
     if (!watchList.length || !state.me.pos) return
     const wk = shared.worldKey || '?' // (told once per world)
     const hits = []
@@ -2155,7 +2170,7 @@ async function start () {
     // (the coordinates: in the log only — not in the chat / Discord line, asked for 2026-12-18)
     for (const h of hits) log('mob', `모을 몹 위치: ${h.ko} ${fmt(h.pos)} (봇에서 ${h.d}블록, ${state.world.dimension || 'overworld'})`)
     const track = keys => {
-      for (const h of hits) if (keys.includes(h.key)) watchTrack.set(h.u, { key: h.key, ko: h.ko, at: Date.now() })
+      for (const h of hits) if (keys.includes(h.key)) watchTrack.set(h.u, { key: h.key, ko: h.ko, at: Date.now(), trail: [[h.pos.x, h.pos.z]] })
       while (watchTrack.size > 500) watchTrack.delete(watchTrack.keys().next().value) // (the oldest: long gone without us seeing it go)
     }
     if (MANAGED) { track(hits.map(h => h.key)); return ipcSend({ t: 'mobWatchHits', worldKey: wk, who: myName(), hits }) } // (it says them back; it only takes "gone" from the bot that told)
@@ -2178,7 +2193,7 @@ async function start () {
     const d = dist3d(mob.pos, state.me.pos); const now = Date.now()
     const why = MobWatch.goneWhy({ died: mob.diedAt && now - mob.diedAt < 10000, d })
     const mins = (now - t.at) / 60000
-    const rec = { u: mob.uid, ko: t.ko, x: +mob.pos.x.toFixed(1), y: +mob.pos.y.toFixed(1), z: +mob.pos.z.toFixed(1), dim: state.world.dimension || 'overworld', worldKey: shared.worldKey || '?', at: now, why, d: +d.toFixed(1), who: myName() }
+    const rec = { u: mob.uid, ko: t.ko, x: +mob.pos.x.toFixed(1), y: +mob.pos.y.toFixed(1), z: +mob.pos.z.toFixed(1), dim: state.world.dimension || 'overworld', worldKey: shared.worldKey || '?', at: now, why, d: +d.toFixed(1), who: myName(), trail: [...(t.trail || []), [+mob.pos.x.toFixed(1), +mob.pos.z.toFixed(1)]].slice(-300) }
     const text = MobWatch.goneText({ who: myName(), ko: t.ko, d, why, mins })
     log('alert', `모을 몹: ${text} · 마지막 위치 ${fmt(rec)} (${rec.dim})`)
     watchGoneMarks = MobWatch.keepGone(watchGoneMarks, rec)
@@ -2605,6 +2620,7 @@ async function start () {
         goto: gotoTarget ? { x: gotoTarget.x, z: gotoTarget.z } : null,
         stay: sameDim(stayHere()) ? stayHere() : null,
         watchGone: MobWatch.freshGone(watchGoneMarks).filter(g => g.worldKey === (shared.worldKey || '?') && g.dim === dim), // (told mobs' last spots)
+        watchTrails: [...watchTrack.entries()].filter(([, t]) => t.trail?.length > 1).map(([u, t]) => ({ u, ko: t.ko, trail: t.trail })), // (told mobs still in sight: their way so far)
         chests: Object.entries(data.chests || {}).filter(([, c]) => sameDim(c) && near(c)).map(([name, c]) => ({ name, x: c.x + 0.5, z: c.z + 0.5 })),
         places: Object.entries(data.bookmarks || {}).filter(([, p]) => p && Number.isFinite(p.x) && sameDim(p) && near(p)).map(([name, p]) => ({ name, ...at(p), ...(p.portal ? { portal: true } : {}) })),
         road: D && roadHere() && dim === 'nether' ? { axis: D.axis, dir: D.dir, sx: D.sx, sz: D.sz, lat: D.lat, len: D.len, done: D.done, dug: D.dug ?? D.done } : null,
@@ -3210,4 +3226,4 @@ process.on('SIGINT', shutdown)
 process.on('SIGTERM', shutdown)
 process.on('uncaughtException', err => log('error', err.stack || err.message))
 process.on('unhandledRejection', err => log('error', `처리되지 않은 오류: ${err?.stack || err}`))
-start()
+if (data.offline) { shared.offline = true; shared.status = 'offline'; log('info', `지난번에 접속을 끊어 둔 상태라 접속하지 않아요. 들어가려면 웹의 접속 버튼이나 ${PREFIX}connect`) } else start()

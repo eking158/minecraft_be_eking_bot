@@ -99,6 +99,22 @@ const B = (x, y, z, name, states, solid) => ({ x, y, z, name, states, solid })
     await m.waitFor(() => !m.world().blockAt(5, 64, 0).properties.open_bit, 10000)
     check('gate: closes the one we stand in after standing still', m.closed >= 1 && !m.world().blockAt(5, 64, 0).properties.open_bit, `opened ${m.opened}, closed ${m.closed}`)
   }
+  { // closed a gate behind, then the server puts us back in its doorway (we were ahead of the server; live
+    // 2026-12-20 the gate shut on the bot): opens it again, and closes it once out
+    const w = []; for (let z = -10; z <= 10; z++) if (z !== 0) for (let y = 64; y <= 66; y++) w.push(B(5, y, z, 'stone'))
+    w.push(B(5, 64, 0, 'fence_gate', { open_bit: 0, 'minecraft:cardinal_direction': 'east', in_wall_bit: 0 }, false), B(5, 65, 0, 'air', {}, false))
+    m.opened = m.closed = 0
+    await scene(w)
+    const r = await go('!goto 9 64 0')
+    await m.waitFor(() => m.closed >= 1, 8000)
+    check('gate behind: closed after walking through', r.startsWith('도착') && m.closed >= 1, `${r} / opened ${m.opened}, closed ${m.closed}`)
+    const opened = m.opened
+    m.client.emit('correct_player_move_prediction', { prediction_type: 'player', position: { x: 5.5, y: 65.62, z: 0.5 }, delta: { x: 0, y: 0, z: 0 }, on_ground: true, tick: 0n })
+    const again = await m.waitFor(() => m.opened > opened, 4000)
+    check('… put back in its doorway by the server: opens it again', !!again && m.world().blockAt(5, 64, 0).properties.open_bit, `opened ${m.opened}, closed ${m.closed}`)
+    const shut = await m.waitFor(() => m.closed >= 2 && !m.world().blockAt(5, 64, 0).properties.open_bit, 15000)
+    check('… then steps out and closes it again', !!shut && clearOfDoor(), `opened ${m.opened}, closed ${m.closed} ${JSON.stringify(closedAt.slice(-1).map(c => [c.dx.toFixed(2), c.dz.toFixed(2)]))}`)
+  }
   { // goal on top of a 2-high pillar we can't climb: right next to it counts as arrived (not "no way")
     await scene([B(3, 64, 0, 'stone'), B(3, 65, 0, 'stone')])
     const r = await go('!goto 3 66 0', 20000)

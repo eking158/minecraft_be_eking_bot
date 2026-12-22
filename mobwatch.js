@@ -76,7 +76,7 @@ function goneText ({ who, ko, d, why, mins }) {
   return `${withI(ko)} ${who} ${dist} 앞에서 사라졌어요 (죽지 않았는데 없어짐: 서버가 없앤 것 같아요)${since}`
 }
 // the map's "last seen" marks: kept an hour, the newest 30 per list
-const GONE_KEEP_MS = 60 * 60 * 1000
+const GONE_KEEP_MS = 10 * 60 * 1000 // (asked 2026-12-20: the marks go after 10 minutes)
 function keepGone (list, rec, now = Date.now()) {
   const out = (list || []).filter(g => now - g.at < GONE_KEEP_MS && !(g.u && g.u === rec.u))
   out.push(rec)
