@@ -324,6 +324,8 @@
   .mappick .picksave input { width: 120px; padding: 3px 6px; }
   .mappick .picksave input[type=number] { width: 110px; }
   .mappick .picksave .sub { color: #d0d0d0; }
+  .mappick .pickopens { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; }
+  .mappick .pickopen { padding: 3px 8px; }
 </style>
 </head>
 <body>
@@ -2372,14 +2374,19 @@ async function mapClick (e) {
   if (!block && MV.world) { try { const d = await (await fetch(`api/worldmap/block?${new URLSearchParams({ world: MV.world, dim: tileDim(), x: bx, z: bz })}`, { cache: 'no-store' })).json(); block = d.block } catch {} }
   const parts = [`📍 ${bx}${block ? `, ${block.y}` : ''}, ${bz}`, block ? (block.solid ? `높이 ${block.y}: 막힌 블록 ${block.name} (뚫린 굴 없음)` : `블록 ${block.name} (높이 ${block.y})`) : '블록: 아직 아무 봇도 못 본 곳']
   const saved = []
-  for (const p of MV.others?.places || []) if (at(p)) saved.push(`${p.portal ? '지옥문' : '장소'} '${p.name}'`)
-  for (const c of MV.others?.chests || []) if (at(c)) saved.push(`상자 '${c.name}'`)
+  // a saved place / portal / chest there: a button that opens its editor — walk, teleport, go through, change, delete;
+  // a chest's what to put in / take out, tidy it now (asked for 2026-12-22: the click only said what was there)
+  const openers = []
+  const opener = (src, label, open) => { const b = el('button', 'pickopen'); b.type = 'button'; b.title = `${label} — 누르면 이동·수정 같은 기능`; const i = el('img', 'tabIco'); i.alt = ''; i.src = src; b.append(i, label); b.onclick = open; openers.push(b) }
+  for (const p of MV.others?.places || []) if (at(p)) opener(p.portal ? PORTAL_ICON : 'mc/item/filled_map.png', `${p.portal ? '지옥문' : '장소'} '${p.name}'`, () => openPlace(p.name))
+  for (const c of MV.others?.chests || []) if (at(c)) opener('mc/item/chest.png', `상자 '${c.name}'`, () => openChest(c.name))
   for (const b of MV.others?.bots || []) if (b.stay && b.world === MV.world && b.dim === MV.dim && at(b.stay)) saved.push(`${b.name} 지킬 자리`)
   for (const g of goneMarks()) if (Math.abs(g.x - (bx + 0.5)) <= Math.max(2, near) && Math.abs(g.z - (bz + 0.5)) <= Math.max(2, near)) saved.push(`${g.ko} 마지막 위치 ${g.x}, ${g.y}, ${g.z} (${goneAgo(g)}, ${GONE_WHY[g.why] || '안 보임'} · ${g.who}에서 ${Math.round(g.d)}블록)`)
   if (saved.length) parts.push(saved.join(', '))
   if (bots) parts.push(`봇: ${bots}`); if (players) parts.push(`플레이어: ${players}`); if (mobs) parts.push(`몹: ${mobs}`); if (items) parts.push(`아이템: ${items}`)
   if (!bots && !players && !mobs && !items) parts.push('엔티티 없음')
   box.replaceChildren(...parts.map((t, i) => el('span', i ? '' : 'xyz', t)))
+  if (openers.length) { const row = el('span', 'pickopens'); row.append(...openers); box.append(row) }
   // save this spot — as a place, a chest or a nether portal (the kind chosen with buttons: the map redraws every
   // 2 s and a dropdown closed before a choice was made), in the dimension shown; the name and the height are typed in
   // (the block's height as a hint only; a chest seen right there: its own height filled in)
