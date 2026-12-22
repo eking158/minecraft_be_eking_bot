@@ -4,7 +4,7 @@
 // plans the long way on the whole-world map's road layer (worldmap.js: the nether cut at the road's height, every
 // block any bot has seen there) and hands back points along it to walk to one after another.
 // Pure (tests load it directly): roadRoute(map, from, to) → { points: [{x, y, z}], length } | null
-const { isRoadBlock, ROAD_Y } = require('./worldmap')
+const { isRoadBlock, ROAD_Y, colIndex, colHeight, NONE } = require('./worldmap')
 
 const ROAD = 3 // (worldmap.js: dimension index of the nether's road layer)
 const SOLID = 255
@@ -18,9 +18,10 @@ function roadCells (map) {
     if (!k.startsWith(`${ROAD}:`)) continue
     const [cx, cz] = k.slice(2).split(',').map(Number)
     for (let i = 0; i < 256; i++) {
-      if (c[i] === 255 || c[256 + i] === SOLID) continue
-      if (!isRoadBlock(map.palette[c[i]])) continue
-      const y = c[256 + i] - 64
+      const pi = colIndex(c, i); const h = colHeight(c, i)
+      if (pi === NONE || h === SOLID) continue
+      if (!isRoadBlock(map.palette[pi])) continue
+      const y = h - 64
       if (Math.abs(y + 1 - ROAD_Y) > 3) continue // (a road block somewhere else under the cut: not the road)
       cells.set(`${cx * 16 + (i & 15)},${cz * 16 + (i >> 4)}`, y + 1)
     }

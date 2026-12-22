@@ -13,18 +13,17 @@ const ROAD = (x, z) => (z === 0 && x >= 0 && x <= 80) || (x === 80 && z <= 0 && 
 function roadMap (key, dir) {
   const map = new WorldMap(key, path.join(dir, 'x.wmap'))
   if (dir) map.file = WorldMap.load(key, dir).file
-  const road = map.paletteIndex('cobblestone'); const rock = map.paletteIndex('netherrack')
+  // (chunks as a bot sends them: its own names, 1-byte indices into them, then the heights)
   for (let cx = -1; cx <= 5; cx++) {
     for (let cz = -8; cz <= 0; cz++) {
       const buf = Buffer.alloc(512)
       for (let i = 0; i < 256; i++) {
         const x = cx * 16 + (i & 15); const z = cz * 16 + (i >> 4)
-        if (ROAD(x, z)) { buf[i] = road; buf[256 + i] = 14 + 64 } else { buf[i] = rock; buf[256 + i] = 255 }
+        if (ROAD(x, z)) { buf[i] = 0; buf[256 + i] = 14 + 64 } else { buf[i] = 1; buf[256 + i] = 255 }
       }
-      map.setChunk(3, cx, cz, buf)
+      map.merge({ d: 3, x: cx, z: cz, p: ['cobblestone', 'netherrack'], b: buf.toString('base64') })
     }
   }
-  map.dirty = true // (setChunk alone doesn't: save() writes only a changed map)
   return map
 }
 

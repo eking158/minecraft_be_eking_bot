@@ -2,13 +2,15 @@
 // the bots (the manager collects; a bot on its own keeps its own).
 //
 // What's kept per chunk (16×16 columns): the top block of each column as an index into the file's palette of block
-// names (1 byte) and its height (1 byte: y + 64, clamped to 0–255) — 512 bytes a chunk, nothing else. The file is
+// names (2 bytes: one byte held only 255 names, and every name seen after the 255th was drawn black — 2026-12-22) and
+// its height (1 byte: y + 64, clamped to 0–255) — 768 bytes a chunk, nothing else. The file is
 // gzipped (heights and the same block over and over pack well). A chunk seen again is only rewritten (and the bots only
 // send it again) when something in it changed.
 //
-// File (worldmaps/<world>.wmap, gzip): "WMAP1" · u32 length · JSON header { key, name, palette, dims } · then records:
+// File (worldmaps/<world>.wmap, gzip): "WMAP2" · u32 length · JSON header { key, name, palette, dims } · then records:
 //   u8 dimension (0 overworld, 1 nether, 2 end, 3 the nether cut at the road's height) · i32 chunk x · i32 chunk z ·
-//   256 palette indices · 256 heights
+//   256 palette indices (u16 LE, 0xFFFF: nothing seen) · 256 heights. "WMAP1" files (1-byte indices, 255: nothing) are
+//   still read. A bot's chunk record (summarizeColumn) keeps 1-byte indices into its own per-chunk list of names.
 //
 // The nether's road layer (asked for 2026-12-19: a straight road being dug at y 15 under the nether's land, which the
 // nether map — the floor under the roof — never shows): per column the first floor looking down from just above the
@@ -96,7 +98,11 @@ function roadBlocksCommand (args, cur, prefix = '!') {
 }
 const ROAD_RGB = [255, 200, 40]
 const SOLID = 255 // (the road layer's height byte: nothing open round the road's height)
-const CHUNK_BYTES = 512
+const CHUNK_BYTES = 512 // (a bot's chunk record: 256 indices into its own names + 256 heights)
+const STORE_BYTES = 768 // (a stored chunk: 256 u16 indices into the map's palette + 256 heights)
+const NONE = 0xFFFF // (a stored column nothing was seen in)
+const colIndex = (c, i) => c.readUInt16LE(i * 2) // stored chunk c, column i (z * 16 + x): palette index or NONE
+const colHeight = (c, i) => c[512 + i] // … its height byte (y + 64; SOLID on the road layer)
 const TILE = 256
 const SCALES = [1, 2, 4, 8, 16, 32]
 
@@ -152,14 +158,18 @@ class WorldMap {
     const m = new WorldMap(key, file, name)
     try {
       const buf = zlib.gunzipSync(fs.readFileSync(file))
-      if (buf.slice(0, 5).toString() !== 'WMAP1') throw new Error('not a world map file')
+      const ver = buf.slice(0, 5).toString()
+      if (ver !== 'WMAP1' && ver !== 'WMAP2') throw new Error('not a world map file')
+      const size = ver === 'WMAP1' ? CHUNK_BYTES : STORE_BYTES
       const hl = buf.readUInt32LE(5); const head = JSON.parse(buf.slice(9, 9 + hl).toString('utf8'))
       if (head.name && !m.name) m.name = head.name
       if (head.key && !m.key) m.key = head.key
       for (const n of head.palette || []) m.paletteIndex(n)
-      for (let o = 9 + hl; o + 9 + CHUNK_BYTES <= buf.length; o += 9 + CHUNK_BYTES) {
+      for (let o = 9 + hl; o + 9 + size <= buf.length; o += 9 + size) {
         const d = buf[o]; const cx = buf.readInt32LE(o + 1); const cz = buf.readInt32LE(o + 5)
-        m.setChunk(d, cx, cz, Buffer.from(buf.slice(o + 9, o + 9 + CHUNK_BYTES)))
+        let c = Buffer.from(buf.slice(o + 9, o + 9 + size))
+        if (size === CHUNK_BYTES) { const w = Buffer.alloc(STORE_BYTES); for (let i = 0; i < 256; i++) { w.writeUInt16LE(c[i] === 255 ? NONE : c[i], i * 2); w[512 + i] = c[256 + i] } c = w } // (an old file)
+        m.setChunk(d, cx, cz, c)
       }
     } catch (err) { if (err.code !== 'ENOENT') m.loadError = err.message }
     m.dirty = false
@@ -169,7 +179,7 @@ class WorldMap {
   paletteIndex (name) {
     let i = this.byName.get(name)
     if (i !== undefined) return i
-    if (this.palette.length >= 255) return 255 // (full: "something else")
+    if (this.palette.length >= NONE) return NONE // (full: "something else")
     i = this.palette.length; this.palette.push(name); this.byName.set(name, i); this.colors[i] = blockRgb(name); this.road[i] = roadSet.has(name)
     return i
   }
@@ -192,8 +202,8 @@ class WorldMap {
     const raw = Buffer.from(rec.b, 'base64')
     if (raw.length !== CHUNK_BYTES || !Array.isArray(rec.p)) return false
     const map = rec.p.map(n => this.paletteIndex(String(n)))
-    const buf = Buffer.alloc(CHUNK_BYTES)
-    for (let i = 0; i < 256; i++) { buf[i] = raw[i] === 255 ? 255 : (map[raw[i]] ?? 255); buf[256 + i] = raw[256 + i] }
+    const buf = Buffer.alloc(STORE_BYTES)
+    for (let i = 0; i < 256; i++) { buf.writeUInt16LE(raw[i] === 255 ? NONE : (map[raw[i]] ?? NONE), i * 2); buf[512 + i] = raw[256 + i] }
     const key = `${rec.d}:${rec.x},${rec.z}`
     const old = this.chunks.get(key)
     if (old && old.equals(buf)) return false
@@ -226,7 +236,7 @@ class WorldMap {
   save () {
     if (!this.dirty) return false
     const head = Buffer.from(JSON.stringify({ key: this.key, name: this.name, palette: this.palette, savedAt: Date.now() }), 'utf8')
-    const parts = [Buffer.from('WMAP1'), Buffer.alloc(4)]; parts[1].writeUInt32LE(head.length); parts.push(head)
+    const parts = [Buffer.from('WMAP2'), Buffer.alloc(4)]; parts[1].writeUInt32LE(head.length); parts.push(head)
     for (const [k, buf] of this.chunks) {
       const [d, rest] = k.split(':'); const [cx, cz] = rest.split(',').map(Number)
       const h = Buffer.alloc(9); h[0] = Number(d); h.writeInt32LE(cx, 1); h.writeInt32LE(cz, 5)
@@ -257,9 +267,10 @@ class WorldMap {
     const c = this.chunks.get(`${dimIndex(dimName)}:${Math.floor(x) >> 4},${Math.floor(z) >> 4}`)
     if (!c) return null
     const i = ((Math.floor(z) & 15) << 4) | (Math.floor(x) & 15)
-    if (c[i] === 255) return null
-    if (c[256 + i] === SOLID && dimIndex(dimName) === ROAD) return { name: this.palette[c[i]] || '?', y: ROAD_Y, solid: true }
-    return { name: this.palette[c[i]] || '?', y: c[256 + i] - 64 }
+    const pi = colIndex(c, i); const h = colHeight(c, i)
+    if (pi === NONE) return null
+    if (h === SOLID && dimIndex(dimName) === ROAD) return { name: this.palette[pi] || '?', y: ROAD_Y, solid: true }
+    return { name: this.palette[pi] || '?', y: h - 64 }
   }
 
   // a 256×256 PNG of the area x = tx·256·s …, z = tz·256·s … (s blocks per pixel); null when we know nothing there.
@@ -273,19 +284,19 @@ class WorldMap {
     const x0 = tx * TILE * s; const z0 = tz * TILE * s
     let any = false
     const colAt = (x, z) => { const c = this.chunks.get(`${d}:${x >> 4},${z >> 4}`); return c ? c : null }
-    const roadAt = (x, z) => { const c = this.chunks.get(`${ROAD}:${x >> 4},${z >> 4}`); const pi = c ? c[((z & 15) << 4) | (x & 15)] : 255; return pi !== 255 && this.road[pi] }
+    const roadAt = (x, z) => { const c = this.chunks.get(`${ROAD}:${x >> 4},${z >> 4}`); const pi = c ? colIndex(c, ((z & 15) << 4) | (x & 15)) : NONE; return pi !== NONE && this.road[pi] }
     for (let pz = 0; pz < TILE; pz++) {
       for (let pxi = 0; pxi < TILE; pxi++) {
         const x = x0 + pxi * s; const z = z0 + pz * s
         const c = colAt(x, z)
         if (!c) continue
         const i = ((z & 15) << 4) | (x & 15)
-        const pi = c[i]; const h = c[256 + i]
-        if (pi === 255) continue
+        const pi = colIndex(c, i); const h = colHeight(c, i)
+        if (pi === NONE) continue
         const o = (pz * TILE + pxi) * 4
         // the road: bright, on the road layer and on the plain nether map (where it's under the land)
         if ((d === ROAD && this.road[pi] && h !== SOLID) || (d === NETHER && roadAt(x, z))) { px[o] = ROAD_RGB[0]; px[o + 1] = ROAD_RGB[1]; px[o + 2] = ROAD_RGB[2]; px[o + 3] = 255; any = true; continue }
-        const n = colAt(x, z - s); const hn = n ? n[256 + ((((z - s) & 15) << 4) | (x & 15))] : h
+        const n = colAt(x, z - s); const hn = n ? colHeight(n, (((z - s) & 15) << 4) | (x & 15)) : h
         let f = h > hn ? 1.12 : h < hn ? 0.86 : 1
         if (d === ROAD) f = h === SOLID ? 0.35 : 1 // (the road layer: rock round the tunnels dark, no hill shading)
         const rgb = this.colors[pi] || [128, 128, 128]
@@ -395,4 +406,4 @@ function handleRequest (url, res, { maps, current, extra = {} }) {
   send(404, { error: 'no such map request' })
 }
 
-module.exports = { WorldMap, summarizeColumn, summarizeSlice, ROAD_Y, ROAD_DEFAULT, ROAD_PRESETS, isRoadBlock, roadBlockLabel, roadBlockId, cleanRoadBlocks, setRoadBlocks, roadBlocks, roadBlocksCommand, handleRequest, safeName, blockRgb, TILE, SCALES }
+module.exports = { colIndex, colHeight, NONE, WorldMap, summarizeColumn, summarizeSlice, ROAD_Y, ROAD_DEFAULT, ROAD_PRESETS, isRoadBlock, roadBlockLabel, roadBlockId, cleanRoadBlocks, setRoadBlocks, roadBlocks, roadBlocksCommand, handleRequest, safeName, blockRgb, TILE, SCALES }
