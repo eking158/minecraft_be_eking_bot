@@ -2358,13 +2358,20 @@ async function start () {
       const d = state.moveDiag
       log('move', `이동 중: 예측 위치 ${fmt(toFeet(me.pos))}, 목표까지 ${dist2d(me.pos, target.pos).toFixed(1)}블록, 서버 보정 ${d.corrections}회 / 서버 위치 지정 ${d.serverMoves}회`)
     }
+    // on the nether road (core/movement.js startGoto): its next point stands in for the target until the last one
+    let onRoute = null
+    if (target && gotoTarget?.route && !flee) {
+      const R = gotoTarget.route
+      while (R.i < R.points.length && dist2d(me.pos, R.points[R.i]) < 3) R.i++
+      if (R.i < R.points.length) { onRoute = R.points[R.i]; target = { pos: { x: onRoute.x, y: onRoute.y + EYE_HEIGHT, z: onRoute.z } }; stopDistance = 1 } else { gotoTarget.route = null; log('move', '지옥 도로 끝: 여기서부터 바로 가요') }
+    }
     // pick where to walk this tick: along a planned path when we know the terrain, else straight at the target
     let aim = null; let jump = false; let climb = null; let navInfo = null
-    if (target && (dist2d(me.pos, target.pos) > stopDistance || (!flee && gotoTarget && gotoTarget.y != null && Math.abs(toFeet(me.pos).y - gotoTarget.y) > 0.5))) {
+    if (target && (dist2d(me.pos, target.pos) > stopDistance || (!flee && !onRoute && gotoTarget && gotoTarget.y != null && Math.abs(toFeet(me.pos).y - gotoTarget.y) > 0.5))) {
       const exact = gotoTarget && !flee
-      const goalY = flee ? undefined : gotoTarget ? gotoTarget.y : target.pos.y - EYE_HEIGHT // feet height of the goal (players: eye - 1.62)
+      const goalY = flee ? undefined : onRoute ? onRoute.y : gotoTarget ? gotoTarget.y : target.pos.y - EYE_HEIGHT // feet height of the goal (players: eye - 1.62)
       // following a player: any spot near them is fine, height can differ more (they may be on a slab, jumping...)
-      const nav = navInfo = navigate({ x: target.pos.x, y: goalY ?? undefined, z: target.pos.z, yTolerance: exact ? (gotoTarget.yTol ?? 0.5) : 1.6 }, exact ? 0.8 : flee ? 2 : Math.max(1, stopDistance - 1), me)
+      const nav = navInfo = navigate({ x: target.pos.x, y: goalY ?? undefined, z: target.pos.z, yTolerance: onRoute ? 1.5 : exact ? (gotoTarget.yTol ?? 0.5) : 1.6 }, exact ? 0.8 : flee ? 2 : Math.max(1, stopDistance - 1), me)
       if (!nav) { // no terrain data here: old behaviour (straight line, jump when not making progress)
         aim = target.pos
         const now = Date.now(); const lp = state.lastProgress
@@ -2386,6 +2393,9 @@ async function start () {
       } else if (nav.blocked && (flee || nav.failed >= 3)) {
         if (flee) { // no way to that spot: pick another direction (the next tick re-picks since we're "there")
           state.flee.x = me.pos.x; state.flee.z = me.pos.z
+        } else if (onRoute) { // the road's next point out of reach (blocked since the map saw it): on without the road
+          log('move', `지옥 도로 경유지 (${Math.round(onRoute.x)}, ${Math.round(onRoute.z)})로 못 가서 도로 없이 가요`)
+          gotoTarget.route = null
         } else if (gotoTarget && gotoTarget.y != null && dist2d(me.pos, target.pos) <= 1.5 && Math.abs(toFeet(me.pos).y - gotoTarget.y) <= 3) {
           // right there, only the height is off (swimming below the surface, goal on a block we can't step onto): count it as arrived
           if (!gotoTarget.silent) say(`도착했어요: ${fmt(toFeet(me.pos))}`)
