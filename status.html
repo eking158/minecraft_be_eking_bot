@@ -232,7 +232,7 @@
   /* chests (asked for 2026-12-17): one box each with its name and where; a click opens its rules in an editor like the
      creative inventory (category tabs with icons, a grid of items to click) */
   .chestGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; margin-bottom: 10px; }
-  .chestGrid .dimHead { grid-column: 1 / -1; font-weight: 600; color: var(--muted); margin-top: 4px; }
+  .dimTabs { margin: 0 0 8px; }
   button.chestTile { display: flex; align-items: center; gap: 10px; text-align: left; padding: 8px 10px; min-width: 0; cursor: pointer;
     color: #2b2b2b; text-shadow: none; background: #b4b4b4; box-shadow: inset 2px 2px 0 #fff, inset -2px -2px 0 #555; }
   button.chestTile:hover:not(:disabled) { background: #d2d6ee; box-shadow: inset 2px 2px 0 #fff, inset -2px -2px 0 #555; }
@@ -461,6 +461,7 @@
 
     <section class="card wide" id="placesCard">
       <h2>저장된 장소 <span class="sub">(게임에서 !save 이름 → 말한 사람 위치 저장, 차원별)</span> <label class="maponlyshow sub">이동할 봇 <select id="placeBot"></select></label></h2>
+      <div class="cdtabs dimTabs" data-for="places"></div>
       <div class="chestGrid" id="places"></div>
       <dialog id="placeDlg" class="mcdlg" aria-labelledby="pdTitle">
         <div class="dlghead"><img class="placeIco" id="pdIco" src="mc/item/filled_map.png" alt=""><div><b id="pdTitle"></b><div class="sub" id="pdPos"></div></div><button type="button" id="pdClose" title="닫기">✕</button></div>
@@ -493,6 +494,7 @@
 
     <section class="card wide" id="portalsCard">
       <h2>지옥문 <span class="sub">(게임에서 !portal save 이름 → 봇 옆 지옥문 저장 · 다른 차원으로 갈 때 이 문들도 찾아가요, 차원별)</span></h2>
+      <div class="cdtabs dimTabs" data-for="portals"></div>
       <div class="chestGrid" id="portals"></div>
       <form class="addplace" id="portalForm" autocomplete="off">
         <input id="ptName" placeholder="지옥문 이름" maxlength="30" required>
@@ -508,6 +510,7 @@
 
     <section class="card wide" id="chestsCard">
       <h2>상자 <span class="sub">(월드마다 따로 · 같은 월드의 봇끼리 같이 써요 · 게임에서 !chest 로도 관리)</span></h2>
+      <div class="cdtabs dimTabs" data-for="chestList"></div>
       <div id="chestList" class="chestGrid"></div>
       <form class="addplace" id="chestForm" autocomplete="off">
         <input id="chestName" placeholder="상자 이름" maxlength="30" required>
@@ -949,29 +952,38 @@ async function placeApi (body, msg = $('placeMsg')) {
     return true
   } catch (err) { msg.className = 'err'; msg.textContent = err.message; return false }
 }
+// 지상 / 지옥 tabs over the places, portals and chests lists: a list shows one dimension (엔드 only when something is
+// saved there); returns the entries of the chosen one
+const listDim = { places: 'overworld', portals: 'overworld', chestList: 'overworld' }
+const dimOf = p => (['nether', 'end'].includes(p.dim) ? p.dim : 'overworld')
+function dimTabs (boxId, entries, redraw) {
+  const count = d => entries.filter(([, p]) => dimOf(p) === d).length
+  if (listDim[boxId] === 'end' && !count('end')) listDim[boxId] = 'overworld'
+  const bar = document.querySelector(`.dimTabs[data-for="${boxId}"]`); bar.replaceChildren()
+  for (const [dim, ko] of [['overworld', '지상'], ['nether', '지옥'], ['end', '엔드']]) {
+    if (dim === 'end' && !count('end')) continue
+    const b = el('button', listDim[boxId] === dim ? 'on' : '', `${ko} (${count(dim)})`); b.type = 'button'
+    b.onclick = () => { listDim[boxId] = dim; redraw() }
+    bar.append(b)
+  }
+  return entries.filter(([, p]) => dimOf(p) === listDim[boxId])
+}
 function renderPlaces (d, force) {
   placesData = d
   if (!force && (placeEditing || placesShown === d.placesVersion)) return
   placesShown = d.placesVersion
   const all = Object.entries(d.places || {}).sort((a, b) => a[0].localeCompare(b[0], 'ko'))
-  // two lists: places, and nether portals (places marked as one) — each by dimension (a place without one is in the
-  // overworld), a heading each
-  const dimOf = p => (['nether', 'end'].includes(p.dim) ? p.dim : 'overworld')
+  // two lists: places, and nether portals (places marked as one) — each shows the dimension of its tab
   for (const [boxId, portal, none] of [['places', false, '저장된 장소가 없어요'], ['portals', true, '저장된 지옥문이 없어요']]) {
     const box = $(boxId); box.replaceChildren()
-    const entries = all.filter(([, p]) => !!p.portal === portal)
-    if (!entries.length) { box.append(el('div', 'empty', none)); continue }
-    for (const [dim, ko] of [['overworld', '지상'], ['nether', '지옥'], ['end', '엔드']]) {
-      const here = entries.filter(([, p]) => dimOf(p) === dim)
-      if (!here.length) continue
-      box.append(el('div', 'dimHead', `${ko} (${here.length})`))
-      for (const [name, p] of here) {
-        const t = el('button', 'chestTile'); t.type = 'button'; t.title = `${name} — 누르면 ${portal ? '지나가기·' : ''}이동·이름 바꾸기·수정`
-        const ico = el('img', 'placeIco'); ico.alt = ''; ico.src = portal ? PORTAL_ICON : 'mc/item/filled_map.png'
-        const txt = el('span'); txt.append(el('span', 'cn', name), el('span', 'cc', `${c1(p.x)}, ${c1(p.y)}, ${c1(p.z)}`))
-        t.append(ico, txt); t.onclick = () => openPlace(name)
-        box.append(t)
-      }
+    const here = dimTabs(boxId, all.filter(([, p]) => !!p.portal === portal), () => renderPlaces(placesData, true))
+    if (!here.length) { box.append(el('div', 'empty', none)); continue }
+    for (const [name, p] of here) {
+      const t = el('button', 'chestTile'); t.type = 'button'; t.title = `${name} — 누르면 ${portal ? '지나가기·' : ''}이동·이름 바꾸기·수정`
+      const ico = el('img', 'placeIco'); ico.alt = ''; ico.src = portal ? PORTAL_ICON : 'mc/item/filled_map.png'
+      const txt = el('span'); txt.append(el('span', 'cn', name), el('span', 'cc', `${c1(p.x)}, ${c1(p.y)}, ${c1(p.z)}`))
+      t.append(ico, txt); t.onclick = () => openPlace(name)
+      box.append(t)
     }
   }
 }
@@ -1149,7 +1161,7 @@ function renderChests (d, force) {
   if (!force && (chestEditing || chestsShown === d.chestsVersion)) return
   chestsShown = d.chestsVersion
   const box = $('chestList'); box.replaceChildren()
-  const entries = Object.entries(d.chests || {}).sort((a, b) => a[0].localeCompare(b[0], 'ko'))
+  const entries = dimTabs('chestList', Object.entries(d.chests || {}).sort((a, b) => a[0].localeCompare(b[0], 'ko')), () => renderChests(chestsData, true))
   if (!entries.length) { box.append(el('div', 'empty', '정해진 상자가 없어요')); return }
   for (const [name, c] of entries) {
     const t = el('button', 'chestTile'); t.type = 'button'
