@@ -96,6 +96,17 @@ module.exports = function install (bot) {
   }
   function portalWalk (t) {
     t.phase = 'walk'
+    // standing in the portal already (trying again, or pulled back in after arriving): out onto the cell in front first
+    // — walking "to" it counted as there from inside (within a block), so we never left, and a portal sends us only
+    // after we've left it (live, 2026-12-22: Ancient City 2, again and again)
+    if (bot.state.me.pos && inPortalAt(feetCell())) {
+      bot.log('move', `지옥문 밖 (${t.entry.x}, ${t.entry.y}, ${t.entry.z})으로 한 번 나갔다가 들어가요`)
+      return walkOnto(t.entry, r => {
+        if (bot.state.portalTrip !== t) return
+        if (r !== 'arrived') return endPortalTrip(`지옥문 밖으로 못 나갔어요 (${r})`)
+        setTimeout(() => { if (bot.state.portalTrip === t) t.job.ph.go('in') }, 500)
+      })
+    }
     bot.startGoto({ x: t.entry.x + 0.5, y: t.entry.y, z: t.entry.z + 0.5 }, {
       silent: true,
       task: true,
@@ -121,13 +132,15 @@ module.exports = function install (bot) {
     const t = bot.state.portalTrip && c.at >= bot.state.portalTrip.startedAt ? bot.state.portalTrip : null
     if (t && c.dim !== t.want) return endPortalTrip(`엉뚱한 곳(${bot.DIM_KO[c.dim] || c.dim})에 왔어요`)
     if (t) { t.job.ph.go('out'); if (c.from) notePortal(c.from, t.cell) }
-    setTimeout(() => {
-      if (t && bot.state.portalTrip !== t) return
-      const finish = () => { if (t && bot.state.portalTrip === t) endPortalTrip('ok') }
-      const f = bot.toFeet(bot.state.me.pos)
-      const here = { x: Math.floor(f.x), y: Math.floor(f.y + 0.05), z: Math.floor(f.z) }
-      const inPortal = [0, 1].some(dy => bot.shortName(bot.state.world.blockAt(here.x, here.y + dy, here.z)?.name || '') === 'portal')
-      if (!inPortal) return finish()
+    const live = () => !t || bot.state.portalTrip === t
+    const finish = () => { if (t && bot.state.portalTrip === t) endPortalTrip('ok') }
+    // step out onto a cell round us. The next cell first, even a block lower: one two away across a dip got us pulled
+    // back into the portal by the server 5 s later (live, 2026-12-22, Ancient City 2) — and a portal doesn't send us
+    // again until we've left it. So: watch 6 s, and when we're back in it step out again elsewhere (3 times)
+    const stepOut = (skip, tries) => {
+      if (!live()) return
+      const here = feetCell()
+      if (!inPortalAt(here)) return finish()
       notePortal(bot.state.world.dimension, here)
       const pf = bot.state.pf = bot.state.pf || Object.assign(new Pathfinder(bot.state.world), { breakLeaves: true })
       let best = null
@@ -135,19 +148,29 @@ module.exports = function install (bot) {
         for (let dz = -2; dz <= 2; dz++) {
           for (const dy of [0, -1, 1]) {
             const x = here.x + dx; const y = here.y + dy; const z = here.z + dz
-            if ([0, 1].some(h => bot.shortName(bot.state.world.blockAt(x, y + h, z)?.name || '') === 'portal')) continue
+            if (skip.has(`${x},${z}`) || inPortalAt({ x, y, z })) continue
             const F = pf.floorAt(x, y, z)
             if (F == null) continue
-            const d = Math.abs(dx) + Math.abs(dz) + Math.abs(dy) * 2
+            const d = Math.abs(dx) + Math.abs(dz) + Math.abs(dy) * 0.5
             if (!best || d < best.d) best = { x, y, z, d }
           }
         }
       }
-      if (!best) return finish() // nowhere to step: stay (the portal won't send us back until we leave it)
-      bot.log('move', `지옥문에서 나와요 → (${best.x}, ${best.y}, ${best.z})`)
-      walkOnto(best, finish)
-    }, 1000)
+      if (!best || tries >= 3) return finish() // nowhere (else) to step: stay (the portal won't send us back until we leave it)
+      bot.log('move', `지옥문에서 나와요 → (${best.x}, ${best.y}, ${best.z})${tries ? ` (${tries + 1}번째)` : ''}`)
+      walkOnto(best, () => {
+        const until = Date.now() + 6000
+        const watch = setInterval(() => {
+          if (!live()) return clearInterval(watch)
+          if (inPortalAt(feetCell())) { clearInterval(watch); bot.log('move', '서버가 지옥문 안으로 되돌려 놨어요: 다른 칸으로 다시 나가요'); return stepOut(skip.add(`${best.x},${best.z}`), tries + 1) }
+          if (Date.now() >= until) { clearInterval(watch); finish() }
+        }, 500)
+      })
+    }
+    setTimeout(() => stepOut(new Set(), 0), 1000)
   }
+  const feetCell = () => { const f = bot.toFeet(bot.state.me.pos); return { x: Math.floor(f.x), y: Math.floor(f.y + 0.05), z: Math.floor(f.z) } }
+  const inPortalAt = c => [0, 1].some(dy => bot.shortName(bot.state.world.blockAt(c.x, c.y + dy, c.z)?.name || '') === 'portal')
   // walk onto the middle of cell `to` exactly (goto stops within a block): goto when it's further, then step
   function walkOnto (to, done = () => {}, { quick = false } = {}) {
     const step = () => { bot.state.stepIn = { to: { ...to }, since: Date.now(), done, quick } }

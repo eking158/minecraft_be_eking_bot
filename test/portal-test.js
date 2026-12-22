@@ -14,7 +14,7 @@ const world = (x, z) => [
   ...(FRAME(x, z) ? [64, 65, 66].map(y => ({ y, name: 'obsidian' })) : []),
   ...(x === 6 && z >= -1 && z <= 2 ? [{ y: 67, name: 'obsidian' }] : [])
 ]
-let inPortalSince = 0; let acks = 0; let serverDim = 0; let waitOut = false; let portalOff = false
+let inPortalSince = 0; let acks = 0; let serverDim = 0; let waitOut = false; let portalOff = false; let pullBack = false
 // items lying in the nether (they come back into view when we arrive there): { id, x, z, it }
 const netherGround = []; let nextId = 2000n
 const IDS = { diamond_sword: 801 }
@@ -33,6 +33,8 @@ function sendOver (dim, at = { x: 6.5, y: 64, z: 0.5 }, extra = { loading_screen
 m.hooks.push((name, p) => {
   if (name === 'player_auth_input') {
     const inside = Math.floor(p.position.x) === 6 && [0, 1].includes(Math.floor(p.position.z))
+    // (pullBack: like the live server once did, the first step out after arriving is undone — back into the portal)
+    if (!inside && waitOut && pullBack) { pullBack = false; setTimeout(() => m.client.emit('move_player', { runtime_id: 1n, position: { x: 6.5, y: 64 + 1.62, z: 0.5 }, mode: 'teleport' }), 1500) } // (live: 5 s after the step)
     if (!inside || portalOff) { inPortalSince = 0; waitOut = false } else if (!waitOut) {
       if (!inPortalSince) inPortalSince = Date.now()
       if (Date.now() - inPortalSince > 1000) { waitOut = true; sendOver(serverDim === 0 ? 1 : 0) } // (not again until we leave it)
@@ -221,6 +223,27 @@ m.hooks.push((name, p) => {
     check('!portal <saved portal> 54 blocks away: walks, then the trip from within 40 blocks', r.includes('에 왔어요') && m.botState().world.dimension === 'nether' && iTrip > 0 && log.slice(0, iTrip).some(l => l.includes('이동 시작 위치')) && !log.slice(0, iTrip).some(l => l.includes('좌표 도착')), `${r} | ${log.filter(l => /brain|move|info/.test(l)).slice(0, 8).map(l => l.split('] ').pop()).join(' | ')}`)
     await m.waitFor(() => !m.botState().portalTrip, 10000)
     await ask('!portal del 먼 집 문', ['지웠어요', '없어요'], 3000)
+  }
+
+  { // arrived, stepped out, and the server put us back in the portal (live, 2026-12-22, Ancient City 2): step out again
+    // — else the portal never sends us anywhere again
+    await m.waitFor(() => !m.botState().portalTrip, 10000)
+    pullBack = true
+    const n = m.logs.length
+    const r = await ask('!portal', ['에 왔어요', '못 갔어요'], 40000)
+    await m.waitFor(() => !m.botState().portalTrip, 15000)
+    const f = m.botState().me.pos; const log = m.logs.slice(n)
+    check('pulled back into the portal after stepping out: steps out again', r.includes('에 왔어요') && log.some(l => l.includes('서버가 지옥문 안으로 되돌려 놨어요')) && !(Math.floor(f.x) === 6 && [0, 1].includes(Math.floor(f.z))), `${r} | ${log.filter(l => l.includes('지옥문')).map(l => l.split('] ').pop()).join(' | ')}`)
+  }
+  { // standing in a portal that won't send us until we leave it (just came through it): out onto the cell in front, then
+    // back in — walking "to" the cell in front counted as there from inside, so it never left (12 s × 3, then gave up)
+    m.client.emit('move_player', { runtime_id: 1n, position: { x: 6.5, y: 64 + 1.62, z: 0.5 }, mode: 'teleport' })
+    await m.wait(400); waitOut = true; inPortalSince = 0
+    const n = m.logs.length; const t0 = Date.now()
+    const r = await ask('!portal', ['에 왔어요', '못 갔어요'], 50000)
+    const log = m.logs.slice(n)
+    check('standing in the portal (it won\'t send us yet): steps out in front, back in, through', r.includes('에 왔어요') && log.some(l => l.includes('지옥문 밖')) && Date.now() - t0 < 12000, `${((Date.now() - t0) / 1000).toFixed(1)}s ${r} | ${log.filter(l => l.includes('지옥문')).map(l => l.split('] ').pop()).join(' | ')}`)
+    await m.waitFor(() => !m.botState().portalTrip, 15000)
   }
 
   { // no portal close by
