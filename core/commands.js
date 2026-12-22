@@ -314,15 +314,30 @@ module.exports = function install (bot) {
         if (saved) {
           const P = bot.data.bookmarks[saved]; const pd = bot.placeDim(P); const to = bot.otherDim(pd)
           bot.cancelTasks()
+          // close to it (its portal is in sight): straight to the portal trip, which walks to a cell in front of it. Walking
+          // to the portal cell itself can end anywhere below it (live, 2026-12-22: in the Ancient City room 7 blocks
+          // under it, "noway"), so a walk ending within 40 blocks goes on to the trip too; a long way gets 30 minutes
+          // like travelDim's walk (the default 2 ran out 158 blocks short on the nether road)
+          const near = () => bot.dist3d(bot.toFeet(bot.state.me.pos), P) <= 40
+          const go = () => bot.travelDim(to, r2 => reply(r2 === 'ok' ? `'${saved}' 지옥문으로 ${bot.DIM_KO[to]}에 왔어요: ${bot.fmt(bot.toFeet(bot.state.me.pos))}` : `${bot.DIM_KO[to]}에 못 갔어요: ${r2}`))
           const through = () => {
+            if (near()) return go()
             bot.startGoto({ x: P.x + 0.5, y: P.y, z: P.z + 0.5 }, {
               silent: true,
               yTol: 3,
+              timeoutSec: 1800,
               onDone: r => {
-                if (r !== 'arrived' && bot.dist3d(bot.toFeet(bot.state.me.pos), P) > 6) { reply(`'${saved}' 지옥문까지 못 갔어요 (${r})`); return }
-                bot.travelDim(to, r2 => reply(r2 === 'ok' ? `'${saved}' 지옥문으로 ${bot.DIM_KO[to]}에 왔어요: ${bot.fmt(bot.toFeet(bot.state.me.pos))}` : `${bot.DIM_KO[to]}에 못 갔어요: ${r2}`))
+                clearInterval(poll)
+                if (r !== 'arrived' && !near()) { reply(`'${saved}' 지옥문까지 못 갔어요 (${r})`); return }
+                go()
               }
             })
+            const walk = bot.gotoTarget
+            const poll = setInterval(() => { // (within 40 blocks on the way: stop and take the trip from there)
+              if (bot.gotoTarget !== walk) return clearInterval(poll) // (ended, or another order)
+              if (!bot.state.me.pos || bot.state.world.dimension !== pd || !near()) return
+              clearInterval(poll); bot.gotoTarget = null; bot.state.nav = null; go()
+            }, 1000)
           }
           reply(`'${saved}' 지옥문 (${bot.DIM_KO[pd]} ${P.x}, ${P.y}, ${P.z}) 으로 가서 ${bot.DIM_KO[to]}에 갈게요`)
           if (pd !== bot.state.world.dimension) bot.travelDim(pd, r => { if (r === 'ok') through(); else reply(`${bot.DIM_KO[pd]}에 못 가요: ${r}`) })

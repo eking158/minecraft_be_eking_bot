@@ -199,6 +199,30 @@ m.hooks.push((name, p) => {
     await m.waitFor(() => !m.botState().portalTrip, 10000)
   }
 
+  { // !portal <saved portal> close to it (in the nether now, next to the portal): straight to the portal trip — it used
+    // to walk to the portal cell first (live, 2026-12-22: that walk ended in a room 7 blocks under the portal, "noway")
+    await ask('!portal save 되돌 문 6 64 0', ['저장했어요', '없어요'], 3000)
+    const n = m.logs.length
+    const r = await ask('!portal 되돌 문', ['에 왔어요', '못 갔어요', '못 가요'], 40000)
+    const log = m.logs.slice(n); const iTrip = log.findIndex(l => l.includes('작업 시작: 다른 차원으로 가기'))
+    check('!portal <saved portal> within 40 blocks: through it, no walk to the portal cell first', r.includes('되돌 문') && r.includes('에 왔어요') && m.botState().world.dimension === 'overworld' && iTrip >= 0 && !log.slice(0, iTrip).some(l => l.includes('이동 시작 위치')), `${r} | ${log.filter(l => /brain|move/.test(l)).slice(0, 6).map(l => l.split('] ').pop()).join(' | ')}`)
+    await m.waitFor(() => !m.botState().portalTrip, 10000)
+    await ask('!portal del 되돌 문', ['지웠어요', '없어요'], 3000)
+  }
+  { // … far from it (54 blocks): walks toward it and, within 40, stops walking and takes the trip from there
+    serverDim = 0
+    m.client.emit('change_dimension', { dimension: 0, position: { x: 60.5, y: 64, z: 0.5 }, respawn: false })
+    await m.sendTerrain(-1, -1, 4, 0, world)
+    await m.waitFor(() => !m.botState().dimChange, 20000)
+    await ask('!portal save 먼 집 문 6 64 0', ['저장했어요', '없어요'], 3000)
+    const n = m.logs.length
+    const r = await ask('!portal 먼 집 문', ['에 왔어요', '못 갔어요', '못 가요'], 60000)
+    const log = m.logs.slice(n); const iTrip = log.findIndex(l => l.includes('작업 시작: 다른 차원으로 가기'))
+    check('!portal <saved portal> 54 blocks away: walks, then the trip from within 40 blocks', r.includes('에 왔어요') && m.botState().world.dimension === 'nether' && iTrip > 0 && log.slice(0, iTrip).some(l => l.includes('이동 시작 위치')) && !log.slice(0, iTrip).some(l => l.includes('좌표 도착')), `${r} | ${log.filter(l => /brain|move|info/.test(l)).slice(0, 8).map(l => l.split('] ').pop()).join(' | ')}`)
+    await m.waitFor(() => !m.botState().portalTrip, 10000)
+    await ask('!portal del 먼 집 문', ['지웠어요', '없어요'], 3000)
+  }
+
   { // no portal close by
     m.client.emit('change_dimension', { dimension: 0, position: { x: 40.5, y: 64, z: 40.5 }, respawn: false })
     await m.sendTerrain(2, 2, 3, 3, () => [{ y: 63, name: 'grass_block' }])
