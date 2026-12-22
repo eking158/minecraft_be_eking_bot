@@ -48,6 +48,10 @@
   .k-chat { color: var(--accent); } .k-join { color: var(--ok); } .k-leave, .k-warn, .k-error, .k-alert { color: var(--bad); }
   .filters { display: flex; gap: 12px; font-size: 13px; margin-bottom: 6px; color: var(--muted); }
   .settings, .wide { grid-column: 1 / -1; }
+  .listTabs { margin: 0; }
+  /* (장소 · 지옥문 · 상자: one at a time, by the tabs above them; the hidden ones keep their dialogs, which the others open) */
+  .grid > section.listOff { display: contents !important; }
+  .grid > section.listOff > :not(dialog) { display: none !important; }
   .ptable { display: grid; grid-template-columns: minmax(90px, 1.2fr) minmax(150px, 1.4fr) auto; gap: 0 12px; align-items: center; }
   .ptable > div { padding: 6px 0; border-bottom: 1px solid var(--line); min-width: 0; }
   .ptable .pname { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -287,7 +291,7 @@
 
   /* the map tab: nothing but the map, as big as the window allows (square) */
   body.maponly .grid > section:not(#mapCard):not(#placesCard):not(#portalsCard):not(#chestsCard):not(#commonCard), body.maponly #botTools, body.maponly #stay { display: none !important; }
-  body.managed:not(.maponly) #placesCard, body.managed:not(.maponly) #portalsCard, body.managed:not(.maponly) #chestsCard { display: none !important; } /* (under the manager: on the map tab, per world) */
+  body.managed:not(.maponly) #listTabs, body.managed:not(.maponly) #placesCard, body.managed:not(.maponly) #portalsCard, body.managed:not(.maponly) #chestsCard { display: none !important; } /* (under the manager: on the map tab, per world) */
   body.maponly main { max-width: none; }
   body.maponly #mapCard { grid-column: 1 / -1; }
   body.maponly #map { max-width: min(100%, calc(100vh - 230px)) !important; margin: 0 auto; }
@@ -459,6 +463,7 @@
       <div class="sub" id="mobCount" style="margin-top:6px"></div>
     </section>
 
+    <div class="cdtabs wide listTabs" id="listTabs"><button type="button" data-card="placesCard">장소</button><button type="button" data-card="portalsCard">지옥문</button><button type="button" data-card="chestsCard">상자</button></div>
     <section class="card wide" id="placesCard">
       <h2>저장된 장소 <span class="sub">(게임에서 !save 이름 → 말한 사람 위치 저장, 차원별)</span></h2>
       <div class="cdtabs dimTabs" data-for="places"></div>
@@ -952,6 +957,14 @@ async function placeApi (body, msg = $('placeMsg')) {
     return true
   } catch (err) { msg.className = 'err'; msg.textContent = err.message; return false }
 }
+// 장소 / 지옥문 / 상자 tabs: one of the three cards at a time (asked for 2026-12-22: they came one under another);
+// the choice is kept in this browser
+function showListCard (id) {
+  for (const b of $('listTabs').querySelectorAll('button')) { b.className = b.dataset.card === id ? 'on' : ''; $(b.dataset.card).classList.toggle('listOff', b.dataset.card !== id) }
+  try { localStorage.setItem('listCard', id) } catch {}
+}
+for (const b of $('listTabs').querySelectorAll('button')) b.onclick = () => showListCard(b.dataset.card)
+{ let id = 'placesCard'; try { id = localStorage.getItem('listCard') || id } catch {} showListCard(['placesCard', 'portalsCard', 'chestsCard'].includes(id) ? id : 'placesCard') }
 // 지상 / 지옥 tabs over the places, portals and chests lists: a list shows one dimension (엔드 only when something is
 // saved there); returns the entries of the chosen one
 const listDim = { places: 'overworld', portals: 'overworld', chestList: 'overworld' }
