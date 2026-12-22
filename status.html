@@ -49,6 +49,9 @@
   .filters { display: flex; gap: 12px; font-size: 13px; margin-bottom: 6px; color: var(--muted); }
   .settings, .wide { grid-column: 1 / -1; }
   .listTabs { margin: 0; }
+  .tabIco { width: 16px; height: 16px; image-rendering: pixelated; vertical-align: -3px; margin-right: 5px; }
+  /* the nether: a little portal — the game's portal texture in an obsidian frame */
+  .portalIco { display: inline-block; box-sizing: content-box; width: 8px; height: 12px; border: 2px solid #1a1026; background: #6a1fb8 url('mc/tex/blocks/nether_portal.png') 0 0 / 100% auto; image-rendering: pixelated; vertical-align: -3px; margin-right: 5px; }
   /* (장소 · 지옥문 · 상자: one at a time, by the tabs above them; the hidden ones keep their dialogs, which the others open) */
   .grid > section.listOff { display: contents !important; }
   .grid > section.listOff > :not(dialog) { display: none !important; }
@@ -463,7 +466,7 @@
       <div class="sub" id="mobCount" style="margin-top:6px"></div>
     </section>
 
-    <div class="cdtabs wide listTabs" id="listTabs"><button type="button" data-card="placesCard">장소</button><button type="button" data-card="portalsCard">지옥문</button><button type="button" data-card="chestsCard">상자</button></div>
+    <div class="cdtabs wide listTabs" id="listTabs"><button type="button" data-card="placesCard"><img class="tabIco" src="mc/item/filled_map.png" alt="">장소</button><button type="button" data-card="portalsCard"><img class="tabIco" src="mc/item/obsidian.png" alt="">지옥문</button><button type="button" data-card="chestsCard"><img class="tabIco" src="mc/item/chest.png" alt="">상자</button></div>
     <section class="card wide" id="placesCard">
       <h2>저장된 장소 <span class="sub">(게임에서 !save 이름 → 말한 사람 위치 저장, 차원별)</span></h2>
       <div class="cdtabs dimTabs" data-for="places"></div>
@@ -969,13 +972,15 @@ for (const b of $('listTabs').querySelectorAll('button')) b.onclick = () => show
 // saved there); returns the entries of the chosen one
 const listDim = { places: 'overworld', portals: 'overworld', chestList: 'overworld' }
 const dimOf = p => (['nether', 'end'].includes(p.dim) ? p.dim : 'overworld')
+const dimIcon = dim => { if (dim === 'nether') return el('span', 'portalIco'); const i = el('img', 'tabIco'); i.alt = ''; i.src = dim === 'end' ? 'mc/item/end_stone.png' : 'mc/item/oak_sapling.png'; return i }
 function dimTabs (boxId, entries, redraw) {
   const count = d => entries.filter(([, p]) => dimOf(p) === d).length
   if (listDim[boxId] === 'end' && !count('end')) listDim[boxId] = 'overworld'
   const bar = document.querySelector(`.dimTabs[data-for="${boxId}"]`); bar.replaceChildren()
   for (const [dim, ko] of [['overworld', '지상'], ['nether', '지옥'], ['end', '엔드']]) {
     if (dim === 'end' && !count('end')) continue
-    const b = el('button', listDim[boxId] === dim ? 'on' : '', `${ko} (${count(dim)})`); b.type = 'button'
+    const b = el('button', listDim[boxId] === dim ? 'on' : ''); b.type = 'button'
+    b.append(dimIcon(dim), `${ko} (${count(dim)})`)
     b.onclick = () => { listDim[boxId] = dim; redraw() }
     bar.append(b)
   }
