@@ -49,6 +49,9 @@
   .filters { display: flex; gap: 12px; font-size: 13px; margin-bottom: 6px; color: var(--muted); }
   .settings, .wide { grid-column: 1 / -1; }
   .listTabs { margin: 0; }
+  .skinrow { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 8px; }
+  .skinrow .sub { flex: 1 1 140px; }
+  .skinrow canvas { image-rendering: pixelated; background: #8b8b8b; border: 2px solid #373737; }
   .tabIco { width: 16px; height: 16px; image-rendering: pixelated; vertical-align: -3px; margin-right: 5px; }
   /* the nether: a little portal — the game's portal texture in an obsidian frame */
   .portalIco { display: inline-block; box-sizing: content-box; width: 8px; height: 12px; border: 2px solid #1a1026; background: #6a1fb8 url('mc/tex/blocks/nether_portal.png') 0 0 / 100% auto; image-rendering: pixelated; vertical-align: -3px; margin-right: 5px; }
@@ -453,6 +456,23 @@
         <button type="button" id="acctLogout" class="danger">로그아웃</button>
       </div>
       <div class="sub" id="acctMsg" style="margin-top:6px"></div>
+    </section>
+
+    <section class="card" id="skinCard">
+      <h2>스킨 <span class="sub">(64×64 또는 128×128 PNG · 바꾸면 봇이 다시 접속해요)</span></h2>
+      <div class="skinrow">
+        <canvas id="skinFace" width="64" height="64" title="얼굴"></canvas>
+        <canvas id="skinTex" width="128" height="128" title="스킨 그림"></canvas>
+        <div class="sub" id="skinNow">–</div>
+      </div>
+      <div class="addplace">
+        <input type="file" id="skinFile" accept="image/png">
+        <label><input type="radio" name="skinArm" value="wide" checked> 보통 팔</label>
+        <label><input type="radio" name="skinArm" value="slim"> 슬림 팔</label>
+        <button type="button" id="skinApply" class="primary" disabled>적용</button>
+        <button type="button" id="skinReset">기본 스킨으로</button>
+      </div>
+      <div class="sub" id="skinMsg" style="margin-top:6px"></div>
     </section>
 
     <section class="card">
@@ -1715,6 +1735,57 @@ $('planSave').onclick = async () => {
   const r = await planPost({ action: 'save', plans })
   if (r) { planDirty = false; $('planSave').disabled = true; planShown = ''; PL = r.plans; drawPlans() }
 }
+// ---- the bot's skin (api/skin): a PNG read in the browser into RGBA, shown as its face and the whole picture ----
+let skinPending = null
+const b64 = u8 => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode(...u8.subarray(i, i + 0x8000)); return btoa(s) }
+function drawSkin (sk) {
+  const tex = $('skinTex').getContext('2d'); const face = $('skinFace').getContext('2d')
+  tex.clearRect(0, 0, 128, 128); face.clearRect(0, 0, 64, 64)
+  if (!sk) return
+  const raw = typeof sk.data === 'string' ? Uint8ClampedArray.from(atob(sk.data), c => c.charCodeAt(0)) : sk.data
+  const c = document.createElement('canvas'); c.width = sk.width; c.height = sk.height
+  c.getContext('2d').putImageData(new ImageData(raw, sk.width, sk.height), 0, 0)
+  tex.imageSmoothingEnabled = false; face.imageSmoothingEnabled = false
+  tex.drawImage(c, 0, 0, 128, 128)
+  const k = sk.width / 64 // (the face: 8×8 at (8, 8), the hat layer over it at (40, 8))
+  face.drawImage(c, 8 * k, 8 * k, 8 * k, 8 * k, 0, 0, 64, 64); face.drawImage(c, 40 * k, 8 * k, 8 * k, 8 * k, 0, 0, 64, 64)
+}
+async function loadSkin () {
+  if (MAP_ONLY) return
+  try {
+    const d = await (await fetch('api/skin', { cache: 'no-store' })).json()
+    drawSkin(d.skin)
+    $('skinNow').textContent = d.skin ? `지금: 올린 스킨 (${d.skin.width}×${d.skin.height}, ${d.skin.slim ? '슬림' : '보통'} 팔)` : '지금: 기본 스킨'
+    if (d.skin) for (const r of document.querySelectorAll('input[name=skinArm]')) r.checked = r.value === (d.skin.slim ? 'slim' : 'wide')
+  } catch {}
+}
+$('skinFile').addEventListener('change', async () => {
+  const f = $('skinFile').files[0]; skinPending = null; $('skinApply').disabled = true; $('skinMsg').className = ''; $('skinMsg').textContent = ''
+  if (!f) return
+  try {
+    const img = await createImageBitmap(f)
+    if (!((img.width === 64 && img.height === 64) || (img.width === 128 && img.height === 128))) throw new Error(`이 그림은 ${img.width}×${img.height}예요. 64×64 또는 128×128 PNG 를 골라 주세요`)
+    const c = document.createElement('canvas'); c.width = img.width; c.height = img.height
+    const g = c.getContext('2d'); g.drawImage(img, 0, 0)
+    skinPending = { width: img.width, height: img.height, data: g.getImageData(0, 0, img.width, img.height).data }
+    drawSkin(skinPending); $('skinApply').disabled = false; $('skinMsg').textContent = '미리 보기예요. 적용을 누르면 바뀌어요'
+  } catch (err) { $('skinMsg').className = 'err'; $('skinMsg').textContent = err.message }
+})
+$('skinApply').addEventListener('click', async () => {
+  if (!skinPending) return
+  $('skinMsg').className = ''; $('skinMsg').textContent = '…'
+  try {
+    const slim = document.querySelector('input[name=skinArm]:checked').value === 'slim'
+    const r = await post('api/skin', { width: skinPending.width, height: skinPending.height, data: b64(new Uint8Array(skinPending.data.buffer)), slim })
+    $('skinMsg').className = 'ok'; $('skinMsg').textContent = r.message; skinPending = null; $('skinApply').disabled = true; $('skinFile').value = ''; loadSkin()
+  } catch (err) { $('skinMsg').className = 'err'; $('skinMsg').textContent = err.message }
+})
+$('skinReset').addEventListener('click', async () => {
+  if (!confirm('기본 스킨으로 되돌릴까요? (봇이 다시 접속해요)')) return
+  try { const r = await post('api/skin', { action: 'reset' }); $('skinMsg').className = 'ok'; $('skinMsg').textContent = r.message; loadSkin() } catch (err) { $('skinMsg').className = 'err'; $('skinMsg').textContent = err.message }
+})
+setTimeout(loadSkin, 700) // (MAP_ONLY is declared further down)
+
 async function post (url, body) {
   const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) })
   const res = await r.json().catch(() => ({}))

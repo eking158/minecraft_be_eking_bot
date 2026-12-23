@@ -194,10 +194,10 @@ const sendJson = (res, code, obj, headers = {}) => { res.writeHead(code, { 'cont
 
 // JSON only: browsers must preflight a cross-site JSON POST, which these servers never approve,
 // so other websites can't change anything through your browser. handle(body) may return a promise.
-function readJson (req, res, handle) {
+function readJson (req, res, handle, max = 20000) { // (max: a bigger body for the few that need it — a skin picture)
   if (!String(req.headers['content-type'] || '').startsWith('application/json')) return sendJson(res, 415, { error: 'JSON 으로 보내주세요' })
   let body = ''
-  req.on('data', c => { body += c; if (body.length > 20000) req.destroy() })
+  req.on('data', c => { body += c; if (body.length > max) req.destroy() })
   req.on('end', async () => {
     try { sendJson(res, 200, await handle(JSON.parse(body || '{}'))) } catch (err) { sendJson(res, 400, { error: err.message }) }
   })
