@@ -1136,6 +1136,7 @@ async function start () {
   function nearestPlayer (maxDistance) {
     let best = null
     for (const e of state.entities.values()) {
+      if (isSibling(e.name)) continue // (our other bots: side by side they'd stare at each other, not at the player)
       const d = dist3d(e.pos, state.me.pos)
       if (d <= maxDistance && (!best || d < best.d)) best = { ...e, d }
     }
