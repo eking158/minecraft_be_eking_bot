@@ -1,6 +1,19 @@
 // core/movement: moved out of bot.js's start() (docs/statemachine-plan.md, file split; tools/split-task.js).
 // bot is the bot's kit (start()): everything this file uses from the rest of the bot goes through it.
+const path = require('path')
+const fs = require('fs')
 const { Pathfinder } = require('../pathfinder')
+const { WorldMap } = require('../worldmap')
+const { roadRoute } = require('../roadroute')
+
+// the whole-world map file of a world, read again only when it changed on disk (the manager / mapper saves it)
+const mapCache = new Map() // file → { mtime, map }
+function savedMap (worldKey) {
+  const m0 = WorldMap.load(worldKey, process.env.BOT_MAP_DIR || path.join(__dirname, '..', 'worldmaps'))
+  let mtime = 0; try { mtime = fs.statSync(m0.file).mtimeMs } catch { return null }
+  const c = mapCache.get(m0.file); if (c && c.mtime === mtime) return c.map
+  mapCache.set(m0.file, { mtime, map: m0 }); return m0
+}
 
 module.exports = function install (bot) {
   // ---- navigation (pathfinder.js) ----
@@ -439,6 +452,14 @@ module.exports = function install (bot) {
     if (!task) bot.cancelTasks()
     bot.log('move', `이동 시작 위치(예측): ${bot.state.me.pos ? bot.fmt(bot.toFeet(bot.state.me.pos)) : '?'}`)
     bot.gotoTarget = { x: pos.x, y: pos.y ?? null, z: pos.z, silent, onDone, timeoutSec, yTol }
+    // far in the nether: along the road (the whole-world map's road layer), then the last bit as usual
+    const me = bot.state.me.pos
+    if (me && bot.state.world?.dimension === 'nether' && bot.shared.worldKey && bot.dist2d(me, pos) > 64) {
+      try {
+        const r = roadRoute(savedMap(bot.shared.worldKey), bot.toFeet(me), pos)
+        if (r) { bot.gotoTarget.route = { points: r.points, i: 0 }; bot.log('move', `지옥 도로를 따라가요: 도로 ${r.length}블록, 경유지 ${r.points.length}곳 → 마지막 (${Math.round(r.points.at(-1).x)}, ${Math.round(r.points.at(-1).z)})부터는 바로`) }
+      } catch (err) { bot.log('warn', `지옥 도로 경로를 못 짰어요: ${err.message}`) }
+    }
     if (!keepFollow) bot.followTarget = ''
     bot.state.gotoStartedAt = Date.now()
   }

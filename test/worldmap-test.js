@@ -3,9 +3,10 @@
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
+const zlib = require('zlib')
 const { tester } = require('./mock')
 const { check, done } = tester(console.log)
-const { WorldMap, summarizeColumn, summarizeSlice, handleRequest, setRoadBlocks, roadBlocks, roadBlocksCommand, cleanRoadBlocks } = require('../worldmap')
+const { colIndex, WorldMap, summarizeColumn, summarizeSlice, handleRequest, setRoadBlocks, roadBlocks, roadBlocksCommand, cleanRoadBlocks } = require('../worldmap')
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmap-'))
 // a chunk record the way a bot sends it: names + 512 bytes (256 palette indices, 256 heights)
@@ -28,7 +29,7 @@ const hills = (x, z) => [(x + z) % 7 === 0 ? 1 : 0, 64 + 63 + ((x * 3 + z) % 5)]
     // a second bot sends its own palette order: names map to the file's palette
     const other = rec(0, 50, 50, () => [0, 130]); other.p = ['sand']
     m.merge(other)
-    check('a bot\'s own palette order: mapped onto the file\'s (one palette per file)', m.palette.includes('sand') && m.chunks.get('0:50,50')[0] === m.palette.indexOf('sand'))
+    check('a bot\'s own palette order: mapped onto the file\'s (one palette per file)', m.palette.includes('sand') && colIndex(m.chunks.get('0:50,50'), 0) === m.palette.indexOf('sand'))
     m.merge(rec(1, 0, 0, hills)) // (the nether: its own dimension)
     check('saved: one file for the world', m.save() === true && fs.existsSync(m.file))
     const size = fs.statSync(m.file).size
@@ -162,6 +163,24 @@ const hills = (x, z) => [(x + z) % 7 === 0 ? 1 : 0, 64 + 63 + ((x * 3 + z) % 5)]
     check('!roadblocks del 조약돌', c2.list?.join() === 'cobbled_deepslate,deepslate,blackstone,stone_bricks', c2.msg)
     check('!roadblocks reset / list', roadBlocksCommand(['reset'], c2.list).list.join() === 'cobblestone,cobbled_deepslate,deepslate' && /3가지/.test(roadBlocksCommand([], roadBlocks()).msg))
     check('!roadblocks del of one not in the list: nothing changes', !roadBlocksCommand(['del', '흙'], roadBlocks()).list)
+  }
+  { // more than 255 block names in one world (live, 2026-12-22: the 256th name on — the new 1.26 blocks, a chipped
+    // anvil — was stored as "nothing seen" and drawn black)
+    const m = WorldMap.load('many names', dir)
+    for (let k = 0; k < 300; k++) { const r = rec(0, k, 0, () => [0, 130]); r.p = [`block_${k}`]; m.merge(r) }
+    const b = m.blockAt('overworld', 299 * 16 + 3, 5)
+    check('300 names: the last one still has its name and colour', m.palette.length === 300 && b?.name === 'block_299' && b.y === 130 - 64 && !!m.tile('overworld', 1, Math.floor(299 * 16 / 256), 0), JSON.stringify(b))
+    m.save()
+    const back = WorldMap.load('many names', dir)
+    check('… saved and read back (2-byte indices)', back.blockAt('overworld', 299 * 16 + 3, 5)?.name === 'block_299' && fs.readFileSync(m.file).length > 0)
+    // an old file (WMAP1: 1-byte indices, 255 = nothing seen): still read
+    const head = Buffer.from(JSON.stringify({ key: 'old', name: '', palette: ['stone', 'water'] }))
+    const chunk = Buffer.alloc(512); for (let i = 0; i < 256; i++) { chunk[i] = i === 1 ? 255 : 1; chunk[256 + i] = 70 }
+    const hdr = Buffer.alloc(9); hdr[0] = 0; hdr.writeInt32LE(2, 1); hdr.writeInt32LE(-1, 5)
+    const len = Buffer.alloc(4); len.writeUInt32LE(head.length)
+    fs.writeFileSync(path.join(dir, 'old.wmap'), zlib.gzipSync(Buffer.concat([Buffer.from('WMAP1'), len, head, hdr, chunk])))
+    const old = WorldMap.load('old', dir)
+    check('an old (1-byte) file: read, blocks and unseen columns kept', old.blockAt('overworld', 32, -16)?.name === 'water' && old.blockAt('overworld', 33, -16) === null && old.blockAt('overworld', 32, -16).y === 6)
   }
   fs.rmSync(dir, { recursive: true, force: true })
   process.exit(done() ? 1 : 0)

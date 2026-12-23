@@ -124,7 +124,11 @@ class World {
     for (const [rid, sid] of Object.entries(map)) this.stateToRuntime[sid] = Number(rid)
     // prismarine-chunk looks runtime ids up here when it decodes a section palette
     this.registry.blocksByRuntimeId = Object.fromEntries(Object.entries(map).map(([rid, sid]) => [rid, { stateId: sid, ...this.registry.blocksByStateId[sid] }]))
-    if (p.block_properties?.length) this.log('world', `월드에 커스텀 블록 ${p.block_properties.length}종이 있어요 (그 블록은 이름을 모를 수 있어요)`)
+    if (p.block_properties?.length) {
+      const names = p.block_properties.map(b => String(b.name))
+      const own = names.filter(n => !n.startsWith('minecraft:')) // (minecraft: ones are the game's own, sent as data-driven blocks)
+      this.log('world', `서버가 블록 정의 ${names.length}종을 따로 보냈어요 (게임 기본 ${names.length - own.length}종, 그 밖 ${own.length}종): ${names.map(n => n.replace(/^minecraft:/, '')).join(', ')}`)
+    }
     this.log('world', `블록 ID 방식: ${p.block_network_ids_are_hashes ? '해시' : '순번'}, 차원: ${this.dimension}`)
   }
 
