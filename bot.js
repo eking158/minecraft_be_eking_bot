@@ -18,6 +18,7 @@ const { ROAD_Y } = RoadMap
 const { Brain, Tracked, Job, Phases } = require('./brain')
 const { Pathfinder } = require('./pathfinder')
 const { WebGuard, Tunnel, sendJson: sendJsonTo, readJson, guardRequest, webSetup } = require('./webguard')
+const Skin = require('./skin')
 const { CONFIG_KEYS, cleanConfig } = require('./configkeys')
 const WebAssets = require('./webassets')
 const { XboxAccount } = require('./xboxaccount')
@@ -1062,6 +1063,7 @@ async function start () {
     },
     skipPing: true
   }
+  if (data.skin) clientOptions.skinData = { ...(clientOptions.skinData || {}), ...Skin.loginSkin(data.skin) } // (our own skin, set on the web page)
   const client = bedrock.createClient(clientOptions)
   shared.client = client
 
@@ -1134,6 +1136,7 @@ async function start () {
   function nearestPlayer (maxDistance) {
     let best = null
     for (const e of state.entities.values()) {
+      if (isSibling(e.name)) continue // (our other bots: side by side they'd stare at each other, not at the player)
       const d = dist3d(e.pos, state.me.pos)
       if (d <= maxDistance && (!best || d < best.d)) best = { ...e, d }
     }
@@ -3135,6 +3138,21 @@ if (config.webPort !== 0 || MANAGED) {
         if (!current) throw new Error('봇이 월드에 없어요')
         return current.planWeb(body)
       })
+    } else if (req.url === '/api/skin' && req.method === 'GET') {
+      sendJson(200, { skin: data.skin || null })
+    } else if (req.url === '/api/skin' && req.method === 'POST') {
+      // the skin goes in the login: in a world, leave and join again at once to show it. (A player_skin packet in game
+      // got us dropped a second later — live 2026-12-23, 1.26.70 — while the same skin in the login was taken.)
+      const rejoin = why => { if (!current) return false; shared.switchNow = true; current.leave(why); return true }
+      readJson(req, res, body => {
+        if (body.action === 'reset') {
+          delete data.skin; saveData(); log('info', '스킨을 기본으로 되돌렸어요')
+          return { ok: true, message: rejoin('기본 스킨으로 다시 접속해요') ? '기본 스킨으로 되돌렸어요. 다시 접속해서 바꿔요' : '기본 스킨으로 되돌렸어요 (다음 접속부터)' }
+        }
+        const s = Skin.checkSkin(body)
+        data.skin = s; saveData(); log('info', `스킨을 바꿨어요 (${s.width}×${s.height}, ${s.slim ? '슬림' : '보통'} 팔)`)
+        return { ok: true, message: rejoin('스킨을 바꿔서 다시 접속해요') ? '스킨을 바꿨어요. 다시 접속해서 바꿔요 (몇 초 걸려요)' : '스킨을 저장했어요 (다음 접속부터 이 스킨)' }
+      }, 200000)
     } else if (req.url === '/api/places' && req.method === 'POST') {
       readJson(req, res, body => {
         const { action, name, newName, pos } = body

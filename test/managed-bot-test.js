@@ -37,6 +37,13 @@ const api = (port, p, { body, key = process.env.BOT_WEB_KEY } = {}) => fetch(`ht
   n = ipcOut.length; let c = m.chats().length
   m.say('Other Bot', '!health'); await m.wait(200)
   check('sibling bot: chat not relayed, commands ignored', !sentOf('discord', n).some(x => x.kind === 'chat') && m.chats().length === c)
+  // idle look: at the player, not at our other bot standing closer (side by side they stared at each other)
+  m.client.emit('add_player', { runtime_id: 601n, unique_id: -601n, username: 'Other Bot', position: { x: 2.5, y: 65.62, z: 0.5 } })
+  m.client.emit('add_player', { runtime_id: 602n, unique_id: -602n, username: 'Steve3', position: { x: 0.5, y: 65.62, z: 8.5 } })
+  await m.wait(400)
+  const yaw = m.botState().me.yaw
+  check('idle look: at the player, not at the closer sibling bot', Math.abs(yaw) < 5, `yaw ${yaw}`)
+  m.client.emit('remove_entity', { entity_id_self: -601n }); m.client.emit('remove_entity', { entity_id_self: -602n })
 
   // who a command is for
   const answers = async line => { const k = m.chats().length; m.say('Steve', line); await m.wait(250); return m.chats().length > k }
