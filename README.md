@@ -388,6 +388,8 @@ npm start
   - 웹에서 바꾼 계정은 `data.json` 의 `xbox` 에 기억돼서 `config.json` 의 `account` 보다 먼저 써요.
 - 이 명령어들은 **터미널에서만** 돼요 (게임 채팅엔 비밀번호가 보이니까): `!worlds`, `!connect [번호|친구 이름|auto]`,
   `!disconnect`, `!webpass`, `!tunnel on/off`.
+- `!connect http://주소:포트` → 친구 월드 대신 그 **서버(Bedrock Dedicated Server 1.26.71 이상)**에 바로 들어가요. 예: 이 PC에서 연 서버는 `!connect http://127.0.0.1:19132`.
+  BDS 1.26.71부터는 예전 UDP 접속(RakNet)이 없고, 서버 포트(TCP)에 HTTP로 연결 정보를 주고받은 뒤 WebRTC로 들어가요(`bdssignal.js`). 다시 친구 월드로 가려면 `!connect 친구 이름`.
 - 접속을 끊어 둔 봇(웹의 접속 끊기, `!disconnect`)은 봇이나 매니저를 다시 켜도 끊긴 채로 있어요(`data.json` 의 `offline`). 접속해 있던 봇은 고른 친구의 월드로 다시 들어가요. 접속 버튼이나 `!connect` 를 누르면 그 상태를 지워요.
 
 ## 봇 여러 개 (`npm run manager`)

@@ -19,6 +19,8 @@ const { Brain, Tracked, Job, Phases } = require('./brain')
 const { Pathfinder } = require('./pathfinder')
 const { WebGuard, Tunnel, sendJson: sendJsonTo, readJson, guardRequest, webSetup } = require('./webguard')
 const Skin = require('./skin')
+const BdsSignal = require('./bdssignal')
+BdsSignal.install()
 const { CONFIG_KEYS, cleanConfig } = require('./configkeys')
 const WebAssets = require('./webassets')
 const { XboxAccount } = require('./xboxaccount')
@@ -68,6 +70,11 @@ async function waitForNonce (authflow, sessionName, client, timeoutMs = 15000) {
   }
   return null
 }
+
+// The NetherNet client broadcasts a LAN discovery request every 2 s for its whole life, even when it connects through
+// online/HTTP signalling and never uses LAN. A BDS 1.26.71 with a nethernet-id set crashed on them (its "NetherNet LAN"
+// thread, live 2026-12-24). The bot never joins by LAN discovery, so it sends none.
+require('nethernet').Client.prototype.sendDiscoveryRequest = function () {}
 
 const ROOT = __dirname
 // Several bots (manager.js): each bot runs as its own process with its own folder (BOT_HOME = bots/<name>/) for
@@ -782,8 +789,8 @@ function connectBot (host, by) {
   const wasOffline = shared.offline
   shared.offline = false
   if (data.offline) { delete data.offline; saveData() }
-  const sameWorld = shared.connected && (!target || (shared.host || '').toLowerCase() === target.toLowerCase())
-  if (sameWorld) return `이미 ${shared.host} 님의 월드에 있어요`
+  const sameWorld = shared.connected && (BdsSignal.isServerAddress(target) ? shared.address === target : !shared.address && (!target || (shared.host || '').toLowerCase() === target.toLowerCase()))
+  if (sameWorld) return shared.address ? `이미 ${shared.address} 서버에 있어요` : `이미 ${shared.host} 님의 월드에 있어요`
   if (current || shared.client) { // in (or joining) another world: leave it, then join the chosen one
     shared.switchNow = true
     if (current) current.leave('다른 월드로 옮겨요'); else { try { shared.client.close() } catch {} }
@@ -1017,7 +1024,7 @@ async function start () {
   reconnectTimer = null
   if (shared.offline || shuttingDown) return
   shared.status = 'connecting'
-  log('info', '친구 월드에 접속 시도 중...')
+  log('info', BdsSignal.isServerAddress(targetHost()) ? `서버 ${targetHost()} 에 접속 시도 중...` : '친구 월드에 접속 시도 중...')
 
   // Log in first (no deadline), so the Xbox lookups' 15s timeout never includes typing the code.
   // Tokens are cached in auth-cache/, so this only asks once.
@@ -1062,6 +1069,26 @@ async function start () {
       }
     },
     skipPing: true
+  }
+  const serverAddress = BdsSignal.isServerAddress(targetHost()) ? targetHost() : null
+  shared.address = serverAddress
+  if (serverAddress) { // a server's address (a Bedrock Dedicated Server, e.g. the world the manager hosts): straight there
+    delete clientOptions.world
+    let info
+    try { info = await BdsSignal.probe(serverAddress) } catch (err) {
+      log('error', `${serverAddress} 서버에 닿지 않아요: ${err.message}`)
+      if (!shared.offline) { shared.status = 'waiting'; reconnectTimer = setTimeout(start, (config.reconnectDelaySec || 15) * 1000) }
+      return
+    }
+    if (shared.offline || shuttingDown) { shared.status = 'offline'; return }
+    shared.world = info.level || null
+    shared.host = info.name || serverAddress
+    const version = proto12670.pickVersion(info.version)
+    if (version) clientOptions.version = version
+    log('info', `서버 ${serverAddress} (${shared.host} / ${shared.world || '?'} / ${info.version || '?'}, ${info.players ?? '?'}/${info.maxPlayers ?? '?'}명), 프로토콜 버전: ${version || '기본값'}`)
+    clientOptions.transport = 'nethernet'
+    clientOptions.nethernet = { networkId: '1', signalling: 'services', _signallingProtocol: 'http', _signallingHost: serverAddress }
+    joinedWorld()
   }
   if (data.skin) clientOptions.skinData = { ...(clientOptions.skinData || {}), ...Skin.loginSkin(data.skin) } // (our own skin, set on the web page)
   const client = bedrock.createClient(clientOptions)
