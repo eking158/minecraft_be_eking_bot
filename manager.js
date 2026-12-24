@@ -38,6 +38,8 @@ const { DiscordLink, escapeMd, discordSettingsCommand } = require('./discordlink
 const MobWatch = require('./mobwatch')
 const SpawnCap = require('./spawncap')
 const { BdsHost } = require('./bds')
+const { HostLink } = require('./hostlink')
+const BdsSignal = require('./bdssignal')
 
 const ROOT = __dirname
 const STATE_FILE = path.resolve(ROOT, process.env.MANAGER_FILE || 'manager.json')
@@ -443,16 +445,53 @@ function restartBot (alias, by) {
 let guard = null; let tunnel = null; let webPort = null
 
 // ---------- the world this PC hosts (bds.js: Mojang's Bedrock Dedicated Server in bin/bds) ----------
-const bdsHost = new BdsHost({ dir: path.resolve(ROOT, process.env.MANAGER_BDS_DIR || config.bdsDir || 'bin/bds'), program: process.env.MANAGER_BDS_PROGRAM || 'bedrock_server', log: (kind, msg) => log(kind, `[월드 열기] ${msg}`) })
+const bdsHost = new BdsHost({ dir: path.resolve(ROOT, process.env.MANAGER_BDS_DIR || config.bdsDir || 'bin/bds'), program: process.env.MANAGER_BDS_PROGRAM || 'bedrock_server', portWaitMs: Number(process.env.MANAGER_BDS_PORT_WAIT_MS || 70000), log: (kind, msg) => log(kind, `[월드 열기] ${msg}`),
+  onChange: () => { if (bdsHost.state === 'stopped' && hostLink) { hostLink.stop(); hostLink = null } } }) // (the server stopped by itself: the friends tab goes too)
+const hostInfo = () => ({ ...bdsHost.info(), friends: hostLink ? hostLink.info() : null, hostAccount: mgr.hostAccount || '', accounts: hostAccounts() })
+function setHostAccount (alias, by) {
+  alias = String(alias || '').trim()
+  if (/^(none|없음|끄기|off)$/i.test(alias)) alias = ''
+  if (alias && !findBot(alias)) throw new Error(`'${alias}' 봇이 없어요`)
+  if (alias && !hostAccountInfo(findBot(alias).alias)) throw new Error(`'${alias}' 봇이 아직 Xbox 로그인하지 않았어요`)
+  mgr.hostAccount = alias ? findBot(alias).alias : ''; save()
+  log('info', `[월드 열기] 친구 탭에 띄울 계정: ${mgr.hostAccount || '없음'} (${by})`)
+  return mgr.hostAccount ? `월드를 열면 ${mgr.hostAccount} 봇의 계정(${hostAccountInfo(mgr.hostAccount).gamertag})으로 친구 탭에 띄워요 (그동안 그 봇은 월드에 들어가지 않아요)` : '친구 탭에는 띄우지 않아요 (봇만 들어가요)'
+}
 // open a world; bots: aliases to send into it (by address: !connect http://127.0.0.1:<port>)
+// the friends tab (hostlink.js): one of our bots' Xbox accounts publishes the world (mgr.hostAccount = that bot's name);
+// while it does, that bot stays out of every world (one account, one place to be)
+let hostLink = null
+const hostAccountInfo = alias => {
+  try { const d = JSON.parse(fs.readFileSync(path.join(BOTS_DIR, alias, 'data.json'), 'utf8')); return d.xbox?.key ? { key: d.xbox.key, gamertag: d.xbox.gamertag || null } : null } catch { return null }
+}
+function hostAccounts () { return botList().map(b => ({ alias: b.alias, gamertag: hostAccountInfo(b.alias)?.gamertag || null })).filter(a => a.gamertag) }
+async function startFriendsTab (world) {
+  const alias = mgr.hostAccount
+  const acc = alias && hostAccountInfo(alias)
+  if (!acc) throw new Error(`친구 탭에 띄울 계정(${alias || '없음'})이 Xbox 로그인돼 있지 않아요`)
+  const b = findBot(alias)
+  if (b?.ready()) b.send({ t: 'console', line: `${PREFIX}disconnect` }) // (the host account can't also be in a world)
+  const { Authflow, Titles } = require('prismarine-auth')
+  const authflow = new Authflow(acc.key, path.join(BOTS_DIR, alias, 'auth-cache'), { authTitle: Titles.MinecraftNintendoSwitch, deviceType: 'Nintendo', flow: 'live' },
+    () => { throw new Error(`${alias} 계정 로그인이 풀렸어요. 그 봇 탭의 Xbox 계정 칸에서 다시 로그인해 주세요`) })
+  const info = await BdsSignal.probe(bdsHost.address)
+  hostLink = new (global.__testHostLink || HostLink)({ authflow, bds: bdsHost.address, version: '1.26.70', log: (kind, msg) => log(kind, `[월드 열기] ${msg}`) })
+  await hostLink.start({ hostName: acc.gamertag, name: world.title || info.level, version: info.version, protocol: info.protocol, maxMembers: info.maxPlayers })
+  return acc.gamertag
+}
 async function hostStart (world, bots = [], by) {
   const info = await bdsHost.start(world)
   const sent = []
-  for (const alias of bots) { const b = findBot(alias); if (b?.ready()) { b.send({ t: 'console', line: `${PREFIX}connect ${bdsHost.address}` }); sent.push(b.alias) } }
+  for (const alias of bots) { const b = findBot(alias); if (b?.ready() && alias !== mgr.hostAccount) { b.send({ t: 'console', line: `${PREFIX}connect ${bdsHost.address}` }); sent.push(b.alias) } }
+  let friends = ''
+  if (mgr.hostAccount) {
+    try { friends = ` · 친구 탭: ${await startFriendsTab(bdsHost.worlds().find(w => w.folder === info.world) || {})} 님의 친구들에게 보여요` } catch (err) { hostLink = null; friends = ` · 친구 탭에 띄우지 못했어요: ${err.message}`; log('warn', `[월드 열기] 친구 탭에 띄우지 못했어요: ${err.message}`) }
+  }
   log('info', `[월드 열기] '${info.world}' 월드를 열었어요 (${by})${sent.length ? ` · 들어갈 봇: ${sent.join(', ')}` : ''}`)
-  return `'${info.world}' 월드를 열었어요 (${bdsHost.address})${sent.length ? ` · ${sent.join(', ')} 봇이 들어가요` : ''}`
+  return `'${info.world}' 월드를 열었어요 (${bdsHost.address})${sent.length ? ` · ${sent.join(', ')} 봇이 들어가요` : ''}${friends}`
 }
 async function hostStop (by) {
+  if (hostLink) { await hostLink.stop(); hostLink = null }
   if (!(await bdsHost.stop())) return '열려 있는 월드가 없어요'
   log('info', `[월드 열기] 월드를 닫았어요 (${by})`)
   return '월드를 닫았어요 (저장했어요)'
@@ -468,7 +507,7 @@ function hostUpload (req, url, sendJson) {
   req.pipe(out)
   out.on('finish', async () => {
     if (failed) return
-    try { const folder = await bdsHost.importWorld(tmp, name); sendJson(200, { ok: true, message: `'${folder}' 월드를 가져왔어요`, host: bdsHost.info() }) } catch (err) { sendJson(400, { error: err.message }) } finally { fs.rm(tmp, { force: true }, () => {}) }
+    try { const folder = await bdsHost.importWorld(tmp, name); sendJson(200, { ok: true, message: `'${folder}' 월드를 가져왔어요`, host: hostInfo() }) } catch (err) { sendJson(400, { error: err.message }) } finally { fs.rm(tmp, { force: true }, () => {}) }
   })
 }
 let tunnelPost, webpassCommand, tunnelCommand // (webSetup in webguard.js, made in startWeb)
@@ -493,13 +532,13 @@ function startWeb () {
       return readJson(b => tunnelPost(req, b))
     }
     // the world this PC hosts: open / close, and a world file to add
-    if (url.pathname === '/map/api/host' && req.method === 'GET') return sendJson(200, { host: bdsHost.info(), bots: botList().map(b => b.alias) })
+    if (url.pathname === '/map/api/host' && req.method === 'GET') return sendJson(200, { host: hostInfo(), bots: botList().map(b => b.alias) })
     if (url.pathname === '/map/api/host/upload' && req.method === 'POST') return hostUpload(req, url, sendJson)
     if (url.pathname === '/map/api/host' && req.method === 'POST') {
       return readJson(async b => {
-        const message = b.action === 'start' ? await hostStart(String(b.world || ''), Array.isArray(b.bots) ? b.bots.map(String) : [], '웹') : b.action === 'stop' ? await hostStop('웹') : null
+        const message = b.action === 'start' ? await hostStart(String(b.world || ''), Array.isArray(b.bots) ? b.bots.map(String) : [], '웹') : b.action === 'stop' ? await hostStop('웹') : b.action === 'account' ? setHostAccount(b.alias, '웹') : null
         if (!message) throw new Error('알 수 없는 작업이에요')
-        return { ok: true, message, host: bdsHost.info() }
+        return { ok: true, message, host: hostInfo() }
       })
     }
     if (url.pathname === '/api/bots') {
@@ -895,11 +934,13 @@ function terminalLine (line, reply) {
             hostStart(world, bots, '터미널').then(reply, err => reply(err.message)); return
           }
           if (/^(stop|close|닫기)$/i.test(sub || '')) { hostStop('터미널').then(reply, err => reply(err.message)); return }
+          if (/^(account|계정)$/i.test(sub || '')) return reply(rest.length ? setHostAccount(rest.join(' '), '터미널') : `친구 탭에 띄울 계정: ${mgr.hostAccount || '없음'} · ${PREFIX}host account <봇 이름|none>`)
           const i = bdsHost.info()
           if (!i.installed) return reply(`월드 서버 프로그램이 없어요 (bin/bds/bedrock_server, README 참고)`)
-          reply(i.state === 'stopped' ? '열린 월드 없음' : `${i.state === 'running' ? '열림' : i.state === 'starting' ? '여는 중' : '닫는 중'}: ${i.world} (${i.address}) · 들어온 사람 ${i.players.length}명${i.players.length ? ': ' + i.players.map(p => p.name).join(', ') : ''}`)
+          reply(i.state === 'stopped' ? '열린 월드 없음' : `${i.state === 'running' ? '열림' : i.state === 'starting' ? '여는 중' : '닫는 중'}: ${i.world} (${i.address}) · 들어온 사람 ${i.players.length}명${i.players.length ? ': ' + i.players.map(p => p.name).join(', ') : ''}${hostLink ? ` · 친구 탭: ${hostLink.info().host || '?'} (${hostLink.info().state})` : ''}`)
+          reply(`친구 탭에 띄울 계정: ${mgr.hostAccount || '없음'}`)
           reply(`월드: ${i.worlds.map(w => w.folder === w.title ? w.folder : `${w.folder} (${w.title})`).join(', ') || '없음 (웹에서 .mcworld 파일을 올려요)'}`)
-          return reply(`${PREFIX}host start <월드> [봇…|all] · ${PREFIX}host stop`)
+          return reply(`${PREFIX}host start <월드> [봇…|all] · ${PREFIX}host stop · ${PREFIX}host account <봇 이름|none>`)
         }
       }
     } catch (err) { return reply(err.message) }
@@ -926,6 +967,7 @@ function shutdown () {
   for (const b of botList()) b.stop()
   const hosting = !!bdsHost.proc
   if (hosting) log('info', '열려 있는 월드를 저장하고 닫는 중')
+  if (hostLink) hostLink.stop()
   const closed = bdsHost.stop() // (saves the world: wait for it, not only the usual 1.5 s)
   if (tunnel) tunnel.stop()
   discord.stop()

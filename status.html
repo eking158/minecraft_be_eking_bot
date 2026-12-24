@@ -677,7 +677,10 @@
         <label>이름 <input type="text" id="hostName" maxlength="64" placeholder="파일 이름"></label>
         <button type="button" id="hostUpload">올리기</button>
       </div>
-      <div class="sub">친구 탭에 월드를 띄워 친구들이 들어오게 하는 것은 아직 준비 중이에요 (새 Xbox 계정 필요)</div>
+      <div class="row">
+        <label title="이 계정의 Xbox 친구들이 친구 탭에서 월드를 보고 들어와요. 월드가 열려 있는 동안 그 봇은 다른 월드에 들어가지 않아요">친구 탭에 띄울 계정 <select id="hostAccount"></select></label>
+        <span class="sub" id="hostFriends"></span>
+      </div>
       <div class="savebar"><span id="hostMsg"></span></div>
     </section>
 
@@ -1679,6 +1682,14 @@ function renderHost () {
     const was = new Set([...box.querySelectorAll('input:checked')].map(i => i.value))
     box.replaceChildren(el('span', 'sub', '같이 들어갈 봇:'), ...(HOST.bots || []).map(b => { const l = el('label'); const i = el('input'); i.type = 'checkbox'; i.value = b; i.checked = was.has(b); l.append(i, ' ' + b); return l }))
   }
+  const acc = $('hostAccount')
+  if (document.activeElement !== acc) {
+    acc.replaceChildren(el('option', null, '띄우지 않음 (봇만 들어가요)'), ...(h.accounts || []).map(a => { const o = el('option', null, `${a.alias} (${a.gamertag})`); o.value = a.alias; return o }))
+    acc.firstChild.value = ''; acc.value = h.hostAccount || ''
+  }
+  acc.disabled = h.state !== 'stopped'
+  const f = h.friends
+  $('hostFriends').textContent = f ? (f.state === 'running' ? `친구 탭에 떠 있어요: ${f.host} 님의 친구들에게 보여요${f.joins ? ` · 이어 준 연결 ${f.joins}번` : ''}` : f.state === 'starting' ? '친구 탭에 띄우는 중…' : `친구 탭: 꺼짐${f.error ? ' · ' + f.error : ''}`) : (h.state === 'running' && h.hostAccount ? '친구 탭에 띄우지 못했어요 (위 알림 참고)' : '')
   $('hostStart').disabled = !h.installed || h.state !== 'stopped' || !h.worlds.length
   $('hostStop').disabled = h.state !== 'running'
 }
@@ -1691,6 +1702,9 @@ $('hostStop').onclick = async () => {
   if (!confirm(`'${HOST?.host?.world}' 월드를 닫을까요? 들어와 있는 사람들은 나가게 돼요 (월드는 저장해요)`)) return
   $('hostMsg').textContent = '닫는 중… (저장하고 있어요)'
   try { const r = await post('api/host', { action: 'stop' }); $('hostMsg').textContent = r.message; HOST.host = r.host; renderHost() } catch (err) { $('hostMsg').textContent = err.message; loadHost() }
+}
+$('hostAccount').onchange = async () => {
+  try { const r = await post('api/host', { action: 'account', alias: $('hostAccount').value || 'none' }); $('hostMsg').textContent = r.message; HOST.host = r.host; renderHost() } catch (err) { $('hostMsg').textContent = err.message; loadHost() }
 }
 $('hostFile').onchange = () => { const f = $('hostFile').files[0]; if (f && !$('hostName').value) $('hostName').value = f.name.replace(/\.(mcworld|zip)$/i, '') }
 $('hostUpload').onclick = async () => {

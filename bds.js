@@ -30,14 +30,22 @@ function getProps (file) {
   return o
 }
 
+// BDS opens its join port (TCP) without SO_REUSEADDR: a restart while old connections to it are still in TIME-WAIT
+// came up with no listener at all (live 2026-12-24) — so wait for those (up to the usual 60 s)
+const portBusy = port => new Promise(resolve => execFile('ss', ['-Htan', 'state', 'time-wait', `( sport = :${port} )`], (err, out) => resolve(err ? false : String(out).trim().length > 0)))
 const portFree = port => new Promise(resolve => {
   const s = net.createServer().once('error', () => resolve(false)).once('listening', () => s.close(() => resolve(true)))
   s.listen(port, '0.0.0.0')
 })
+const joinPortUp = (port, ms = 8000) => new Promise(resolve => {
+  const end = Date.now() + ms
+  const tryOnce = () => fetch(`http://127.0.0.1:${port}/v1/join`, { signal: AbortSignal.timeout(1500) }).then(r => resolve(r.ok), () => Date.now() > end ? resolve(false) : setTimeout(tryOnce, 300))
+  tryOnce()
+})
 
 class BdsHost {
-  constructor ({ dir, program = 'bedrock_server', log = () => {}, onChange = () => {} }) {
-    Object.assign(this, { dir, program, log, onChange })
+  constructor ({ dir, program = 'bedrock_server', log = () => {}, onChange = () => {}, portWaitMs = 70000 }) {
+    Object.assign(this, { dir, program, log, onChange, portWaitMs })
     this.proc = null; this.state = 'stopped'; this.world = null; this.players = new Map(); this.error = null; this.lastLines = []
   }
 
@@ -87,15 +95,18 @@ class BdsHost {
 
   async start (world) {
     if (!this.installed) throw new Error(`월드 서버 프로그램이 없어요 (${path.join(this.dir, this.program)})`)
-    if (this.proc) throw new Error(`이미 '${this.world}' 월드가 열려 있어요`)
+    if (this.proc || this.state !== 'stopped') throw new Error(this.state === 'stopping' ? '월드를 닫는 중이에요. 잠시 뒤 다시 열어 주세요' : `이미 '${this.world}' 월드가 열려 있거나 여는 중이에요`)
     const w = this.worlds().find(x => x.folder === world || x.title === world)
     if (!w) throw new Error(`'${world}' 월드가 없어요. 먼저 월드 파일을 올려 주세요`)
     // friends come in without an allow list; LAN on; no nethernet-id (it isn't reachable through Mojang's online
     // signalling anyway, and LAN discovery packets crashed BDS with one set — live 2026-12-24)
-    setProps(this.props, { 'level-name': w.folder, 'allow-list': 'false', 'online-mode': 'true', 'enable-lan-visibility': 'true', 'nethernet-id': null, 'nethernet-log-level': null })
-    for (let i = 0; i < 20 && !(await portFree(this.port)); i++) await new Promise(resolve => setTimeout(resolve, 500)) // (a just-closed server's port)
-    this.world = w.folder; this.players.clear(); this.error = null; this.lastLines = []
-    this.state = 'starting'; this.onChange()
+    this.state = 'starting'; this.world = w.folder; this.error = null; this.onChange() // (a lock: a second open waits for nothing)
+    try {
+      setProps(this.props, { 'level-name': w.folder, 'allow-list': 'false', 'online-mode': 'true', 'enable-lan-visibility': 'true', 'nethernet-id': null, 'nethernet-log-level': null })
+      if (await portBusy(this.port)) this.log('info', `포트 ${this.port} 가 비기를 기다려요 (방금 닫은 서버의 연결, 최대 1분)`)
+      for (const end = Date.now() + this.portWaitMs; Date.now() < end && ((await portBusy(this.port)) || !(await portFree(this.port)));) await new Promise(resolve => setTimeout(resolve, 500))
+    } catch (err) { this.state = 'stopped'; this.onChange(); throw err }
+    this.players.clear(); this.lastLines = []
     const proc = spawn(path.join(this.dir, this.program), [], { cwd: this.dir, env: { ...process.env, LD_LIBRARY_PATH: this.dir }, stdio: ['pipe', 'pipe', 'pipe'] })
     this.proc = proc
     let buf = ''
@@ -105,7 +116,7 @@ class BdsHost {
     proc.on('exit', (code, sig) => {
       const was = this.state
       this.proc = null; this.state = 'stopped'; this.players.clear()
-      if (was !== 'stopping') { this.error = `월드 서버가 멈췄어요 (${sig || code})`; this.log('error', `${this.error}: ${this.lastLines.slice(-3).join(' / ')}`) } else this.log('info', `'${this.world}' 월드를 닫았어요`)
+      if (was !== 'stopping' && !this.error) { this.error = `월드 서버가 멈췄어요 (${sig || code})`; this.log('error', `${this.error}: ${this.lastLines.slice(-3).join(' / ')}`) } else this.log('info', `'${this.world}' 월드를 닫았어요`)
       this.onChange()
     })
     this.log('info', `'${w.title}' 월드를 여는 중… (${this.address})`)
@@ -120,7 +131,13 @@ class BdsHost {
     if (!l.trim()) return
     this.lastLines.push(l); if (this.lastLines.length > 50) this.lastLines.shift()
     let m
-    if (/Server started\./.test(l)) { this.state = 'running'; this.log('info', `'${this.world}' 월드가 열렸어요 (${this.address})`); this.onChange() } else if ((m = l.match(/Player connected: (.+?), xuid: (\d*)/))) { this.players.set(m[2] || m[1], { name: m[1], xuid: m[2] }); this.log('info', `${m[1]} 님이 들어왔어요`); this.onChange() } else if ((m = l.match(/Player disconnected: (.+?), xuid: (\d*)/))) { this.players.delete(m[2] || m[1]); this.log('info', `${m[1]} 님이 나갔어요`); this.onChange() } else if (/\b(ERROR|Crash)\b/.test(l)) this.log('warn', `월드 서버: ${l.replace(/^\[[^\]]*\]\s*/, '')}`)
+    if (/Server started\./.test(l)) {
+      joinPortUp(this.port).then(up => {
+        if (!this.proc) return
+        if (!up) { this.error = `서버가 접속 포트(TCP ${this.port})를 열지 못했어요. 잠시 뒤 다시 열어 주세요`; this.log('error', this.error); this.stop(); return }
+        this.state = 'running'; this.log('info', `'${this.world}' 월드가 열렸어요 (${this.address})`); this.onChange()
+      })
+    } else if ((m = l.match(/Player connected: (.+?), xuid: (\d*)/))) { this.players.set(m[2] || m[1], { name: m[1], xuid: m[2] }); this.log('info', `${m[1]} 님이 들어왔어요`); this.onChange() } else if ((m = l.match(/Player disconnected: (.+?), xuid: (\d*)/))) { this.players.delete(m[2] || m[1]); this.log('info', `${m[1]} 님이 나갔어요`); this.onChange() } else if (/\b(ERROR|Crash)\b/.test(l)) this.log('warn', `월드 서버: ${l.replace(/^\[[^\]]*\]\s*/, '')}`)
   }
 
   // "stop" on its console saves the world; force it after 30 s
