@@ -296,7 +296,7 @@
   @media (max-width: 560px) { .kv { grid-template-columns: 1fr; } .kv .ownrow { justify-content: flex-start; } }
 
   /* the map tab: nothing but the map, as big as the window allows (square) */
-  body.maponly .grid > section:not(#mapCard):not(#placesCard):not(#portalsCard):not(#chestsCard):not(#commonCard), body.maponly #botTools, body.maponly #stay { display: none !important; }
+  body.maponly .grid > section:not(#mapCard):not(#placesCard):not(#portalsCard):not(#chestsCard):not(#commonCard):not(#hostCard), body.maponly #botTools, body.maponly #stay { display: none !important; }
   body.managed:not(.maponly) #listTabs, body.managed:not(.maponly) #placesCard, body.managed:not(.maponly) #portalsCard, body.managed:not(.maponly) #chestsCard { display: none !important; } /* (under the manager: on the map tab, per world) */
   body.maponly main { max-width: none; }
   body.maponly #mapCard { grid-column: 1 / -1; }
@@ -661,6 +661,24 @@
         <div class="savebar"><button type="button" class="primary" id="cmSavePass">비밀번호 저장</button><span id="cmWebMsg"></span></div>
       </div>
       <div class="sub" id="cmLearned" style="margin-top:8px"></div>
+    </section>
+
+    <section class="card wide maponlyshow" id="hostCard">
+      <h2>월드 열기 <span class="sub">(이 PC에서 월드 파일로 서버를 열어요 · 봇은 주소로 들어가요)</span></h2>
+      <div class="sub" id="hostState">…</div>
+      <div class="row">
+        <label>월드 <select id="hostWorld"></select></label>
+        <span id="hostBots" class="ownrow" title="월드를 열면 고른 봇들이 바로 들어가요"></span>
+        <button type="button" class="primary" id="hostStart">열기</button>
+        <button type="button" class="danger" id="hostStop">닫기</button>
+      </div>
+      <div class="row">
+        <label>월드 파일 <input type="file" id="hostFile" accept=".mcworld,.zip"></label>
+        <label>이름 <input type="text" id="hostName" maxlength="64" placeholder="파일 이름"></label>
+        <button type="button" id="hostUpload">올리기</button>
+      </div>
+      <div class="sub">친구 탭에 월드를 띄워 친구들이 들어오게 하는 것은 아직 준비 중이에요 (새 Xbox 계정 필요)</div>
+      <div class="savebar"><span id="hostMsg"></span></div>
     </section>
 
     <section class="card">
@@ -1639,6 +1657,54 @@ $('cmSaveDiscord').onclick = async () => {
 }
 $('cmDcTest').onclick = () => cmPost({ discord: { test: true } }, 'cmDiscordMsg')
 $('cmSavePass').onclick = async () => { if (await cmPost({ webpass: $('cmPass').value, ...($('cmPassCur').value ? { currentPassword: $('cmPassCur').value } : {}) }, 'cmWebMsg')) { $('cmPass').value = ''; $('cmPassCur').value = '' } }
+// ---- the world this PC hosts (manager: bds.js) ----
+let HOST = null
+async function loadHost () {
+  if (!MAP_ONLY) return
+  try { const r = await fetch('api/host', { cache: 'no-store' }); if (!r.ok) return; HOST = await r.json(); renderHost() } catch {}
+}
+function renderHost () {
+  const h = HOST?.host; if (!h) return
+  $('hostState').textContent = !h.installed ? '월드 서버 프로그램이 없어요 (bin/bds, README 참고)'
+    : h.state === 'running' ? `열림: ${h.world} (${h.address}) · 들어온 사람 ${h.players.length}명${h.players.length ? ': ' + h.players.map(p => p.name).join(', ') : ''}`
+      : h.state === 'starting' ? `여는 중: ${h.world}…` : h.state === 'stopping' ? '닫는 중 (저장하고 있어요)…' : `닫혀 있어요${h.error ? ' · ' + h.error : ''}`
+  const sel = $('hostWorld')
+  if (document.activeElement !== sel) {
+    const cur = sel.value
+    sel.replaceChildren(...h.worlds.map(w => { const o = el('option', null, w.folder === w.title ? w.folder : `${w.title} (${w.folder})`); o.value = w.folder; return o }))
+    if (h.worlds.some(w => w.folder === cur)) sel.value = cur; else if (h.world) sel.value = h.world
+  }
+  const box = $('hostBots'); const have = [...box.querySelectorAll('input')].map(i => i.value).join()
+  if (have !== (HOST.bots || []).join()) {
+    const was = new Set([...box.querySelectorAll('input:checked')].map(i => i.value))
+    box.replaceChildren(el('span', 'sub', '같이 들어갈 봇:'), ...(HOST.bots || []).map(b => { const l = el('label'); const i = el('input'); i.type = 'checkbox'; i.value = b; i.checked = was.has(b); l.append(i, ' ' + b); return l }))
+  }
+  $('hostStart').disabled = !h.installed || h.state !== 'stopped' || !h.worlds.length
+  $('hostStop').disabled = h.state !== 'running'
+}
+$('hostStart').onclick = async () => {
+  const bots = [...$('hostBots').querySelectorAll('input:checked')].map(i => i.value)
+  $('hostMsg').textContent = '여는 중… (처음엔 1분쯤 걸릴 수 있어요)'; $('hostStart').disabled = true
+  try { const r = await post('api/host', { action: 'start', world: $('hostWorld').value, bots }); $('hostMsg').textContent = r.message; HOST.host = r.host; renderHost() } catch (err) { $('hostMsg').textContent = err.message; loadHost() }
+}
+$('hostStop').onclick = async () => {
+  if (!confirm(`'${HOST?.host?.world}' 월드를 닫을까요? 들어와 있는 사람들은 나가게 돼요 (월드는 저장해요)`)) return
+  $('hostMsg').textContent = '닫는 중… (저장하고 있어요)'
+  try { const r = await post('api/host', { action: 'stop' }); $('hostMsg').textContent = r.message; HOST.host = r.host; renderHost() } catch (err) { $('hostMsg').textContent = err.message; loadHost() }
+}
+$('hostFile').onchange = () => { const f = $('hostFile').files[0]; if (f && !$('hostName').value) $('hostName').value = f.name.replace(/\.(mcworld|zip)$/i, '') }
+$('hostUpload').onclick = async () => {
+  const f = $('hostFile').files[0]; if (!f) { $('hostMsg').textContent = '먼저 월드 파일(.mcworld)을 골라 주세요'; return }
+  const name = $('hostName').value.trim() || f.name.replace(/\.(mcworld|zip)$/i, '')
+  if (HOST?.host?.worlds?.some(w => w.folder === name) && !confirm(`'${name}' 월드가 이미 있어요. 새 파일로 바꿀까요?`)) return
+  $('hostMsg').textContent = `올리는 중… (${(f.size / 1048576).toFixed(1)}MB)`; $('hostUpload').disabled = true
+  try {
+    const r = await fetch('api/host/upload?name=' + encodeURIComponent(name), { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: f })
+    const res = await r.json().catch(() => ({})); if (!r.ok) throw new Error(res.error || '실패')
+    $('hostMsg').textContent = res.message; HOST.host = res.host; renderHost(); $('hostWorld').value = name; $('hostFile').value = ''; $('hostName').value = ''
+  } catch (err) { $('hostMsg').textContent = err.message } finally { $('hostUpload').disabled = false }
+}
+setTimeout(() => { if (!MAP_ONLY) return; loadHost(); setInterval(() => { if (!document.hidden && document.activeElement?.tagName !== 'SELECT') loadHost() }, 3000) }, 700)
 $('cmTunnelOn').onclick = async () => { try { $('cmWebMsg').textContent = (await post('api/tunnel', { on: true })).message; loadCommon() } catch (err) { $('cmWebMsg').textContent = err.message } }
 $('cmTunnelOff').onclick = async () => { if (!confirm('외부 접속(터널)을 끌까요? 지금 바깥 주소로 보고 있다면 이 페이지도 끊겨요')) return; try { $('cmWebMsg').textContent = (await post('api/tunnel', { on: false })).message; loadCommon() } catch (err) { $('cmWebMsg').textContent = err.message } }
 setTimeout(() => { if (!MAP_ONLY) return; loadCommon(); setInterval(() => { if (!document.hidden && !$('commonCard').contains(document.activeElement)) { fetch('api/common', { cache: 'no-store' }).then(r => r.ok && r.json()).then(d => { if (!d) return; CM = { ...d }; renderCommon('discord'); renderCommon('web') }).catch(() => {}) } }, 15000) }, 600) // (MAP_ONLY is declared further down: after the whole script has run)

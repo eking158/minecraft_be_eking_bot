@@ -37,6 +37,7 @@ setInterval(saveWorldMaps, 60000).unref()
 const { DiscordLink, escapeMd, discordSettingsCommand } = require('./discordlink')
 const MobWatch = require('./mobwatch')
 const SpawnCap = require('./spawncap')
+const { BdsHost } = require('./bds')
 
 const ROOT = __dirname
 const STATE_FILE = path.resolve(ROOT, process.env.MANAGER_FILE || 'manager.json')
@@ -48,7 +49,7 @@ const PREFIX = config.commandPrefix || '!'
 const LEGACY_DIR = path.resolve(process.env.MANAGER_LEGACY_DIR || ROOT) // where the single bot kept its files
 
 // names a bot can't have: they'd clash with commands ("!follow" must not mean a bot called follow)
-const RESERVED = new Set(('all 모두 bots 봇 use web 웹 webpass tunnel discord worlds connect disconnect help 상태 내리기 add air autoeat chat 채팅 ' +
+const RESERVED = new Set(('all 모두 bots 봇 host 월드 use web 웹 webpass tunnel discord worlds connect disconnect help 상태 내리기 add air autoeat chat 채팅 ' +
   'biome block boat del delplace drop eat explore find follow go goto health inv leave list mobs move none off on place places players ' +
   'pos range remind reminders remove rename ride route save sleep status stay stop take time timeout tp unstay wake weather where world say ' +
   'chest 상자 combat armor recover suicide road 도로 지옥도로 portal 지옥문 포탈').split(' '))
@@ -440,6 +441,36 @@ function restartBot (alias, by) {
 
 // ---------- web page (one address for every bot) ----------
 let guard = null; let tunnel = null; let webPort = null
+
+// ---------- the world this PC hosts (bds.js: Mojang's Bedrock Dedicated Server in bin/bds) ----------
+const bdsHost = new BdsHost({ dir: path.resolve(ROOT, process.env.MANAGER_BDS_DIR || config.bdsDir || 'bin/bds'), program: process.env.MANAGER_BDS_PROGRAM || 'bedrock_server', log: (kind, msg) => log(kind, `[월드 열기] ${msg}`) })
+// open a world; bots: aliases to send into it (by address: !connect http://127.0.0.1:<port>)
+async function hostStart (world, bots = [], by) {
+  const info = await bdsHost.start(world)
+  const sent = []
+  for (const alias of bots) { const b = findBot(alias); if (b?.ready()) { b.send({ t: 'console', line: `${PREFIX}connect ${bdsHost.address}` }); sent.push(b.alias) } }
+  log('info', `[월드 열기] '${info.world}' 월드를 열었어요 (${by})${sent.length ? ` · 들어갈 봇: ${sent.join(', ')}` : ''}`)
+  return `'${info.world}' 월드를 열었어요 (${bdsHost.address})${sent.length ? ` · ${sent.join(', ')} 봇이 들어가요` : ''}`
+}
+async function hostStop (by) {
+  if (!(await bdsHost.stop())) return '열려 있는 월드가 없어요'
+  log('info', `[월드 열기] 월드를 닫았어요 (${by})`)
+  return '월드를 닫았어요 (저장했어요)'
+}
+// a .mcworld sent as the request body (not JSON: it can be big) → a temp file → bin/bds/worlds/<name>
+function hostUpload (req, url, sendJson) {
+  const max = 2 * 1024 * 1024 * 1024
+  const name = url.searchParams.get('name') || ''
+  if (Number(req.headers['content-length'] || 0) > max) return sendJson(413, { error: '월드 파일이 너무 커요 (2GB 까지)' })
+  const tmp = path.join(require('os').tmpdir(), `mcworld-${process.pid}-${Date.now()}.zip`)
+  const out = fs.createWriteStream(tmp); let size = 0; let failed = false
+  req.on('data', c => { size += c.length; if (size > max && !failed) { failed = true; req.destroy(); out.destroy(); fs.rm(tmp, { force: true }, () => {}); sendJson(413, { error: '월드 파일이 너무 커요 (2GB 까지)' }) } })
+  req.pipe(out)
+  out.on('finish', async () => {
+    if (failed) return
+    try { const folder = await bdsHost.importWorld(tmp, name); sendJson(200, { ok: true, message: `'${folder}' 월드를 가져왔어요`, host: bdsHost.info() }) } catch (err) { sendJson(400, { error: err.message }) } finally { fs.rm(tmp, { force: true }, () => {}) }
+  })
+}
 let tunnelPost, webpassCommand, tunnelCommand // (webSetup in webguard.js, made in startWeb)
 const webInfo = req => ({ password: guard.hasPassword(), tunnel: tunnel.info(), tunnelAvailable: !!(tunnel.bin || Tunnel.findBin(ROOT, config.cloudflaredPath)), viaTunnel: WebGuard.viaTunnel(req), managed: true })
 
@@ -460,6 +491,16 @@ function startWeb () {
     if (guardRequest(guard, req, res, url.pathname, p => p.startsWith('/api/') || /^\/b\/[^/]+\/api\//.test(p))) return
     if (url.pathname === '/api/tunnel' && req.method === 'POST') {
       return readJson(b => tunnelPost(req, b))
+    }
+    // the world this PC hosts: open / close, and a world file to add
+    if (url.pathname === '/map/api/host' && req.method === 'GET') return sendJson(200, { host: bdsHost.info(), bots: botList().map(b => b.alias) })
+    if (url.pathname === '/map/api/host/upload' && req.method === 'POST') return hostUpload(req, url, sendJson)
+    if (url.pathname === '/map/api/host' && req.method === 'POST') {
+      return readJson(async b => {
+        const message = b.action === 'start' ? await hostStart(String(b.world || ''), Array.isArray(b.bots) ? b.bots.map(String) : [], '웹') : b.action === 'stop' ? await hostStop('웹') : null
+        if (!message) throw new Error('알 수 없는 작업이에요')
+        return { ok: true, message, host: bdsHost.info() }
+      })
     }
     if (url.pathname === '/api/bots') {
       if (req.method === 'POST') {
@@ -842,6 +883,24 @@ function terminalLine (line, reply) {
         case 'discord': return discordSettingsCommand({ args, reply, d: mgr.discord, save, link: discord, send: t => discord.send(t), prefix: PREFIX })
         case 'webpass': return reply(webpassCommand(arg))
         case 'tunnel': return reply(tunnelCommand(args))
+        case 'host': case '월드': { // !host [worlds | start <월드> [봇…|all] | stop]
+          const [sub, ...rest] = args
+          if (/^(start|open|열기)$/i.test(sub || '')) {
+            // the world's name can have spaces: the longest start of the rest that names a world, then bot names
+            const names = bdsHost.worlds().flatMap(w => [w.folder, w.title])
+            let n = rest.length; while (n > 1 && !names.includes(rest.slice(0, n).join(' '))) n--
+            const world = rest.slice(0, n).join(' '); const who = rest.slice(n)
+            if (!world) return reply(`사용법: ${PREFIX}host start <월드> [봇 이름… | all]`)
+            const bots = who.some(w => /^(all|모두)$/i.test(w)) ? botList().map(b => b.alias) : who
+            hostStart(world, bots, '터미널').then(reply, err => reply(err.message)); return
+          }
+          if (/^(stop|close|닫기)$/i.test(sub || '')) { hostStop('터미널').then(reply, err => reply(err.message)); return }
+          const i = bdsHost.info()
+          if (!i.installed) return reply(`월드 서버 프로그램이 없어요 (bin/bds/bedrock_server, README 참고)`)
+          reply(i.state === 'stopped' ? '열린 월드 없음' : `${i.state === 'running' ? '열림' : i.state === 'starting' ? '여는 중' : '닫는 중'}: ${i.world} (${i.address}) · 들어온 사람 ${i.players.length}명${i.players.length ? ': ' + i.players.map(p => p.name).join(', ') : ''}`)
+          reply(`월드: ${i.worlds.map(w => w.folder === w.title ? w.folder : `${w.folder} (${w.title})`).join(', ') || '없음 (웹에서 .mcworld 파일을 올려요)'}`)
+          return reply(`${PREFIX}host start <월드> [봇…|all] · ${PREFIX}host stop`)
+        }
       }
     } catch (err) { return reply(err.message) }
     const { targets, line: rest } = parseTarget(whole)
@@ -865,9 +924,13 @@ function shutdown () {
   log('info', '관리자 종료: 봇들을 끄는 중')
   saveWorldMaps()
   for (const b of botList()) b.stop()
+  const hosting = !!bdsHost.proc
+  if (hosting) log('info', '열려 있는 월드를 저장하고 닫는 중')
+  const closed = bdsHost.stop() // (saves the world: wait for it, not only the usual 1.5 s)
   if (tunnel) tunnel.stop()
   discord.stop()
-  setTimeout(() => process.exit(0), 1500).unref()
+  if (!hosting) setTimeout(() => process.exit(0), 1500).unref()
+  else { const t = setTimeout(() => process.exit(0), 35000); closed.then(() => { clearTimeout(t); process.exit(0) }) }
 }
 process.on('SIGINT', shutdown)
 process.on('SIGTERM', shutdown)
