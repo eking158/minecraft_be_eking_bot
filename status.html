@@ -296,9 +296,12 @@
   @media (max-width: 560px) { .kv { grid-template-columns: 1fr; } .kv .ownrow { justify-content: flex-start; } }
 
   /* the map tab: nothing but the map, as big as the window allows (square) */
-  body.maponly .grid > section:not(#mapCard):not(#placesCard):not(#portalsCard):not(#chestsCard):not(#commonCard):not(#hostCard), body.maponly #botTools, body.maponly #stay { display: none !important; }
+  body.maponly .grid > section:not(#mapCard):not(#placesCard):not(#portalsCard):not(#chestsCard):not(#commonCard), body.maponly #botTools, body.maponly #stay { display: none !important; }
   body.managed:not(.maponly) #listTabs, body.managed:not(.maponly) #placesCard, body.managed:not(.maponly) #portalsCard, body.managed:not(.maponly) #chestsCard { display: none !important; } /* (under the manager: on the map tab, per world) */
   body.maponly main { max-width: none; }
+  #wsFields { border: 0; margin: 0; padding: 0; min-width: 0; } #wsMax { width: 70px; }
+  #hostFile { max-width: 100%; box-sizing: border-box; } #hostCard label { min-width: 0; max-width: 100%; }
+  body.hostonly .grid > :not(#hostCard), body.hostonly #botTools, body:not(.hostonly) #hostCard { display: none !important; } /* (opening a world: its own tab, /host/) */
   body.maponly #mapCard { grid-column: 1 / -1; }
   body.maponly #map { max-width: min(100%, calc(100vh - 230px)) !important; margin: 0 auto; }
   body.maponly #mapCard .legend { justify-content: center; }
@@ -663,25 +666,57 @@
       <div class="sub" id="cmLearned" style="margin-top:8px"></div>
     </section>
 
-    <section class="card wide maponlyshow" id="hostCard">
-      <h2>월드 열기 <span class="sub">(이 PC에서 월드 파일로 서버를 열어요 · 봇은 주소로 들어가요)</span></h2>
-      <div class="sub" id="hostState">…</div>
-      <div class="row">
-        <label>월드 <select id="hostWorld"></select></label>
-        <span id="hostBots" class="ownrow" title="월드를 열면 고른 봇들이 바로 들어가요"></span>
-        <button type="button" class="primary" id="hostStart">열기</button>
-        <button type="button" class="danger" id="hostStop">닫기</button>
+    <section class="card wide" id="hostCard">
+      <h2>월드 열기 <span class="sub">(이 PC에서 월드 파일로 서버를 열어요)</span></h2>
+      <div id="hostState">…</div>
+      <div class="sub" id="hostFriends"></div>
+      <div class="cmsec">
+        <h3>월드 고르고 열기</h3>
+        <div class="row">
+          <label>월드 <select id="hostWorld"></select></label>
+          <label>월드 주인 <select id="hostAccount"></select></label>
+        </div>
+        <div class="sub" id="hostAccountNote"></div>
+        <div class="row"><span id="hostBots" class="ownrow" title="월드를 열면 고른 봇들이 바로 들어가요"></span></div>
+        <div class="savebar"><button type="button" class="primary" id="hostStart">열기</button><button type="button" class="danger" id="hostStop">닫기</button><span id="hostMsg"></span></div>
       </div>
-      <div class="row">
-        <label>월드 파일 <input type="file" id="hostFile" accept=".mcworld,.zip"></label>
-        <label>이름 <input type="text" id="hostName" maxlength="64" placeholder="파일 이름"></label>
-        <button type="button" id="hostUpload">올리기</button>
+      <div class="cmsec" id="wsBox" hidden>
+        <h3>월드 설정 <span class="sub" id="wsNote"></span></h3>
+        <fieldset id="wsFields">
+          <div class="row">
+            <label>이름 <input type="text" id="wsName" maxlength="64"></label>
+            <label>게임 모드 <select id="wsGamemode"><option value="survival">서바이벌</option><option value="creative">크리에이티브</option><option value="adventure">모험</option></select></label>
+            <label>난이도 <select id="wsDifficulty"><option value="peaceful">평화로움</option><option value="easy">쉬움</option><option value="normal">보통</option><option value="hard">어려움</option></select></label>
+            <label>최대 인원 <input type="number" id="wsMax" min="1" max="30" step="1"></label>
+          </div>
+          <div class="row"><label><input type="checkbox" data-ws="forceGamemode"> 전에 들어왔던 사람도 이 게임 모드로 바꾸기</label></div>
+          <div class="row">
+            <label><input type="checkbox" data-ws="cheats"> 치트(명령어) 허용</label>
+            <label>들어온 사람 권한 <select id="wsPermission"><option value="visitor">방문자 (구경만)</option><option value="member">멤버 (보통)</option><option value="operator">관리자 (명령어 가능)</option></select></label>
+          </div>
+          <div class="row">
+            <label><input type="checkbox" data-ws="coordinates"> 좌표 보이기</label>
+            <label><input type="checkbox" data-ws="keepInventory"> 죽어도 아이템 유지</label>
+            <label><input type="checkbox" data-ws="immediateRespawn"> 바로 리스폰</label>
+            <label><input type="checkbox" data-ws="pvp"> 플레이어끼리 공격</label>
+            <label><input type="checkbox" data-ws="daylightCycle"> 낮밤 바뀜</label>
+            <label><input type="checkbox" data-ws="weatherCycle"> 날씨 바뀜</label>
+            <label><input type="checkbox" data-ws="mobSpawning"> 몹 생성</label>
+            <label><input type="checkbox" data-ws="mobGriefing"> 몹이 블록 부숨</label>
+            <label><input type="checkbox" data-ws="fireSpread"> 불 번짐</label>
+          </div>
+        </fieldset>
+        <div class="savebar"><button type="button" class="primary" id="wsSave">설정 저장</button><button type="button" id="wsUndo">되돌리기</button><span id="wsMsg"></span></div>
       </div>
-      <div class="row">
-        <label title="이 계정의 Xbox 친구들이 친구 탭에서 월드를 보고 들어와요. 월드가 열려 있는 동안 그 봇은 다른 월드에 들어가지 않아요">친구 탭에 띄울 계정 <select id="hostAccount"></select></label>
-        <span class="sub" id="hostFriends"></span>
+      <div class="cmsec">
+        <h3>월드 파일 올리기 <span class="sub">(게임의 월드 설정 → 월드 내보내기로 만든 .mcworld)</span></h3>
+        <div class="row">
+          <label style="flex-wrap:wrap">파일 <input type="file" id="hostFile"></label>
+          <label>이름 <input type="text" id="hostName" maxlength="64" placeholder="파일 이름"></label>
+          <button type="button" id="hostUpload">올리기</button>
+          <span id="hostUpMsg"></span>
+        </div>
       </div>
-      <div class="savebar"><span id="hostMsg"></span></div>
     </section>
 
     <section class="card">
@@ -1663,8 +1698,8 @@ $('cmSavePass').onclick = async () => { if (await cmPost({ webpass: $('cmPass').
 // ---- the world this PC hosts (manager: bds.js) ----
 let HOST = null
 async function loadHost () {
-  if (!MAP_ONLY) return
-  try { const r = await fetch('api/host', { cache: 'no-store' }); if (!r.ok) return; HOST = await r.json(); renderHost() } catch {}
+  if (!HOST_ONLY) return
+  try { const r = await fetch('/api/host', { cache: 'no-store' }); if (!r.ok) return; HOST = await r.json(); renderHost() } catch {}
 }
 function renderHost () {
   const h = HOST?.host; if (!h) return
@@ -1684,41 +1719,112 @@ function renderHost () {
   }
   const acc = $('hostAccount')
   if (document.activeElement !== acc) {
-    acc.replaceChildren(el('option', null, '띄우지 않음 (봇만 들어가요)'), ...(h.accounts || []).map(a => { const o = el('option', null, `${a.alias} (${a.gamertag})`); o.value = a.alias; return o }))
+    acc.replaceChildren(el('option', null, '없음 (봇만 들어가요)'), ...(h.accounts || []).map(a => { const o = el('option', null, `${a.gamertag} (${a.alias} 봇)`); o.value = a.alias; return o }))
     acc.firstChild.value = ''; acc.value = h.hostAccount || ''
   }
   acc.disabled = h.state !== 'stopped'
+  const owner = (h.accounts || []).find(a => a.alias === acc.value)
+  $('hostAccountNote').textContent = owner ? `게임 친구 탭에 "${owner.gamertag}" 님의 월드로 떠서, 그 계정의 Xbox 친구들이 들어올 수 있어요. 이 계정으로는 직접 들어갈 수 없고, ${owner.alias} 봇은 월드가 열려 있는 동안 다른 월드에 들어가지 않아요`
+    : '게임 친구 탭에 뜨지 않아요. 친구들이 들어오게 하려면 월드 주인이 될 계정을 고르세요 (Xbox 로그인한 봇만 나와요)'
   const f = h.friends
-  $('hostFriends').textContent = f ? (f.state === 'running' ? `친구 탭에 떠 있어요: ${f.host} 님의 친구들에게 보여요${f.joins ? ` · 이어 준 연결 ${f.joins}번` : ''}` : f.state === 'starting' ? '친구 탭에 띄우는 중…' : `친구 탭: 꺼짐${f.error ? ' · ' + f.error : ''}`) : (h.state === 'running' && h.hostAccount ? '친구 탭에 띄우지 못했어요 (위 알림 참고)' : '')
+  $('hostFriends').textContent = f ? (f.state === 'running' ? `친구 탭에 떠 있어요: ${f.host} 님의 친구들에게 보여요${f.joins ? ` · 이어 준 연결 ${f.joins}번` : ''}` : f.state === 'starting' ? '친구 탭에 띄우는 중…' : `친구 탭: 꺼짐${f.error ? ' · ' + f.error : ''}`) : (h.state === 'running' && h.hostAccount ? '친구 탭에 띄우지 못했어요 (아래 알림 참고)' : '')
   $('hostStart').disabled = !h.installed || h.state !== 'stopped' || !h.worlds.length
   $('hostStop').disabled = h.state !== 'running'
+  loadWorldSettings(hostWas !== 'stopped' && h.state === 'stopped') // (just closed: rules may have been changed in the game)
+  hostWas = h.state
+}
+// the chosen world's own settings (worldsettings.js): read when it's chosen; only what was changed is sent
+let hostWas = 'stopped'
+let WS = null // { world, settings: as in the file }
+const WS_SELECT = { gamemode: 'wsGamemode', difficulty: 'wsDifficulty', permission: 'wsPermission' }
+function wsForm () {
+  const s = { name: $('wsName').value.trim(), maxPlayers: Number($('wsMax').value) }
+  for (const [k, id] of Object.entries(WS_SELECT)) s[k] = $(id).value || null
+  for (const c of document.querySelectorAll('#wsFields [data-ws]')) s[c.dataset.ws] = c.checked
+  return s
+}
+const wsChanges = () => { if (!WS?.settings) return {}; const f = wsForm(); return Object.fromEntries(Object.entries(f).filter(([k, v]) => v !== WS.settings[k])) }
+function wsFill () {
+  const s = WS.settings
+  $('wsName').value = s.name; $('wsMax').value = s.maxPlayers
+  for (const [k, id] of Object.entries(WS_SELECT)) $(id).value = s[k] || ''
+  for (const c of document.querySelectorAll('#wsFields [data-ws]')) c.checked = s[c.dataset.ws]
+  wsButtons()
+}
+function wsButtons () {
+  const h = HOST?.host; const open = !!h && h.state !== 'stopped' && h.world === WS?.world
+  const dirty = Object.keys(wsChanges()).length > 0
+  $('wsFields').disabled = open || !WS?.settings
+  $('wsSave').disabled = $('wsUndo').disabled = open || !dirty
+  $('wsNote').textContent = open ? '(열려 있는 동안은 바꿀 수 없어요. 닫은 뒤에 바꾸세요)' : '(다음에 열 때부터 적용돼요)'
+}
+async function loadWorldSettings (again) {
+  const world = $('hostWorld').value; $('wsBox').hidden = !world
+  if (!world || (WS?.world === world && !again)) return wsButtons()
+  WS = { world, settings: null }; $('wsMsg').textContent = ''; wsButtons()
+  try {
+    const r = await fetch('/api/host/settings?world=' + encodeURIComponent(world), { cache: 'no-store' }); const d = await r.json()
+    if (WS.world !== world) return // (another world was chosen meanwhile)
+    if (!r.ok) throw new Error(d.error || '설정을 읽지 못했어요')
+    WS.settings = d.settings; wsFill()
+  } catch (err) { $('wsMsg').textContent = err.message }
+}
+$('hostWorld').onchange = () => loadWorldSettings()
+$('wsFields').addEventListener('input', () => { $('wsMsg').textContent = ''; wsButtons() })
+$('wsUndo').onclick = () => { wsFill(); $('wsMsg').textContent = '' }
+$('wsSave').onclick = async () => {
+  const settings = wsChanges()
+  if ((settings.cheats || settings.gamemode === 'creative') && !confirm('치트나 크리에이티브로 한 번이라도 열면 이 월드에서는 도전 과제를 더 받을 수 없어요. 나중에 꺼도 되돌아오지 않아요. 저장할까요?')) return
+  $('wsSave').disabled = true
+  try { const r = await post('/api/host/settings', { world: WS.world, settings }); WS.settings = r.settings; HOST.host = r.host; wsFill(); renderHost(); $('wsMsg').textContent = r.message } catch (err) { $('wsMsg').textContent = err.message; wsButtons() }
 }
 $('hostStart').onclick = async () => {
+  if (Object.keys(wsChanges()).length && !confirm('저장하지 않은 월드 설정이 있어요. 저장하지 않고 열까요?')) return
   const bots = [...$('hostBots').querySelectorAll('input:checked')].map(i => i.value)
   $('hostMsg').textContent = '여는 중… (처음엔 1분쯤 걸릴 수 있어요)'; $('hostStart').disabled = true
-  try { const r = await post('api/host', { action: 'start', world: $('hostWorld').value, bots }); $('hostMsg').textContent = r.message; HOST.host = r.host; renderHost() } catch (err) { $('hostMsg').textContent = err.message; loadHost() }
+  try { const r = await post('/api/host', { action: 'start', world: $('hostWorld').value, bots }); $('hostMsg').textContent = r.message; HOST.host = r.host; renderHost() } catch (err) { $('hostMsg').textContent = err.message; loadHost() }
 }
 $('hostStop').onclick = async () => {
   if (!confirm(`'${HOST?.host?.world}' 월드를 닫을까요? 들어와 있는 사람들은 나가게 돼요 (월드는 저장해요)`)) return
   $('hostMsg').textContent = '닫는 중… (저장하고 있어요)'
-  try { const r = await post('api/host', { action: 'stop' }); $('hostMsg').textContent = r.message; HOST.host = r.host; renderHost() } catch (err) { $('hostMsg').textContent = err.message; loadHost() }
+  try { const r = await post('/api/host', { action: 'stop' }); $('hostMsg').textContent = r.message; HOST.host = r.host; renderHost() } catch (err) { $('hostMsg').textContent = err.message; loadHost() }
 }
 $('hostAccount').onchange = async () => {
-  try { const r = await post('api/host', { action: 'account', alias: $('hostAccount').value || 'none' }); $('hostMsg').textContent = r.message; HOST.host = r.host; renderHost() } catch (err) { $('hostMsg').textContent = err.message; loadHost() }
+  try { const r = await post('/api/host', { action: 'account', alias: $('hostAccount').value || 'none' }); $('hostMsg').textContent = r.message; HOST.host = r.host; renderHost() } catch (err) { $('hostMsg').textContent = err.message; loadHost() }
 }
 $('hostFile').onchange = () => { const f = $('hostFile').files[0]; if (f && !$('hostName').value) $('hostName').value = f.name.replace(/\.(mcworld|zip)$/i, '') }
 $('hostUpload').onclick = async () => {
-  const f = $('hostFile').files[0]; if (!f) { $('hostMsg').textContent = '먼저 월드 파일(.mcworld)을 골라 주세요'; return }
+  const f = $('hostFile').files[0]; if (!f) { $('hostUpMsg').textContent = '먼저 월드 파일(.mcworld)을 골라 주세요'; return }
   const name = $('hostName').value.trim() || f.name.replace(/\.(mcworld|zip)$/i, '')
   if (HOST?.host?.worlds?.some(w => w.folder === name) && !confirm(`'${name}' 월드가 이미 있어요. 새 파일로 바꿀까요?`)) return
-  $('hostMsg').textContent = `올리는 중… (${(f.size / 1048576).toFixed(1)}MB)`; $('hostUpload').disabled = true
+  $('hostUpload').disabled = true
+  // in pieces (the tunnel refuses one very big request); a lost one is sent again, and choosing the same file again
+  // goes on where it stopped
+  let h = 0; for (const c of name + '/' + f.name) h = (h * 31 + c.codePointAt(0)) >>> 0
+  const at = '/api/host/upload?id=' + [f.size, f.lastModified, h].map(n => Math.floor(n).toString(36)).join('-')
+  const PIECE = 8 * 1024 * 1024; const mb = n => (n / 1048576).toFixed(n < 10485760 ? 1 : 0)
+  const show = (n, extra) => { $('hostUpMsg').textContent = `올리는 중… ${Math.floor(n / f.size * 100)}% (${mb(n)} / ${mb(f.size)}MB)${extra || ' · 이 화면을 켜 두세요'}` }
   try {
-    const r = await fetch('api/host/upload?name=' + encodeURIComponent(name), { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: f })
-    const res = await r.json().catch(() => ({})); if (!r.ok) throw new Error(res.error || '실패')
-    $('hostMsg').textContent = res.message; HOST.host = res.host; renderHost(); $('hostWorld').value = name; $('hostFile').value = ''; $('hostName').value = ''
-  } catch (err) { $('hostMsg').textContent = err.message } finally { $('hostUpload').disabled = false }
+    let pos = 0, res = null, fails = 0
+    try { pos = (await (await fetch(at, { cache: 'no-store' })).json()).received || 0; if (pos >= f.size) pos = 0 } catch {}
+    while (!res?.folder) {
+      if (pos + PIECE < f.size) show(pos)
+      let r, d
+      try {
+        r = await fetch(`${at}&name=${encodeURIComponent(name)}&size=${f.size}&offset=${pos}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: f.slice(pos, pos + PIECE) })
+        d = await r.json()
+      } catch (err) {
+        if (++fails > 20) throw new Error('연결이 자꾸 끊겨요. 같은 파일로 다시 올리기를 누르면 이어서 올려요')
+        show(pos, ` · 연결이 끊겨서 다시 해 보는 중 (${fails})`); await new Promise(resolve => setTimeout(resolve, Math.min(1000 * fails, 5000))); continue
+      }
+      if (!r.ok) throw new Error(d.error || '실패')
+      fails = 0; res = d; pos = d.received
+      if (pos + PIECE >= f.size) $('hostUpMsg').textContent = '거의 다 됐어요. 마지막 조각을 보내고 월드를 푸는 중…'
+    }
+    $('hostUpMsg').textContent = res.message; HOST.host = res.host; renderHost(); $('hostWorld').value = res.folder; loadWorldSettings(true); $('hostFile').value = ''; $('hostName').value = ''
+  } catch (err) { $('hostUpMsg').textContent = err.message } finally { $('hostUpload').disabled = false }
 }
-setTimeout(() => { if (!MAP_ONLY) return; loadHost(); setInterval(() => { if (!document.hidden && document.activeElement?.tagName !== 'SELECT') loadHost() }, 3000) }, 700)
+setTimeout(() => { if (!HOST_ONLY) return; loadHost(); setInterval(() => { if (!document.hidden && document.activeElement?.tagName !== 'SELECT') loadHost() }, 3000) }, 0) // (HOST_ONLY is declared further down)
 $('cmTunnelOn').onclick = async () => { try { $('cmWebMsg').textContent = (await post('api/tunnel', { on: true })).message; loadCommon() } catch (err) { $('cmWebMsg').textContent = err.message } }
 $('cmTunnelOff').onclick = async () => { if (!confirm('외부 접속(터널)을 끌까요? 지금 바깥 주소로 보고 있다면 이 페이지도 끊겨요')) return; try { $('cmWebMsg').textContent = (await post('api/tunnel', { on: false })).message; loadCommon() } catch (err) { $('cmWebMsg').textContent = err.message } }
 setTimeout(() => { if (!MAP_ONLY) return; loadCommon(); setInterval(() => { if (!document.hidden && !$('commonCard').contains(document.activeElement)) { fetch('api/common', { cache: 'no-store' }).then(r => r.ok && r.json()).then(d => { if (!d) return; CM = { ...d }; renderCommon('discord'); renderCommon('web') }).catch(() => {}) } }, 15000) }, 600) // (MAP_ONLY is declared further down: after the whole script has run)
@@ -1831,7 +1937,7 @@ function drawSkin (sk) {
   face.drawImage(c, 8 * k, 8 * k, 8 * k, 8 * k, 0, 0, 64, 64); face.drawImage(c, 40 * k, 8 * k, 8 * k, 8 * k, 0, 0, 64, 64)
 }
 async function loadSkin () {
-  if (MAP_ONLY) return
+  if (MAP_ONLY || HOST_ONLY) return
   try {
     const d = await (await fetch('api/skin', { cache: 'no-store' })).json()
     drawSkin(d.skin)
@@ -1987,6 +2093,9 @@ const currentBot = botMatch ? decodeURIComponent(botMatch[1]) : null
 // the map tab (asked for 2026-12-16): the same page with nothing but the map, filling the window (…/?map=1)
 const MAP_ONLY = location.pathname.startsWith('/map/') || new URLSearchParams(location.search).has('map')
 if (MAP_ONLY) { document.body.classList.add('maponly'); document.title = '지도'; $('title').textContent = '지도 · 모든 봇'; $('conn').textContent = ''; $('since').textContent = '' }
+// opening a world on this PC (asked for 2026-12-24: its own tab, like the map)
+const HOST_ONLY = location.pathname.startsWith('/host/')
+if (HOST_ONLY) { document.body.classList.add('hostonly', 'managed'); document.title = '월드 열기'; $('title').textContent = '월드 열기 · 이 PC'; $('conn').textContent = ''; $('since').textContent = '' }
 const BOT_STATUS = { connected: ['ok', '접속 중'], connecting: ['mid', '접속하는 중'], waiting: ['mid', '재접속 대기'], offline: ['bad', '끊음'], stopped: ['bad', '꺼짐'], starting: ['mid', '켜는 중'] }
 async function loadBots () {
   let d
@@ -2015,9 +2124,14 @@ async function loadBots () {
   mapTab.href = '/map/'
   if (MAP_ONLY) mapTab.setAttribute('aria-current', 'page')
   const mn = el('span', 'nm'); mn.append('🗺 지도'); mapTab.append(mn, el('span', 'gt', `봇 ${d.bots.length}개 · 전체 지도`))
-  bar.replaceChildren(mapTab, ...tabs, add)
+  const hostTab = el('a', 'bot-tab maptab' + (HOST_ONLY ? ' on' : ''))
+  hostTab.href = '/host/'
+  if (HOST_ONLY) hostTab.setAttribute('aria-current', 'page')
+  const hs = d.host || {}; const hn = el('span', 'nm'); hn.append('🌍 월드 열기')
+  hostTab.append(hn, el('span', 'gt', hs.state === 'running' ? `열림 · ${hs.world} · ${hs.players}명` : hs.state === 'starting' ? '여는 중…' : hs.state === 'stopping' ? '닫는 중…' : '닫혀 있음'))
+  bar.replaceChildren(mapTab, hostTab, ...tabs, add)
   if (MAP_ONLY) $('botTools').hidden = true
-  if (!currentBot && !MAP_ONLY) { $('conn').textContent = d.bots.length ? '위에서 봇을 고르세요' : '봇이 없어요. + 봇 추가 를 눌러 만드세요'; $('conn').className = 'status off' }
+  if (!currentBot && !MAP_ONLY && !HOST_ONLY) { $('conn').textContent = d.bots.length ? '위에서 봇을 고르세요' : '봇이 없어요. + 봇 추가 를 눌러 만드세요'; $('conn').className = 'status off' }
 }
 $('botRestart').addEventListener('click', async () => {
   try { $('botToolsMsg').textContent = (await post('/api/bots', { action: 'restart', alias: currentBot })).message; loadBots() } catch (err) { $('botToolsMsg').textContent = err.message }
@@ -2034,7 +2148,7 @@ $('botRemove').addEventListener('click', async () => {
 loadBots()
 setInterval(() => { if (Date.now() >= selectHold) loadBots() }, 3000)
 const noBotPage = () => !currentBot && !$('botbar').hidden // several bots but none chosen: no bot to ask
-if (!MAP_ONLY) refresh()
+if (!MAP_ONLY && !HOST_ONLY) refresh()
 // a drop-down open: no redrawing anywhere meanwhile (status, the bot tabs, the map) — the page changes and the browser
 // closes the list before a choice is made (live: the plan blocks' selects; on a phone too). Until it's chosen / left, at
 // most 60s. (pointerdown too: a phone's picker may open before focus moves)
@@ -2044,7 +2158,7 @@ document.addEventListener('focusin', holdSelect); document.addEventListener('poi
 document.addEventListener('change', e => { if (e.target.tagName === 'SELECT') selectHold = 0 }, true)
 // (left without choosing; not right after opening — a phone may move focus away as its picker opens)
 document.addEventListener('focusout', e => { if (e.target.tagName === 'SELECT' && Date.now() - selectHeldAt > 1500) selectHold = 0 })
-setInterval(() => { if (!noBotPage() && !MAP_ONLY && Date.now() >= selectHold) refresh() }, 2000)
+setInterval(() => { if (!noBotPage() && !MAP_ONLY && !HOST_ONLY && Date.now() >= selectHold) refresh() }, 2000)
 
 // ---- the map tab: the chosen world's places and chests (the manager keeps them per world; changes go through a bot
 // of ours in that world — the map's one bot (the one it follows), which is also the one that walks / teleports there) ----

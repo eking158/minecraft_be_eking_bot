@@ -37,7 +37,7 @@ setInterval(saveWorldMaps, 60000).unref()
 const { DiscordLink, escapeMd, discordSettingsCommand } = require('./discordlink')
 const MobWatch = require('./mobwatch')
 const SpawnCap = require('./spawncap')
-const { BdsHost } = require('./bds')
+const { BdsHost, cleanName } = require('./bds')
 const { HostLink } = require('./hostlink')
 const BdsSignal = require('./bdssignal')
 
@@ -454,7 +454,7 @@ function setHostAccount (alias, by) {
   if (alias && !findBot(alias)) throw new Error(`'${alias}' 봇이 없어요`)
   if (alias && !hostAccountInfo(findBot(alias).alias)) throw new Error(`'${alias}' 봇이 아직 Xbox 로그인하지 않았어요`)
   mgr.hostAccount = alias ? findBot(alias).alias : ''; save()
-  log('info', `[월드 열기] 친구 탭에 띄울 계정: ${mgr.hostAccount || '없음'} (${by})`)
+  log('info', `[월드 열기] 월드 주인 계정: ${mgr.hostAccount || '없음'} (${by})`)
   return mgr.hostAccount ? `월드를 열면 ${mgr.hostAccount} 봇의 계정(${hostAccountInfo(mgr.hostAccount).gamertag})으로 친구 탭에 띄워요 (그동안 그 봇은 월드에 들어가지 않아요)` : '친구 탭에는 띄우지 않아요 (봇만 들어가요)'
 }
 // open a world; bots: aliases to send into it (by address: !connect http://127.0.0.1:<port>)
@@ -468,7 +468,7 @@ function hostAccounts () { return botList().map(b => ({ alias: b.alias, gamertag
 async function startFriendsTab (world) {
   const alias = mgr.hostAccount
   const acc = alias && hostAccountInfo(alias)
-  if (!acc) throw new Error(`친구 탭에 띄울 계정(${alias || '없음'})이 Xbox 로그인돼 있지 않아요`)
+  if (!acc) throw new Error(`월드 주인 계정(${alias || '없음'})이 Xbox 로그인돼 있지 않아요`)
   const b = findBot(alias)
   if (b?.ready()) b.send({ t: 'console', line: `${PREFIX}disconnect` }) // (the host account can't also be in a world)
   const { Authflow, Titles } = require('prismarine-auth')
@@ -496,18 +496,47 @@ async function hostStop (by) {
   log('info', `[월드 열기] 월드를 닫았어요 (${by})`)
   return '월드를 닫았어요 (저장했어요)'
 }
-// a .mcworld sent as the request body (not JSON: it can be big) → a temp file → bin/bds/worlds/<name>
+// a .mcworld file, sent in pieces: the tunnel refuses one very big request (live 2026-12-24: 781 MB from a phone
+// → Cloudflare's 413 before anything reached us; 130 MB went through), and a phone's connection drops. POST ?id=&name=&size=&offset= with the piece as the body; a
+// piece counts only when all of it came. GET ?id= tells how much we have (so the same file goes on where it stopped).
+const UPLOAD_MAX = 2 * 1024 * 1024 * 1024; const PIECE_MAX = 32 * 1024 * 1024
+const uploads = new Map() // id → { file, size, received, busy, done: the import's promise, timer }
+const dropUpload = id => { const u = uploads.get(id); if (!u) return; clearTimeout(u.timer); uploads.delete(id); fs.rm(u.file, { force: true }, () => {}) }
 function hostUpload (req, url, sendJson) {
-  const max = 2 * 1024 * 1024 * 1024
-  const name = url.searchParams.get('name') || ''
-  if (Number(req.headers['content-length'] || 0) > max) return sendJson(413, { error: '월드 파일이 너무 커요 (2GB 까지)' })
-  const tmp = path.join(require('os').tmpdir(), `mcworld-${process.pid}-${Date.now()}.zip`)
-  const out = fs.createWriteStream(tmp); let size = 0; let failed = false
-  req.on('data', c => { size += c.length; if (size > max && !failed) { failed = true; req.destroy(); out.destroy(); fs.rm(tmp, { force: true }, () => {}); sendJson(413, { error: '월드 파일이 너무 커요 (2GB 까지)' }) } })
-  req.pipe(out)
-  out.on('finish', async () => {
-    if (failed) return
-    try { const folder = await bdsHost.importWorld(tmp, name); sendJson(200, { ok: true, message: `'${folder}' 월드를 가져왔어요`, host: hostInfo() }) } catch (err) { sendJson(400, { error: err.message }) } finally { fs.rm(tmp, { force: true }, () => {}) }
+  const id = url.searchParams.get('id') || ''; const name = url.searchParams.get('name') || ''
+  const size = Number(url.searchParams.get('size')); const offset = Number(url.searchParams.get('offset'))
+  const no = (code, error) => { req.resume(); sendJson(code, { error }) }
+  if (!/^[\w-]{6,80}$/.test(id)) return no(400, '올리기 번호가 잘못됐어요')
+  if (req.method === 'GET') return sendJson(200, { received: uploads.get(id)?.received || 0 })
+  if (!Number.isInteger(size) || size < 1 || !Number.isInteger(offset) || offset < 0) return no(400, '파일 크기가 잘못됐어요')
+  if (size > UPLOAD_MAX) return no(413, '월드 파일이 너무 커요 (2GB 까지)')
+  if (bdsHost.state !== 'stopped' && bdsHost.world === cleanName(name)) return no(400, '지금 열려 있는 월드는 덮어쓸 수 없어요. 먼저 닫아 주세요')
+  let u = uploads.get(id)
+  if (!u) {
+    if (uploads.size >= 3) return no(400, '올리는 중인 월드 파일이 너무 많아요. 잠시 뒤 다시 해 주세요')
+    u = { file: path.join(require('os').tmpdir(), `mcworld-${process.pid}-${id}.zip`), size, received: 0, busy: false, done: null, timer: null }
+    fs.writeFileSync(u.file, ''); uploads.set(id, u)
+  }
+  clearTimeout(u.timer); u.timer = setTimeout(() => dropUpload(id), 60 * 60 * 1000); u.timer.unref()
+  const answer = () => u.done
+    ? u.done.then(folder => sendJson(200, { ok: true, received: u.size, folder, message: `'${folder}' 월드를 가져왔어요`, host: hostInfo() }), err => sendJson(400, { error: err.message }))
+    : sendJson(200, { ok: true, received: u.received })
+  const chunks = []; let got = 0
+  req.on('data', c => { got += c.length; if (got <= PIECE_MAX) chunks.push(c) })
+  req.on('end', async () => {
+    if (got > PIECE_MAX) return sendJson(413, { error: '조각이 너무 커요' })
+    if (u.size !== size) return sendJson(400, { error: '파일이 바뀌었어요. 다시 올려 주세요' })
+    // (a piece we have already, sent again because our answer was lost; or one still being written)
+    if (u.done || u.busy || offset !== u.received) return answer()
+    if (offset + got > size) return sendJson(400, { error: '파일 크기가 맞지 않아요' })
+    u.busy = true
+    try { await fs.promises.appendFile(u.file, Buffer.concat(chunks)); u.received += got } catch (err) { dropUpload(id); return sendJson(500, { error: `파일을 저장하지 못했어요: ${err.message}` }) } finally { u.busy = false }
+    if (u.received === size) {
+      u.done = bdsHost.importWorld(u.file, name)
+      // (kept a minute: the last answer may get lost and be asked for again)
+      u.done.catch(() => {}).then(() => { fs.rm(u.file, { force: true }, () => {}); clearTimeout(u.timer); u.timer = setTimeout(() => uploads.delete(id), 60000); u.timer.unref() })
+    }
+    answer()
   })
 }
 let tunnelPost, webpassCommand, tunnelCommand // (webSetup in webguard.js, made in startWeb)
@@ -532,9 +561,19 @@ function startWeb () {
       return readJson(b => tunnelPost(req, b))
     }
     // the world this PC hosts: open / close, and a world file to add
-    if (url.pathname === '/map/api/host' && req.method === 'GET') return sendJson(200, { host: hostInfo(), bots: botList().map(b => b.alias) })
-    if (url.pathname === '/map/api/host/upload' && req.method === 'POST') return hostUpload(req, url, sendJson)
-    if (url.pathname === '/map/api/host' && req.method === 'POST') {
+    if (url.pathname === '/api/host' && req.method === 'GET') return sendJson(200, { host: hostInfo(), bots: botList().map(b => b.alias) })
+    if (url.pathname === '/api/host/settings' && req.method === 'GET') {
+      try { return sendJson(200, { settings: bdsHost.settings(url.searchParams.get('world') || '') }) } catch (err) { return sendJson(400, { error: err.message }) }
+    }
+    if (url.pathname === '/api/host/settings' && req.method === 'POST') {
+      return readJson(b => {
+        const world = String(b.world || ''); const settings = bdsHost.changeSettings(world, b.settings && typeof b.settings === 'object' ? b.settings : {})
+        log('info', `[월드 열기] '${world}' 월드 설정을 바꿨어요 (${Object.keys(b.settings || {}).join(', ')})`)
+        return { ok: true, message: '저장했어요. 다음에 월드를 열 때부터 적용돼요', settings, host: hostInfo() }
+      })
+    }
+    if (url.pathname === '/api/host/upload' && (req.method === 'POST' || req.method === 'GET')) return hostUpload(req, url, sendJson)
+    if (url.pathname === '/api/host' && req.method === 'POST') {
       return readJson(async b => {
         const message = b.action === 'start' ? await hostStart(String(b.world || ''), Array.isArray(b.bots) ? b.bots.map(String) : [], '웹') : b.action === 'stop' ? await hostStop('웹') : b.action === 'account' ? setHostAccount(b.alias, '웹') : null
         if (!message) throw new Error('알 수 없는 작업이에요')
@@ -549,11 +588,15 @@ function startWeb () {
           return { ok: true, message, bots: botList().map(x => x.info()) }
         })
       }
-      return sendJson(200, { bots: botList().map(b => b.info()), web: webInfo(req), discord: discord.info() })
+      return sendJson(200, { bots: botList().map(b => b.info()), web: webInfo(req), discord: discord.info(), host: { state: bdsHost.state, world: bdsHost.world, players: bdsHost.players.size } })
     }
     // the map tab: one map for all the bots (not under any bot's address)
     if (url.pathname === '/map') { res.writeHead(301, { location: '/map/' }); return res.end() }
     if (url.pathname === '/map/' || url.pathname === '/map/index.html') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' }); return res.end(page()) }
+    // the tab for opening a world on this PC: the same page with only that card
+    if (url.pathname === '/host') { res.writeHead(301, { location: '/host/' }); return res.end() }
+    if (url.pathname === '/host/') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' }); return res.end(page()) }
+    if (url.pathname.startsWith('/host/mc/')) { WebAssets.serveAsset(url.pathname.slice(8), res); return }
     if (url.pathname.startsWith('/map/mc/')) { WebAssets.serveAsset(url.pathname.slice(7), res); return }
     if (url.pathname.startsWith('/map/api/worldmap/all')) return mapAll(url, res, sendJson)
     if (url.pathname === '/map/api/worldmap/lists') return mapLists(url, sendJson) // (the map tab: a world's places and chests)
@@ -934,11 +977,11 @@ function terminalLine (line, reply) {
             hostStart(world, bots, '터미널').then(reply, err => reply(err.message)); return
           }
           if (/^(stop|close|닫기)$/i.test(sub || '')) { hostStop('터미널').then(reply, err => reply(err.message)); return }
-          if (/^(account|계정)$/i.test(sub || '')) return reply(rest.length ? setHostAccount(rest.join(' '), '터미널') : `친구 탭에 띄울 계정: ${mgr.hostAccount || '없음'} · ${PREFIX}host account <봇 이름|none>`)
+          if (/^(account|계정)$/i.test(sub || '')) return reply(rest.length ? setHostAccount(rest.join(' '), '터미널') : `월드 주인 계정: ${mgr.hostAccount || '없음'} · ${PREFIX}host account <봇 이름|none>`)
           const i = bdsHost.info()
           if (!i.installed) return reply(`월드 서버 프로그램이 없어요 (bin/bds/bedrock_server, README 참고)`)
           reply(i.state === 'stopped' ? '열린 월드 없음' : `${i.state === 'running' ? '열림' : i.state === 'starting' ? '여는 중' : '닫는 중'}: ${i.world} (${i.address}) · 들어온 사람 ${i.players.length}명${i.players.length ? ': ' + i.players.map(p => p.name).join(', ') : ''}${hostLink ? ` · 친구 탭: ${hostLink.info().host || '?'} (${hostLink.info().state})` : ''}`)
-          reply(`친구 탭에 띄울 계정: ${mgr.hostAccount || '없음'}`)
+          reply(`월드 주인 계정: ${mgr.hostAccount || '없음'}`)
           reply(`월드: ${i.worlds.map(w => w.folder === w.title ? w.folder : `${w.folder} (${w.title})`).join(', ') || '없음 (웹에서 .mcworld 파일을 올려요)'}`)
           return reply(`${PREFIX}host start <월드> [봇…|all] · ${PREFIX}host stop · ${PREFIX}host account <봇 이름|none>`)
         }
@@ -967,6 +1010,7 @@ function shutdown () {
   for (const b of botList()) b.stop()
   const hosting = !!bdsHost.proc
   if (hosting) log('info', '열려 있는 월드를 저장하고 닫는 중')
+  for (const id of [...uploads.keys()]) dropUpload(id)
   if (hostLink) hostLink.stop()
   const closed = bdsHost.stop() // (saves the world: wait for it, not only the usual 1.5 s)
   if (tunnel) tunnel.stop()
