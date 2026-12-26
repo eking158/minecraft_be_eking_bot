@@ -241,7 +241,9 @@ class World {
   // a block's own data (a banner's colours, a head's angle): with the sections, or on its own when placed or changed
   handleBlockEntity (p) {
     const col = this.columns.get(`${p.position.x >> 4},${p.position.z >> 4}`)
-    col?.setBlockEntity({ x: p.position.x & 15, y: p.position.y, z: p.position.z & 15 }, p.nbt)
+    if (!col) return
+    col.setBlockEntity({ x: p.position.x & 15, y: p.position.y, z: p.position.z & 15 }, p.nbt)
+    col.mapRev = (col.mapRev || 0) + 1 // (the 3D view draws from it)
   }
 
   blockEntityAt (x, y, z) {

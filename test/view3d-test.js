@@ -2,12 +2,14 @@
 const { loadBot, tester } = require('./mock')
 const m = loadBot({ port: 18310 })
 const { check, done } = tester(m.print)
-const get = async q => { const res = await fetch(`http://127.0.0.1:18310/api/voxels${q || ''}`); return { status: res.status, d: await res.json() } }
-// the answer as a set of "x,y,z name" (b.state: the whole Java state)
+const get = async q => { const res = await fetch(`http://127.0.0.1:18310/api/voxels${q || ''}`); return { status: res.status, d: await res.json(), packed: res.headers.get('content-encoding') } }
+// the sections of an answer as "x,y,z name" (b.state: the whole Java state)
 const blocks = d => {
-  const out = new Map(); let i = 0; const plane = d.sx * d.sz
-  out.state = new Map()
-  d.idx.forEach((step, k) => { i += step; const at = `${d.x0 + i % d.sx},${d.y0 + Math.floor(i / plane)},${d.z0 + Math.floor((i % plane) / d.sx)}`; const st = d.palette[d.pal[k]]; out.state.set(at, st); out.set(at, st.replace(/\[.*/, '')) })
+  const out = new Map(); out.state = new Map()
+  for (const [key, s] of Object.entries(d.data)) {
+    const [cx, sy, cz] = key.split(',').map(Number); let cell = 0
+    for (let i = 0; i < s.c.length; i += 2) { cell += s.c[i]; const at = `${cx * 16 + (cell & 15)},${sy * 16 + (cell >> 8)},${cz * 16 + ((cell >> 4) & 15)}`; const st = s.p[s.c[i + 1]]; out.state.set(at, st); out.set(at, st.replace(/\[.*/, '')) }
+  }
   return out
 }
 
@@ -24,7 +26,17 @@ const blocks = d => {
     ...((x === -8 || x === -9) && z === -8 ? [{ y: 64, name: 'oak_fence' }] : []),
     ...(x === -8 && z === 8 ? [{ y: 64, name: 'oak_stairs' }] : []),
     ...(x === -10 && z === 8 ? [{ y: 64, name: 'standing_banner' }] : []),
-    ...(x === -10 && z === 10 ? [{ y: 64, name: 'skeleton_skull', states: { facing_direction: 1 } }] : [])
+    ...(x === -10 && z === 10 ? [{ y: 64, name: 'skeleton_skull', states: { facing_direction: 1 } }] : []),
+    ...((x === -6 || x === -5) && z === -12 ? [{ y: 64, name: 'cobblestone_wall' }] : []),
+    ...((x === 10 || x === 11) && z === 4 ? [{ y: 64, name: 'chest', states: { 'minecraft:cardinal_direction': 'north' } }] : []),
+    ...(x === 10 && z === 6 ? [{ y: 64, name: 'flower_pot' }] : []),
+    ...(x === 10 && z === 8 ? [{ y: 64, name: 'bed' }] : []),
+    ...((x === 9 || x === 10) && z === 11 ? [{ y: 64, name: 'trip_wire' }] : []),
+    // three beacons on 3×3 iron: under red glass, under stone, and on a base with a block missing
+    ...(Math.abs(z + 12) <= 1 && [3, 9, 13].some(c => Math.abs(x - c) <= 1) && !(x === 14 && z === -11) ? [{ y: 64, name: 'iron_block' }] : []),
+    ...(z === -12 && [3, 9, 13].includes(x) ? [{ y: 65, name: 'beacon' }] : []),
+    ...(z === -12 && x === 3 ? [{ y: 70, name: 'red_stained_glass' }] : []),
+    ...(z === -12 && x === 9 ? [{ y: 80, name: 'stone' }] : [])
   ])
   m.client.emit('add_entity', { runtime_id: 902n, unique_id: -902n, entity_type: 'minecraft:cow', position: { x: -2.5, y: 64, z: 4.5 }, yaw: 90, metadata: [] })
   // a banner and a head, with their own data (what colour, which way); a desert librarian and a zombie villager
@@ -34,6 +46,15 @@ const blocks = d => {
   data(-10, 64, 10, { id: nbt.string('Skull'), Rotation: nbt.float(90) })
   m.client.emit('add_entity', { runtime_id: 904n, unique_id: -904n, entity_type: 'minecraft:villager_v2', position: { x: -2.5, y: 64, z: 6.5 }, metadata: [{ key: 'variant', value: 5 }, { key: 'mark_variant', value: 1 }] })
   m.client.emit('add_entity', { runtime_id: 905n, unique_id: -905n, entity_type: 'minecraft:zombie_villager_v2', position: { x: 12.5, y: 64, z: -12.5 }, metadata: [{ key: 'variant', value: 7 }, { key: 'mark_variant', value: 4 }] })
+  data(10, 64, 4, { id: nbt.string('Chest'), pairx: nbt.int(11), pairz: nbt.int(4) })
+  data(11, 64, 4, { id: nbt.string('Chest'), pairx: nbt.int(10), pairz: nbt.int(4) })
+  data(10, 64, 6, { id: nbt.string('FlowerPot'), PlantBlock: nbt.comp({ name: nbt.string('minecraft:poppy') }) })
+  data(10, 64, 8, { id: nbt.string('Bed'), color: nbt.byte(11) })
+  for (const x of [3, 9, 13]) data(x, 65, -12, { id: nbt.string('Beacon') })
+  // a cow on a lead tied to a fence knot, and one let off again
+  m.client.emit('add_entity', { runtime_id: 910n, unique_id: -910n, entity_type: 'minecraft:leash_knot', position: { x: -7.5, y: 64.375, z: -7.5 }, metadata: [] })
+  m.client.emit('add_entity', { runtime_id: 911n, unique_id: -911n, entity_type: 'minecraft:cow', position: { x: -5.5, y: 64, z: -5.5 }, metadata: [{ key: 'lead_holder_eid', type: 'long', value: -910n }] })
+  m.client.emit('add_entity', { runtime_id: 912n, unique_id: -912n, entity_type: 'minecraft:cow', position: { x: -3.5, y: 64, z: -5.5 }, metadata: [{ key: 'lead_holder_eid', type: 'long', value: -1n }] })
   m.client.emit('add_entity', { runtime_id: 903n, unique_id: -903n, entity_type: 'minecraft:arrow', position: { x: 1.5, y: 65, z: 1.5 }, metadata: [] })
   m.client.emit('add_player', { runtime_id: 990n, username: 'Steve', position: { x: 2.5, y: 65.62, z: 2.5 } })
   m.client.emit('item_registry', { itemstates: [{ runtime_id: 500, name: 'minecraft:oak_boat', component_based: false, version: 0, nbt: { type: 'compound', name: '', value: {} } }] })
@@ -42,7 +63,7 @@ const blocks = d => {
 
   const { status, d } = await get('?r=12')
   const b = blocks(d)
-  check('200, a 25×33×25 box round the feet', status === 200 && d.sx === 25 && d.sy === 33 && d.sz === 25 && d.y0 === 64 - 16, `${status} ${d.sx}×${d.sy}×${d.sz} y0 ${d.y0}`)
+  check('200, the sections round the feet (every listed one sent the first time)', status === 200 && d.keys.length > 0 && d.keys.every(k => d.data[k]) && d.keys.includes('0,3,0') && d.keys.every(k => Math.abs(Number(k.split(',')[0])) <= 1), `${status} ${d.keys.join(' ')}`)
   check('… the grass under us', b.get('0,63,0') === 'grass_block', b.get('0,63,0'))
   check('… the stone right under the grass is buried: not sent', !b.has('0,62,0') && !b.has('0,60,0'), `${b.get('0,62,0')} ${b.get('0,60,0')}`)
   check('… the pillar\'s top and sides', b.get('-4,66,0') === 'stone' && b.get('-4,64,0') === 'stone', `${b.get('-4,66,0')} ${b.get('-4,64,0')}`)
@@ -51,13 +72,33 @@ const blocks = d => {
   check('… Java states: a fence joins the one beside it, the stairs face a way', /east=false/.test(b.state.get('-8,64,-8')) && /west=true/.test(b.state.get('-8,64,-8')) && /east=true/.test(b.state.get('-9,64,-8')) && /^oak_stairs\[.*facing=.*shape=straight/.test(b.state.get('-8,64,8')), [b.state.get('-8,64,-8'), b.state.get('-9,64,-8'), b.state.get('-8,64,8')].join(' · '))
   check('… the cow faces its way, the arrow is among the things', d.mobs.find(x => x.type === 'cow')?.yaw === 90 && d.things.some(t => t.type === 'arrow' && t.y === 65) && !d.mobs.some(x => x.type === 'arrow'), JSON.stringify({ mobs: d.mobs.map(x => [x.type, x.yaw]), things: d.things }))
   check('… the stone over air at the bottom shows (like a cave roof)', b.get('0,58,0') === 'stone', b.get('0,58,0'))
-  check('… small: only the surface (well under the box)', d.idx.length < 25 * 25 * 3, `${d.idx.length} blocks`)
+  check('… small: only the surface (well under the box)', b.size < 32 * 32 * 6, `${b.size} blocks`)
   check('… us, the cow and Steve with their feet heights', d.me.y === 64 && d.mobs.some(x => x.type === 'cow' && x.y === 64) && d.players.some(p => p.name === 'Steve' && p.y === 64), JSON.stringify({ me: d.me.y, mobs: d.mobs.map(x => [x.type, x.y]), players: d.players }))
   check('… a dropped item with its height', d.items.some(i => i.id === 'oak_boat' && i.y === 64.25), JSON.stringify(d.items))
   check('… a banner carries its colours, a head its angle (from the block data)', /^black_banner\[base=1,patterns=cr\.15,rotation=0\]$/.test(b.state.get('-10,64,8')) && /^skeleton_skull\[.*rot=90/.test(b.state.get('-10,64,10')), `${b.state.get('-10,64,8')} · ${b.state.get('-10,64,10')}`)
   const cl = t => { const x = d.mobs.find(y => y.type === t); return `${x?.variant}.${x?.biome}` }
   check('… villagers carry job and biome, zombie villagers too', cl('villager_v2') === 'librarian.desert' && cl('zombie_villager_v2') === 'cleric.snow', `${cl('villager_v2')} ${cl('zombie_villager_v2')}`)
-  check('radius capped at 32', (await get('?r=500')).d.sx === 65)
+  // what joins and what is in the block data
+  const st = at => b.state.get(at) || ''
+  check('… walls join', /east=low/.test(st('-6,64,-12')) && /west=low/.test(st('-5,64,-12')), `${st('-6,64,-12')} · ${st('-5,64,-12')}`)
+  check('… a double chest\'s halves, a potted poppy, the bed\'s colour', /pair=(left|right)/.test(st('10,64,4')) && /pair=(left|right)/.test(st('11,64,4')) && st('10,64,4') !== st('11,64,4') && st('10,64,6') === 'potted_poppy' && /^blue_bed\[/.test(st('10,64,8')), [st('10,64,4'), st('11,64,4'), st('10,64,6'), st('10,64,8')].join(' · '))
+  check('… tripwire joins the one beside it', /east=true/.test(st('9,64,11')) && /west=true/.test(st('10,64,11')), `${st('9,64,11')} · ${st('10,64,11')}`)
+  check('lead: the tied cow to its knot (the let-off one not)', d.leads.length === 1 && d.leads[0][0] === -5.5 && d.leads[0][3] === -7.5 && Math.abs(d.leads[0][4] - 64.775) < 0.01, JSON.stringify(d.leads))
+  const beam = d.beacons.find(x => x.x === 3)
+  check('beacon: only the one on a whole base with open sky; red from the glass up', d.beacons.length === 1 && !!beam && beam.parts.length === 2 && beam.parts[0][0] === 66 && beam.parts[0][1] === 0 && beam.parts[1][0] === 70 && beam.parts[1][1] === 0xb02e26 && beam.top === 320, JSON.stringify(d.beacons))
+  // what the page has isn't sent again; a changed block or block data sends its section
+  const same = (await get(`?r=12&have=${d.have}`)).d
+  check('… asked again with what we have: the same keys, no blocks', same.keys.length === d.keys.length && Object.keys(same.data).length === 0, `${Object.keys(same.data).length} sent`)
+  m.put(-8, 64, -12, 'glass')
+  data(10, 64, 8, { id: nbt.string('Bed'), color: nbt.byte(14) })
+  await m.wait(100)
+  const changed = (await get(`?r=12&have=${d.have}`)).d
+  const sent = Object.keys(changed.data)
+  check('… after a change, only the changed sections', sent.length >= 1 && sent.length < d.keys.length && /red_bed/.test(JSON.stringify(changed.data)) && /"glass"/.test(JSON.stringify(changed.data)), `${sent.join(' ')} of ${d.keys.length}`)
+  const other = (await get('?r=12&have=zz.99.0.0.0.0.0.0')).d
+  check('… a "have" from before a restart: everything again', Object.keys(other.data).length === other.keys.length, `${Object.keys(other.data).length}/${other.keys.length}`)
+  const far = await get('?r=500')
+  check('radius capped at 128, up and down 48; a big answer is packed', far.d.have.split('.').slice(2).join() === [-8, 8, 1, 7, -8, 8].join() && far.packed === 'gzip', `${far.d.have} ${far.packed}`)
 
   // the game's own shapes: blocks (mc/model/block/<Java state>.json) and mobs (mc/model/entity/<type>~<kind>~<baby>.json)
   const fs = require('fs'); const path = require('path')
@@ -81,6 +122,13 @@ const blocks = d => {
     [shape('oak_stairs[facing=east,half=bottom,shape=straight]').length, tops(shape('oak_slab[type=bottom]')), shape('short_grass').length].join(' '))
   const get1 = async p => { const res = await fetch(`http://127.0.0.1:18310/${p}`); return { status: res.status, type: res.headers.get('content-type'), body: res.status === 200 ? Buffer.from(await res.arrayBuffer()) : null } }
   {
+    const low = t => Math.min(...M.entityModel(t).quads.flatMap(q => [q.p[1], q.p[4], q.p[7], q.p[10]]))
+    check('… a squid stands on the ground, lightning draws nothing', low('squid') === 0 && M.entityModel('lightning_bolt').quads.length === 0, `${low('squid')}`)
+    const chest = M.blockModel('chest[facing=north,pair=left,type=right,waterlogged=false]').quads
+    const frame = M.blockModel(M.stateString(M.javaState({ name: 'minecraft:frame', states: { facing_direction: { value: 3 } } }))).quads
+    check('models: half a double chest reaches to the side, an item frame is a thin panel on its wall', Math.max(...chest.flatMap(q => [q.p[0], q.p[3]])) === 1 && chest.every(x => /normal_left/.test(x.t) && fs.existsSync(fileOf(x.t))) && frame.every(x => [2, 5, 8, 11].every(i => x.p[i] <= 0.1) && fs.existsSync(fileOf(x.t))), `${chest.length} ${frame.length}`)
+  }
+  {
     const head = st => M.blockModel(st).quads
     const bad = ['skeleton_skull[rot=0]', 'wither_skeleton_wall_skull[facing=east]', 'zombie_head[rot=45]', 'creeper_wall_head[facing=north]', 'player_head[rot=0]', 'dragon_head[rot=0]', 'piglin_head[rot=0]', 'black_banner[base=1,patterns=cr.15,rotation=4]', 'black_wall_banner[base=15,facing=west,ominous=1]']
       .filter(st => !head(st)?.every(x => /\/tex\/entity\//.test(x.t) && fs.existsSync(fileOf(x.t))))
@@ -103,7 +151,7 @@ const blocks = d => {
     check('… served: a grass block\'s quads, the top tinted green, the sides not', res.status === 200 && q.some(x => /grass_block_top/.test(x.t) && x.c === 0x91bd59) && q.some(x => /grass_block_side\.png/.test(x.t) && !x.c), `${res.status} ${q?.length}`)
   }
   {
-    const mobs = ['zombie', 'cow', 'sheep', 'pig', 'player', 'creeper', 'skeleton', 'spider', 'villager_v2', 'horse', 'wolf', 'cat', 'chicken', 'enderman', 'iron_golem', 'wither', 'minecart', 'boat', 'armor_stand', 'arrow']
+    const mobs = ['leash_knot', 'tnt', 'squid', 'zombie', 'cow', 'sheep', 'pig', 'player', 'creeper', 'skeleton', 'spider', 'villager_v2', 'horse', 'wolf', 'cat', 'chicken', 'enderman', 'iron_golem', 'wither', 'minecart', 'boat', 'armor_stand', 'arrow']
     const none = mobs.filter(t => { const e = M.entityModel(t); return !e || !e.quads.every(x => fs.existsSync(fileOf(x.t))) })
     check('entity models: common mobs and things have the game\'s model and texture', none.length === 0, none.join(' ') || `${mobs.length} kinds`)
     const size = t => { const q = M.entityModel(t).quads; const ys = q.flatMap(x => [x.p[1], x.p[4], x.p[7], x.p[10]]); return [Math.min(...ys), Math.max(...ys)] }
