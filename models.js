@@ -337,9 +337,11 @@ function entityModel (type, variant = '', baby = false) {
       const textures = d.textures || {}
       const norm = s => String(s).toLowerCase().replace(/[_ ]/g, '')
       const want = norm(variant)
-      const keys = Object.keys(textures)
+      const keys = Object.keys(textures).filter(k => !/^baby/.test(k))
       const pick = (want && (keys.find(k => norm(k) === want) || keys.find(k => norm(k) === 'base' + want) || keys.find(k => norm(k).includes(want)))) || (textures.default !== undefined ? 'default' : keys[0])
-      const layers = VILLAGER.test(short(type)) ? villagerLayers(textures, variant, baby) : [textures[pick]]
+      // (a baby's own picture goes with the baby's own model)
+      const young = baby && d.geometry?.baby && [`baby_${pick}`, 'baby', 'baby_default'].find(k => textures[k])
+      const layers = VILLAGER.test(short(type)) ? villagerLayers(textures, variant, baby) : [textures[young || pick]]
       const file = String(layers[0] || '').replace(/\.(tga|png)$/, '')
       if (g && file && fs.existsSync(path.join(BEDROCK, file + '.png'))) {
         let w = g.w; let h = g.h
@@ -377,6 +379,9 @@ function entityModel (type, variant = '', baby = false) {
         const lift = /minecart/.test(type) ? Math.min(...quads.flatMap(q => [q.p[1], q.p[4], q.p[7], q.p[10]])) : 0 // (the game draws a cart lower than its model)
         const made = k === 1 && !lift ? quads : quads.map(q => ({ ...q, p: q.p.map((v, i) => round((v - (i % 3 === 1 ? lift : 0)) * k)) }))
         const over = layers.slice(1).flatMap((t, i) => made.map(q => ({ ...raiseQuad(q, 0.004 * (i + 1)), t: `mc/bedrock/${t}.png` })))
+        // a sheep's wool: the dyed pixels alone, in its colour (variant: the game's colour number, white first). Its
+        // picture and the skin's share no pixel, so it isn't raised (that would leave slits at the edges)
+        if (short(type) === 'sheep') over.push(...made.map(q => ({ ...q, t: `mc/bedrock/${file}_wool.png`, c: DYE[15 - (Number(variant) || 0)] || DYE[15] })))
         if (made.length) out = { quads: [...made, ...over] }
       }
     }

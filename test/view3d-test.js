@@ -90,6 +90,13 @@ const blocks = d => {
     check('… a piston head is not a mob\'s head', !head('piston_head[facing=up,short=false,type=normal]').some(x => /entity/.test(x.t)), 'piston')
     const layers = (t, v, baby) => [...new Set(M.entityModel(t, v, baby).quads.map(x => x.t.replace(/.*villager2\//, '')))].join(' ')
     check('… villager clothes: biome and job over the body, no job on a baby', layers('villager_v2', 'mason.desert') === 'villager.png biomes/biome_desert.png professions/stonemason.png' && layers('villager_v2', 'librarian.snow', true) === 'villager_baby.png biomes/biome_snow_baby.png' && /professions\/cleric/.test(layers('zombie_villager_v2', 'cleric.swamp')), `${layers('villager_v2', 'mason.desert')} | ${layers('villager_v2', 'librarian.snow', true)}`)
+    const wool = v => M.entityModel('sheep', v).quads.filter(x => /_wool\.png$/.test(x.t))
+    check('… a sheep\'s wool is dyed its colour (white when none), a baby\'s too', wool('14').length > 0 && wool('14').every(x => x.c === 0xb02e26 && fs.existsSync(fileOf(x.t))) && wool('')[0].c === 0xf9fffe && M.entityModel('sheep', '15', true).quads.some(x => /sheep_baby_wool/.test(x.t) && x.c === 0x1d1d21), `${wool('14').length}`)
+    const tex = (t, v) => M.entityModel(t, v, true).quads[0].t.replace(/.*\//, '')
+    check('… babies wear their own pictures', tex('sheep', '') === 'sheep_baby.png' && /baby/.test(tex('pig', 'warm')) && /baby/.test(tex('cat', 'siamese')) && !/baby/.test(M.entityModel('cat', 'siamese').quads[0].t), [tex('sheep', ''), tex('pig', 'warm'), tex('cat', 'siamese')].join(' '))
+    const { decodePng } = require('../webassets')
+    const alpha = (n, x, y) => { const p = decodePng(fs.readFileSync(path.join(__dirname, '..', 'assets', 'bedrock', 'textures', 'entity', 'sheep', n))); return p.data[(y * p.width + x) * 4 + 3] }
+    check('… a sheep\'s face: skin drawn, not dyed, and the wool\'s face hole stays open', alpha('sheep.png', 10, 10) === 255 && alpha('sheep_wool.png', 10, 10) === 0 && alpha('sheep.png', 0, 0) === 0, [alpha('sheep.png', 10, 10), alpha('sheep_wool.png', 10, 10), alpha('sheep.png', 0, 0)].join(' '))
   }
   {
     const res = await get1(`mc/model/block/${encodeURIComponent('grass_block[snowy=false]')}.json`); const q = res.body && JSON.parse(res.body)
