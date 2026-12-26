@@ -202,7 +202,19 @@ const removeAll = () => { for (const id of mobs.keys()) m.client.emit('remove_en
     await m.waitFor(() => !mobs.has(sk), 15000)
     check('a skeleton 10 blocks off (shooting at us): walked up to and killed', !mobs.has(sk) && m.logs.some(l => l.includes('활을 쏘는 스켈레톤에게 가요')), `hits ${hits.get(sk)}`)
     check('… the zombie as far off: still left alone', !hits.get(zf))
-    removeAll(); await ask('!combat off'); await m.wait(300)
+    removeAll(); await m.wait(300)
+    // with a bow too: shot from where we stand (as in the wither fight), not walked up to; a creeper as well
+    const keep = inv; inv = [...inv]; inv[1] = item('bow'); inv[2] = { ...item('arrow'), count: 64 }; send(); shots.length = 0
+    m.client.emit('move_player', { runtime_id: 1n, position: { x: 0.5, y: 65.62, z: 0.5 }, mode: 'teleport' }); await m.wait(300)
+    const sk2 = addMob('skeleton', 10.5, 0.5, { hp: 100 })
+    await m.waitFor(() => shots.length >= 2, 8000)
+    const p2 = m.botState().me.pos
+    check('… with a bow: the skeleton is shot from here, not walked up to', shots.length >= 2 && Math.hypot(p2.x - 0.5, p2.z - 0.5) < 2, `shots ${shots.length}, at ${p2.x.toFixed(1)}, ${p2.z.toFixed(1)}`)
+    removeAll(); await m.wait(500); shots.length = 0
+    addMob('creeper', 0.5, 9.5, { hp: 100 })
+    await m.waitFor(() => shots.length >= 1, 8000)
+    check('… a creeper 9 blocks off: shot too', shots.length >= 1, `shots ${shots.length}`)
+    removeAll(); inv = keep; send(); await ask('!combat off'); await m.wait(300)
   }
   { // hunting for food (combat mode off) with a stone sword: a wild cow yes; a named / baby / penned one no
     inv = Array(36).fill(EMPTY); inv[0] = item('stone_sword'); send(); await m.wait(200)

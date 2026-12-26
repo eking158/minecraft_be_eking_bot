@@ -64,6 +64,14 @@ m.hooks.push((name, p) => {
     check('regeneration on but still falling at 5: an apple anyway', used[n] === 'golden_apple', used.slice(n).join(','))
     effect(10, 'remove'); setHealth(20); await m.wait(1500)
   }
+  { // withered with an apple's regeneration going at 16: the milk is kept (it outheals the effect); at 11 it's drunk
+    inv[0] = item('milk_bucket'); send(); await m.wait(300); const n = used.length
+    effect(10, 'add', 30); setHealth(16); await m.wait(50); effect(20); await m.wait(1500)
+    check('withered, regenerating at 16: milk kept for later', used.length === n, used.slice(n).join(','))
+    setHealth(11); await m.waitFor(() => used.length > n, 3000); await m.wait(400)
+    check('… down to 11: milk', used[n] === 'milk_bucket', used.slice(n).join(','))
+    effect(20, 'remove'); effect(10, 'remove'); setHealth(20); await m.wait(1500)
+  }
   { // live: after a rejoin no wither-effect packet; a wither about and 1 a second going → milk
     inv[0] = item('milk_bucket'); send(); await m.wait(300)
     const n = used.length; m.botState().boss = { id: 'w' }

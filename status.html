@@ -2359,6 +2359,7 @@ async function loadAll () {
 // every bot's numbers under the map; a row: the map goes to that bot
 let botTableSig = ''
 function botTable (bots) {
+  MV.botStats = bots // (for the health bars on the map, bottom right)
   // (every 2 seconds: rebuilt only when something in it changed)
   const sig = JSON.stringify([MV.world, bots.map(b => [b.name, b.online, b.health, b.maxHealth, b.hunger, b.air, b.dim, b.world, Math.round(b.x), Math.round(b.y), Math.round(b.z)])])
   if (sig === botTableSig) return
@@ -2419,6 +2420,65 @@ function goneMarks () {
   return Array.isArray(list) ? list : []
 }
 const goneAgo = g => { const m = Math.round((Date.now() - g.at) / 60000); return m < 1 ? '방금' : `${m}분 전` }
+// withers in sight (any bot's): the head and a health bar each, top left of the map, nearest refresh every 2 s
+function bossBars (mobs, ctx, dpr) {
+  const seen = new Set(); const ws = mobs.filter(w => w.type === 'wither' && w.hp != null && !seen.has(w.u) && seen.add(w.u)).slice(0, 3)
+  const f = FACES.wither; const im = img('mc/tex/' + f[0]); const s = 13 * dpr; const bw = 75 * dpr; const bh = 5 * dpr; const pad = 6 * dpr
+  ws.forEach((w, i) => {
+    const x = pad; const y = pad + i * (s + 10 * dpr); const frac = Math.max(0, Math.min(1, w.hp / (w.maxHp || 600)))
+    const text = `위더 ${w.hp}/${w.maxHp || 600}${frac <= 0.5 ? ' (방어막)' : ''}`; ctx.font = `${8 * dpr}px Galmuri11, sans-serif`
+    ctx.fillStyle = 'rgba(0,0,0,.65)'; ctx.fillRect(x - 2 * dpr, y - 2 * dpr, s + 6 * dpr + Math.max(bw, ctx.measureText(text).width) + 3 * dpr, s + 4 * dpr)
+    if (im) ctx.drawImage(im, f[1], f[2], f[3], f[4], x, y, s, s); else { ctx.fillStyle = '#333'; ctx.fillRect(x, y, s, s) }
+    const bx = x + s + 4 * dpr; const by = y + s - bh
+    ctx.fillStyle = '#3b0d4a'; ctx.fillRect(bx, by, bw, bh)
+    ctx.fillStyle = frac <= 0.5 ? '#c026d3' : '#a855f7'; ctx.fillRect(bx, by, bw * frac, bh) // (half or less: it has its armour, arrows bounce)
+    ctx.strokeStyle = '#000'; ctx.lineWidth = dpr; ctx.strokeRect(bx, by, bw, bh)
+    ctx.fillStyle = '#fff'; ctx.fillText(text, bx, by - 1.5 * dpr)
+  })
+}
+// the bots online (map tab): a face and a health bar each, bottom right, the same look as the wither's
+// each bot's own skin face (from its api/skin, asked once a minute): an 8×8 canvas with the hat layer, null = default skin
+const skinFaces = new Map() // name → { at, face }
+function skinFace (name) {
+  let e = skinFaces.get(name)
+  if (!e || Date.now() - e.at > 60000) {
+    e = { at: Date.now(), face: e?.face ?? null }; skinFaces.set(name, e)
+    fetch(`/b/${encodeURIComponent(name)}/api/skin`, { cache: 'no-store' }).then(r => r.json()).then(d => {
+      const sk = d.skin; if (!sk) { e.face = null; return }
+      const raw = Uint8ClampedArray.from(atob(sk.data), ch => ch.charCodeAt(0))
+      const c = document.createElement('canvas'); c.width = sk.width; c.height = sk.height; c.getContext('2d').putImageData(new ImageData(raw, sk.width, sk.height), 0, 0)
+      const k = sk.width / 64; const f = document.createElement('canvas'); f.width = 8; f.height = 8; const g = f.getContext('2d'); g.imageSmoothingEnabled = false
+      g.drawImage(c, 8 * k, 8 * k, 8 * k, 8 * k, 0, 0, 8, 8); g.drawImage(c, 40 * k, 8 * k, 8 * k, 8 * k, 0, 0, 8, 8)
+      e.face = f; requestDraw()
+    }).catch(() => {})
+  }
+  return e.face
+}
+// Bedrock effect numbers → the game's effect icon (mc/tex/mob_effect/<name>.png)
+const EFFECT_ICON = { 1: 'speed', 2: 'slowness', 3: 'haste', 4: 'mining_fatigue', 5: 'strength', 6: 'instant_health', 7: 'instant_damage', 8: 'jump_boost', 9: 'nausea', 10: 'regeneration', 11: 'resistance', 12: 'fire_resistance', 13: 'water_breathing', 14: 'invisibility', 15: 'blindness', 16: 'night_vision', 17: 'hunger', 18: 'weakness', 19: 'poison', 20: 'wither', 21: 'health_boost', 22: 'absorption', 23: 'saturation', 24: 'levitation', 25: 'poison', 26: 'conduit_power', 27: 'slow_falling', 28: 'bad_omen', 29: 'hero_of_the_village', 30: 'darkness' }
+function botBars (bots, ctx, dpr) {
+  const f = FACES.player; const im = img('mc/tex/' + f[0]); const s = 13 * dpr; const bw = 75 * dpr; const bh = 5 * dpr; const pad = 6 * dpr
+  ctx.font = `${8 * dpr}px Galmuri11, sans-serif`
+  bots.slice(0, 12).reverse().forEach((b, i) => {
+    const max = Math.round(b.maxHealth || 20); const hp = Math.max(0, Math.round(b.health)); const frac = Math.max(0, Math.min(1, b.health / max))
+    const text = `${b.name} ${hp}/${max}`; const w = s + 6 * dpr + Math.max(bw, ctx.measureText(text).width) + 3 * dpr
+    const fx = (b.effects || []).map(id => EFFECT_ICON[id]).filter(Boolean); const ei = 8 * dpr; const top = fx.length ? ei + 2 * dpr : 0
+    const x = ctx.canvas.width - pad - w + 2 * dpr; const y = ctx.canvas.height - pad - s - 4 * dpr - i * (s + 14 * dpr + 10 * dpr)
+    ctx.fillStyle = 'rgba(0,0,0,.65)'; ctx.fillRect(x - 2 * dpr, y - 2 * dpr - top, w, s + 8 * dpr + top)
+    // the effects it has now: their icons in a row over the bar
+    fx.slice(0, 8).forEach((n, k) => { const e = img(`mc/tex/mob_effect/${n}.png`); if (e) ctx.drawImage(e, x + s + 4 * dpr + k * (ei + dpr), y - top, ei, ei) })
+    const sf = skinFace(b.name)
+    const fy = y - 2 * dpr - top + (s + 8 * dpr + top - s) / 2 // (the face in the middle of its box, effects row and hunger bar included)
+    if (sf) ctx.drawImage(sf, 0, 0, 8, 8, x, fy, s, s); else if (im) ctx.drawImage(im, f[1], f[2], f[3], f[4], x, fy, s, s); else { ctx.fillStyle = '#333'; ctx.fillRect(x, fy, s, s) }
+    const bx = x + s + 4 * dpr; const by = y + s - bh
+    ctx.fillStyle = '#4a0d0d'; ctx.fillRect(bx, by, bw, bh)
+    ctx.fillStyle = hp <= 6 ? '#ef4444' : '#dc2626'; ctx.fillRect(bx, by, bw * frac, bh)
+    ctx.strokeStyle = '#000'; ctx.lineWidth = dpr; ctx.strokeRect(bx, by, bw, bh)
+    ctx.fillStyle = hp <= 6 ? '#fca5a5' : '#fff'; ctx.fillText(text, bx, by - 1.5 * dpr)
+    // hunger: a thin orange bar under it
+    if (b.hunger != null) { const hy = by + bh + 2 * dpr; const hh = 2.5 * dpr; ctx.fillStyle = '#3d2304'; ctx.fillRect(bx, hy, bw, hh); ctx.fillStyle = '#f59e0b'; ctx.fillRect(bx, hy, bw * Math.max(0, Math.min(1, b.hunger / 20)), hh) }
+  })
+}
 function drawMap () {
   const cv = cvMap; const ctx = cv.getContext('2d')
   if ($('wmRoadBox').hidden !== (MV.dim !== 'nether')) showRoadBox() // (the dimension also changes by itself: following a bot)
@@ -2571,6 +2631,8 @@ function drawMap () {
   // 4. the other bots: what's round them (the manager asked them — only those in view), and where they are
   const others = MV.others && MV.others.world === MV.world && MV.others.dim === MV.dim ? MV.others : null
   if (others) { entities(others); for (const b of others.bots) if (!MAP_ONLY || (b.online && b.x != null && b.world === MV.world && b.dim === MV.dim)) arrow(b.x, b.z, b.yaw, MAP_ONLY ? '#ffffff' : '#facc15', b.name) }
+  bossBars([...(m && sameWorld() ? m.mobs || [] : []), ...(others?.mobs || [])], ctx, dpr)
+  if (MAP_ONLY) botBars((MV.botStats || []).filter(b => b.online && b.health != null), ctx, dpr)
   if (MAP_ONLY) return // (every bot is in others there)
   const steve = img('mc/tex/' + FACES.player[0])
   for (const b of MV.meta?.bots || []) {

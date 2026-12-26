@@ -46,7 +46,7 @@ module.exports = function install (bot) {
   // going: a golden apple (an enchanted one first at 6 or less), whatever our hunger. In the backpack: into the hotbar
   // first. Checked every tick from checkEat; while eating/drinking nothing else (fighting holds off, like eating).
   const hasEffect = id => (bot.state.me.effects?.get(id)?.until || 0) > Date.now()
-  const EFFECT = { regeneration: 10, poison: 19, wither: 20 }
+  const EFFECT = { regeneration: 10, poison: 19, wither: 20, absorption: 22 }
   function haveSomewhere (name) { return bot.state.inventory.findIndex(it => it?.name === name) }
   function healWith (name, why) {
     const i = haveSomewhere(name)
@@ -66,6 +66,14 @@ module.exports = function install (bot) {
   function healCheck () {
     if (bot.state.eat || !bot.state.spawned || bot.state.dead || Date.now() < (bot.state.healAt || 0) || Date.now() < bot.state.eatCooldownUntil) return false
     const hp = bot.state.me.health
+    // a wither skull on its way: out of its way first (standing still to drink got the next one, live) — unless it's urgent
+    if (hp > 5 && bot.skullComing()) return false
+    // a mob right on us, hitting: get it off first — eating next to it loses more than it gives (live: an enderman, 20 → dead)
+    if (hp > 5 && bot.combatOn() && bot.mobOnUs()) return false
+    // a wither below half within its charge's reach (~20 blocks): away from it first, then eat (live: hit, stood eating 7
+    // blocks off, hit again: 10 → 1; and 16 blocks off, two apples and a milk at 4–6 health: charged, dead)
+    const boss = bot.state.boss
+    if (hp > (hasEffect(EFFECT.wither) ? 4 : 2) && boss?.half && boss.d < 22 && Date.now() - (boss.fleeAt || Date.now()) < (hasEffect(EFFECT.wither) ? 3000 : 7000) /* (withered: 1 health a second for the wait) */) return false
     // still going down for all that (live: an apple's regeneration on, the wither effect taking 1 a second, 7 → 1 in
     // 8s and no second apple): what we lost in the last few seconds, and the steady 1-point ticks of the effect
     const now = Date.now()
@@ -73,21 +81,51 @@ module.exports = function install (bot) {
     const falling = recent.reduce((a, h) => a + h.d, 0) >= 2
     // the wither effect without its packet (live: after a rejoin nothing said we had it, and no milk): a boss about
     // and 1 a second going with no hit
-    const witherTicks = !!bot.state.boss && recent.filter(h => h.d > 0.9 && h.d < 1.1).length >= 3
+    const witherTicks = !!bot.state.boss && recent.filter(h => h.d > 0.9 && h.d < 1.1 && h.at > (bot.state.milkAt || 0)).length >= 3 // (since the last milk: live 2026-12-24, one in eight was drunk for ticks from before the one just finished)
     // very low first: an apple (its regeneration outheals the wither effect; milk alone kept us at 2 — live, the wither
     // put it right back on every few seconds and we never ate)
     if (hp != null && hp <= 6 && (!hasEffect(EFFECT.regeneration) || falling)) {
       if (healWith('enchanted_golden_apple', '체력이 아주 낮아요')) return true
       if (healWith('golden_apple', '체력이 아주 낮아요')) return true
     }
-    if (hasEffect(EFFECT.wither) || witherTicks || (hasEffect(EFFECT.poison) && hp != null && hp <= 12)) {
+    // a wither below half close by, us low: an apple before the milk — its 4 extra take the charge that comes while we
+    // drink (live 2026-12-25: milk at 9.6 and at 12.5 health, 14–16 blocks off, charged for 9.6, dead)
+    if (hp != null && hp <= 15 && boss?.half && boss.d < 22 && !hasEffect(EFFECT.absorption) && healWith('golden_apple', '위더가 가까워요')) return true
+    // (an apple's regeneration going and health above 12: it outheals the wither effect — keep the milk for later; live
+    //  2026-12-25, all five drank all 10 in a night fight, each a few seconds before the next skull)
+    const saveMilk = hasEffect(EFFECT.regeneration) && hp != null && hp > 12 // (not "falling": the effect alone takes 1 a second, so that is always true)
+    if (!saveMilk && (hasEffect(EFFECT.wither) || witherTicks || (hasEffect(EFFECT.poison) && hp != null && hp <= 12))) {
       if (healWith('milk_bucket', hasEffect(EFFECT.wither) || witherTicks ? '시듦에 걸렸어요' : '독에 걸렸어요')) return true
     }
-    if (hp != null && hp <= 10 && !hasEffect(EFFECT.regeneration)) {
+    // (a wither below half charges: ~10 through diamond armor — sooner then)
+    if (hp != null && hp <= (bot.state.boss ? (bot.state.boss.half || apples() > 5 ? 15 : 10) : 10) && !hasEffect(EFFECT.regeneration)) {
       if (hp <= 6 && healWith('enchanted_golden_apple', '체력이 낮아요')) return true
       if (healWith('golden_apple', '체력이 낮아요')) return true
     }
     return false
+  }
+  // a wither below half charges twice in a row now and then (9.6 each through diamond armor, live): 20 health isn't enough
+  // for that, the 4 extra a golden apple gives for 2 minutes is — so one is kept going (the last three are for healing)
+  const apples = () => bot.state.inventory.reduce((n, it) => n + (it?.name === 'golden_apple' ? it.count : 0), 0)
+  // (above half too with apples to spare: live 2026-12-25, two dead from 10 health down in 3 s with 20 and 17 of 20 left)
+  // (not with it far off or deep underground: it can't charge from there — live 2026-12-25, 75 apples gone waiting on it)
+  function braceCheck () {
+    const boss = bot.state.boss
+    if (!boss || !boss.ready || (!boss.half && apples() <= 8) || boss.d < 20 || boss.d > 45 || bot.state.eat || bot.state.dead || hasEffect(EFFECT.absorption) || bot.skullComing()) return false // (withered too: that's most of a fight — live 2026-12-25, charged at 19 with no extra and dead 3 s later)
+    if (Date.now() < Math.max(bot.state.healAt || 0, bot.state.eatCooldownUntil, bot.state.braceAt || 0)) return false
+    if (apples() <= 3) return false
+    bot.state.braceAt = Date.now() + 8000 // (the effect's packet may be late: not two in a row)
+    return healWith('golden_apple', '위더의 돌진에 대비해요')
+  }
+  // plain food in a quiet moment of a wither fight: health only comes back by itself at 18 hunger or more (live 2026-12-24:
+  // fights of 6 minutes at 11 hunger, 16 steaks in the bag, none ever eaten — the fight never let us)
+  function feedCheck () {
+    const boss = bot.state.boss
+    if (!boss || boss.d < 18 || bot.state.eat || bot.state.dead || (bot.state.me.hunger ?? 20) >= 18 || bot.skullComing()) return false
+    if (Date.now() < Math.max(bot.state.healAt || 0, bot.state.eatCooldownUntil, bot.state.feedAt || 0) || bot.mobOnUs()) return false
+    if (!bot.state.inventory.some(it => it && bot.FOOD.has(it.name) && !bot.FOOD.get(it.name).risky)) return false
+    bot.state.feedAt = Date.now() + 4000
+    return !!startEat('auto', null)
   }
   const foodInBackpack = () => bot.state.inventory.slice(9).some(it => it && bot.FOOD.has(it.name) && !bot.FOOD.get(it.name).risky)
 
@@ -174,7 +212,7 @@ module.exports = function install (bot) {
     if (ok) {
       const how = { wait: '서버가 자동 완료', consume: 'consume 신호', click: '두 번째 사용 신호' }[e.step]
       bot.state.eatCooldownUntil = Date.now() + 1500
-      if (e.forced) { bot.state.eatFails = 0; bot.log('info', `${e.food.ko} ${e.food.id === 'milk_bucket' ? '마셨어요' : '먹었어요'} (체력 ${bot.state.me.health ?? '?'})`); return } // (milk, golden apples: one at a time)
+      if (e.forced) { bot.state.eatFails = 0; if (e.food.id === 'milk_bucket') bot.state.milkAt = Date.now(); bot.log('info', `${e.food.ko} ${e.food.id === 'milk_bucket' ? '마셨어요' : '먹었어요'} (체력 ${bot.state.me.health ?? '?'})`); return } // (milk, golden apples: one at a time)
       bot.state.eatFails = 0
       if (bot.data.eatMethod !== e.method) { bot.data.eatMethod = e.method; bot.saveData() } // remember what works on this server
       // once we start eating we keep going until hunger is full (or the food runs out): one report at the end
@@ -231,7 +269,7 @@ module.exports = function install (bot) {
         if (!startEat(c.reason, null)) { bot.state.eatChain = null; c.reply?.(`${c.bites}번 먹었어요 (배고픔 ${bot.state.me.hunger ?? '?'}/20)`) }
         return
       }
-      if (healCheck()) return
+      if (healCheck() || braceCheck() || feedCheck()) return
       const ae = bot.data.settings.autoEat
       if (ae.enabled && bot.state.me.hunger != null && bot.state.me.hunger <= ae.below && Date.now() >= bot.state.eatCooldownUntil) {
         if (!startEat('auto')) bot.state.eatCooldownUntil = Date.now() + 10000

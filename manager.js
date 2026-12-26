@@ -729,7 +729,7 @@ async function mapAll (url, res, sendJson) {
   const mobs = new Map(); const players = new Map(); const items = new Map(); const bots = []; const spawnLists = []; const trails = new Map()
   for (const { b, here, data } of got) {
     const me = data?.me
-    bots.push({ path: (data?.path || []).slice(0, 300), goto: data?.goto || null, stay: data?.stay || null, name: b.alias, gamertag: me?.name || b.gamertag || null, world: b.mapPos?.worldKey || null, worldName: worldMaps.get(b.mapPos?.worldKey)?.name || null, dim: data?.dimension || b.mapPos?.dim || null, online: !!data, x: me?.x ?? null, z: me?.z ?? null, y: me?.y ?? null, yaw: me?.yaw ?? 0, health: me?.health ?? null, maxHealth: me?.maxHealth ?? 20, hunger: me?.hunger ?? null, air: me?.air ?? null })
+    bots.push({ path: (data?.path || []).slice(0, 300), goto: data?.goto || null, stay: data?.stay || null, name: b.alias, gamertag: me?.name || b.gamertag || null, world: b.mapPos?.worldKey || null, worldName: worldMaps.get(b.mapPos?.worldKey)?.name || null, dim: data?.dimension || b.mapPos?.dim || null, online: !!data, x: me?.x ?? null, z: me?.z ?? null, y: me?.y ?? null, yaw: me?.yaw ?? 0, health: me?.health ?? null, maxHealth: me?.maxHealth ?? 20, hunger: me?.hunger ?? null, air: me?.air ?? null, effects: me?.effects || [] })
     // 몹 한도 세기: every mob each bot of this world and dimension sees (near the view or not), each once
     if (data && data.dimension === dim && b.mapPos?.worldKey === world && data.spawn) spawnLists.push(data.spawn)
     if (!here || !data || data.dimension !== dim) continue

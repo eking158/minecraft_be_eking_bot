@@ -145,7 +145,7 @@ module.exports = function install (bot) {
     } else { b.bestD = null; b.pred = { ...v.pos } }
     me.pos = { x: b.pred.x, y: b.pred.y + 1 + bot.EYE_HEIGHT, z: b.pred.z }
     bot.client.queue('player_auth_input', {
-      pitch: me.pitch, yaw: me.yaw, position: me.pos, move_vector: move, head_yaw: me.yaw, input_data: inputs,
+      pitch: me.pitch, yaw: me.yaw, position: me.pos, move_vector: move, head_yaw: me.yaw, input_data: [...new Set(inputs)],
       input_mode: 'mouse', play_mode: 'normal', interaction_model: 'crosshair', interact_rotation: { x: me.pitch, z: me.yaw },
       tick: bot.state.tick, delta: { x: 0, y: 0, z: 0 }, transaction: undefined, item_stack_request: undefined, block_action: undefined,
       vehicle_rotation: { x: 0, z: me.yaw }, predicted_vehicle: BigInt(b.boatUid || 0),
@@ -587,7 +587,7 @@ module.exports = function install (bot) {
       position: me.pos,
       move_vector: move,
       head_yaw: me.yaw,
-      input_data: inputs,
+      input_data: [...new Set(inputs)],
       input_mode: 'mouse',
       play_mode: 'normal',
       interaction_model: 'crosshair',

@@ -929,6 +929,8 @@ async function start () {
     get MANAGED () { return MANAGED },
     get MELEE_TARGETS () { return MELEE_TARGETS },
     get mobLabel () { return mobLabel },
+    get mobOnUs () { return mobOnUs },
+    get skullComing () { return skullComing },
     get moveSummary () { return moveSummary },
     get multiBotHelp () { return multiBotHelp },
     get myName () { return myName },
@@ -1006,6 +1008,7 @@ async function start () {
     get tradeLook () { return tradeLook },
     get tradeSettings () { return tradeSettings },
     get trappedHere () { return trappedHere },
+    get startEscape () { return startEscape },
     get travelDim () { return travelDim },
     get TravelJob () { return TravelJob },
     get updateSettings () { return updateSettings },
@@ -1092,6 +1095,7 @@ async function start () {
   }
   if (data.skin) clientOptions.skinData = { ...(clientOptions.skinData || {}), ...Skin.loginSkin(data.skin) } // (our own skin, set on the web page)
   const client = bedrock.createClient(clientOptions)
+  client.on('packet_violation_warning', p => log('warn', `서버가 잘못된 패킷이래요: ${JSON.stringify(p, (k, v) => typeof v === 'bigint' ? String(v) : v).slice(0, 300)}`))
   shared.client = client
 
   const state = {
@@ -1176,7 +1180,7 @@ async function start () {
     // how fast it's going (blocks per second; for dodging wither skulls): from the last two positions
     const now = Date.now()
     const last = e.posAt || e.seenAddAt // (the first move: from where it appeared)
-    if (last && now - last > 20 && now - last < 1000) { const dt = (now - last) / 1000; e.vel = { x: ((x ?? e.pos.x) - e.pos.x) / dt, y: ((y ?? e.pos.y) - e.pos.y) / dt, z: ((z ?? e.pos.z) - e.pos.z) / dt } }
+    if (e.pos0 && now - e.at0 > 120) { const dt = (now - e.at0) / 1000; e.vel = { x: ((x ?? e.pos.x) - e.pos0.x) / dt, y: ((y ?? e.pos.y) - e.pos0.y) / dt, z: ((z ?? e.pos.z) - e.pos0.z) / dt } } else if (e.pos0 && e.vel) { /* (the server's own, until we've seen it fly a while) */ } else if (last && now - last > 20 && now - last < 1000) { const dt = (now - last) / 1000; e.vel = { x: ((x ?? e.pos.x) - e.pos.x) / dt, y: ((y ?? e.pos.y) - e.pos.y) / dt, z: ((z ?? e.pos.z) - e.pos.z) / dt } }
     e.posAt = now
     if (x !== undefined) e.pos.x = x
     if (y !== undefined) e.pos.y = y
@@ -1351,7 +1355,7 @@ async function start () {
     if (String(p.runtime_entity_id) !== state.me.runtimeId) { // a mob's health (the wither's: which phase it's in)
       const mob = state.mobs.get(String(p.runtime_entity_id))
       const h = mob && (p.attributes || []).find(a => a.name === 'minecraft:health')
-      if (h) { mob.health = h.current; mob.maxHealth = h.max; if (/wither$/.test(mob.type) && Date.now() - (mob.hpLogAt || 0) > 1000) { mob.hpLogAt = Date.now(); log('boss', `위더 체력 ${h.current}/${h.max}`) } }
+      if (h) { if (mob.health != null && h.current < mob.health) mob.hurtAt = Date.now(); mob.health = h.current; mob.maxHealth = h.max; if (/wither$/.test(mob.type) && Date.now() - (mob.hpLogAt || 0) > 1000) { mob.hpLogAt = Date.now(); log('boss', `위더 체력 ${h.current}/${h.max}`) } }
       return
     }
     for (const a of p.attributes || []) {
@@ -1672,6 +1676,10 @@ async function start () {
   client.on('add_entity', p => {
     const id = String(p.runtime_id)
     state.mobs.set(id, { type: p.entity_type, pos: { ...p.position }, uid: String(p.unique_id), seenAddAt: Date.now() })
+    // things that fly straight (wither skulls, fireballs): where it set off, for its speed over the whole way — from one
+    // packet to the next the timing jitters (skulls coming at us were taken for misses, and not stepped from)
+    if (/wither_skull/.test(p.entity_type)) for (const w of state.mobs.values()) if (/wither$/.test(w.type || '') && w.pos && dist3d(w.pos, p.position) < 5) w.skullAt = Date.now() // (when it last fired one)
+    if (/skull|fireball/.test(p.entity_type)) { const e = state.mobs.get(id); e.pos0 = { ...p.position }; e.at0 = Date.now(); const v = p.velocity; if (v && Math.hypot(v.x, v.y, v.z) > 0.05) e.vel = { x: v.x * 20, y: v.y * 20, z: v.z * 20 } }
     noteMobProps(state.mobs.get(id), p.properties)
     if (/wither(?!_skeleton)/.test(p.entity_type) && state.me.pos) log('boss', `나타남: ${p.entity_type} (${fmt(p.position)}, ${dist3d(p.position, state.me.pos).toFixed(1)}블록)`) // (the wither and its skulls)
     noteMobData(state.mobs.get(id), p.metadata)
@@ -2068,7 +2076,7 @@ async function start () {
   state.roam = null // { anchor, nextAt }
   function combatOn () { return !!data.settings.combat?.enabled }
 
-  const { arrowCount, bowSlot, closeInvScreen, finishOffhand, finishWeaponMove, fireballTick, guardRange, guardTick, hasBow, hasShieldOff, hitEntity, holdWeapon, hopTick, huntOrderText, huntRadius, onMobGone, onMobHurt, shieldTick, startHuntOrder } = require('./tasks/combat')(bot)
+  const { arrowCount, bowSlot, closeInvScreen, finishOffhand, finishWeaponMove, fireballTick, guardRange, guardTick, hasBow, hasShieldOff, hitEntity, holdWeapon, hopTick, huntOrderText, huntRadius, mobOnUs, onMobGone, onMobHurt, shieldTick, skullComing, startHuntOrder } = require('./tasks/combat')(bot)
 
   const { RecoverJob, lootText, noteDeathLoot, noteValuables, recoverDied, startRecover } = require('./tasks/recover')(bot)
 
@@ -2112,7 +2120,7 @@ async function start () {
 
   const { boatSlot, boatTick, cantSteer, checkBoatTrip, isBoatType, leaveBoat, maybeBoatTrip, mountTick, onBoatAdded, onEntityLink, rideLabel, rideTick, startBoatRide, startRide, takeBoat } = require('./tasks/boat')(bot)
 
-  const { escapeMoveTick, escapeThenResume, trappedHere, idleTrapCheck, blockPlacedNear } = require('./tasks/escape')(bot)
+  const { escapeMoveTick, escapeThenResume, trappedHere, startEscape, idleTrapCheck, blockPlacedNear } = require('./tasks/escape')(bot)
 
   const { TravelJob, nearestPortal, onDimensionArrived, otherDim, sendStillInput, stepInTick, travelDim, walkOnto } = require('./tasks/portal')(bot)
 
@@ -2360,6 +2368,10 @@ async function start () {
       if (state.eat.authUse) { useTx = state.eat.authUse; state.eat.authUse = null; inputs.push('item_interact') }
     }
     if (state.dead) { state.dig = null; state.place = null }
+    // a creeper close by: run away from it first (whatever we were doing carries on afterwards) — a step aside under way
+    // stops: both at once walked twice in one tick
+    const flee = !state.dead && !state.sleeping ? checkFlee() : null
+    if (flee) state.stepIn = null
     // the body: the first BODY row that wants it (digging, getting out of a pit, …) — walking waits
     const out = { forward: false, blockActions: undefined, placeJump: false }
     const owner = BODY.find(b => b.wants())
@@ -2380,9 +2392,7 @@ async function start () {
     if (blockActions && nowDig) state.minedAt = { pos: { ...nowDig.pos }, face: nowDig.face }
     if (state.dead) state.minedAt = null
     if (state.holdUntil > Date.now()) target = null // just corrected by the server: re-plan before walking on
-    // a creeper close by: run away from it first (whatever we were doing carries on afterwards)
-    const flee = !state.dead && !state.sleeping ? checkFlee() : null
-    if (flee) { target = { pos: { x: flee.x, y: me.pos.y, z: flee.z } }; stopDistance = 1 }
+    if (flee && !forward) { target = { pos: { x: flee.x, y: me.pos.y, z: flee.z } }; stopDistance = 1 }
 
     if (target && dist2d(me.pos, target.pos) > stopDistance && state.tick % 200n === 0n) {
       const d = state.moveDiag
@@ -2522,17 +2532,24 @@ async function start () {
       const fy = Math.floor(toFeet(me.pos).y + 0.05); const bx = Math.floor(me.pos.x); const bz = Math.floor(me.pos.z)
       const deep = state.pf?.isWater(bx, fy, bz) && state.pf.isWater(bx, fy - 1, bz)
       const headUnder = state.pf?.isWater(bx, Math.floor(me.pos.y), bz)
-      if (!climb && state.suicide?.phase !== 'drown' && (deep || headUnder || underWaterByServer())) inputs.push('jump_down', 'jumping', 'want_up')
+      if (!climb && state.suicide?.phase !== 'drown' && (deep || headUnder || underWaterByServer())) {
+        inputs.push('jump_down', 'jumping', 'want_up')
+        // and up we go: the server takes the position we send — paddling without rising kept us on the bottom (live
+        // 2026-12-25: a pond in a wither crater, 100 s at the same spot, drowned)
+        const above = state.pf?.isWater(bx, Math.floor(me.pos.y), bz) && !blockInfo(bx, Math.floor(me.pos.y) + 1, bz)?.solid
+        if (above) me.pos = { ...me.pos, y: me.pos.y + 0.1 }
+      }
     }
     if (placeJump) inputs.push('jump_down', 'jumping', 'want_up', ...(placeJump === 'start' ? ['start_jumping'] : []))
     if (forward) { move = { x: 0, z: 1 }; inputs.push('up') }
+    state.sentRot = { yaw: me.yaw, pitch: me.pitch } // (which way the server has us facing: bowStep lets go only once the aim is there)
     client.queue('player_auth_input', {
       pitch: me.pitch,
       yaw: me.yaw,
       position: me.pos,
       move_vector: move,
       head_yaw: me.yaw,
-      input_data: inputs,
+      input_data: [...new Set(inputs)], // (each once: BDS answers a doubled one with packet_violation_warning and drops us 0.5 s later, live 2026-12-24)
       input_mode: 'mouse',
       play_mode: 'normal',
       interaction_model: 'crosshair',
@@ -2651,9 +2668,9 @@ async function start () {
       const D = data.road
       return {
         r, center: { x: bx, z: bz }, dimension: dim, palette, cells: terrain ? cells : [], heights: terrain ? heights : [], roadCells: road,
-        me: { ...at(me), y: fy, yaw: state.me.yaw || 0, health: state.me.health ?? null, maxHealth: state.me.maxHealth ?? 20, hunger: state.me.hunger ?? null, air: airBubbles(), name: myName() }, // (the map tab's table: every bot's numbers)
+        me: { ...at(me), y: fy, yaw: state.me.yaw || 0, health: state.me.health ?? null, maxHealth: state.me.maxHealth ?? 20, hunger: state.me.hunger ?? null, air: airBubbles(), effects: [...(state.me.effects || new Map())].filter(([, e]) => e.until > Date.now()).map(([id]) => id), name: myName() }, // (the map tab's table: every bot's numbers)
         players: [...state.entities.values()].filter(e => near(e.pos)).map(e => ({ name: e.name, ...at(e.pos) })),
-        mobs: [...state.mobs.values()].filter(m => near(m.pos) && !NOT_A_MOB.test(shortName(m.type))).map(m => { const t = shortName(m.type); const v = mobVariant(m); return { u: m.uid, type: t, ko: v?.ko || MOB_KO.get(t) || OTHER_MOB_KO[t] || t, ...(v?.key != null ? { variant: v.key } : {}), ...(v?.biome ? { biome: v.biome } : {}), kind: HOSTILE_IDS.includes(t) ? 'hostile' : MOB_KO.has(t) ? 'neutral' : 'animal', named: !!m.named, ...at(m.pos), y: Math.floor(m.pos.y + 1e-6), ...spawnOf(m) } }),
+        mobs: [...state.mobs.values()].filter(m => near(m.pos) && !NOT_A_MOB.test(shortName(m.type))).map(m => { const t = shortName(m.type); const v = mobVariant(m); return { u: m.uid, type: t, ko: v?.ko || MOB_KO.get(t) || OTHER_MOB_KO[t] || t, ...(v?.key != null ? { variant: v.key } : {}), ...(v?.biome ? { biome: v.biome } : {}), kind: HOSTILE_IDS.includes(t) ? 'hostile' : MOB_KO.has(t) ? 'neutral' : 'animal', named: !!m.named, ...(t === 'wither' && m.health != null ? { hp: Math.round(m.health), maxHp: Math.round(m.maxHealth || 600) } : {}), ...at(m.pos), y: Math.floor(m.pos.y + 1e-6), ...spawnOf(m) } }),
         spawn: spawnCount(), // (몹 한도 세기: every mob we see, each by its unique id — the manager adds the bots up)
         items: [...state.droppedItems.values()].filter(it => near(it.pos)).slice(0, 100).map(it => ({ u: it.uid, id: it.name, name: itemLabel(it.name), count: it.count, ...at(it.pos) })),
         path: state.nav?.path ? state.nav.path.slice(state.nav.i || 0, (state.nav.i || 0) + 300).map(p => ({ x: p.x + 0.5, z: p.z + 0.5 })) : [],

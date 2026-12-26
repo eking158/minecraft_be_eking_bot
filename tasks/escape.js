@@ -362,6 +362,12 @@ module.exports = function install (bot) {
     // climbing down our own column (nothing to stand on beside it): don't build it straight back up
     const aloneHere = bot.DIRS4.every(([dx, dz]) => !bot.blockInfo(c.x + dx, c.y - 1, c.z + dz)?.solid)
     if (e.descending && !aloneHere) e.descending = false
+    // blocks in the backpack only: a stack of them into the hotbar first (live 2026-12-25: 106 dirt and 179 cobblestone in
+    // there, and it dug its way up through stone by hand, 8 s a block)
+    if (!e.descending && !bot.placeableSlot() && (e.toHand || 0) < 4) {
+      const i = bot.state.inventory.findIndex((it, k) => k >= 9 && k < 36 && it?.count > 0 && /^(dirt|cobblestone|cobbled_deepslate|stone|netherrack|coarse_dirt|grass_block)$/.test(bot.shortName(it.name)))
+      if (i >= 0) { e.toHand = (e.toHand || 0) + 1; bot.holdWeapon({ slot: i, it: bot.state.inventory[i] }); return setTimeout(escapeStep, 700) }
+    }
     const item = e.descending ? null : bot.placeableSlot()
     // a pillar only gets us out next to a wall we can step off onto: never build a tower in the open (that just
     // strands us up in the air). No wall beside us: first step over to a spot next to one
@@ -381,6 +387,9 @@ module.exports = function install (bot) {
     if (item && wallBeside) { // 1. pillar straight up: dig what's over our head, jump and put a block under us
       const head = { x: c.x, y: c.y + 2, z: c.z }
       const v = safeToDig(head.x, head.y, head.z, e.hard ? 40 : 10)
+      // (from the middle of the cell: at its edge our head hits the block next to it on the way up, and no block gets under
+      //  us — live 2026-12-25: 0.4 off, four tries, given up)
+      if (v === 'air' && bot.dist2d(bot.state.me.pos, { x: c.x + 0.5, z: c.z + 0.5 }) > 0.12 && (e.centred || 0) < 12) { e.centred = (e.centred || 0) + 1; return escapeMove({ ...c }) }
       if (v === 'air') return bot.placeUnderFeet(after(() => e.placed++))
       if (v === true) return bot.digBlock(head, after(dug))
     }
@@ -553,5 +562,5 @@ module.exports = function install (bot) {
   }
   if (process.env.BOT_TEST) Object.assign(global.__botBlocks, { trappedHere, escapeThenResume, caged, idleTrapCheck, blockPlacedNear })
 
-  return { escapeMoveTick, escapeThenResume, trappedHere, idleTrapCheck, blockPlacedNear }
+  return { escapeMoveTick, escapeThenResume, trappedHere, startEscape, idleTrapCheck, blockPlacedNear }
 }
