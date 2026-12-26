@@ -595,7 +595,7 @@ const removeAll = () => { for (const id of mobs.keys()) m.client.emit('remove_en
     health(600); await m.wait(400); health(330)
     await m.waitFor(() => shots.length >= 2, 40000)
     const p = m.botState().me.pos; const d = Math.hypot(p.x - 20.5, p.z - 0.5)
-    check('wither nearly at half, behind a ridge: to a spot that sees it, shoots from there', shots.length >= 2 && d > 17, `shots ${shots.length}, at ${p.x.toFixed(1)}, ${p.z.toFixed(1)}, ${d.toFixed(0)} off`)
+    check('wither nearly at half, behind a ridge: to a spot that sees it, shoots from there', shots.length >= 2 && d > 17 && m.logs.some(l => l.includes('보이는 자리로 가요')) && !m.logs.some(l => l.includes('TypeError')), `shots ${shots.length}, at ${p.x.toFixed(1)}, ${p.z.toFixed(1)}, ${d.toFixed(0)} off`)
     removeAll(); m.say('Eking The God', '!stop'); await ask('!combat off'); await m.wait(300)
     await m.sendTerrain(-3, -3, 4, 3, () => [{ y: 63, name: 'grass_block' }]); await m.wait(300)
     // nearly out of milk in its first half, someone else at it too: on with the bow all the same

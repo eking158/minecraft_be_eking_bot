@@ -746,7 +746,7 @@ module.exports = function install (bot) {
       list.push({ x, z, eye, cost: bot.dist2d(me, { x, z }) + 2 * Math.abs(eye.y - me.y) + offHome(B, { x, z }) + holeCost(B, { x, z }) })
     }
     B.view = goBest(list)
-    if (B.view && now - (B.viewSaid || 0) > 10000) { B.viewSaid = now; bot.log('boss', `위더가 가려서 안 보여요: 보이는 자리로 가요 → ${bot.fmt(B.view)}`) }
+    if (B.view && now - (B.viewSaid || 0) > 10000) { B.viewSaid = now; bot.log('boss', `위더가 가려서 안 보여요: 보이는 자리로 가요 → ${bot.fmt(B.view.eye)}`) }
     return !!B.view
   }
   // it's after us: keep running round it, ~23–31 blocks off (its skulls fly at where we are, so a runner is missed; one
