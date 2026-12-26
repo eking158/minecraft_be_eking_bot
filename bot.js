@@ -856,6 +856,7 @@ async function start () {
     get cancelTasks () { return cancelTasks },
     get canSeeBlock () { return canSeeBlock },
     get canSeeMob () { return canSeeMob },
+    get clearLine () { return clearLine },
     get checkArmor () { return checkArmor },
     get ChestJob () { return ChestJob },
     get chests () { return chests },
@@ -1003,6 +1004,7 @@ async function start () {
     get stopRoad () { return stopRoad },
     get suicidePlan () { return suicidePlan },
     get takeBoat () { return takeBoat },
+    get surfaceFeet () { return surfaceFeet },
     get teleportTo () { return teleportTo },
     get toFeet () { return toFeet },
     get toolLeft () { return toolLeft },
@@ -2127,7 +2129,7 @@ async function start () {
 
   const { aimAt, airBubbles, airText, biomeOf, checkBiomes, checkFlee, checkStuck, closeDoorsBehind, endGoto, handleDoor, navigate, noteDoorsWeAreIn, startGoto, underWaterByServer, watchAir } = require('./core/movement')(bot)
 
-  const { DIRS4, FACE_DIRS, NATURAL, bestToolFor, blockInfo, canSeeBlock, canSeeMob, checkDig, checkPlace, clickBlock, digBlock, digFace, digSec, digTick, feetCell, findVisible, placeAt, placeTick, placeUnderFeet, placeableSlot, selectSlot, toolLeft } = require('./core/blocks')(bot)
+  const { DIRS4, FACE_DIRS, NATURAL, bestToolFor, blockInfo, canSeeBlock, canSeeMob, checkDig, checkPlace, clearLine, clickBlock, digBlock, digFace, digSec, digTick, feetCell, findVisible, placeAt, placeTick, placeUnderFeet, placeableSlot, selectSlot, toolLeft } = require('./core/blocks')(bot)
 
   const { boatSlot, boatTick, cantSteer, checkBoatTrip, isBoatType, leaveBoat, maybeBoatTrip, mountTick, onBoatAdded, onEntityLink, rideLabel, rideTick, startBoatRide, startRide, takeBoat } = require('./tasks/boat')(bot)
 
@@ -2148,7 +2150,7 @@ async function start () {
     state.witherHunt = null; state.witherFight = null // (no more looking for a wither that flew off; our shelter's forgotten)
   }
 
-  const { ExploreJob, parseStops, startExplore, startRoute, teleportTo } = require('./tasks/explore')(bot)
+  const { ExploreJob, parseStops, startExplore, startRoute, surfaceFeet, teleportTo } = require('./tasks/explore')(bot)
 
   const { handleCommand } = require('./core/commands')(bot)
   const { everyCmd, planCmd, planStatus, planText, planTick, planWeb, stopPlan } = require('./tasks/plan')(bot)
