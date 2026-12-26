@@ -2977,6 +2977,21 @@ async function v3dStart () {
   $('v3dBox').hidden = false
   v3dLoad()
 }
+// a block's material(s): its texture from mc/block/<name>.png (top | side | bottom in one picture) on the six faces,
+// or its map colour when there is none. Water, ice, stained glass see-through; leaves, glass, rails… cut out
+function v3dMaterial (name) {
+  const T = v3d.three; if (T.mats.has(name)) return T.mats.get(name)
+  const { THREE } = T
+  const clear = /water|ice$|^ice|stained_glass|slime|honey_block/.test(name); const cut = /leaves|glass|portal|torch|rail|ladder|lantern|scaffolding/.test(name)
+  const opts = { transparent: clear, depthWrite: !clear, alphaTest: cut && !clear ? 0.1 : 0 }
+  const p = new THREE.TextureLoader().loadAsync(`mc/block/${encodeURIComponent(name)}.png`).then(tex => {
+    tex.colorSpace = THREE.SRGBColorSpace; tex.magFilter = THREE.NearestFilter; tex.minFilter = THREE.NearestMipmapLinearFilter
+    const face = i => { const t = tex.clone(); t.repeat.set(1 / 3, 1); t.offset.set(i / 3, 0); return new THREE.MeshLambertMaterial({ map: t, ...opts }) }
+    const [top, side, bottom] = [0, 1, 2].map(face)
+    return [side, side, top, bottom, side, side] // (BoxGeometry's faces: +x −x +y −y +z −z)
+  }).catch(() => new THREE.MeshLambertMaterial({ color: cssHex(blockColor(name)), ...opts, opacity: clear ? 0.55 : 1 }))
+  T.mats.set(name, p); return p
+}
 const cssHex = (() => { const c = document.createElement('canvas').getContext('2d'); return css => { c.fillStyle = '#000'; c.fillStyle = css; return c.fillStyle } })() // (hsl(…) etc. → #rrggbb for three.js)
 function v3dLabel (text, color) {
   const T = v3d.three; const key = text + color; let sp = T.labels.get(key)
@@ -3002,16 +3017,11 @@ async function v3dLoad () {
     const byPal = d.palette.map(() => [])
     let i = 0
     for (let k = 0; k < d.idx.length; k++) { i += d.idx[k]; byPal[d.pal[k]].push(i) }
+    const mats = await Promise.all(d.palette.map(v3dMaterial)) // (the game's textures: only the kinds in view, each fetched once)
     const m4 = new THREE.Matrix4(); const plane = d.sx * d.sz
     d.palette.forEach((name, pi) => {
       const cells = byPal[pi]; if (!cells.length) return
-      let mat = v3d.three.mats.get(name)
-      if (!mat) {
-        const clear = /water|glass|ice/.test(name)
-        mat = new THREE.MeshLambertMaterial({ color: cssHex(blockColor(name)), transparent: clear, opacity: clear ? 0.55 : 1, depthWrite: !clear })
-        v3d.three.mats.set(name, mat)
-      }
-      const mesh = new THREE.InstancedMesh(v3d.three.cube, mat, cells.length)
+      const mesh = new THREE.InstancedMesh(v3d.three.cube, mats[pi], cells.length)
       cells.forEach((c, n) => {
         const y = Math.floor(c / plane); const z = Math.floor((c % plane) / d.sx); const x = c % d.sx
         m4.makeTranslation(d.x0 + x + 0.5 - ox, d.y0 + y + 0.5 - oy, d.z0 + z + 0.5 - oz); mesh.setMatrixAt(n, m4)

@@ -38,6 +38,24 @@ const blocks = d => {
   check('… us, the cow and Steve with their feet heights', d.me.y === 64 && d.mobs.some(x => x.type === 'cow' && x.y === 64) && d.players.some(p => p.name === 'Steve' && p.y === 64), JSON.stringify({ me: d.me.y, mobs: d.mobs.map(x => [x.type, x.y]), players: d.players }))
   check('radius capped at 32', (await get('?r=500')).d.sx === 65)
 
+  // the game's textures for the blocks (mc/block/<name>.png: top | side | bottom)
+  const W = require('../webassets'); const fs = require('fs'); const path = require('path')
+  const common = ['grass_block', 'stone', 'dirt', 'oak_log', 'oak_leaves', 'water', 'flowing_water', 'lava', 'sand', 'gravel', 'deepslate', 'cobblestone',
+    'oak_planks', 'glass', 'snow', 'netherrack', 'sandstone', 'coal_ore', 'iron_ore', 'bedrock', 'grass_path', 'hardened_clay', 'dirt_with_roots', 'lit_furnace', 'andesite', 'tuff']
+  const missing = common.filter(n => { const f = W.blockFaces(n); return !f || !f.every(x => fs.existsSync(path.join(W.assetRoot(), x))) })
+  check('textures: common Bedrock blocks have a texture file for every face', missing.length === 0, missing.join(' ') || `${common.length} blocks`)
+  const g = W.blockFaces('grass_block'); const log = W.blockFaces('oak_log')
+  check('… grass: green top, grass side, dirt bottom; a log: rings on top, bark on the side', /grass_block_top/.test(g[0]) && /grass_block_side/.test(g[1]) && /dirt/.test(g[2]) && /oak_log_top/.test(log[0]) && /oak_log\.png/.test(log[1]), JSON.stringify([g, log]))
+  {
+    const res = await fetch('http://127.0.0.1:18310/mc/block/grass_block.png'); const img = W.decodePng(Buffer.from(await res.arrayBuffer()))
+    const px = (x, y) => [...img.data.slice((y * img.width + x) * 4, (y * img.width + x) * 4 + 4)]
+    const [r, gr, b] = px(8, 8)
+    check('… mc/block/grass_block.png: 48×16 and the grey top tinted green', res.status === 200 && img.width === 48 && img.height === 16 && gr > r && gr > b, `${res.status} ${img.width}×${img.height} top ${px(8, 8)}`)
+    const water = W.decodePng(W.blockTexture('water'))
+    check('… water: the first frame of the strip, tinted blue', water.height === 16 && water.data[2] > water.data[0], `${water.width}×${water.height} ${[...water.data.slice(0, 4)]}`)
+    check('… a block with no texture: 404 (the page paints its colour)', (await fetch('http://127.0.0.1:18310/mc/block/no_such_block.png')).status === 404)
+  }
+
   m.cleanup()
   process.exit(done() ? 1 : 0)
 })()

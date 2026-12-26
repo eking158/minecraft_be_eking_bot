@@ -204,6 +204,12 @@ function serveAsset (rest, res) {
   if (!root) { res.writeHead(404); res.end('minecraft-assets is not installed'); return true }
   let m = /^\/item\/([a-z0-9_:.-]+)\.png$/i.exec(rest)
   if (m) return send(itemTexture(m[1]))
+  m = /^\/block\/([a-z0-9_]+)\.png$/.exec(rest) // (the 3D view: a block's top | side | bottom)
+  if (m) {
+    const png = blockTexture(m[1])
+    if (!png) { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('no texture'); return true }
+    res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'public, max-age=86400' }); res.end(png); return true
+  }
   // …/mc/tex/v1.21.4/<path>: from that version only (a mob's classic texture, whose face we know where to find —
   // the newest ones remodelled some animals)
   m = /^\/tex\/(?:v(\d+(?:\.\d+)*)\/)?(.+)$/.exec(rest)
@@ -220,6 +226,63 @@ function serveAsset (rest, res) {
   }
   res.writeHead(404); res.end()
   return true
+}
+
+// ---- the 3D view's block faces (view in status.html, "3D 주변") ----
+// GET …/mc/block/<Bedrock block name>.png → one 48×16 PNG: top | side | bottom, each 16×16, the first frame of an
+// animated strip (water, lava), grey textures tinted the plains colour (grass top, leaves, water). The faces come from
+// the package's Java block models (blocks_models.json: top/side/bottom, end, all… through the parent models); a block
+// with no model gets its one picture (itemTexture) on every face. 404: no texture (the page paints the plain colour).
+let models = null
+const TINT = [ // (shortcut: one biome's colours, the plains; the real game tints by biome)
+  [/^grass_block$/, 0x91bd59, [0]], [/^birch_leaves$/, 0x80a755], [/^spruce_leaves$/, 0x619961],
+  [/^(oak|jungle|acacia|dark_oak|mangrove)_leaves$|^leaves2?$/, 0x48b518], [/water/, 0x3f76e4], [/^vine$|lily_pad|waterlily/, 0x48b518]
+]
+function blockFaces (name) {
+  const root = assetRoot(); if (!root) return null
+  // (Bedrock-only forms drawn like the plain block: flowing water, a lit furnace, hardened glass…)
+  name = { portal: 'nether_portal', bubble_column: 'water', frosted_ice: 'ice', glowingobsidian: 'obsidian', underwater_torch: 'torch' }[name] ||
+    name.replace(/^flowing_/, '').replace(/^(lit|unlit|hard)_/, '').replace(/^light_block_\d+$/, 'air')
+  if (!models) { try { models = JSON.parse(fs.readFileSync(path.join(root, 'blocks_models.json'), 'utf8')) } catch { models = {} } }
+  const key = n => String(n || '').replace(/^minecraft:/, '').replace(/^block\//, '')
+  const model = models[name] || models[BEDROCK_ALIAS[name]]
+  if (model) {
+    const tex = {} // (the parents' textures first, the model's own over them)
+    const chain = []; for (let m = model, i = 0; m && i < 10; m = models[key(m.parent)], i++) chain.unshift(m)
+    for (const m of chain) for (const [k, v] of Object.entries(m.textures || {})) tex[k] = typeof v === 'object' ? v.sprite : v
+    const get = k => { let v = tex[k]; for (let i = 0; i < 5 && typeof v === 'string' && v.startsWith('#'); i++) v = tex[v.slice(1)]; return v && !v.startsWith('#') ? 'blocks/' + key(v) + '.png' : null }
+    const pick = (...ks) => ks.map(get).find(f => f && fs.existsSync(path.join(root, f))) || null
+    const side = pick('side', 'east', 'south', 'all', 'particle')
+    const faces = [pick('up', 'top', 'end', 'all', 'particle') || side, side, pick('down', 'bottom', 'end', 'all', 'particle') || side]
+    if (faces.every(Boolean)) return faces
+  }
+  const one = itemTexture(name) // (a block with no model of that name: its single picture)
+  return one && !one.startsWith('gen:') ? [one, one, one] : null
+}
+const blockCache = new Map()
+function blockTexture (name) {
+  if (blockCache.has(name)) return blockCache.get(name)
+  let out = null
+  try {
+    const faces = blockFaces(name)
+    if (faces) {
+      const tint = TINT.find(([re]) => re.test(name))
+      const png = new Uint8Array(48 * 16 * 4)
+      faces.forEach((f, fi) => {
+        const img = decodePng(fs.readFileSync(f.startsWith('bedrock:') ? path.join(BEDROCK_DIR, f.slice(8)) : path.join(assetRoot(), f)))
+        const s = img.width / 16 // (the first frame: the top square; bigger packs scaled down, nearest pixel)
+        const k = tint && (!tint[2] || tint[2].includes(fi)) ? tint[1] : null
+        for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+          const i = (Math.floor((y + 0.5) * s) * img.width + Math.floor((x + 0.5) * s)) * 4; const o = (y * 48 + fi * 16 + x) * 4
+          for (let c = 0; c < 3; c++) png[o + c] = k === null ? img.data[i + c] : Math.round(img.data[i + c] * ((k >> (16 - 8 * c)) & 255) / 255)
+          png[o + 3] = img.data[i + 3]
+        }
+      })
+      out = encodePng(48, 16, png)
+    }
+  } catch {}
+  blockCache.set(name, out)
+  return out
 }
 
 // ---- PNG (RGBA, no filter) ----
@@ -267,4 +330,4 @@ function faceFromSkin (skin) {
   return encodePng(8, 8, out)
 }
 
-module.exports = { assetRoot, decodePng, encodePng, faceFromSkin, itemTexture, serveAsset }
+module.exports = { assetRoot, blockFaces, blockTexture, decodePng, encodePng, faceFromSkin, itemTexture, serveAsset }
