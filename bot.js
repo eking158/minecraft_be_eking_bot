@@ -13,6 +13,7 @@ const bedrockAuth = require('bedrock-protocol/src/client/auth')
 const { title: xboxTitle } = require('bedrock-protocol/src/client/xboxSession')
 const { XboxClient } = require('prismarine-xbox-services')
 const { World, isAirLike } = require('./world')
+const { surfaceVoxels } = require('./voxels') // (the web page's 3D view)
 const RoadMap = require('./worldmap') // (the nether road's blocks: a setting; the page's live map shows the road too)
 const { ROAD_Y } = RoadMap
 const { Brain, Tracked, Job, Phases } = require('./brain')
@@ -2669,7 +2670,7 @@ async function start () {
       return {
         r, center: { x: bx, z: bz }, dimension: dim, palette, cells: terrain ? cells : [], heights: terrain ? heights : [], roadCells: road,
         me: { ...at(me), y: fy, yaw: state.me.yaw || 0, health: state.me.health ?? null, maxHealth: state.me.maxHealth ?? 20, hunger: state.me.hunger ?? null, air: airBubbles(), effects: [...(state.me.effects || new Map())].filter(([, e]) => e.until > Date.now()).map(([id]) => id), name: myName() }, // (the map tab's table: every bot's numbers)
-        players: [...state.entities.values()].filter(e => near(e.pos)).map(e => ({ name: e.name, ...at(e.pos) })),
+        players: [...state.entities.values()].filter(e => near(e.pos)).map(e => ({ name: e.name, ...at(e.pos), y: Math.floor(e.pos.y - EYE_HEIGHT + 0.05) })),
         mobs: [...state.mobs.values()].filter(m => near(m.pos) && !NOT_A_MOB.test(shortName(m.type))).map(m => { const t = shortName(m.type); const v = mobVariant(m); return { u: m.uid, type: t, ko: v?.ko || MOB_KO.get(t) || OTHER_MOB_KO[t] || t, ...(v?.key != null ? { variant: v.key } : {}), ...(v?.biome ? { biome: v.biome } : {}), kind: HOSTILE_IDS.includes(t) ? 'hostile' : MOB_KO.has(t) ? 'neutral' : 'animal', named: !!m.named, ...(t === 'wither' && m.health != null ? { hp: Math.round(m.health), maxHp: Math.round(m.maxHealth || 600) } : {}), ...at(m.pos), y: Math.floor(m.pos.y + 1e-6), ...spawnOf(m) } }),
         spawn: spawnCount(), // (몹 한도 세기: every mob we see, each by its unique id — the manager adds the bots up)
         items: [...state.droppedItems.values()].filter(it => near(it.pos)).slice(0, 100).map(it => ({ u: it.uid, id: it.name, name: itemLabel(it.name), count: it.count, ...at(it.pos) })),
@@ -2683,6 +2684,12 @@ async function start () {
         road: D && roadHere() && dim === 'nether' ? { axis: D.axis, dir: D.dir, sx: D.sx, sz: D.sz, lat: D.lat, len: D.len, done: D.done, dug: D.dug ?? D.done } : null,
         doing: idleText(brain.describe())
       }
+    },
+    // the 3D view (view3d.html): the blocks with a face you could see in a box round us (r ≤ 32 across, 16 up and down) plus who is round
+    voxels: radius => {
+      const v = api.mapView(radius, false); if (!v) return null
+      const r = Math.max(4, Math.min(32, Math.round(Number(radius)) || 24))
+      return { ...surfaceVoxels(state.world, v.center.x, v.me.y, v.center.z, r, 16), dimension: v.dimension, me: v.me, players: v.players, mobs: v.mobs }
     },
     dimension: () => state.world.dimension,
     dropSlot: (slot, count) => new Promise(resolve => {
@@ -3112,6 +3119,10 @@ if (config.webPort !== 0 || MANAGED) {
       const m = current ? current.mapView(Number(q.get('r')) || 32, q.get('t') !== '0') : null
       res.writeHead(m ? 200 : 503, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
       res.end(JSON.stringify(m || { error: '봇이 월드에 없어요' }))
+    } else if (req.url.startsWith('/api/voxels')) {
+      const v = current ? current.voxels(Number(new URL(req.url, 'http://x').searchParams.get('r')) || 24) : null
+      res.writeHead(v ? 200 : 503, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+      res.end(JSON.stringify(v || { error: '봇이 월드에 없어요' }))
     } else if (req.url.startsWith('/api/block?') || req.url.startsWith('/api/find?')) {
       const q = new URL(req.url, 'http://x').searchParams
       const json = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(obj)) }

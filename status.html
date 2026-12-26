@@ -333,6 +333,13 @@
   .mappick .pickopens { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; }
   .mappick .pickopen { padding: 3px 8px; }
 </style>
+<script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/" } }</script>
+<style>
+  #v3dBox { position: relative; width: 100%; aspect-ratio: 4 / 3; max-height: 70vh; background: #9cc8f0; border-radius: 8px; overflow: hidden; touch-action: none; }
+  #v3dBox:fullscreen { max-height: none; border-radius: 0; }
+  #v3dBox canvas { display: block; width: 100%; height: 100%; }
+  #v3dCard .legend { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-bottom: 8px; }
+</style>
 </head>
 <body>
 <main>
@@ -367,6 +374,18 @@
       <div class="sub" id="time"></div>
       <div class="sub" id="biome"></div>
       <div class="sub" id="combatLine"></div>
+    </section>
+
+    <section class="card wide" id="v3dCard">
+      <h2>3D 주변</h2>
+      <div class="legend">
+        <label title="켜면 3D 그리는 프로그램(three.js)을 인터넷에서 받아요. 3초마다 봇 주변 블록을 새로 받아요 (휴대폰 데이터를 아끼려면 꺼 두세요)"><input type="checkbox" id="v3dOn"> 켜기</label>
+        <label title="봇 주변 몇 블록까지 볼지 (위아래는 16블록씩)">반경 <select id="v3dRadius"><option>16</option><option selected>24</option><option>32</option></select> 블록</label>
+        <button type="button" id="v3dFull">전체 화면</button>
+        <span class="sub" id="v3dInfo"></span>
+      </div>
+      <div id="v3dBox" hidden></div>
+      <div class="sub">끌어서 돌리고, 휠·두 손가락으로 크게·작게, 오른쪽 끌기·세 손가락으로 옮겨요. 겉에 드러난 블록만 그려요. 봇이 받은 청크 그대로라서 봇이 직접 보지 못한 곳(동굴 안 등)도 보여요. 파랑: 이 봇, 초록: 플레이어·다른 봇, 빨강: 적 몹, 흰색: 다른 몹</div>
     </section>
 
     <section class="card wide" id="mapCard">
@@ -2933,6 +2952,98 @@ $('mtClose').onclick = () => $('mobTotalDlg').close()
 
 loadMeta(); loadMap()
 setInterval(() => { if (Date.now() >= selectHold) loadMap() }, 2000); setInterval(() => { if (Date.now() >= selectHold) loadMeta() }, 3000)
+
+// ---- 3D view: the blocks round this bot that show a face (api/voxels), three.js from the CDN when switched on ----
+const v3d = { on: false, three: null, busy: false, keepCam: false }
+async function v3dStart () {
+  if (!v3d.three) {
+    $('v3dInfo').textContent = '3D 프로그램 받는 중…'
+    try {
+      const [THREE, { OrbitControls }] = await Promise.all([import('three'), import('three/addons/controls/OrbitControls.js')])
+      const box = $('v3dBox'); box.hidden = false
+      const renderer = new THREE.WebGLRenderer({ antialias: true }); renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1))
+      box.append(renderer.domElement)
+      const scene = new THREE.Scene()
+      const camera = new THREE.PerspectiveCamera(60, 4 / 3, 0.1, 500); camera.position.set(-18, 22, 18)
+      const controls = new OrbitControls(camera, renderer.domElement); controls.enableDamping = true
+      scene.add(new THREE.AmbientLight(0xffffff, 1.4)); const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(0.4, 1, 0.25); scene.add(sun)
+      const resize = () => { const w = box.clientWidth, h = box.clientHeight; if (!w || !h) return; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix() }
+      new ResizeObserver(resize).observe(box)
+      renderer.setAnimationLoop(() => { if (!v3d.on || document.hidden) return; controls.update(); renderer.render(scene, camera) })
+      v3d.three = { THREE, renderer, scene, camera, controls, group: null, cube: new THREE.BoxGeometry(1, 1, 1), mats: new Map(), labels: new Map() }
+      resize()
+    } catch (err) { $('v3dInfo').textContent = `3D 프로그램을 받지 못했어요: ${err.message}`; return }
+  }
+  $('v3dBox').hidden = false
+  v3dLoad()
+}
+const cssHex = (() => { const c = document.createElement('canvas').getContext('2d'); return css => { c.fillStyle = '#000'; c.fillStyle = css; return c.fillStyle } })() // (hsl(…) etc. → #rrggbb for three.js)
+function v3dLabel (text, color) {
+  const T = v3d.three; const key = text + color; let sp = T.labels.get(key)
+  if (!sp) {
+    const c = document.createElement('canvas'); const g = c.getContext('2d'); g.font = 'bold 28px system-ui, sans-serif'
+    c.width = Math.ceil(g.measureText(text).width) + 16; c.height = 40
+    g.font = 'bold 28px system-ui, sans-serif'; g.fillStyle = 'rgba(0,0,0,.55)'; g.fillRect(0, 0, c.width, c.height); g.fillStyle = color; g.textBaseline = 'middle'; g.fillText(text, 8, 21)
+    const mat = new T.THREE.SpriteMaterial({ map: new T.THREE.CanvasTexture(c), depthTest: false })
+    sp = { mat, w: c.width / 40 }; T.labels.set(key, sp)
+  }
+  const s = new T.THREE.Sprite(sp.mat); s.scale.set(0.5 * sp.w, 0.5, 1); s.renderOrder = 10; return s
+}
+async function v3dLoad () {
+  if (!v3d.on || !v3d.three || v3d.busy || document.hidden) return
+  v3d.busy = true
+  try {
+    const r = await fetch(`api/voxels?r=${$('v3dRadius').value}`, { cache: 'no-store' })
+    const d = await r.json()
+    if (!r.ok) { $('v3dInfo').textContent = d.error || `오류 ${r.status}`; return }
+    const { THREE, scene, camera, controls } = v3d.three
+    const ox = d.me.x, oy = d.me.y, oz = d.me.z // (the bot's feet at 0,0,0)
+    const group = new THREE.Group()
+    const byPal = d.palette.map(() => [])
+    let i = 0
+    for (let k = 0; k < d.idx.length; k++) { i += d.idx[k]; byPal[d.pal[k]].push(i) }
+    const m4 = new THREE.Matrix4(); const plane = d.sx * d.sz
+    d.palette.forEach((name, pi) => {
+      const cells = byPal[pi]; if (!cells.length) return
+      let mat = v3d.three.mats.get(name)
+      if (!mat) {
+        const clear = /water|glass|ice/.test(name)
+        mat = new THREE.MeshLambertMaterial({ color: cssHex(blockColor(name)), transparent: clear, opacity: clear ? 0.55 : 1, depthWrite: !clear })
+        v3d.three.mats.set(name, mat)
+      }
+      const mesh = new THREE.InstancedMesh(v3d.three.cube, mat, cells.length)
+      cells.forEach((c, n) => {
+        const y = Math.floor(c / plane); const z = Math.floor((c % plane) / d.sx); const x = c % d.sx
+        m4.makeTranslation(d.x0 + x + 0.5 - ox, d.y0 + y + 0.5 - oy, d.z0 + z + 0.5 - oz); mesh.setMatrixAt(n, m4)
+      })
+      group.add(mesh)
+    })
+    const body = (p, y, color, label) => {
+      const b = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.8, 0.6), new THREE.MeshLambertMaterial({ color })); b.position.set(p.x - ox, y - oy + 0.9, p.z - oz); group.add(b)
+      if (label) { const s = v3dLabel(label, '#fff'); s.position.set(p.x - ox, y - oy + 2.3, p.z - oz); group.add(s) }
+      return b
+    }
+    const me = body(d.me, d.me.y, 0x2f6fe0, d.me.name || '봇')
+    const yaw = (d.me.yaw || 0) * Math.PI / 180 // (Bedrock: 0 = south (+z), 90 = west (-x))
+    const nose = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.8), new THREE.MeshLambertMaterial({ color: 0xffd400 }))
+    nose.position.set(-Math.sin(yaw) * 0.6, 0.6, Math.cos(yaw) * 0.6); nose.rotation.y = -yaw; me.add(nose)
+    for (const p of d.players) if (p.name !== d.me.name) body(p, p.y ?? d.me.y, 0x2fb44a, p.name)
+    for (const mb of d.mobs) body(mb, mb.y, mb.kind === 'hostile' ? 0xd23c3c : 0xeeeeee, mb.kind === 'hostile' || mb.named ? mb.ko : null)
+    if (v3d.three.group) { scene.remove(v3d.three.group); v3d.three.group.traverse(o => { if (o.isInstancedMesh) o.dispose(); else if (o.isMesh) { o.geometry.dispose(); o.material.dispose() } }) }
+    scene.add(group); v3d.three.group = group
+    scene.background = new THREE.Color(d.dimension === 'nether' ? 0x3a1010 : d.dimension === 'the_end' ? 0x15121f : 0x9cc8f0)
+    if (!v3d.keepCam) { controls.target.set(0, 1, 0); v3d.keepCam = true }
+    $('v3dInfo').textContent = `${d.me.x.toFixed(0)}, ${d.me.y}, ${d.me.z.toFixed(0)} · 블록 ${d.idx.length.toLocaleString()}개 · 몹 ${d.mobs.length} · 플레이어 ${d.players.length}`
+  } catch (err) { $('v3dInfo').textContent = `받지 못했어요: ${err.message}` } finally { v3d.busy = false }
+}
+$('v3dOn').addEventListener('change', () => {
+  v3d.on = $('v3dOn').checked; try { localStorage.setItem('v3dOn', v3d.on ? '1' : '0') } catch {}
+  if (v3d.on) v3dStart(); else { $('v3dBox').hidden = true; $('v3dInfo').textContent = '' }
+})
+$('v3dRadius').addEventListener('change', v3dLoad)
+$('v3dFull').addEventListener('click', () => { const b = $('v3dBox'); if (b.hidden) { $('v3dOn').checked = true; $('v3dOn').dispatchEvent(new Event('change')) } b.requestFullscreen?.().catch(() => {}) })
+try { if (localStorage.getItem('v3dOn') === '1' && !MAP_ONLY && !HOST_ONLY) { $('v3dOn').checked = true; v3d.on = true; v3dStart() } } catch {}
+setInterval(() => { if (Date.now() >= selectHold) v3dLoad() }, 3000)
 </script>
 </body>
 </html>
