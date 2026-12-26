@@ -265,5 +265,5 @@ module.exports = function install (bot) {
     bot.runCommand(`/tp @s ${pos.x} ${pos.y} ${pos.z}`, reply)
   }
 
-  return { ExploreJob, parseStops, startExplore, startRoute, teleportTo }
+  return { ExploreJob, parseStops, startExplore, startRoute, surfaceFeet, teleportTo }
 }
