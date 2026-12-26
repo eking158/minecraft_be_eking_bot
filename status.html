@@ -2462,8 +2462,8 @@ function botBars (bots, ctx, dpr) {
   bots.slice(0, 12).reverse().forEach((b, i) => {
     const max = Math.round(b.maxHealth || 20); const hp = Math.max(0, Math.round(b.health)); const frac = Math.max(0, Math.min(1, b.health / max))
     const text = `${b.name} ${hp}/${max}`; const w = s + 6 * dpr + Math.max(bw, ctx.measureText(text).width) + 3 * dpr
-    const fx = (b.effects || []).map(id => EFFECT_ICON[id]).filter(Boolean); const ei = 8 * dpr; const top = fx.length ? ei + 2 * dpr : 0
-    const x = ctx.canvas.width - pad - w + 2 * dpr; const y = ctx.canvas.height - pad - s - 4 * dpr - i * (s + 14 * dpr + 10 * dpr)
+    const fx = (b.effects || []).map(id => EFFECT_ICON[id]).filter(Boolean); const ei = 8 * dpr; const top = ei + 2 * dpr // (the effects row is always there: the boxes don't jump)
+    const x = ctx.canvas.width - pad - w + 2 * dpr; const y = ctx.canvas.height - pad - s - 4 * dpr - i * (s + 8 * dpr + top + 3 * dpr) // (3 between boxes)
     ctx.fillStyle = 'rgba(0,0,0,.65)'; ctx.fillRect(x - 2 * dpr, y - 2 * dpr - top, w, s + 8 * dpr + top)
     // the effects it has now: their icons in a row over the bar
     fx.slice(0, 8).forEach((n, k) => { const e = img(`mc/tex/mob_effect/${n}.png`); if (e) ctx.drawImage(e, x + s + 4 * dpr + k * (ei + dpr), y - top, ei, ei) })
