@@ -1,47 +1,75 @@
-// The 3D view's blocks (view3d.html, api/voxels): every block in a box round the bot that has a face you could see —
-// a neighbour that is air or see-through (water, leaves, glass, small plants). Buried blocks are left out, so the page
-// draws a few thousand cubes, not the whole box. Like movement, this is the whole received map (no "can the bot see it").
-// Answer: { x0, y0, z0, sx, sy, sz, palette: [name], idx: [delta-coded cell index], pal: [palette index] };
+// The 3D view's blocks (status.html "3D 주변", api/voxels): every block in a box round the bot that you could see — one
+// with a neighbour that doesn't cover it (air, water, glass, leaves, a slab, a plant…). Buried blocks are left out, so
+// the page draws a few thousand, not the whole box. Like movement, this is the whole received map (no "can the bot see
+// it"). Each block is named by its Java state ("oak_stairs[facing=east,…]"), which the page asks the shape of
+// (mc/model/block/<state>.json, models.js); what joins its neighbours (fences, panes, stair corners) is worked out here.
+// Answer: { x0, y0, z0, sx, sy, sz, palette: [state], idx: [delta-coded cell index], pal: [palette index] };
 // cell index = (y - y0) * sz * sx + (z - z0) * sx + (x - x0), counted up from the previous one (smaller numbers to send).
 const { isAirLike } = require('./world')
+const { blockModel, javaState, stateString } = require('./models')
 
-const short = s => String(s || '').replace(/^minecraft:/, '')
-// not drawn at all, and you can see through them (shortcut: by name; a block's real shape is not known here)
-const PLANT = /^(short_grass|tall_grass|grass|fern|large_fern|.*_flower|dandelion|poppy|.*_tulip|blue_orchid|allium|azure_bluet|oxeye_daisy|cornflower|lily_of_the_valley|.*sapling|dead_bush|.*_bush|vine|.*_vines|torch|.*_torch|snow_layer|.*carpet|rail|.*_rail|.*_button|.*sign|lever|redstone_wire|tripwire|seagrass|tall_seagrass|kelp|kelp_plant|.*_mushroom|.*_roots|.*_fungus|sugar_cane|reeds|wheat|carrots|potatoes|beetroot|nether_sprouts|ladder|web|cobweb|structure_void|barrier)$/
-// drawn, but the block behind still shows
-const SEE_THROUGH = /water|leaves|glass|ice$|^ice|lava|slab|stairs|fence|door|pane|bars|wall$/
+const SIDES = { north: [0, -1], east: [1, 0], south: [0, 1], west: [-1, 0] }
+const LEFT = { north: 'west', west: 'south', south: 'east', east: 'north' } // (turned counter-clockwise)
+const OPPOSITE = { north: 'south', south: 'north', east: 'west', west: 'east' }
+const FENCE = /_fence$|^fence$/; const PANE = /_pane$|_bars$/; const LIQUID = /^(water|lava)$/
 
 function surfaceVoxels (w, cx, cy, cz, r, ry) {
   const x0 = cx - r; const y0 = cy - ry; const z0 = cz - r
   const sx = 2 * r + 1; const sy = 2 * ry + 1; const sz = sx
-  const kind = new Map() // state id → 0 air/plant · 1 see-through · 2 solid
-  const name = new Map()
-  const kindOf = sid => {
-    if (sid === null || sid === undefined) return 2 // (not loaded: treat as solid, so no face shows against it)
-    let k = kind.get(sid)
-    if (k === undefined) {
-      const n = short(w.registry.blockStates[sid]?.name || 'unknown')
-      k = isAirLike(n) || PLANT.test(n) ? 0 : SEE_THROUGH.test(n) ? 1 : 2
-      kind.set(sid, k); name.set(sid, n)
+  const info = new Map() // state id → null (air) | { name, props, full }
+  const at = (x, y, z) => {
+    const sid = w.stateIdAt(x, y, z)
+    if (sid === null || sid === undefined) return undefined // not loaded
+    let i = info.get(sid)
+    if (i === undefined) {
+      const b = w.registry.blockStates[sid]
+      if (!b || isAirLike(String(b.name).replace(/^minecraft:/, ''))) i = null
+      else { const j = javaState(b); i = { ...j, full: blockModel(stateString(j)).full } }
+      info.set(sid, i)
     }
-    return k
+    return i
+  }
+  // does the neighbour n hide b's face towards it? (not loaded counts as hiding)
+  const covers = (n, b) => n === undefined || (n !== null && (n.full || (n.name === b.name && /water|lava|glass|ice$/.test(b.name))))
+  // the properties the server doesn't keep: what a block joins to
+  const joined = (b, x, y, z) => {
+    const { name } = b
+    const side = d => at(x + SIDES[d][0], y, z + SIDES[d][1])
+    if (FENCE.test(name) || PANE.test(name) || name === 'redstone_wire') {
+      const props = { ...b.props }
+      for (const d in SIDES) {
+        const n = side(d)
+        const yes = !!n && (FENCE.test(name) ? (FENCE.test(n.name) || /_fence_gate$/.test(n.name) || n.full)
+          : PANE.test(name) ? (PANE.test(n.name) || /_wall$/.test(n.name) || /glass$/.test(n.name) || n.full)
+            : /redstone|repeater|comparator/.test(n.name))
+        props[d] = name === 'redstone_wire' ? (yes ? 'side' : 'none') : String(yes)
+      }
+      return props
+    }
+    if (/_stairs$/.test(name)) {
+      const { facing, half } = b.props; if (!SIDES[facing]) return b.props
+      const plain = { ...b.props, shape: 'straight' } // (the table's shape is any one of them)
+      const stair = n => n && /_stairs$/.test(n.name) && n.props.half === half
+      const across = d => d !== facing && d !== OPPOSITE[facing]
+      const same = d => { const n = side(d); return stair(n) && n.props.facing === facing }
+      const front = side(facing); const back = side(OPPOSITE[facing])
+      if (stair(front) && across(front.props.facing) && !same(OPPOSITE[front.props.facing])) return { ...plain, shape: front.props.facing === LEFT[facing] ? 'outer_left' : 'outer_right' }
+      if (stair(back) && across(back.props.facing) && !same(back.props.facing)) return { ...plain, shape: back.props.facing === LEFT[facing] ? 'inner_left' : 'inner_right' }
+      return plain
+    }
+    if (LIQUID.test(name)) return at(x, y + 1, z)?.name === name ? { under: 'true' } : {}
+    return b.props
   }
   const palette = []; const byName = new Map(); const idx = []; const pal = []
   let last = 0
   for (let y = y0; y < y0 + sy; y++) {
     for (let z = z0; z < z0 + sz; z++) {
       for (let x = x0; x < x0 + sx; x++) {
-        const sid = w.stateIdAt(x, y, z)
-        if (sid === null || sid === undefined) continue
-        const k = kindOf(sid); if (k === 0) continue
-        let open = false
-        for (const [dx, dy, dz] of [[0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]]) {
-          const nsid = w.stateIdAt(x + dx, y + dy, z + dz); const nk = kindOf(nsid)
-          if (nk === 0 || (nk === 1 && nsid !== sid)) { open = true; break } // (water next to water: no face between)
-        }
-        if (!open) continue
-        const n = name.get(sid)
-        let pi = byName.get(n); if (pi === undefined) { pi = palette.length; palette.push(n); byName.set(n, pi) }
+        const b = at(x, y, z)
+        if (!b) continue
+        if (covers(at(x, y + 1, z), b) && covers(at(x, y - 1, z), b) && covers(at(x + 1, y, z), b) && covers(at(x - 1, y, z), b) && covers(at(x, y, z + 1), b) && covers(at(x, y, z - 1), b)) continue
+        const state = stateString({ name: b.name, props: joined(b, x, y, z) })
+        let pi = byName.get(state); if (pi === undefined) { pi = palette.length; palette.push(state); byName.set(state, pi) }
         const i = (y - y0) * sz * sx + (z - z0) * sx + (x - x0)
         idx.push(i - last); last = i; pal.push(pi)
       }

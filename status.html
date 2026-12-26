@@ -385,7 +385,7 @@
         <span class="sub" id="v3dInfo"></span>
       </div>
       <div id="v3dBox" hidden></div>
-      <div class="sub">끌어서 돌리고, 휠·두 손가락으로 크게·작게, 오른쪽 끌기·세 손가락으로 옮겨요. 겉에 드러난 블록만 그려요. 봇이 받은 청크 그대로라서 봇이 직접 보지 못한 곳(동굴 안 등)도 보여요. 파랑: 이 봇, 초록: 플레이어·다른 봇, 빨강: 적 몹, 흰색: 다른 몹</div>
+      <div class="sub">끌어서 돌리고, 휠·두 손가락으로 크게·작게, 오른쪽 끌기·세 손가락으로 옮겨요. 겉에 드러난 블록만 그려요. 봇이 받은 청크 그대로라서 봇이 직접 보지 못한 곳(동굴 안 등)도 보여요. 블록·몹·플레이어는 게임의 모델과 텍스처로 그려요(모델이 없는 것만 색 상자).</div>
     </section>
 
     <section class="card wide" id="mapCard">
@@ -2970,39 +2970,99 @@ async function v3dStart () {
       const resize = () => { const w = box.clientWidth, h = box.clientHeight; if (!w || !h) return; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix() }
       new ResizeObserver(resize).observe(box)
       renderer.setAnimationLoop(() => { if (!v3d.on || document.hidden) return; controls.update(); renderer.render(scene, camera) })
-      v3d.three = { THREE, renderer, scene, camera, controls, group: null, cube: new THREE.BoxGeometry(1, 1, 1), mats: new Map(), labels: new Map() }
+      v3d.three = { THREE, renderer, scene, camera, controls, group: null, cube: new THREE.BoxGeometry(1, 1, 1).translate(0.5, 0.5, 0.5), mats: new Map(), textures: new Map(), shapes: new Map(), plain: new Map(), boxMats: new Map(), icons: new Map(), labels: new Map() }
       resize()
     } catch (err) { $('v3dInfo').textContent = `3D 프로그램을 받지 못했어요: ${err.message}`; return }
   }
   $('v3dBox').hidden = false
   v3dLoad()
 }
-// a block's material(s): its texture from mc/block/<name>.png (top | side | bottom in one picture) on the six faces,
-// or its map colour when there is none. Water, ice, stained glass see-through; leaves, glass, rails… cut out
-function v3dMaterial (name) {
-  const T = v3d.three; if (T.mats.has(name)) return T.mats.get(name)
-  const { THREE } = T
-  const clear = /water|ice$|^ice|stained_glass|slime|honey_block/.test(name); const cut = /leaves|glass|portal|torch|rail|ladder|lantern|scaffolding/.test(name)
-  const opts = { transparent: clear, depthWrite: !clear, alphaTest: cut && !clear ? 0.1 : 0 }
-  const p = new THREE.TextureLoader().loadAsync(`mc/block/${encodeURIComponent(name)}.png`).then(tex => {
-    tex.colorSpace = THREE.SRGBColorSpace; tex.magFilter = THREE.NearestFilter; tex.minFilter = THREE.NearestMipmapLinearFilter
-    const face = i => { const t = tex.clone(); t.repeat.set(1 / 3, 1); t.offset.set(i / 3, 0); return new THREE.MeshLambertMaterial({ map: t, ...opts }) }
-    const [top, side, bottom] = [0, 1, 2].map(face)
-    return [side, side, top, bottom, side, side] // (BoxGeometry's faces: +x −x +y −y +z −z)
-  }).catch(() => new THREE.MeshLambertMaterial({ color: cssHex(blockColor(name)), ...opts, opacity: clear ? 0.55 : 1 }))
-  T.mats.set(name, p); return p
-}
 const cssHex = (() => { const c = document.createElement('canvas').getContext('2d'); return css => { c.fillStyle = '#000'; c.fillStyle = css; return c.fillStyle } })() // (hsl(…) etc. → #rrggbb for three.js)
-function v3dLabel (text, color) {
-  const T = v3d.three; const key = text + color; let sp = T.labels.get(key)
+function v3dLabel (text) {
+  const T = v3d.three; let sp = T.labels.get(text)
   if (!sp) {
     const c = document.createElement('canvas'); const g = c.getContext('2d'); g.font = 'bold 28px system-ui, sans-serif'
     c.width = Math.ceil(g.measureText(text).width) + 16; c.height = 40
-    g.font = 'bold 28px system-ui, sans-serif'; g.fillStyle = 'rgba(0,0,0,.55)'; g.fillRect(0, 0, c.width, c.height); g.fillStyle = color; g.textBaseline = 'middle'; g.fillText(text, 8, 21)
-    const mat = new T.THREE.SpriteMaterial({ map: new T.THREE.CanvasTexture(c), depthTest: false })
-    sp = { mat, w: c.width / 40 }; T.labels.set(key, sp)
+    g.font = 'bold 28px system-ui, sans-serif'; g.fillStyle = 'rgba(0,0,0,.55)'; g.fillRect(0, 0, c.width, c.height); g.fillStyle = '#fff'; g.textBaseline = 'middle'; g.fillText(text, 8, 21)
+    sp = { mat: new T.THREE.SpriteMaterial({ map: new T.THREE.CanvasTexture(c), depthTest: false }), w: c.width / 40 }; T.labels.set(text, sp)
   }
   const s = new T.THREE.Sprite(sp.mat); s.scale.set(0.5 * sp.w, 0.5, 1); s.renderOrder = 10; return s
+}
+function v3dTexture (url) { // (null: it didn't load)
+  const T = v3d.three; let p = T.textures.get(url)
+  if (!p) {
+    p = new T.THREE.TextureLoader().loadAsync(url).then(t => {
+      t.colorSpace = T.THREE.SRGBColorSpace; t.flipY = false; t.magFilter = T.THREE.NearestFilter; t.minFilter = T.THREE.NearestFilter
+      t.wrapS = t.wrapT = T.THREE.RepeatWrapping
+      if (url.startsWith('mc/tex/blocks/') && t.image.height > t.image.width) t.repeat.y = t.image.width / t.image.height // (an animated strip: its first picture)
+      return t
+    }).catch(() => null)
+    T.textures.set(url, p)
+  }
+  return p
+}
+async function v3dMat (url, tint, clear) {
+  const T = v3d.three; const key = `${url} ${tint} ${clear}`; let m = T.mats.get(key)
+  if (!m) {
+    const tex = await v3dTexture(url)
+    m = T.mats.get(key) || new T.THREE.MeshLambertMaterial({ map: tex, color: tint || (tex ? 0xffffff : 0x999999), transparent: clear, depthWrite: !clear, alphaTest: clear ? 0 : 0.1 })
+    T.mats.set(key, m)
+  }
+  return m
+}
+// a shape from the bot (mc/model/…: textured quads) → { geometry, materials }, or null (none: the caller draws a box).
+// Each is asked once; skin: a player's own picture instead of the model's
+function v3dShape (path, { clear = false, skin = null } = {}) {
+  const T = v3d.three; const key = path + (skin || '')
+  let p = T.shapes.get(key)
+  if (!p) {
+    p = (async () => {
+      const r = await fetch(path); if (!r.ok) return null
+      const quads = await r.json()
+      const groups = new Map()
+      for (const q of quads) { const k = `${q.t} ${q.c}`; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(q) }
+      const pos = []; const uv = []; const materials = []; const geometry = new T.THREE.BufferGeometry()
+      for (const list of groups.values()) {
+        const url = skin && await v3dTexture(skin) ? skin : list[0].t
+        const start = pos.length / 3
+        for (const q of list) for (const i of [0, 1, 2, 0, 2, 3]) { pos.push(q.p[i * 3], q.p[i * 3 + 1], q.p[i * 3 + 2]); uv.push(q.u[i * 2], q.u[i * 2 + 1]) }
+        geometry.addGroup(start, pos.length / 3 - start, materials.length)
+        materials.push(await v3dMat(url, list[0].c, clear))
+      }
+      geometry.setAttribute('position', new T.THREE.Float32BufferAttribute(pos, 3)); geometry.setAttribute('uv', new T.THREE.Float32BufferAttribute(uv, 2))
+      geometry.computeVertexNormals()
+      return { geometry, materials }
+    })().catch(() => { T.shapes.delete(key); return null })
+    T.shapes.set(key, p)
+  }
+  return p
+}
+// a block's shape, or a cube of its map colour when we have none
+async function v3dBlock (state) {
+  const name = state.replace(/\[.*/, '')
+  const shape = await v3dShape(`mc/model/block/${encodeURIComponent(state)}.json`, { clear: /water|^ice$|frosted_ice|stained_glass|slime|honey_block|nether_portal/.test(name) })
+  if (shape) return shape
+  const T = v3d.three; let c = T.plain.get(name)
+  if (!c) { c = { geometry: T.cube, materials: new T.THREE.MeshLambertMaterial({ color: cssHex(blockColor(name)) }) }; T.plain.set(name, c) }
+  return c
+}
+// a mob / player / thing where it stands, turned the way it faces (yaw 0 = south), with a name over it
+async function v3dEntity (o, { type, variant = '', baby = false, skin = null, color, label }) {
+  const T = v3d.three
+  const shape = await v3dShape(`mc/model/entity/${encodeURIComponent(`${type}~${variant}~${baby ? 1 : 0}`)}.json`, { skin })
+  const g = new T.THREE.Group()
+  let top = 1.8
+  if (shape) {
+    const mesh = new T.THREE.Mesh(shape.geometry, shape.materials); g.add(mesh)
+    shape.geometry.computeBoundingBox(); top = Math.max(0.5, shape.geometry.boundingBox.max.y)
+  } else {
+    const k = /arrow|orb|egg|snowball|pearl|potion|bottle/.test(type) ? 0.2 : baby ? 0.5 : 1
+    const b = new T.THREE.Mesh(T.cube, T.boxMats.get(color) || T.boxMats.set(color, new T.THREE.MeshLambertMaterial({ color })).get(color))
+    b.scale.set(0.6 * k, 1.8 * k, 0.6 * k); b.position.set(-0.3 * k, 0, -0.3 * k); g.add(b); top = 1.8 * k // (the cube's corner is its origin)
+  }
+  const turned = new T.THREE.Group(); turned.add(...g.children); turned.rotation.y = Math.PI - (o.yaw || 0) * Math.PI / 180; g.add(turned)
+  if (label) { const s = v3dLabel(label); s.position.set(0, top + 0.45, 0); g.add(s) }
+  return g
 }
 async function v3dLoad () {
   if (!v3d.on || !v3d.three || v3d.busy || document.hidden) return
@@ -3017,33 +3077,36 @@ async function v3dLoad () {
     const byPal = d.palette.map(() => [])
     let i = 0
     for (let k = 0; k < d.idx.length; k++) { i += d.idx[k]; byPal[d.pal[k]].push(i) }
-    const mats = await Promise.all(d.palette.map(v3dMaterial)) // (the game's textures: only the kinds in view, each fetched once)
     const m4 = new THREE.Matrix4(); const plane = d.sx * d.sz
-    d.palette.forEach((name, pi) => {
+    const shapes = await Promise.all(d.palette.map(v3dBlock)) // (only the kinds in view, each fetched once)
+    shapes.forEach((shape, pi) => {
       const cells = byPal[pi]; if (!cells.length) return
-      const mesh = new THREE.InstancedMesh(v3d.three.cube, mats[pi], cells.length)
+      const mesh = new THREE.InstancedMesh(shape.geometry, shape.materials, cells.length)
       cells.forEach((c, n) => {
         const y = Math.floor(c / plane); const z = Math.floor((c % plane) / d.sx); const x = c % d.sx
-        m4.makeTranslation(d.x0 + x + 0.5 - ox, d.y0 + y + 0.5 - oy, d.z0 + z + 0.5 - oz); mesh.setMatrixAt(n, m4)
+        m4.makeTranslation(d.x0 + x - ox, d.y0 + y - oy, d.z0 + z - oz); mesh.setMatrixAt(n, m4)
       })
       group.add(mesh)
     })
-    const body = (p, y, color, label) => {
-      const b = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.8, 0.6), new THREE.MeshLambertMaterial({ color })); b.position.set(p.x - ox, y - oy + 0.9, p.z - oz); group.add(b)
-      if (label) { const s = v3dLabel(label, '#fff'); s.position.set(p.x - ox, y - oy + 2.3, p.z - oz); group.add(s) }
-      return b
-    }
-    const me = body(d.me, d.me.y, 0x2f6fe0, d.me.name || '봇')
-    const yaw = (d.me.yaw || 0) * Math.PI / 180 // (Bedrock: 0 = south (+z), 90 = west (-x))
-    const nose = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.8), new THREE.MeshLambertMaterial({ color: 0xffd400 }))
-    nose.position.set(-Math.sin(yaw) * 0.6, 0.6, Math.cos(yaw) * 0.6); nose.rotation.y = -yaw; me.add(nose)
-    for (const p of d.players) if (p.name !== d.me.name) body(p, p.y ?? d.me.y, 0x2fb44a, p.name)
-    for (const mb of d.mobs) body(mb, mb.y, mb.kind === 'hostile' ? 0xd23c3c : 0xeeeeee, mb.kind === 'hostile' || mb.named ? mb.ko : null)
-    if (v3d.three.group) { scene.remove(v3d.three.group); v3d.three.group.traverse(o => { if (o.isInstancedMesh) o.dispose(); else if (o.isMesh) { o.geometry.dispose(); o.material.dispose() } }) }
+    const put = async (p, y, opts) => { const g = await v3dEntity(p, opts); g.position.set(p.x - ox, y - oy, p.z - oz); group.add(g) }
+    const skin = name => `api/skin?name=${encodeURIComponent(name)}`
+    await Promise.all([
+      put(d.me, d.me.y, { type: 'player', skin: skin(d.me.name), color: 0x2f6fe0, label: d.me.name || '봇' }),
+      ...d.players.filter(p => p.name !== d.me.name).map(p => put(p, p.y ?? d.me.y, { type: 'player', skin: skin(p.name), color: 0x2fb44a, label: p.name })),
+      ...d.mobs.map(m => put(m, m.y, { type: m.type, variant: m.variant, baby: m.baby, color: m.kind === 'hostile' ? 0xd23c3c : 0xeeeeee, label: m.kind === 'hostile' || m.named ? m.ko : null })),
+      ...d.things.map(t => put(t, t.y, { type: t.type, color: 0xc9a24a })),
+      ...d.items.map(async it => { // (a dropped item: its icon, floating)
+        const tex = await v3dTexture(`mc/item/${encodeURIComponent(it.id)}.png`)
+        let mat = v3d.three.icons.get(it.id)
+        if (!mat) { const t = tex?.clone(); if (t) { t.flipY = true; t.needsUpdate = true } mat = new THREE.SpriteMaterial(t ? { map: t, alphaTest: 0.1 } : { color: 0xc9a24a }); v3d.three.icons.set(it.id, mat) }
+        const s = new THREE.Sprite(mat); s.scale.set(0.45, 0.45, 1); s.position.set(it.x - ox, it.y - oy + 0.25, it.z - oz); group.add(s)
+      })
+    ])
+    if (v3d.three.group) { scene.remove(v3d.three.group); v3d.three.group.traverse(o => { if (o.isInstancedMesh) o.dispose() }) } // (shapes and materials are kept for next time)
     scene.add(group); v3d.three.group = group
     scene.background = new THREE.Color(d.dimension === 'nether' ? 0x3a1010 : d.dimension === 'the_end' ? 0x15121f : 0x9cc8f0)
     if (!v3d.keepCam) { controls.target.set(0, 1, 0); v3d.keepCam = true }
-    $('v3dInfo').textContent = `${d.me.x.toFixed(0)}, ${d.me.y}, ${d.me.z.toFixed(0)} · 블록 ${d.idx.length.toLocaleString()}개 · 몹 ${d.mobs.length} · 플레이어 ${d.players.length}`
+    $('v3dInfo').textContent = `${d.me.x.toFixed(0)}, ${d.me.y}, ${d.me.z.toFixed(0)} · 블록 ${d.idx.length.toLocaleString()}개 · 몹 ${d.mobs.length} · 플레이어 ${d.players.length} · 아이템 ${d.items.length}`
   } catch (err) { $('v3dInfo').textContent = `받지 못했어요: ${err.message}` } finally { v3d.busy = false }
 }
 $('v3dOn').addEventListener('change', () => {

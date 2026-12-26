@@ -1659,7 +1659,7 @@ async function start () {
   // ---- packets: players & mobs ----
   client.on('add_player', p => {
     const id = String(p.runtime_id)
-    state.entities.set(id, { name: p.username, pos: { ...p.position } })
+    state.entities.set(id, { name: p.username, pos: { ...p.position }, yaw: p.yaw || 0 })
     state.names.set(p.username.toLowerCase(), id)
     if (p.unique_id !== undefined) state.uniqueToRuntime.set(String(p.unique_id), id)
   })
@@ -1676,7 +1676,7 @@ async function start () {
   })
   client.on('add_entity', p => {
     const id = String(p.runtime_id)
-    state.mobs.set(id, { type: p.entity_type, pos: { ...p.position }, uid: String(p.unique_id), seenAddAt: Date.now() })
+    state.mobs.set(id, { type: p.entity_type, pos: { ...p.position }, uid: String(p.unique_id), seenAddAt: Date.now(), yaw: p.yaw })
     // things that fly straight (wither skulls, fireballs): where it set off, for its speed over the whole way — from one
     // packet to the next the timing jitters (skulls coming at us were taken for misses, and not stepped from)
     if (/wither_skull/.test(p.entity_type)) for (const w of state.mobs.values()) if (/wither$/.test(w.type || '') && w.pos && dist3d(w.pos, p.position) < 5) w.skullAt = Date.now() // (when it last fired one)
@@ -1704,6 +1704,7 @@ async function start () {
     const id = String(p.runtime_id)
     if (id === state.me.runtimeId) { serverSetPos(p.position, 'move'); return } // server teleported / corrected us
     setPos(id, p.position.x, p.position.y, p.position.z)
+    const e = state.entities.get(id); if (e && Number.isFinite(p.yaw)) e.yaw = p.yaw
   })
   client.on('move_entity', p => {
     const id = String(p.runtime_entity_id)
@@ -1772,7 +1773,15 @@ async function start () {
     for (const r of records) {
       if (r.type === 'add' && r.username) {
         // their face for the web map (8×8 PNG out of the skin; only the face is kept)
-        try { const f = WebAssets.faceFromSkin(r.skin_data?.skin_data || r.skin_data); if (f) { state.skins = state.skins || new Map(); state.skins.set(r.username.toLowerCase(), f) } } catch {}
+        try {
+          const sk = r.skin_data?.skin_data || r.skin_data
+          const f = WebAssets.faceFromSkin(sk)
+          if (f) {
+            state.skins = state.skins || new Map(); state.skins.set(r.username.toLowerCase(), f)
+            // (the whole skin, for the 3D view's players — only the standard layouts)
+            if ([64, 128].includes(sk.width) && [32, 64, 128].includes(sk.height)) { state.skinsFull = state.skinsFull || new Map(); state.skinsFull.set(r.username.toLowerCase(), WebAssets.encodePng(sk.width, sk.height, sk.data)) }
+          }
+        } catch {}
         const isNew = !state.online.has(r.uuid)
         state.online.set(r.uuid, r.username)
         if (isNew && r.username !== myName()) {
@@ -2616,6 +2625,7 @@ async function start () {
     // feet; -1 = terrain we don't have. Plus who and what is around, the way we're walking, places, chests, the road.
     worldMapRequest: (url, res) => worldMapRequest(url, res), // (tasks/mapper.js)
     faceOf: name => state.skins?.get(String(name || '').toLowerCase()) || null, // (a player's face from their skin)
+    skinOf: name => state.skinsFull?.get(String(name || '').toLowerCase()) || null,
     // terrain false: who and what is around only (the page's map zoomed out — the ground comes from the world map)
     mapView: (radius = 32, terrain = true) => {
       const me = state.me.pos; const w = state.world
@@ -2670,10 +2680,10 @@ async function start () {
       return {
         r, center: { x: bx, z: bz }, dimension: dim, palette, cells: terrain ? cells : [], heights: terrain ? heights : [], roadCells: road,
         me: { ...at(me), y: fy, yaw: state.me.yaw || 0, health: state.me.health ?? null, maxHealth: state.me.maxHealth ?? 20, hunger: state.me.hunger ?? null, air: airBubbles(), effects: [...(state.me.effects || new Map())].filter(([, e]) => e.until > Date.now()).map(([id]) => id), name: myName() }, // (the map tab's table: every bot's numbers)
-        players: [...state.entities.values()].filter(e => near(e.pos)).map(e => ({ name: e.name, ...at(e.pos), y: Math.floor(e.pos.y - EYE_HEIGHT + 0.05) })),
+        players: [...state.entities.values()].filter(e => near(e.pos)).map(e => ({ name: e.name, ...at(e.pos), y: Math.floor(e.pos.y - EYE_HEIGHT + 0.05), ...(e.yaw ? { yaw: e.yaw } : {}) })),
         mobs: [...state.mobs.values()].filter(m => near(m.pos) && !NOT_A_MOB.test(shortName(m.type))).map(m => { const t = shortName(m.type); const v = mobVariant(m); return { u: m.uid, type: t, ko: v?.ko || MOB_KO.get(t) || OTHER_MOB_KO[t] || t, ...(v?.key != null ? { variant: v.key } : {}), ...(v?.biome ? { biome: v.biome } : {}), kind: HOSTILE_IDS.includes(t) ? 'hostile' : MOB_KO.has(t) ? 'neutral' : 'animal', named: !!m.named, ...(t === 'wither' && m.health != null ? { hp: Math.round(m.health), maxHp: Math.round(m.maxHealth || 600) } : {}), ...at(m.pos), y: Math.floor(m.pos.y + 1e-6), ...spawnOf(m) } }),
         spawn: spawnCount(), // (몹 한도 세기: every mob we see, each by its unique id — the manager adds the bots up)
-        items: [...state.droppedItems.values()].filter(it => near(it.pos)).slice(0, 100).map(it => ({ u: it.uid, id: it.name, name: itemLabel(it.name), count: it.count, ...at(it.pos) })),
+        items: [...state.droppedItems.values()].filter(it => near(it.pos)).slice(0, 100).map(it => ({ u: it.uid, id: it.name, name: itemLabel(it.name), count: it.count, ...at(it.pos), y: +it.pos.y.toFixed(2) })),
         path: state.nav?.path ? state.nav.path.slice(state.nav.i || 0, (state.nav.i || 0) + 300).map(p => ({ x: p.x + 0.5, z: p.z + 0.5 })) : [],
         goto: gotoTarget ? { x: gotoTarget.x, z: gotoTarget.z } : null,
         stay: sameDim(stayHere()) ? stayHere() : null,
@@ -2685,11 +2695,16 @@ async function start () {
         doing: idleText(brain.describe())
       }
     },
-    // the 3D view (view3d.html): the blocks with a face you could see in a box round us (r ≤ 32 across, 16 up and down) plus who is round
+    // the 3D view (status.html "3D 주변"): the blocks you could see in a box round us (r ≤ 32 across, 16 up and down) plus
+    // who and what is round, with the way they face
     voxels: radius => {
       const v = api.mapView(radius, false); if (!v) return null
       const r = Math.max(4, Math.min(32, Math.round(Number(radius)) || 24))
-      return { ...surfaceVoxels(state.world, v.center.x, v.me.y, v.center.z, r, 16), dimension: v.dimension, me: v.me, players: v.players, mobs: v.mobs }
+      const all = new Map([...state.mobs.values()].map(m => [m.uid, m]))
+      const mobs = v.mobs.map(m => ({ ...m, yaw: all.get(m.u)?.yaw || 0, baby: !!all.get(m.u)?.baby }))
+      const things = [...state.mobs.values()].filter(m => NOT_A_MOB.test(shortName(m.type)) && Math.abs(m.pos.x - v.center.x) <= r && Math.abs(m.pos.z - v.center.z) <= r)
+        .slice(0, 200).map(m => ({ type: shortName(m.type), x: +m.pos.x.toFixed(1), y: +m.pos.y.toFixed(2), z: +m.pos.z.toFixed(1), yaw: m.yaw || 0 }))
+      return { ...surfaceVoxels(state.world, v.center.x, v.me.y, v.center.z, r, 16), dimension: v.dimension, me: v.me, players: v.players, mobs, things, items: v.items }
     },
     dimension: () => state.world.dimension,
     dropSlot: (slot, count) => new Promise(resolve => {
@@ -3046,9 +3061,9 @@ if (config.webPort !== 0 || MANAGED) {
     // the game's textures (item icons, mob textures for their faces): webassets.js
     if (req.url.startsWith('/mc/')) { WebAssets.serveAsset(req.url.split('?')[0].slice(3), res); return }
     // a player's face, cut out of the skin the server sent us for them (player_list)
-    if (req.url.startsWith('/api/face?')) {
+    if (req.url.startsWith('/api/face?') || req.url.startsWith('/api/skin?')) {
       const name = new URL(req.url, 'http://x').searchParams.get('name') || ''
-      const sk = current?.faceOf(name)
+      const sk = req.url.startsWith('/api/face?') ? current?.faceOf(name) : current?.skinOf(name)
       if (!sk) { res.writeHead(404, { 'cache-control': 'no-store' }); return res.end() }
       res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'max-age=300' }); return res.end(sk)
     }
