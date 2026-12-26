@@ -83,7 +83,7 @@ module.exports = function install (bot) {
     }
     // the target darting about: hold the full draw (it keeps) for a moment it's slow — live 2026-12-25, 256 arrows at
     // withers: 44% hit while it hung still, 10–16% while it moved 3+ blocks in the last 0.4 s
-    if (mob.steady === false && now - B.startedAt < 8000) return true
+    if (mob.steady === false && now - B.startedAt < 5000) return true
     bot.client.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0 }, transaction_type: 'item_release', actions: [], transaction_data: { action_type: 'release', hotbar_slot: B.slot, held_item: bot.state.inventory[B.slot]?.raw || { network_id: 0 }, head_pos: bot.state.me.pos, hand: 'main_hand' } } })
     bot.log('info', `활을 쐈어요: ${bot.mobLabel(bot.shortName(mob.type))} (${dx.toFixed(1)}블록, 각도 ${(-pitch).toFixed(1)}°)`)
     bot.state.bow = null; bot.state.bowLastAt = now
@@ -662,7 +662,9 @@ module.exports = function install (bot) {
       if (t < 0 || t > 1.2) continue
       const miss = { x: r.x - v.x * t, y: r.y - v.y * t, z: r.z - v.z * t }
       const md = Math.hypot(miss.x, miss.y, miss.z)
-      if (md > 2.5 || (worst && t > worst.t)) continue
+      // (1.8: skulls going by 1.5–2.5 off hurt 1–2% of the time — live 2026-12-26, 7,000 near skulls; stepping for
+      //  each one cancelled the draw ~100 times a fight)
+      if (md > 1.8 || (worst && t > worst.t)) continue
       // step further along the way it misses us; straight at us: across its path
       let dx = miss.x; let dz = miss.z
       if (Math.hypot(dx, dz) < 0.3) { dx = -v.z; dz = v.x }
@@ -685,7 +687,7 @@ module.exports = function install (bot) {
   const stillMine = B => bot.state.witherFight === B
   // how far off we shoot it from: its skulls need ~1 s for 15 blocks — too short to get going from a standing shot (live
   // 2026-12-24, 52 hits: most right after we'd shot, from 10–20 blocks) — while our arrows hit as often from 25–40
-  const SHOOT_FROM = 17; const SHOOT_TO = 24 // (arrows land best at 15–25: 2026-12-26)
+  const SHOOT_FROM = 16; const SHOOT_TO = 28 // (arrows land best at 15–25: 2026-12-26)
   const canDigIn = () => (witherTactic() === 'bunker' && countOf('obsidian') >= BUNKER_BLOCKS) || bot.state.inventory.some(it => /_pickaxe$/.test(it?.name || ''))
   // The fight stays round where it began (live 2026-12-24: running off anywhere, it went 180 blocks in 6 minutes — new
   // chunks all the way, and with that much coming in the bots' connections broke, 13 times).
@@ -1016,7 +1018,7 @@ module.exports = function install (bot) {
       if (closing > 15 && d < 45 && Math.abs(d / closing - t) < 0.55) hurtThen = true
     }
     for (const [id, e] of AS) if (now - e.at > 2000) AS.delete(id)
-    return { pos: { x: c.x + v2.x * t * 0.5, y: yAvg + WITHER_CENTER - 1 + 0.55, z: c.z + v2.z * t * 0.5 }, steady: Math.hypot(v2.x, v2.z) < 3 && Math.hypot(v2.x - v8.x, v2.z - v8.z) < 3 && dh >= 15 && dh <= 26 && !hurtThen && !betweenVolleys } // (sideways only: up and down is averaged out)
+    return { pos: { x: c.x + v2.x * t * 0.5, y: yAvg + WITHER_CENTER - 1 + 0.55, z: c.z + v2.z * t * 0.5 }, steady: Math.hypot(v2.x, v2.z) < 3 && Math.hypot(v2.x - v8.x, v2.z - v8.z) < 3 && dh >= 14 && dh <= 28 && !hurtThen && !betweenVolleys } // (sideways only: up and down is averaged out)
   }
   // speed over the last `win` ms of a track [{ at, x, y, z }] (positions in between samples taken on the line between them)
   function trackVel (ph, win) {
