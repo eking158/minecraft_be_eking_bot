@@ -1653,6 +1653,7 @@ async function start () {
     if ((p.layer || 0) === 0 && state.me.pos) blockPlacedNear(p.position) // (someone walling us in: step away)
   })
   client.on('update_subchunk_blocks', p => world.handleUpdateSubchunkBlocks(p))
+  client.on('block_entity_data', p => world.handleBlockEntity(p))
   client.on('network_chunk_publisher_update', p => world.handlePublisherUpdate(p))
   client.on('biome_definition_list', p => { try { world.handleBiomeDefinitions(p) } catch (err) { log('warn', `바이옴 목록 해석 실패: ${err.message}`) } })
 
@@ -2701,7 +2702,9 @@ async function start () {
       const v = api.mapView(radius, false); if (!v) return null
       const r = Math.max(4, Math.min(32, Math.round(Number(radius)) || 24))
       const all = new Map([...state.mobs.values()].map(m => [m.uid, m]))
-      const mobs = v.mobs.map(m => ({ ...m, yaw: all.get(m.u)?.yaw || 0, baby: !!all.get(m.u)?.baby }))
+      // (a zombie villager's clothes too: the map names only villagers by theirs)
+      const clothes = x => x && shortName(x.type) === 'zombie_villager_v2' ? { variant: VARIANT_OF.villager_v2[x.variant], biome: VILLAGER_BIOMES[x.markVariant] } : {}
+      const mobs = v.mobs.map(m => ({ ...m, ...clothes(all.get(m.u)), yaw: all.get(m.u)?.yaw || 0, baby: !!all.get(m.u)?.baby }))
       const things = [...state.mobs.values()].filter(m => NOT_A_MOB.test(shortName(m.type)) && Math.abs(m.pos.x - v.center.x) <= r && Math.abs(m.pos.z - v.center.z) <= r)
         .slice(0, 200).map(m => ({ type: shortName(m.type), x: +m.pos.x.toFixed(1), y: +m.pos.y.toFixed(2), z: +m.pos.z.toFixed(1), yaw: m.yaw || 0 }))
       return { ...surfaceVoxels(state.world, v.center.x, v.me.y, v.center.z, r, 16), dimension: v.dimension, me: v.me, players: v.players, mobs, things, items: v.items }

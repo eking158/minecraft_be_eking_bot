@@ -22,9 +22,18 @@ const blocks = d => {
     ...(x === -4 && z === 0 ? [{ y: 64, name: 'stone' }, { y: 65, name: 'stone' }, { y: 66, name: 'stone' }] : []),
     ...(x === 2 && z === 2 ? [{ y: 64, name: 'short_grass' }] : []),
     ...((x === -8 || x === -9) && z === -8 ? [{ y: 64, name: 'oak_fence' }] : []),
-    ...(x === -8 && z === 8 ? [{ y: 64, name: 'oak_stairs' }] : [])
+    ...(x === -8 && z === 8 ? [{ y: 64, name: 'oak_stairs' }] : []),
+    ...(x === -10 && z === 8 ? [{ y: 64, name: 'standing_banner' }] : []),
+    ...(x === -10 && z === 10 ? [{ y: 64, name: 'skeleton_skull', states: { facing_direction: 1 } }] : [])
   ])
   m.client.emit('add_entity', { runtime_id: 902n, unique_id: -902n, entity_type: 'minecraft:cow', position: { x: -2.5, y: 64, z: 4.5 }, yaw: 90, metadata: [] })
+  // a banner and a head, with their own data (what colour, which way); a desert librarian and a zombie villager
+  const nbt = require('prismarine-nbt')
+  const data = (x, y, z, value) => m.client.emit('block_entity_data', { position: { x, y, z }, nbt: nbt.comp({ x: nbt.int(x), y: nbt.int(y), z: nbt.int(z), ...value }) })
+  data(-10, 64, 8, { id: nbt.string('Banner'), Base: nbt.int(1), Patterns: nbt.list(nbt.comp([{ Pattern: nbt.string('cr'), Color: nbt.int(15) }, { Pattern: nbt.string('../x'), Color: nbt.int(0) }])) })
+  data(-10, 64, 10, { id: nbt.string('Skull'), Rotation: nbt.float(90) })
+  m.client.emit('add_entity', { runtime_id: 904n, unique_id: -904n, entity_type: 'minecraft:villager_v2', position: { x: -2.5, y: 64, z: 6.5 }, metadata: [{ key: 'variant', value: 5 }, { key: 'mark_variant', value: 1 }] })
+  m.client.emit('add_entity', { runtime_id: 905n, unique_id: -905n, entity_type: 'minecraft:zombie_villager_v2', position: { x: 12.5, y: 64, z: -12.5 }, metadata: [{ key: 'variant', value: 7 }, { key: 'mark_variant', value: 4 }] })
   m.client.emit('add_entity', { runtime_id: 903n, unique_id: -903n, entity_type: 'minecraft:arrow', position: { x: 1.5, y: 65, z: 1.5 }, metadata: [] })
   m.client.emit('add_player', { runtime_id: 990n, username: 'Steve', position: { x: 2.5, y: 65.62, z: 2.5 } })
   m.client.emit('item_registry', { itemstates: [{ runtime_id: 500, name: 'minecraft:oak_boat', component_based: false, version: 0, nbt: { type: 'compound', name: '', value: {} } }] })
@@ -45,6 +54,9 @@ const blocks = d => {
   check('… small: only the surface (well under the box)', d.idx.length < 25 * 25 * 3, `${d.idx.length} blocks`)
   check('… us, the cow and Steve with their feet heights', d.me.y === 64 && d.mobs.some(x => x.type === 'cow' && x.y === 64) && d.players.some(p => p.name === 'Steve' && p.y === 64), JSON.stringify({ me: d.me.y, mobs: d.mobs.map(x => [x.type, x.y]), players: d.players }))
   check('… a dropped item with its height', d.items.some(i => i.id === 'oak_boat' && i.y === 64.25), JSON.stringify(d.items))
+  check('… a banner carries its colours, a head its angle (from the block data)', /^black_banner\[base=1,patterns=cr\.15,rotation=0\]$/.test(b.state.get('-10,64,8')) && /^skeleton_skull\[.*rot=90/.test(b.state.get('-10,64,10')), `${b.state.get('-10,64,8')} · ${b.state.get('-10,64,10')}`)
+  const cl = t => { const x = d.mobs.find(y => y.type === t); return `${x?.variant}.${x?.biome}` }
+  check('… villagers carry job and biome, zombie villagers too', cl('villager_v2') === 'librarian.desert' && cl('zombie_villager_v2') === 'cleric.snow', `${cl('villager_v2')} ${cl('zombie_villager_v2')}`)
   check('radius capped at 32', (await get('?r=500')).d.sx === 65)
 
   // the game's own shapes: blocks (mc/model/block/<Java state>.json) and mobs (mc/model/entity/<type>~<kind>~<baby>.json)
@@ -68,6 +80,17 @@ const blocks = d => {
     shape('oak_stairs[facing=east,half=bottom,shape=straight]').length === 11 && tops(shape('oak_slab[type=bottom]')) === 0.5 && shape('torch').some(x => x.p[0] > 0.4 && x.p[0] < 0.6) && shape('short_grass').length === 4 && M.blockModel('stone').full && !M.blockModel('oak_slab[type=bottom]').full,
     [shape('oak_stairs[facing=east,half=bottom,shape=straight]').length, tops(shape('oak_slab[type=bottom]')), shape('short_grass').length].join(' '))
   const get1 = async p => { const res = await fetch(`http://127.0.0.1:18310/${p}`); return { status: res.status, type: res.headers.get('content-type'), body: res.status === 200 ? Buffer.from(await res.arrayBuffer()) : null } }
+  {
+    const head = st => M.blockModel(st).quads
+    const bad = ['skeleton_skull[rot=0]', 'wither_skeleton_wall_skull[facing=east]', 'zombie_head[rot=45]', 'creeper_wall_head[facing=north]', 'player_head[rot=0]', 'dragon_head[rot=0]', 'piglin_head[rot=0]', 'black_banner[base=1,patterns=cr.15,rotation=4]', 'black_wall_banner[base=15,facing=west,ominous=1]']
+      .filter(st => !head(st)?.every(x => /\/tex\/entity\//.test(x.t) && fs.existsSync(fileOf(x.t))))
+    check('models: heads and banners use their own textures', bad.length === 0, bad.join(' ') || 'ok')
+    const flag = head('black_banner[base=1,patterns=cr.15,rotation=0]')
+    check('… a banner: red flag, a white cross over it (see-through part); an ominous one has 8 patterns', flag.some(x => /banner\/base\.png/.test(x.t) && x.c === 0xb02e26) && flag.some(x => /banner\/cross\.png/.test(x.t) && x.c === 0xf9fffe && x.a) && new Set(head('black_wall_banner[base=15,facing=west,ominous=1]').filter(x => x.a).map(x => `${x.t} ${x.c}`)).size === 8, `${flag.length}`)
+    check('… a piston head is not a mob\'s head', !head('piston_head[facing=up,short=false,type=normal]').some(x => /entity/.test(x.t)), 'piston')
+    const layers = (t, v, baby) => [...new Set(M.entityModel(t, v, baby).quads.map(x => x.t.replace(/.*villager2\//, '')))].join(' ')
+    check('… villager clothes: biome and job over the body, no job on a baby', layers('villager_v2', 'mason.desert') === 'villager.png biomes/biome_desert.png professions/stonemason.png' && layers('villager_v2', 'librarian.snow', true) === 'villager_baby.png biomes/biome_snow_baby.png' && /professions\/cleric/.test(layers('zombie_villager_v2', 'cleric.swamp')), `${layers('villager_v2', 'mason.desert')} | ${layers('villager_v2', 'librarian.snow', true)}`)
+  }
   {
     const res = await get1(`mc/model/block/${encodeURIComponent('grass_block[snowy=false]')}.json`); const q = res.body && JSON.parse(res.body)
     check('… served: a grass block\'s quads, the top tinted green, the sides not', res.status === 200 && q.some(x => /grass_block_top/.test(x.t) && x.c === 0x91bd59) && q.some(x => /grass_block_side\.png/.test(x.t) && !x.c), `${res.status} ${q?.length}`)

@@ -9,4 +9,4 @@ spawn egg and bucket). These are Mojang's textures, under the terms in that repo
 
 Downloaded 2026-12-26 from the same repository (`resource_pack/…`, same paths), for the web page's 3D view (`models.js`):
 every entity geometry and client entity definition, and the textures those definitions name (`.tga` ones converted to PNG;
-alpha 0 over a colour — the game's dye mask — made opaque). Mojang's files, under the terms in that repository.
+alpha 0 over a colour — the game's dye mask — made opaque, except in the villagers' job clothes, where it is a hole). Mojang's files, under the terms in that repository.

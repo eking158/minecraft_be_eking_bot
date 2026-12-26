@@ -73,6 +73,13 @@ function turn (p, axis, deg, o) {
   const q = axis === 'x' ? [x, y * c - z * s, y * s + z * c] : axis === 'y' ? [x * c + z * s, y, -x * s + z * c] : [x * c - y * s, x * s + y * c, z]
   return [q[0] + o[0], q[1] + o[1], q[2] + o[2]]
 }
+// a face a hair further out (d, in the points' units), to draw one picture over another without flicker
+function raise (pts, d) {
+  const [a, b, c] = pts; const u = b.map((v, i) => v - a[i]); const w = c.map((v, i) => v - a[i])
+  const n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]]; const len = Math.hypot(...n) || 1
+  return pts.map(p => p.map((v, i) => v + n[i] / len * d))
+}
+const raiseQuad = (q, d) => !d ? q : { ...q, p: raise([0, 3, 6, 9].map(i => q.p.slice(i, i + 3)), d).flat().map(round) }
 const quad = (t, c, pts, uv) => ({ t, c, p: pts.flat().map(n => round(n / 16)), u: uv.flat().map(round) })
 // a plain box (from/to in 16ths) with one texture (or faces(dir) → texture), each face showing its own part of it
 function box (from, to, tex, tint = 0) {
@@ -150,7 +157,7 @@ function modelQuads (name, part) {
       // a face drawn over another in the same place (grass sides' overlay): a hair further out, or they flicker
       const key = pts.map(p => p.map(Math.round).join()).join()
       const over = seen.get(key) || 0; seen.set(key, over + 1)
-      if (over) { const [a, b, c] = pts; const u = b.map((v, i) => v - a[i]); const w = c.map((v, i) => v - a[i]); const n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]]; const len = Math.hypot(...n) || 1; pts = pts.map(p => p.map((v, i) => v + n[i] / len * 0.02 * over)) }
+      if (over) pts = raise(pts, 0.02 * over)
       const uv = (f.uv || defaultUv(dir, el.from, el.to)).map(n => n / 16)
       out.push(quad(t, f.tintindex !== undefined ? tintOf(name) : 0, pts, corners(uv, f.rotation)))
     }
@@ -161,6 +168,40 @@ function modelQuads (name, part) {
 const COLOR = /^(white|orange|magenta|light_blue|yellow|lime|pink|gray|light_gray|cyan|purple|blue|brown|green|red|black)_/
 const FACING = { north: 0, east: 90, south: 180, west: 270 }
 const faceTo = (quads, deg) => !deg ? quads : quads.map(q => { const p = []; for (let i = 0; i < 12; i += 3) p.push(...turn([q.p[i], q.p[i + 1], q.p[i + 2]], 'y', -deg, [0.5, 0.5, 0.5]).map(round)); return { ...q, p } })
+// heads and banners (the game draws them as entities): their own textures, cut as the game's models cut them
+const HEAD = /^(skeleton|wither_skeleton|zombie|creeper|player|dragon|piglin)(_wall)?_(head|skull)$/
+const HEAD_SKIN = { skeleton: ['skeleton/skeleton', 64, 32], wither_skeleton: ['skeleton/wither_skeleton', 64, 32], zombie: ['zombie/zombie', 64, 64], creeper: ['creeper/creeper', 64, 32], player: ['player/wide/steve', 64, 64], dragon: ['enderdragon/dragon', 256, 256], piglin: ['piglin/piglin', 64, 64] }
+// a box of size texels, scaled by s, its low corner at from (16ths of a block)
+const part = (t, [w, h], from, size, uv, s = 1, inflate = 0) => cube({ from: [0, 0, 0], size, uv, inflate }, t, w, h).map(q => ({ ...q, p: q.p.map((v, i) => round(v * s + from[i % 3] / 16)) }))
+function headQuads (kind, wall, props) {
+  const [file, w, h] = HEAD_SKIN[kind]; const t = `mc/tex/entity/${file}.png`; const tex = [w, h]
+  const dy = wall ? 4 : 0; const dz = wall ? 4 : 0 // (on a wall: up, and back against it)
+  const at = (x, y, z) => [x, y + dy, z + dz]
+  const quads = kind === 'dragon' ? [...part(t, tex, at(2, 0, 2), [16, 16, 16], [112, 30], 0.75), ...part(t, tex, at(3.5, 3, -8.5), [12, 5, 16], [176, 44], 0.75), ...part(t, tex, at(3.5, 0, -8.5), [12, 4, 16], [176, 65], 0.75)]
+    : kind === 'piglin' ? [...part(t, tex, at(3, 0, 4), [10, 8, 8], [0, 0]), ...part(t, tex, at(6, 0, 3), [4, 4, 1], [31, 1]), ...part(t, tex, at(2, 2, 6), [1, 5, 4], [39, 6]), ...part(t, tex, at(13, 2, 6), [1, 5, 4], [51, 6])]
+      : [...part(t, tex, at(4, 0, 4), [8, 8, 8], [0, 0]), ...(kind === 'player' || kind === 'zombie' ? part(t, tex, at(4, 0, 4), [8, 8, 8], [32, 0], 1, 0.25) : [])]
+  // (front to the north, then turned: on a wall by its facing, on the floor by the head's own angle)
+  return faceTo(quads, wall ? FACING[props.facing] || 0 : Number(props.rot || 0))
+}
+// Bedrock's banner colour numbers (dye order, black first) and pattern codes → the pattern's picture
+const DYE = [0x1d1d21, 0xb02e26, 0x5e7c16, 0x835432, 0x3c44aa, 0x8932b8, 0x169c9c, 0x9d9d97, 0x474f52, 0xf38baa, 0x80c71f, 0xfed83d, 0x3ab3da, 0xc74ebd, 0xf9801d, 0xf9fffe]
+const PATTERN = {
+  bl: 'square_bottom_left', br: 'square_bottom_right', tl: 'square_top_left', tr: 'square_top_right', bs: 'stripe_bottom', ts: 'stripe_top', ls: 'stripe_left', rs: 'stripe_right', cs: 'stripe_center', ms: 'stripe_middle',
+  drs: 'stripe_downright', dls: 'stripe_downleft', ss: 'small_stripes', cr: 'cross', sc: 'straight_cross', bt: 'triangle_bottom', tt: 'triangle_top', bts: 'triangles_bottom', tts: 'triangles_top', ld: 'diagonal_left',
+  rd: 'diagonal_up_right', lud: 'diagonal_up_left', rud: 'diagonal_right', mc: 'circle', mr: 'rhombus', vh: 'half_vertical', hh: 'half_horizontal', vhr: 'half_vertical_right', hhb: 'half_horizontal_bottom',
+  bo: 'border', cbo: 'curly_border', cre: 'creeper', gra: 'gradient', gru: 'gradient_up', bri: 'bricks', sku: 'skull', flo: 'flower', moj: 'mojang', glb: 'globe', pig: 'piglin', flw: 'flow', gus: 'guster'
+}
+const OMINOUS = 'mr.6-bs.7-cs.8-bo.7-ms.0-hh.7-mc.7-bo.0' // (a raid captain's banner: the patterns aren't stored)
+// props: base (colour number), patterns ("code.colour-…", voxels.js from the block's data), ominous
+function bannerQuads (wall, props, rot) {
+  const k = 2 / 3; const tex = [64, 64]; const pole = 'mc/tex/entity/banner/banner_base.png'
+  const barY = wall ? 13.5 : 28; const poleZ = wall ? 16 - 2 * k : 8 - k
+  const flag = (file, color) => part(`mc/tex/entity/banner/${file}.png`, tex, [8 - 10 * k, barY + 2 * k - 40 * k, poleZ - k], [20, 40, 1], [0, 0], k).map(q => ({ ...q, c: color }))
+  const quads = [...(wall ? [] : part(pole, tex, [8 - k, 0, 8 - k], [2, 42, 2], [44, 0], k)), ...part(pole, tex, [8 - 10 * k, barY, poleZ], [20, 2, 2], [0, 42], k), ...flag('base', DYE[props.base] || DYE[15])]
+  const patterns = (props.ominous ? OMINOUS : props.patterns || '').split('-').map(s => s.split('.'))
+  patterns.filter(([code]) => PATTERN[code]).forEach(([code, color], i) => quads.push(...flag(PATTERN[code], DYE[color] || DYE[0]).map(q => ({ ...raiseQuad(q, 0.004 * (i + 1)), a: 1 })))) // (a: see-through parts, drawn over)
+  return faceTo(quads, rot)
+}
 function specialQuads (name, props) {
   const block = n => `mc/tex/blocks/${n}.png`
   if (/^(water|lava)$/.test(name)) return box([0, 0, 0], [16, props.under === 'true' ? 16 : 14, 16], block(`${name}_still`), tintOf(name))
@@ -181,8 +222,10 @@ function specialQuads (name, props) {
     return faceTo(/hanging/.test(name) ? [...box([1, 0, 7], [15, 10, 9], wood), ...box([3, 10, 7.5], [4, 16, 8.5], wood), ...box([12, 10, 7.5], [13, 16, 8.5], wood)]
       : [...box([7, 0, 7], [9, 8, 9], wood), ...box([0, 8, 7], [16, 16, 9], wood)], rot)
   }
-  if (/_(head|skull)$/.test(name)) return box([4, 0, 4], [12, 8, 12], block(/wither|skeleton/.test(name) ? 'soul_sand' : /zombie|creeper/.test(name) ? 'moss_block' : 'terracotta'))
-  if (/_banner$/.test(name)) return faceTo([...box([2, 0, 7], [14, 16, 9], block(`${COLOR.exec(name)?.[1] || 'white'}_wool`))], Number(props.rotation || 0) * 22.5 + (FACING[props.facing] || 0))
+  const head = HEAD.exec(name)
+  if (head) return headQuads(head[1], !!head[2], props)
+  // (a standing one at rotation 0 faces south, as signs do)
+  if (/_banner$/.test(name)) return bannerQuads(/_wall_banner$/.test(name), props, /_wall_banner$/.test(name) ? FACING[props.facing] || 0 : Number(props.rotation || 0) * 22.5 + 180)
   return null
 }
 const SEE_THROUGH = /water|lava|bubble|glass|leaves|ice$|^ice|slime|honey_block|spawner|chest|bed$|_sign$|_head$|_skull$|_banner$/
@@ -271,6 +314,15 @@ const HIDDEN = /^(mule|rein|bridle|bit[lr]$|bag|saddle|chest\d|helmet$|held_?ite
 const RAISED_ARMS = /^(zombie|husk|drowned|zombie_villager|zombie_villager_v2|zombie_pigman)$/
 const BOAT = () => [...box([-6, 0, -12], [6, 2, 12], 'mc/tex/blocks/oak_planks.png'), ...box([-8, 2, -14], [-6, 7, 14], 'mc/tex/blocks/oak_planks.png'), ...box([6, 2, -14], [8, 7, 14], 'mc/tex/blocks/oak_planks.png'), ...box([-6, 2, -14], [6, 7, -12], 'mc/tex/blocks/oak_planks.png'), ...box([-6, 2, 12], [6, 7, 14], 'mc/tex/blocks/oak_planks.png')]
 const entityCache = new Map()
+// a villager's clothes: the biome's and the job's pictures over the plain body (variant "librarian.desert")
+const VILLAGER = /^(zombie_)?villager_v2$/
+const JOB_KEY = { mason: 'stonemason', toolsmith: 'tool_smith', weaponsmith: 'weapon_smith' } // (our name → the definition's)
+function villagerLayers (textures, variant, baby) {
+  const [job, biome] = String(variant).split('.')
+  const of = k => textures[baby ? `baby_${k}` : k]
+  // (babies wear no job clothes, as in the game)
+  return [of('base') || of('default'), of(biome) || of('plains'), ...(baby ? [] : [of(JOB_KEY[job] || job) || of('unskilled')])].filter(Boolean)
+}
 // a mob / player / thing: { quads } facing north (−z) with its feet at 0,0,0, or null (no model: the page draws a box)
 function entityModel (type, variant = '', baby = false) {
   const key = `${type}~${variant}~${baby ? 1 : 0}`
@@ -287,7 +339,8 @@ function entityModel (type, variant = '', baby = false) {
       const want = norm(variant)
       const keys = Object.keys(textures)
       const pick = (want && (keys.find(k => norm(k) === want) || keys.find(k => norm(k) === 'base' + want) || keys.find(k => norm(k).includes(want)))) || (textures.default !== undefined ? 'default' : keys[0])
-      const file = String(textures[pick] || '').replace(/\.(tga|png)$/, '')
+      const layers = VILLAGER.test(short(type)) ? villagerLayers(textures, variant, baby) : [textures[pick]]
+      const file = String(layers[0] || '').replace(/\.(tga|png)$/, '')
       if (g && file && fs.existsSync(path.join(BEDROCK, file + '.png'))) {
         let w = g.w; let h = g.h
         if (!w || !h) { const png = fs.readFileSync(path.join(BEDROCK, file + '.png')); w = w || png.readUInt32BE(16); h = h || png.readUInt32BE(20) }
@@ -322,7 +375,9 @@ function entityModel (type, variant = '', baby = false) {
         }
         const k = baby && !d.geometry?.baby ? 0.5 : 1
         const lift = /minecart/.test(type) ? Math.min(...quads.flatMap(q => [q.p[1], q.p[4], q.p[7], q.p[10]])) : 0 // (the game draws a cart lower than its model)
-        if (quads.length) out = { quads: k === 1 && !lift ? quads : quads.map(q => ({ ...q, p: q.p.map((v, i) => round((v - (i % 3 === 1 ? lift : 0)) * k)) })) }
+        const made = k === 1 && !lift ? quads : quads.map(q => ({ ...q, p: q.p.map((v, i) => round((v - (i % 3 === 1 ? lift : 0)) * k)) }))
+        const over = layers.slice(1).flatMap((t, i) => made.map(q => ({ ...raiseQuad(q, 0.004 * (i + 1)), t: `mc/bedrock/${t}.png` })))
+        if (made.length) out = { quads: [...made, ...over] }
       }
     }
   } catch { out = null }

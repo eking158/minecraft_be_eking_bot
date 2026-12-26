@@ -58,6 +58,17 @@ function surfaceVoxels (w, cx, cy, cz, r, ry) {
       return plain
     }
     if (LIQUID.test(name)) return at(x, y + 1, z)?.name === name ? { under: 'true' } : {}
+    // a banner's colours and a floor head's angle are in the block's data, not its state
+    if (/_banner$/.test(name)) {
+      const e = w.blockEntityAt(x, y, z) || {}
+      if (e.Type === 1) return { ...b.props, base: '15', ominous: '1' }
+      const patterns = (e.Patterns || []).filter(p => /^[a-z]+$/.test(p.Pattern)).slice(0, 16).map(p => `${p.Pattern}.${Number(p.Color) || 0}`).join('-')
+      return { ...b.props, base: String(Number(e.Base) || 0), ...(patterns ? { patterns } : {}) }
+    }
+    if (/^(skeleton|wither_skeleton|zombie|creeper|player|dragon|piglin)_(head|skull)$/.test(name)) {
+      const e = w.blockEntityAt(x, y, z) || {}
+      return { rot: String(Math.round(Number(e.Rotation ?? (e.Rot || 0) * 22.5) || 0)) }
+    }
     return b.props
   }
   const palette = []; const byName = new Map(); const idx = []; const pal = []
