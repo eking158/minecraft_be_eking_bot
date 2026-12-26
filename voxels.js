@@ -14,6 +14,7 @@ const LEFT = { north: 'west', west: 'south', south: 'east', east: 'north' } // (
 const RIGHT = { west: 'north', south: 'west', east: 'south', north: 'east' }
 const OPPOSITE = { north: 'south', south: 'north', east: 'west', west: 'east' }
 const FENCE = /_fence$|^fence$/; const PANE = /_pane$|_bars$/; const LIQUID = /^(water|lava)$/; const WALL = /_wall$/
+const GROWS = { weeping_vines: -1, cave_vines: -1, twisting_vines: 1, kelp: 1 } // (which way the tip is)
 const HEAD = /^(skeleton|wither_skeleton|zombie|creeper|player|dragon|piglin)_(head|skull)$/
 const COLORS = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray', 'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black']
 const BUDGET = 4 // ms of work before the bot's own timers get their turn
@@ -45,11 +46,17 @@ function joined (w, b, x, y, z) {
     const p = { ...props }
     for (const d in SIDES) {
       const n = side(d)
-      const yes = !!n && (FENCE.test(name) ? (FENCE.test(n.name) || /_fence_gate$/.test(n.name) || n.full)
+      const yes = !!n && (FENCE.test(name) ? ((FENCE.test(n.name) && (n.name === 'nether_brick_fence') === (name === 'nether_brick_fence')) || /_fence_gate$/.test(n.name) || n.full)
         : PANE.test(name) ? (PANE.test(n.name) || WALL.test(n.name) || /glass$/.test(n.name) || n.full)
           : name === 'tripwire' ? (n.name === 'tripwire' || (n.name === 'tripwire_hook' && n.props.facing === OPPOSITE[d]))
             : /redstone|repeater|comparator/.test(n.name))
       p[d] = name === 'redstone_wire' ? (yes ? 'side' : 'none') : String(yes)
+      // (redstone also runs up the side of a block to wire on top of it, and down to wire a step below)
+      if (name === 'redstone_wire' && n !== undefined) {
+        const [dx, dz] = SIDES[d]
+        if (n?.full && !at(w, x, y + 1, z)?.full && at(w, x + dx, y + 1, z + dz)?.name === name) p[d] = 'up'
+        else if (!n?.full && at(w, x + dx, y - 1, z + dz)?.name === name) p[d] = 'side'
+      }
     }
     return done(p)
   }
@@ -66,6 +73,20 @@ function joined (w, b, x, y, z) {
     p.up = String(!straight || !!above)
     return done(p)
   }
+  if (name === 'vine') { // (no side stored: it hangs from the ceiling; under a block it lies on that too)
+    const above = at(w, x, y + 1, z)
+    return done({ ...props, up: String(!!above?.full || !Object.keys(SIDES).some(d => props[d] === 'true')) })
+  }
+  if (name === 'fire') { // (nothing to stand on: it licks the blocks beside it)
+    if (at(w, x, y - 1, z)?.full) return b
+    return done({ ...props, ...Object.fromEntries(Object.keys(SIDES).map(d => [d, String(!!side(d)?.full)])), up: String(!!at(w, x, y + 1, z)?.full) })
+  }
+  const vine = /^(weeping_vines|twisting_vines|kelp|cave_vines)(_plant)?$/.exec(name)
+  if (vine) { // (the tip and the stalk are two looks; which this is shows in what comes after it)
+    const next = at(w, x, y + GROWS[vine[1]], z)
+    return done(props, next?.name.replace(/_plant$/, '') === vine[1] ? `${vine[1]}_plant` : vine[1])
+  }
+  if (name === 'scaffolding') return done({ ...props, bottom: String(Number(props.distance) > 0 && !at(w, x, y - 1, z)?.full) })
   if (name === 'chorus_plant') {
     const p = {}
     for (const [d, dx, dy, dz] of [['north', 0, 0, -1], ['east', 1, 0, 0], ['south', 0, 0, 1], ['west', -1, 0, 0], ['up', 0, 1, 0], ['down', 0, -1, 0]]) {

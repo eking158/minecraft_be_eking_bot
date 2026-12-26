@@ -38,12 +38,19 @@ function parseState (s) {
   return { name: m[1], props: Object.fromEntries((m[2] || '').split(',').filter(Boolean).map(kv => kv.split('='))) }
 }
 const stateString = ({ name, props }) => { const k = Object.keys(props).sort(); return k.length ? `${name}[${k.map(p => `${p}=${props[p]}`).join(',')}]` : name }
+// huge_mushroom_bits → the faces that show cap (of a stem: stem); Mojang's old data values, which the table gets wrong
+const MUSHROOM = { 1: 'up north west', 2: 'up north', 3: 'up north east', 4: 'up west', 5: 'up', 6: 'up east', 7: 'up south west', 8: 'up south', 9: 'up south east', 10: 'north east south west', 14: 'up down north east south west', 15: 'up down north east south west' }
 // a Bedrock block state ({ name, states: { key: { value } } }) → { name, props } as Java calls it: of that block's
 // entries the one with the most states alike (the table doesn't list every combination)
 function javaState (bedrock) {
   if (!b2j) loadB2J()
   const name = short(bedrock?.name || 'unknown').replace(/^(hard|underwater)_/, '').replace(/^colored_torch_.*/, 'torch') // (education blocks: as the plain ones)
   const have = Object.entries(bedrock?.states || {}).map(([k, v]) => [k, String(v?.value ?? v)])
+  if (/^(brown_mushroom_block|red_mushroom_block|mushroom_stem)$/.test(name)) {
+    const bits = Number(bedrock?.states?.huge_mushroom_bits?.value ?? 14); const on = (MUSHROOM[bits] || '').split(' ')
+    // (10 and 15 are the stem, whatever block holds them)
+    return { name: bits === 10 || bits === 15 ? 'mushroom_stem' : name, props: Object.fromEntries(['down', 'east', 'north', 'south', 'up', 'west'].map(d => [d, String(on.includes(d))])) }
+  }
   if (/^(glow_)?frame$/.test(name)) return { name: name === 'frame' ? 'item_frame' : 'glow_item_frame', props: { facing: ['down', 'up', 'north', 'south', 'west', 'east'][Number(bedrock?.states?.facing_direction?.value ?? 2)] || 'north' } }
   let best = null; let score = -Infinity
   for (const e of b2j.get(name) || []) {

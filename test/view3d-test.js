@@ -36,7 +36,15 @@ const blocks = d => {
     ...(Math.abs(z + 12) <= 1 && [3, 9, 13].some(c => Math.abs(x - c) <= 1) && !(x === 14 && z === -11) ? [{ y: 64, name: 'iron_block' }] : []),
     ...(z === -12 && [3, 9, 13].includes(x) ? [{ y: 65, name: 'beacon' }] : []),
     ...(z === -12 && x === 3 ? [{ y: 70, name: 'red_stained_glass' }] : []),
-    ...(z === -12 && x === 9 ? [{ y: 80, name: 'stone' }] : [])
+    ...(z === -12 && x === 9 ? [{ y: 80, name: 'stone' }] : []),
+    // a chorus plant on end stone, branching east and west two up, a flower on each branch and on the trunk
+    ...(x === -10 && z === 2 ? [{ y: 64, name: 'end_stone' }, { y: 65, name: 'chorus_plant' }, { y: 66, name: 'chorus_plant' }, { y: 67, name: 'chorus_flower' }] : []),
+    ...((x === -11 || x === -9) && z === 2 ? [{ y: 66, name: 'chorus_plant' }, { y: 67, name: 'chorus_flower' }] : []),
+    // a weeping vine hanging three long, a vine under a ceiling, redstone climbing a step
+    ...(x === -12 && z === 5 ? [{ y: 66, name: 'weeping_vines' }, { y: 67, name: 'weeping_vines' }, { y: 68, name: 'weeping_vines' }, { y: 69, name: 'netherrack' }] : []),
+    ...(x === -12 && z === 8 ? [{ y: 66, name: 'vine' }, { y: 67, name: 'stone' }] : []),
+    ...(x === -12 && z === 10 ? [{ y: 64, name: 'redstone_wire' }] : []),
+    ...(x === -11 && z === 10 ? [{ y: 64, name: 'stone' }, { y: 65, name: 'redstone_wire' }] : [])
   ])
   m.client.emit('add_entity', { runtime_id: 902n, unique_id: -902n, entity_type: 'minecraft:cow', position: { x: -2.5, y: 64, z: 4.5 }, yaw: 90, metadata: [] })
   // a banner and a head, with their own data (what colour, which way); a desert librarian and a zombie villager
@@ -83,6 +91,11 @@ const blocks = d => {
   check('… walls join', /east=low/.test(st('-6,64,-12')) && /west=low/.test(st('-5,64,-12')), `${st('-6,64,-12')} · ${st('-5,64,-12')}`)
   check('… a double chest\'s halves, a potted poppy, the bed\'s colour', /pair=(left|right)/.test(st('10,64,4')) && /pair=(left|right)/.test(st('11,64,4')) && st('10,64,4') !== st('11,64,4') && st('10,64,6') === 'potted_poppy' && /^blue_bed\[/.test(st('10,64,8')), [st('10,64,4'), st('11,64,4'), st('10,64,6'), st('10,64,8')].join(' · '))
   check('… tripwire joins the one beside it', /east=true/.test(st('9,64,11')) && /west=true/.test(st('10,64,11')), `${st('9,64,11')} · ${st('10,64,11')}`)
+  const on = at => ['down', 'east', 'north', 'south', 'up', 'west'].filter(d => new RegExp(`[\\[,]${d}=true`).test(st(at))).join(' ')
+  check('… a chorus plant: down to the end stone, up the trunk, out to both branches and up to their flowers',
+    on('-10,65,2') === 'down up' && on('-10,66,2') === 'down east up west' && on('-11,66,2') === 'east up' && on('-9,66,2') === 'up west', ['-10,65,2', '-10,66,2', '-11,66,2', '-9,66,2'].map(on).join(' | '))
+  check('… weeping vines: the tip at the bottom, stalk above; a vine under a block lies on it', /^weeping_vines(\[|$)/.test(st('-12,66,5')) && st('-12,67,5') === 'weeping_vines_plant' && on('-12,66,8') === 'up', [st('-12,66,5'), st('-12,67,5'), st('-12,66,8')].join(' · '))
+  check('… redstone climbs to the wire on the block beside it', /east=up/.test(st('-12,64,10')) && /west=side/.test(st('-11,65,10')), `${st('-12,64,10')} · ${st('-11,65,10')}`)
   check('lead: the tied cow to its knot (the let-off one not)', d.leads.length === 1 && d.leads[0][0] === -5.5 && d.leads[0][3] === -7.5 && Math.abs(d.leads[0][4] - 64.775) < 0.01, JSON.stringify(d.leads))
   const beam = d.beacons.find(x => x.x === 3)
   check('beacon: only the one on a whole base with open sky; red from the glass up', d.beacons.length === 1 && !!beam && beam.parts.length === 2 && beam.parts[0][0] === 66 && beam.parts[0][1] === 0 && beam.parts[1][0] === 70 && beam.parts[1][1] === 0xb02e26 && beam.top === 320, JSON.stringify(d.beacons))
@@ -127,6 +140,11 @@ const blocks = d => {
     const chest = M.blockModel('chest[facing=north,pair=left,type=right,waterlogged=false]').quads
     const frame = M.blockModel(M.stateString(M.javaState({ name: 'minecraft:frame', states: { facing_direction: { value: 3 } } }))).quads
     check('models: half a double chest reaches to the side, an item frame is a thin panel on its wall', Math.max(...chest.flatMap(q => [q.p[0], q.p[3]])) === 1 && chest.every(x => /normal_left/.test(x.t) && fs.existsSync(fileOf(x.t))) && frame.every(x => [2, 5, 8, 11].every(i => x.p[i] <= 0.1) && fs.existsSync(fileOf(x.t))), `${chest.length} ${frame.length}`)
+  }
+  {
+    const faces = (n, bits) => { const j = M.javaState({ name: `minecraft:${n}`, states: { huge_mushroom_bits: { value: bits } } }); return `${j.name}:${Object.keys(j.props).filter(k => j.props[k] === 'true').join(' ')}` }
+    check('models: mushroom blocks show their cap and stem where the game does', faces('red_mushroom_block', 1) === 'red_mushroom_block:north up west' && faces('mushroom_stem', 10) === 'mushroom_stem:east north south west' && faces('brown_mushroom_block', 15) === 'mushroom_stem:down east north south up west' && faces('brown_mushroom_block', 0) === 'brown_mushroom_block:', [faces('red_mushroom_block', 1), faces('mushroom_stem', 10)].join(' · '))
+    check('… a joined chorus plant has its arms', M.blockModel('chorus_plant[down=true,east=true,north=false,south=false,up=true,west=true]').quads.length > M.blockModel('chorus_plant[down=false,east=false,north=false,south=false,up=false,west=false]').quads.length, 'chorus')
   }
   {
     const head = st => M.blockModel(st).quads
