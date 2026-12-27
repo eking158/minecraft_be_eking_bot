@@ -383,7 +383,8 @@
         <h2>지도</h2>
         <span class="cdtabs mapMode"><button type="button" data-mode="2d" class="on">2D</button><button type="button" data-mode="3d" title="입체 지도: 본 땅 전체는 지형으로, 고른 봇 주변은 실제 블록으로. 3D 그리는 프로그램(three.js)을 인터넷에서 받고, 3초마다 주변 블록을 새로 받아요">3D</button></span>
         <label class="only3d" title="봇 주변 몇 블록까지 실제 블록·몹으로 볼지 (그 밖은 지형). 넓을수록 처음 받는 데 오래 걸리고 무거워요 (휴대폰은 32 이하 권장). 위아래는 32까지 16블록, 48은 24, 64는 32, 96부터 48블록">반경 <select id="v3dRadius"><option>16</option><option selected>24</option><option>32</option><option>48</option><option>64</option><option>96</option><option>128</option></select> 블록</label>
-        <label class="only3d" title="봇·몹·플레이어의 위치·방향·체력을 새로 받는 간격 (블록은 3초마다, 바뀐 것만). 앞의 답이 와야 다시 물어서, 느린 연결에서는 그만큼 천천히 받아요">갱신 <select id="v3dRate"><option value="0.1">0.1초</option><option value="0.25">0.25초</option><option value="0.5">0.5초</option><option value="1">1초</option><option value="3">3초</option></select></label>
+        <label class="only3d" title="봇·몹·플레이어의 위치·방향·체력을 새로 받는 간격 (블록은 옆의 블록 간격). 앞의 답이 와야 다시 물어서, 느린 연결에서는 그만큼 천천히 받아요">갱신 <select id="v3dRate"><option value="0.1">0.1초</option><option value="0.25">0.25초</option><option value="0.5">0.5초</option><option value="1">1초</option><option value="3">3초</option></select></label>
+        <label class="only3d" title="봇 주변의 블록을 새로 받는 간격 (바뀐 것만 받아요). 짧을수록 블록이 바뀌는 게 빨리 보이지만, 바뀔 때마다 다시 그려서 무거워요. 지형은 3초마다">블록 <select id="v3dBlockRate"><option value="0.1">0.1초</option><option value="0.25">0.25초</option><option value="0.5">0.5초</option><option value="1">1초</option><option value="3" selected>3초</option><option value="10">10초</option></select></label>
         <button type="button" id="v3dFull" class="only3d">전체 화면</button>
         <span class="sub only3d" id="v3dInfo"></span>
         <select id="wmWorld" title="서버 월드"></select>
@@ -3335,7 +3336,7 @@ async function v3dPace () {
   await v3dAsk()
   setTimeout(v3dPace, Math.max(10, Number($('v3dRate').value) * 1000 - (performance.now() - start)))
 }
-// the slow half, every 3 s: each bot's new or changed blocks, and the terrain round where the camera looks
+// the slow half, at its own chosen pace: each bot's new or changed blocks
 async function v3dLoad () {
   if (!v3d.on || !v3d.three || v3d.busy || document.hidden || !v3d.live || !v3d.origin) return
   v3d.busy = true
@@ -3360,7 +3361,7 @@ async function v3dLoad () {
     const was = v3d.blocks; const boxes = bots.map(b => b.me)
     const moved = !was || was.r !== r || was.boxes.length !== boxes.length || boxes.some((b, i) => Math.abs(was.boxes[i].x - b.x) + Math.abs(was.boxes[i].y - b.y) + Math.abs(was.boxes[i].z - b.z) > 8)
     if (changed || moved) await v3dBuild(boxes, r, v3dRy(r))
-    v3dCut(); v3dTerrain()
+    v3dCut()
     const beacons = [...new Map(bots.flatMap(b => b.beacons).map(b => [`${b.x},${b.y},${b.z}`, b])).values()]
     const sig = JSON.stringify(beacons)
     if (sig !== v3d.beamSig) {
@@ -3370,6 +3371,13 @@ async function v3dLoad () {
     }
   } catch (err) { $('v3dInfo').textContent = `받지 못했어요: ${err.message}` } finally { v3d.busy = false }
 }
+// … again and again like the fast half (one round of requests at a time)
+async function v3dBlockPace () {
+  const start = performance.now()
+  if (Date.now() >= selectHold) await v3dLoad()
+  setTimeout(v3dBlockPace, Math.max(10, Number($('v3dBlockRate').value) * 1000 - (performance.now() - start)))
+}
+
 // 2D / 3D (remembered; 3D loads and asks for blocks only while it is chosen)
 function setMapMode (mode) {
   v3d.on = mode === '3d'
@@ -3389,8 +3397,11 @@ $('v3dRate').addEventListener('change', () => { try { localStorage.setItem('v3dR
 $('v3dFull').addEventListener('click', () => $('v3dBox').requestFullscreen?.().catch(() => {}))
 // (where the map is: the map tab, or a bot's own page without a manager)
 try { if (localStorage.getItem('mapMode') === '3d' && (MAP_ONLY || (!currentBot && !HOST_ONLY))) setMapMode('3d') } catch {}
-v3dPace()
-setInterval(() => { if (Date.now() >= selectHold) v3dLoad() }, 3000)
+try { $('v3dBlockRate').value = localStorage.getItem('v3dBlockRate') || '3' } catch {}
+if (!$('v3dBlockRate').value) $('v3dBlockRate').value = '3'
+$('v3dBlockRate').addEventListener('change', () => { try { localStorage.setItem('v3dBlockRate', $('v3dBlockRate').value) } catch {} })
+v3dPace(); v3dBlockPace()
+setInterval(() => { if (v3d.on && v3d.three && v3d.origin && !document.hidden && Date.now() >= selectHold) v3dTerrain() }, 3000) // (the terrain: every 3 s whatever the blocks' pace)
 </script>
 </body>
 </html>
