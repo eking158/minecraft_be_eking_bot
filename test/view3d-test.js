@@ -125,6 +125,13 @@ const blocks = d => {
   const found = await Promise.all(pictures.map(async t => (await fetch(`http://127.0.0.1:18310/${t}`)).ok))
   check('… each has a model on a limb, and every picture it uses is there', worn.every(q => q?.length && q.every(x => x.b)) && found.every(Boolean), `${worn.map(q => q?.length)} ${pictures.filter((_, i) => !found[i])}`)
   check('… the player model says which limb each face is on', [...new Set((await model('player~~0')).map(x => x.b))].sort().join() === 'body,head,leftArm,leftLeg,rightArm,rightLeg')
+  // what the bot is doing with its arms, and where it looks (the 3D view's animation)
+  const st0 = global.__botState
+  Object.assign(st0, { swungAt: Date.now(), shieldUp: true, bow: { slot: 0, startedAt: Date.now() }, eat: { slot: 0 } }); st0.me.pitch = 32.4
+  const doing = (await live()).me
+  Object.assign(st0, { swungAt: 0, shieldUp: false, bow: null, eat: null }); st0.me.pitch = 0
+  const idle = (await live()).me
+  check('animation: swinging, drawing, shield, eating and the look up or down; nothing when idle', doing.act.join() === 'swing,bow,shield,eat' && doing.pitch === 32 && idle.act.length === 0, `${doing.act} ${doing.pitch} / ${idle.act}`)
   // what the page has isn't sent again; a changed block or block data sends its section
   const same = (await get(`?r=12&have=${d.have}`)).d
   check('… asked again with what we have: the same keys, no blocks', same.keys.length === d.keys.length && Object.keys(same.data).length === 0, `${Object.keys(same.data).length} sent`)

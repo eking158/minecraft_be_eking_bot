@@ -3092,13 +3092,13 @@ const V3D_JOINTS = { body: [0, 0], head: [0, 24], rightArm: [5, 22], leftArm: [-
 // a player with its skin and gear ({ head, chest, legs, feet, hand, off: item names }), limbs that can be moved
 async function v3dPlayer (skin, gear = {}) {
   const T = v3d.three; const root = new T.THREE.Group(); const limbs = {}
-  for (const [name, [x, y]] of Object.entries(V3D_JOINTS)) { limbs[name] = new T.THREE.Group(); limbs[name].position.set(x / 16, y / 16, 0); root.add(limbs[name]) }
+  for (const [name, [x, y]] of Object.entries(V3D_JOINTS)) { limbs[name] = new T.THREE.Group(); limbs[name].position.set(x / 16, y / 16, 0); limbs[name].rotation.order = 'YXZ'; root.add(limbs[name]) } // (YXZ: raised first, then turned inward)
   const shapes = await Promise.all([
     v3dShape('mc/model/entity/player~~0.json?limbs', { skin, limbs: true }), // (?limbs: not the copy a browser kept from before the limbs were told)
     ...Object.entries(gear).map(([slot, item]) => v3dShape(`mc/model/entity/${encodeURIComponent(`gear~${slot}.${item}~0`)}.json`, { limbs: true }))
   ])
   for (const part of shapes.flatMap(s => s || [])) {
-    const joint = limbs[part.limb]; const mesh = new T.THREE.Mesh(part.geometry, part.materials)
+    const joint = limbs[part.limb] || limbs.body; const mesh = new T.THREE.Mesh(part.geometry, part.materials) // (a manager not yet restarted names no limbs: it stands still)
     mesh.position.copy(joint.position).negate(); joint.add(mesh)
   }
   root.userData.top = 2; root.userData.limbs = limbs
@@ -3272,11 +3272,32 @@ function v3dReset () {
   camera.position.copy(controls.target).add(new THREE.Vector3(...(b ? [-18, 21, 18] : [-60, 89, 60])))
   v3dCut(); v3dTerrain()
 }
+// a player's limbs: walking by how fast it goes, the head up or down, and what a bot is doing with its arms
+// (act, from the bot: swing = hitting or mining, bow drawn, shield up, eat). Forward is +x turn; inward is +y for the right arm
+function v3dPose (e, now, dt) {
+  const { head, rightArm, leftArm, rightLeg, leftLeg } = e.model.userData.limbs
+  const speed = now - e.t0 < e.dur * 1.25 ? Math.hypot(e.to.x - e.from.x, e.to.z - e.from.z) / (e.dur / 1000) : 0
+  e.stride += (Math.min(1, speed / 4.3) - e.stride) * Math.min(1, dt / 150) // (a walk is 4.3 blocks a second)
+  if (e.stride > 0.02) e.phase += dt / 1000 * 10
+  const step = Math.sin(e.phase) * e.stride
+  rightLeg.rotation.x = step; leftLeg.rotation.x = -step
+  let right = [-step * 0.8, 0]; let left = [step * 0.8, 0]
+  const does = a => e.act.includes(a)
+  if (does('shield')) left = [0.9, -0.5]
+  if (does('swing')) right = [1 + 0.7 * Math.sin(now / 50), 0.2]
+  if (does('eat')) right = [1.6 + 0.12 * Math.sin(now / 35), 0.6]
+  if (does('bow')) { right = [1.57, 0.1]; left = [1.57, -0.5] }
+  rightArm.rotation.set(right[0], right[1], 0); leftArm.rotation.set(left[0], left[1], 0)
+  head.rotation.x = -e.pitch * Math.PI / 180
+}
 // each frame: the figures glide to where the last answer put them, and the camera goes with the followed bot (what you
 // turned or moved it by stays)
 function v3dMove () {
-  const now = performance.now()
-  for (const e of v3d.ents.values()) e.g.position.lerpVectors(e.from, e.to, Math.min(1, (now - e.t0) / e.dur))
+  const now = performance.now(); const dt = Math.min(100, now - (v3d.movedAt || now)); v3d.movedAt = now
+  for (const e of v3d.ents.values()) {
+    e.g.position.lerpVectors(e.from, e.to, Math.min(1, (now - e.t0) / e.dur))
+    if (e.model?.userData.limbs) v3dPose(e, now, dt)
+  }
   const name = v3dFollowed()?.name ?? null; const e = name != null && v3d.ents.get(`b:${name}`)
   if (!e) return
   const { camera, controls } = v3d.three
@@ -3290,8 +3311,8 @@ function v3dFigure (key, p, look, make, tag, dur) {
   const { THREE, scene } = v3d.three; const O = v3d.origin
   const to = new THREE.Vector3(p.x - O.x, p.y - O.y, p.z - O.z)
   let e = v3d.ents.get(key)
-  if (!e) { e = { g: new THREE.Group(), from: to.clone(), to, t0: 0, dur, look: null, model: null, tag: null, tagKey: '' }; e.g.position.copy(to); scene.add(e.g); v3d.ents.set(key, e) }
-  e.from.copy(e.g.position.distanceTo(to) > 16 ? to : e.g.position); e.to = to; e.t0 = performance.now(); e.dur = dur; e.yaw = p.yaw || 0
+  if (!e) { e = { g: new THREE.Group(), from: to.clone(), to, t0: 0, dur, look: null, model: null, tag: null, tagKey: '', stride: 0, phase: 0 }; e.g.position.copy(to); scene.add(e.g); v3d.ents.set(key, e) }
+  e.from.copy(e.g.position.distanceTo(to) > 16 ? to : e.g.position); e.to = to; e.t0 = performance.now(); e.dur = dur; e.yaw = p.yaw || 0; e.act = p.act || []; e.pitch = p.pitch || 0
   const place = () => {
     if (e.model && !e.model.isSprite) e.model.rotation.y = Math.PI - e.yaw * Math.PI / 180
     if (e.tag) e.tag.position.y = (e.model?.userData.top ?? 1.8) + 0.2
