@@ -914,7 +914,7 @@ async function refresh () {
   list($('nearby'), (b?.nearby || []).sort((x, y) => x.distance - y.distance).map(p => [p.name, `${p.biome ? p.biome + ' · ' : ''}${p.distance}m`]), '근처에 아무도 없어요')
   $('biome').textContent = b?.biome ? `바이옴: ${b.biome.ko}` : ''
   const cb = b?.combat, st = d.settings || {}
-  const f = d.fish
+  const f = b?.fish
   $('fishState').textContent = !f ? '–' : f.on ? `낚시 중 · 던진 횟수 ${f.casts}` : f.why ? `멈춤: ${f.why}` : '안 하는 중'
   $('fishCaught').textContent = !f ? '' : `${f.total ? `낚은 것 ${f.total}개: ${f.caught.map(c => `${c.name}${c.count > 1 ? ` x${c.count}` : ''}`).join(', ')}` : '낚은 것 없음'} · 낚싯대 ${f.rod == null ? '없음' : `내구도 ${f.rod}%`}`
   $('fishStart').disabled = !d.connected || !!f?.on; $('fishStop').disabled = !f?.on
