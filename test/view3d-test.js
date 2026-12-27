@@ -135,6 +135,17 @@ const blocks = d => {
   // the arrow's shaft has its picture (faces whose size isn't given take the face's)
   const flat = (await model('arrow~~0')).filter(q => new Set(q.u.filter((_, i) => i % 2 === 0)).size < 2 || new Set(q.u.filter((_, i) => i % 2 === 1)).size < 2)
   check('the arrow model: every face shows a part of its picture', flat.length === 0, `${flat.length} flat`)
+  // the maps' clock: the world's time and the sky (no rain in the dry, snow in the cold)
+  const st1 = global.__botState; const biomes = st1.world.registry.biomesByName
+  const skyAt = async (biome, rain, thunder = false) => {
+    const was = st1.world.biomeAt.bind(st1.world); st1.world.biomeAt = () => ({ name: biome })
+    Object.assign(st1, { time: 37500, weather: { rain, thunder } })
+    const me = (await live()).me; st1.world.biomeAt = was
+    return me
+  }
+  const skies = [(await skyAt('plains', false)).sky, (await skyAt('plains', true)).sky, (await skyAt('plains', true, true)).sky, (await skyAt('desert', true)).sky, (await skyAt('ice_plains', true)).sky]
+  const timed = await skyAt('desert', false)
+  check('clock: the time, and clear / rain / thunder / cloudy in a desert / snow in the cold', skies.join() === 'clear,rain,thunder,cloudy,snow' && Math.abs(timed.time - 37500) < 40 && !!biomes.desert, `${skies} ${timed.time}`)
   // what the page has isn't sent again; a changed block or block data sends its section
   const same = (await get(`?r=12&have=${d.have}`)).d
   check('… asked again with what we have: the same keys, no blocks', same.keys.length === d.keys.length && Object.keys(same.data).length === 0, `${Object.keys(same.data).length} sent`)

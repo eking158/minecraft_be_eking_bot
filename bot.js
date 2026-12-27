@@ -2630,7 +2630,18 @@ async function start () {
   // ---- what the terminal, reminders and web page use ----
   // a mob / our own numbers as the page is told them (the map and the 3D view)
   const mobView = m => { const t = shortName(m.type); const v = mobVariant(m); return { u: m.uid, type: t, ko: v?.ko || MOB_KO.get(t) || OTHER_MOB_KO[t] || t, ...(v?.key != null ? { variant: v.key } : {}), ...(v?.biome ? { biome: v.biome } : {}), kind: HOSTILE_IDS.includes(t) ? 'hostile' : MOB_KO.has(t) ? 'neutral' : 'animal', named: !!m.named, ...(t === 'wither' && m.health != null ? { hp: Math.round(m.health), maxHp: Math.round(m.maxHealth || 600) } : {}) } }
-  const myNumbers = () => ({ yaw: state.me.yaw || 0, health: state.me.health ?? null, maxHealth: state.me.maxHealth ?? 20, hunger: state.me.hunger ?? null, air: airBubbles(), effects: [...(state.me.effects || new Map())].filter(([, e]) => e.until > Date.now()).map(([id]) => id), name: myName() })
+  // the world's time and the sky where we stand (rain falls as snow in the cold, not at all in the dry): the maps' clock
+  const skyNow = () => {
+    if (state.time == null) return {}
+    let sky = state.weather.thunder ? 'thunder' : state.weather.rain ? 'rain' : 'clear'
+    if (sky !== 'clear') {
+      const b = state.world?.registry?.biomesByName?.[biomeOf(state.me.pos)?.name]
+      if (b?.has_precipitation === false) sky = 'cloudy'
+      else if (b && b.temperature < 0.15) sky = 'snow'
+    }
+    return { time: Math.floor(state.time), sky }
+  }
+  const myNumbers = () => ({ ...skyNow(), yaw: state.me.yaw || 0, health: state.me.health ?? null, maxHealth: state.me.maxHealth ?? 20, hunger: state.me.hunger ?? null, air: airBubbles(), effects: [...(state.me.effects || new Map())].filter(([, e]) => e.until > Date.now()).map(([id]) => id), name: myName() })
   const api = {
     nearestChest: () => (state.me.pos ? nearestChest(6) : null),
     nearestPortal: () => nearestPortal(8),

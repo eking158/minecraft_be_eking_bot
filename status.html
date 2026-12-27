@@ -2492,6 +2492,51 @@ function skinFace (name) {
 }
 // Bedrock effect numbers → the game's effect icon (mc/tex/mob_effect/<name>.png)
 const EFFECT_ICON = { 1: 'speed', 2: 'slowness', 3: 'haste', 4: 'mining_fatigue', 5: 'strength', 6: 'instant_health', 7: 'instant_damage', 8: 'jump_boost', 9: 'nausea', 10: 'regeneration', 11: 'resistance', 12: 'fire_resistance', 13: 'water_breathing', 14: 'invisibility', 15: 'blindness', 16: 'night_vision', 17: 'hunger', 18: 'weakness', 19: 'poison', 20: 'wither', 21: 'health_boost', 22: 'absorption', 23: 'saturation', 24: 'levitation', 25: 'poison', 26: 'conduit_power', 27: 'slow_falling', 28: 'bad_omen', 29: 'hero_of_the_village', 30: 'darkness' }
+// the game's clock at the top middle of the map, with the day, the time and the sky where the focused bot stands
+const SKY_KO = { clear: '맑음', cloudy: '흐림', rain: '비', snow: '눈', thunder: '뇌우' }
+// 8×8 pictures of the sky: y sun, m moon, c cloud, d dark cloud, b drop, w flake, z bolt
+const SKY_ART = {
+  sun: ['...y....', '.y...y..', '..yyy...', 'y.yyy.y.', '..yyy...', '.y...y..', '...y....', '........'],
+  moon: ['..mmm...', '.mm.....', 'mm......', 'mm......', 'mm......', '.mm...m.', '..mmmm..', '........'],
+  cloudy: ['........', '..ccc...', '.ccccc..', '.cccccc.', 'cccccccc', 'cccccccc', '........', '........'],
+  rain: ['..ccc...', '.cccccc.', 'cccccccc', 'cccccccc', '........', '.b..b..b', 'b..b..b.', '........'],
+  snow: ['..ccc...', '.cccccc.', 'cccccccc', 'cccccccc', '........', 'w..w..w.', '.w..w..w', '........'],
+  thunder: ['..ddd...', '.dddddd.', 'dddddddd', 'dddddddd', '...zz...', '..zz....', '...z....', '..z.....']
+}
+const SKY_RGB = { y: '#ffd83d', m: '#e8edf7', c: '#d8dde6', d: '#8b93a3', b: '#4da3ff', w: '#ffffff', z: '#ffe45e' }
+function drawClock (ctx, dpr) {
+  const s = MV.sky; if (s?.time == null) return
+  const t = s.time % 24000; const day = Math.floor(s.time / 24000) + 1
+  const hh = String(Math.floor((t / 1000 + 6) % 24)).padStart(2, '0'); const mm = String(Math.floor(t % 1000 * 60 / 1000)).padStart(2, '0')
+  // the clock item's 64 pictures: the first has the sun at the top (noon, 6000)
+  const frame = Math.round(((t - 6000 + 24000) % 24000) / 24000 * 64) % 64
+  const night = t >= 13000 && t < 23000
+  const sky = s.sky === 'clear' ? (night ? 'moon' : 'sun') : s.sky
+  const size = 40 * dpr; const px = dpr * 1.5; const icon = 8 * px
+  ctx.save(); ctx.imageSmoothingEnabled = false; ctx.font = `${9 * dpr}px Galmuri11, sans-serif`; ctx.textBaseline = 'alphabetic'
+  const when = `${day}일째 ${hh}:${mm}`; const name = SKY_KO[s.sky] || ''
+  const w = Math.max(size, ctx.measureText(when).width, icon + 3 * dpr + ctx.measureText(name).width) + 10 * dpr
+  const h = size + 13 * dpr + icon + 9 * dpr; const cx = Math.round(ctx.canvas.width / 2); const top = 6 * dpr
+  ctx.fillStyle = 'rgba(0,0,0,.65)'; ctx.fillRect(cx - w / 2, top, w, h)
+  const im = img(`mc/item/clock_${String(frame).padStart(2, '0')}.png`)
+  if (im) ctx.drawImage(im, cx - size / 2, top + 2 * dpr, size, size)
+  ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.fillText(when, cx, top + size + 12 * dpr)
+  // the sky: its picture and name, centred under the time
+  const lw = icon + 3 * dpr + ctx.measureText(name).width; const x0 = Math.round(cx - lw / 2); const y0 = Math.round(top + size + 16 * dpr)
+  ;(SKY_ART[sky] || []).forEach((row, j) => [...row].forEach((c, i) => { if (SKY_RGB[c]) { ctx.fillStyle = SKY_RGB[c]; ctx.fillRect(x0 + i * px, y0 + j * px, Math.ceil(px), Math.ceil(px)) } }))
+  ctx.fillStyle = '#fff'; ctx.textAlign = 'left'; ctx.fillText(name, x0 + icon + 3 * dpr, y0 + icon - 2 * dpr)
+  ctx.restore()
+}
+// the focused bot's time and sky (its own fast answer, a few blocks round is enough): every 2 s while a map shows
+async function loadSky () {
+  if (document.hidden || !mapShown() || (!MAP_ONLY && noBotPage())) return
+  const managed = location.pathname.startsWith('/map/'); const bot = managed ? $('mapFollowBot').value : ''
+  if (managed && !bot) return
+  let sky = null
+  try { const r = await fetch(`${bot ? `/b/${encodeURIComponent(bot)}/` : ''}api/entities3d?r=8`, { cache: 'no-store' }); if (r.ok) sky = (await r.json()).me || null } catch {}
+  MV.sky = sky
+  requestDraw(); if (v3d.on) v3dHud(v3d.live)
+}
 // a click on a bot's box there picks that bot (2D: the map goes to it and follows; 3D: the camera does)
 const botHit = (cv, e) => {
   const r = cv.getBoundingClientRect(); const k = cv.width / r.width; const x = (e.clientX - r.left) * k; const y = (e.clientY - r.top) * k
@@ -2679,6 +2724,7 @@ function drawMap () {
   const others = MV.others && MV.others.world === MV.world && MV.others.dim === MV.dim ? MV.others : null
   if (others) { entities(others); for (const b of others.bots) if (!MAP_ONLY || (b.online && b.x != null && b.world === MV.world && b.dim === MV.dim)) arrow(b.x, b.z, b.yaw, MAP_ONLY ? '#ffffff' : '#facc15', b.name) }
   bossBars([...(m && sameWorld() ? m.mobs || [] : []), ...(others?.mobs || [])], ctx, dpr)
+  drawClock(ctx, dpr)
   if (MAP_ONLY) botBars((MV.botStats || []).filter(b => b.online && b.health != null), ctx, dpr)
   if (MAP_ONLY) return // (every bot is in others there)
   const steve = img('mc/tex/' + FACES.player[0])
@@ -2712,7 +2758,7 @@ $('wmRoad').onchange = () => { MV.road = $('wmRoad').checked; saveView(); reques
 $('wmDim').onchange = () => { MV.dim = $('wmDim').value; showRoadBox(); MV.follow = false; $('mapFollow').checked = false; MV.centered = false; loadMeta() }
 $('wmWorld').onchange = () => { MV.world = $('wmWorld').value; MV.follow = false; $('mapFollow').checked = false; MV.centered = false; placesShown = null; chestsShown = null; loadMeta(); loadLists(); if (MAP_ONLY) saveView() }
 $('mapFollow').onchange = () => { MV.follow = $('mapFollow').checked; saveView(); if (MV.follow) { if (!MAP_ONLY) MV.world = MV.meta?.current || MV.world; loadMap(); loadMeta() } }
-$('mapFollowBot').onchange = () => { MV.follow = true; $('mapFollow').checked = true; saveView(); loadMap() }
+$('mapFollowBot').onchange = () => { MV.follow = true; $('mapFollow').checked = true; saveView(); loadMap(); loadSky() }
 $('mapOn').addEventListener('change', loadMap)
 $('mapRadius').addEventListener('change', () => { try { localStorage.setItem('mapRadius', $('mapRadius').value) } catch {} requestDraw(); loadMap() })
 try { const v = localStorage.getItem('mapRadius'); if (v && [...$('mapRadius').options].some(o => o.value === v)) $('mapRadius').value = v } catch {}
@@ -2980,6 +3026,7 @@ $('mobTotalBtn').onclick = showMobTotal
 $('mtClose').onclick = () => $('mobTotalDlg').close()
 
 loadMeta(); loadMap()
+setInterval(() => { if (Date.now() >= selectHold) loadSky() }, 2000); setTimeout(loadSky, 900)
 setInterval(() => { if (Date.now() >= selectHold) loadMap() }, 2000); setInterval(() => { if (Date.now() >= selectHold) loadMeta() }, 3000)
 
 // ---- 3D view: the blocks round this bot that show a face (api/voxels), three.js from the CDN when switched on ----
@@ -3393,6 +3440,7 @@ function v3dHud (d) {
   const ctx = cv.getContext('2d'); ctx.clearRect(0, 0, w, h); ctx.imageSmoothingEnabled = false
   if (!d) return
   bossBars(d.mobs, ctx, dpr)
+  drawClock(ctx, dpr)
   botBars(d.bots.filter(b => b.me.health != null).map(b => ({ ...b.me, name: b.name || b.me.name })), ctx, dpr)
 }
 // one fast answer: ask, then draw it (the view set anew when the world or dimension shown has changed)
