@@ -657,11 +657,12 @@ function startWeb () {
   function proxy (bot, target, req, res, sendJson) {
     if (!bot.ready()) return sendJson(503, { error: `'${bot.alias}' 봇 프로그램이 ${bot.want ? '켜지는 중이에요' : '꺼져 있어요'}`, stopped: true })
     const headers = { 'x-bot-key': bot.key }
-    for (const h of ['content-type', 'content-length']) if (req.headers[h]) headers[h] = req.headers[h]
+    for (const h of ['content-type', 'content-length', 'accept-encoding']) if (req.headers[h]) headers[h] = req.headers[h]
+    if (!target.startsWith('/api/voxels')) delete headers['accept-encoding'] // (only the 3D view's answers are packed; the status is read here)
     const isStatus = target.startsWith('/api/status')
     const preq = http.request({ host: '127.0.0.1', port: bot.port, path: target, method: req.method, headers }, pres => {
       if (!isStatus || pres.statusCode !== 200) {
-        res.writeHead(pres.statusCode, { 'content-type': pres.headers['content-type'] || 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+        res.writeHead(pres.statusCode, { 'content-type': pres.headers['content-type'] || 'application/json; charset=utf-8', 'cache-control': 'no-store', ...(pres.headers['content-encoding'] ? { 'content-encoding': pres.headers['content-encoding'] } : {}) })
         return pres.pipe(res)
       }
       let body = ''

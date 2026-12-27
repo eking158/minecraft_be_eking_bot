@@ -13,7 +13,8 @@ const bedrockAuth = require('bedrock-protocol/src/client/auth')
 const { title: xboxTitle } = require('bedrock-protocol/src/client/xboxSession')
 const { XboxClient } = require('prismarine-xbox-services')
 const { World, isAirLike } = require('./world')
-const { surfaceVoxels } = require('./voxels') // (the web page's 3D view)
+const zlib = require('zlib')
+const { voxelSections, beacons } = require('./voxels') // (the web page's 3D view)
 const RoadMap = require('./worldmap') // (the nether road's blocks: a setting; the page's live map shows the road too)
 const { ROAD_Y } = RoadMap
 const { Brain, Tracked, Job, Phases } = require('./brain')
@@ -1949,6 +1950,7 @@ async function start () {
       if (m.key === 'variant') mob.variant = Number(m.value) // (a villager's profession)
       if (m.key === 'mark_variant') mob.markVariant = Number(m.value)
       if (m.key === 'color') mob.color = Number(m.value) // (a sheep's wool)
+      if (m.key === 'lead_holder_eid') mob.leadHolder = String(m.value) // (the unique id of who holds its lead; -1: nobody)
       if (m.key === 'boundingbox_width' && Number(m.value) > 0) mob.width = Number(m.value) // (slimes, magma cubes: their size)
       if (m.key === 'boundingbox_height' && Number(m.value) > 0) mob.height = Number(m.value)
       if (m.key === 'owner_eid') mob.owned = m.value !== undefined && String(m.value) !== '-1' && String(m.value) !== '0'
@@ -2710,18 +2712,31 @@ async function start () {
         doing: idleText(brain.describe())
       }
     },
-    // the 3D view (status.html "3D 주변"): the blocks you could see in a box round us (r ≤ 32 across, 16 up and down) plus
-    // who and what is round, with the way they face
-    voxels: radius => {
-      const v = api.mapView(radius, false); if (!v) return null
-      const r = Math.max(4, Math.min(32, Math.round(Number(radius)) || 24))
+    // the 3D view (status.html "3D 주변"): the blocks you could see round us (r ≤ 128 across; up and down half that, 16…48)
+    // plus who and what is round, with the way they face, leads and beacon beams. → the answer's JSON text
+    voxels: async (radius, have) => {
+      const r = Math.max(8, Math.min(128, Math.round(Number(radius)) || 24))
+      const c = api.mapView(r, false); if (!c) return null
+      const blocks = await voxelSections(state.world, c.center.x, c.me.y, c.center.z, r, Math.max(16, Math.min(48, Math.round(r / 2))), have)
+      const v = api.mapView(r, false); if (!v) return null // (again: that took a while, in slices)
       const all = new Map([...state.mobs.values()].map(m => [m.uid, m]))
-      // (a zombie villager's clothes too: the map names only villagers by theirs)
-      const clothes = x => x && shortName(x.type) === 'zombie_villager_v2' ? { variant: VARIANT_OF.villager_v2[x.variant], biome: VILLAGER_BIOMES[x.markVariant] } : {}
-      const mobs = v.mobs.map(m => ({ ...m, ...clothes(all.get(m.u)), yaw: all.get(m.u)?.yaw || 0, baby: !!all.get(m.u)?.baby }))
-      const things = [...state.mobs.values()].filter(m => NOT_A_MOB.test(shortName(m.type)) && Math.abs(m.pos.x - v.center.x) <= r && Math.abs(m.pos.z - v.center.z) <= r)
+      // (a zombie villager's clothes too: the map names only villagers by theirs; a slime's size)
+      const extra = x => !x ? {} : shortName(x.type) === 'zombie_villager_v2' ? { variant: VARIANT_OF.villager_v2[x.variant], biome: VILLAGER_BIOMES[x.markVariant] } : /slime|magma_cube/.test(x.type) && x.width ? { size: x.width } : {}
+      const mobs = v.mobs.map(m => ({ ...m, ...extra(all.get(m.u)), yaw: all.get(m.u)?.yaw || 0, baby: !!all.get(m.u)?.baby }))
+      const near = p => Math.abs(p.x - v.center.x) <= r && Math.abs(p.z - v.center.z) <= r
+      const things = [...state.mobs.values()].filter(m => NOT_A_MOB.test(shortName(m.type)) && near(m.pos))
         .slice(0, 200).map(m => ({ type: shortName(m.type), x: +m.pos.x.toFixed(1), y: +m.pos.y.toFixed(2), z: +m.pos.z.toFixed(1), yaw: m.yaw || 0 }))
-      return { ...surfaceVoxels(state.world, v.center.x, v.me.y, v.center.z, r, 16), dimension: v.dimension, me: v.me, players: v.players, mobs, things, items: v.items }
+      // leads: from the led mob's neck to whoever holds it (a knot on a fence, a player, us, another mob)
+      const neck = m => [m.pos.x, m.pos.y + (m.height || 1) * 0.7, m.pos.z]
+      const holder = uid => {
+        const m = all.get(uid); if (m) return /leash_knot/.test(m.type) ? [m.pos.x, m.pos.y + 0.4, m.pos.z] : neck(m)
+        if (uid === String(state.me.uniqueId)) return [v.me.x, v.me.y + 1, v.me.z]
+        const e = state.entities.get(state.uniqueToRuntime.get(uid)); return e ? [e.pos.x, e.pos.y - EYE_HEIGHT + 1, e.pos.z] : null
+      }
+      const leads = [...state.mobs.values()].filter(m => m.leadHolder && m.leadHolder !== '-1' && m.leashed !== false && near(m.pos))
+        .map(m => { const h = holder(m.leadHolder); return h && [...neck(m), ...h].map(n => +n.toFixed(2)) }).filter(Boolean)
+      const head = { dimension: v.dimension, me: v.me, players: v.players, mobs, things, items: v.items, leads, beacons: beacons(state.world) }
+      return `${JSON.stringify(head).slice(0, -1)},${blocks}}`
     },
     dimension: () => state.world.dimension,
     dropSlot: (slot, count) => new Promise(resolve => {
@@ -3152,9 +3167,14 @@ if (config.webPort !== 0 || MANAGED) {
       res.writeHead(m ? 200 : 503, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
       res.end(JSON.stringify(m || { error: '봇이 월드에 없어요' }))
     } else if (req.url.startsWith('/api/voxels')) {
-      const v = current ? current.voxels(Number(new URL(req.url, 'http://x').searchParams.get('r')) || 24) : null
-      res.writeHead(v ? 200 : 503, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
-      res.end(JSON.stringify(v || { error: '봇이 월드에 없어요' }))
+      const q = new URL(req.url, 'http://x').searchParams
+      const send = (code, body) => {
+        const headers = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }
+        if (body.length < 2000 || !/gzip/.test(req.headers['accept-encoding'] || '')) { res.writeHead(code, headers); return res.end(body) }
+        zlib.gzip(body, (err, packed) => { res.writeHead(code, err ? headers : { ...headers, 'content-encoding': 'gzip' }); res.end(err ? body : packed) })
+      }
+      Promise.resolve(current?.voxels(q.get('r'), q.get('have'))).then(body => body ? send(200, body) : send(503, JSON.stringify({ error: '봇이 월드에 없어요' })))
+        .catch(err => { log('warn', `3D 보기 실패: ${err.message}`); send(500, JSON.stringify({ error: '3D 보기를 만들지 못했어요' })) })
     } else if (req.url.startsWith('/api/block?') || req.url.startsWith('/api/find?')) {
       const q = new URL(req.url, 'http://x').searchParams
       const json = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(obj)) }

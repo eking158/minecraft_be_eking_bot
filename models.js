@@ -38,12 +38,20 @@ function parseState (s) {
   return { name: m[1], props: Object.fromEntries((m[2] || '').split(',').filter(Boolean).map(kv => kv.split('='))) }
 }
 const stateString = ({ name, props }) => { const k = Object.keys(props).sort(); return k.length ? `${name}[${k.map(p => `${p}=${props[p]}`).join(',')}]` : name }
+// huge_mushroom_bits → the faces that show cap (of a stem: stem); Mojang's old data values, which the table gets wrong
+const MUSHROOM = { 1: 'up north west', 2: 'up north', 3: 'up north east', 4: 'up west', 5: 'up', 6: 'up east', 7: 'up south west', 8: 'up south', 9: 'up south east', 10: 'north east south west', 14: 'up down north east south west', 15: 'up down north east south west' }
 // a Bedrock block state ({ name, states: { key: { value } } }) → { name, props } as Java calls it: of that block's
 // entries the one with the most states alike (the table doesn't list every combination)
 function javaState (bedrock) {
   if (!b2j) loadB2J()
   const name = short(bedrock?.name || 'unknown').replace(/^(hard|underwater)_/, '').replace(/^colored_torch_.*/, 'torch') // (education blocks: as the plain ones)
   const have = Object.entries(bedrock?.states || {}).map(([k, v]) => [k, String(v?.value ?? v)])
+  if (/^(brown_mushroom_block|red_mushroom_block|mushroom_stem)$/.test(name)) {
+    const bits = Number(bedrock?.states?.huge_mushroom_bits?.value ?? 14); const on = (MUSHROOM[bits] || '').split(' ')
+    // (10 and 15 are the stem, whatever block holds them)
+    return { name: bits === 10 || bits === 15 ? 'mushroom_stem' : name, props: Object.fromEntries(['down', 'east', 'north', 'south', 'up', 'west'].map(d => [d, String(on.includes(d))])) }
+  }
+  if (/^(glow_)?frame$/.test(name)) return { name: name === 'frame' ? 'item_frame' : 'glow_item_frame', props: { facing: ['down', 'up', 'north', 'south', 'west', 'east'][Number(bedrock?.states?.facing_direction?.value ?? 2)] || 'north' } }
   let best = null; let score = -Infinity
   for (const e of b2j.get(name) || []) {
     const n = have.reduce((t, [k, v]) => t + (e.states[k] === v || (e.states[k] === 'true' && v === '1') || (e.states[k] === 'false' && v === '0') ? 100 : 0), 0) -
@@ -204,10 +212,20 @@ function bannerQuads (wall, props, rot) {
 }
 function specialQuads (name, props) {
   const block = n => `mc/tex/blocks/${n}.png`
+  if (/item_frame$/.test(name)) { // (built on the south wall, its front to the north, then turned; a held item over it)
+    const flat = (t, z) => quad(t, 0, CORNERS.north.map(f => f([2, 2, z], [14, 14, z])), corners([0.125, 0.125, 0.875, 0.875]))
+    const quads = [...box([2, 2, 15], [14, 14, 16], block('birch_planks')), flat(block(name), 14.9), ...(props.item ? [quad(`mc/item/${props.item}.png`, 0, CORNERS.north.map(f => f([4, 4, 14.8], [12, 12, 14.8])), corners([0, 0, 1, 1]))] : [])]
+    if (props.facing === 'up' || props.facing === 'down') return quads.map(q => { const p = []; for (let i = 0; i < 12; i += 3) p.push(...turn([q.p[i], q.p[i + 1], q.p[i + 2]], 'x', props.facing === 'up' ? 90 : -90, [0.5, 0.5, 0.5]).map(round)); return { ...q, p } })
+    return faceTo(quads, FACING[props.facing] || 0)
+  }
   if (/^(water|lava)$/.test(name)) return box([0, 0, 0], [16, props.under === 'true' ? 16 : 14, 16], block(`${name}_still`), tintOf(name))
   if (/chest$/.test(name)) {
     const kind = name.startsWith('ender') ? 'ender' : name.startsWith('trapped') ? 'trapped' : name.includes('copper') ? `copper${/exposed|weathered|oxidized/.exec(name) ? '_' + /exposed|weathered|oxidized/.exec(name)[0] : ''}` : 'normal'
     const t = `mc/tex/entity/chest/${kind}.png`
+    if (props.pair) { // (half of a double one, reaching to its partner: its right-hand side when it faces north is +x)
+      const left = props.pair === 'left'; const x = left ? 1 : 0; const pt = `mc/tex/entity/chest/${kind}_${props.pair}.png`
+      return faceTo([...cube({ from: [x, 0, 1], size: [15, 10, 14], uv: [0, 19] }, pt, 64, 64), ...cube({ from: [x, 10, 1], size: [15, 4, 14], uv: [0, 0] }, pt, 64, 64), ...cube({ from: [left ? 15 : 0, 7, 0], size: [1, 4, 1], uv: [0, 0] }, pt, 64, 64)], FACING[props.facing] || 0)
+    }
     return faceTo([...cube({ from: [1, 0, 1], size: [14, 10, 14], uv: [0, 19] }, t, 64, 64), ...cube({ from: [1, 10, 1], size: [14, 4, 14], uv: [0, 0] }, t, 64, 64), ...cube({ from: [7, 7, 0], size: [2, 4, 1], uv: [0, 0] }, t, 64, 64)], FACING[props.facing] || 0)
   }
   if (/_bed$/.test(name)) {
@@ -228,7 +246,7 @@ function specialQuads (name, props) {
   if (/_banner$/.test(name)) return bannerQuads(/_wall_banner$/.test(name), props, /_wall_banner$/.test(name) ? FACING[props.facing] || 0 : Number(props.rotation || 0) * 22.5 + 180)
   return null
 }
-const SEE_THROUGH = /water|lava|bubble|glass|leaves|ice$|^ice|slime|honey_block|spawner|chest|bed$|_sign$|_head$|_skull$|_banner$/
+const SEE_THROUGH = /water|lava|bubble|glass|leaves|ice$|^ice|slime|honey_block|spawner|chest|bed$|_sign$|_head$|_skull$|_banner$|item_frame$/
 const blockCache = new Map()
 // a Java state string → { quads, full: a whole cube you can't see past } (quads null: nothing to draw it with)
 function blockModel (state) {
@@ -242,6 +260,8 @@ function blockModel (state) {
       let parts = stateModels(name, props)
       if (!parts.length && /_wall$/.test(name)) parts = stateModels(name, { ...props, up: 'true' }) // (a wall joined to nothing: its post)
       quads = parts.flatMap(p => modelQuads(name, p))
+      // (the bell itself is an entity in the game: its two boxes, hung in the frame)
+      if (name === 'bell') quads.push(...part('mc/tex/entity/bell/bell_body.png', [32, 32], [5, 6, 5], [6, 7, 6], [0, 0]), ...part('mc/tex/entity/bell/bell_body.png', [32, 32], [4, 4, 4], [8, 2, 8], [0, 13]))
       full = !SEE_THROUGH.test(name) && parts.some(p => resolveModel(p.model).elements?.some(e => e.from.every(v => v === 0) && e.to.every(v => v === 16)))
       if (!quads.length) { // (no shape: a cube of its particle picture — shulker boxes, pots…)
         const t = parts.length ? resolveModel(parts[0].model).file('#particle') : null
@@ -295,8 +315,8 @@ function cube (c, tex, w, h, mirrored = false) {
   const a = c.from || c.origin; const from = [a[0] - inf, a[1] - inf, a[2] - inf]; const to = [a[0] + sx + inf, a[1] + sy + inf, a[2] + sz + inf]
   const mirror = c.mirror ?? mirrored
   let faces
-  if (Array.isArray(c.uv)) { // box uv: the cube unfolded
-    const [u, v] = c.uv; const [W, H, D] = [sx, sy, sz].map(Math.floor)
+  if (!c.uv || Array.isArray(c.uv)) { // box uv: the cube unfolded (none given: from the corner)
+    const [u, v] = c.uv || [0, 0]; const [W, H, D] = [sx, sy, sz].map(Math.floor)
     faces = { east: [u, v + D, u + D, v + D + H], north: [u + D, v + D, u + D + W, v + D + H], west: [u + D + W, v + D, u + 2 * D + W, v + D + H], south: [u + 2 * D + W, v + D, u + 2 * D + 2 * W, v + D + H], up: [u + D + W, v + D, u + D, v], down: [u + D + 2 * W, v, u + D + W, v + D] }
     if (mirror) { [faces.east, faces.west] = [faces.west, faces.east]; for (const k in faces) { const [u1, v1, u2, v2] = faces[k]; faces[k] = [u2, v1, u1, v2] } }
   } else {
@@ -331,6 +351,9 @@ function entityModel (type, variant = '', baby = false) {
   try {
     const d = loadEntityFiles().ents.get(short(type))
     if (/boat|raft/.test(type)) out = { quads: BOAT() } // (the boat's model is built into the game)
+    else if (short(type) === 'tnt') out = { quads: blockModel('tnt').quads.map(q => ({ ...q, p: q.p.map((v, i) => round(v - (i % 3 === 1 ? 0 : 0.5))) })) }
+    else if (/^(lightning_bolt|area_effect_cloud)$/.test(short(type))) out = { quads: [] }
+    else if (/^(xp_orb|fireball|small_fireball|dragon_fireball)$/.test(short(type))) out = null // (flat sheets: the page's small box is closer)
     else if (d) {
       const gid = (baby && d.geometry?.baby) || d.geometry?.default || Object.values(d.geometry || {})[0]
       const g = geometry(gid)
@@ -376,7 +399,9 @@ function entityModel (type, variant = '', baby = false) {
           }
         }
         const k = baby && !d.geometry?.baby ? 0.5 : 1
-        const lift = /minecart/.test(type) ? Math.min(...quads.flatMap(q => [q.p[1], q.p[4], q.p[7], q.p[10]])) : 0 // (the game draws a cart lower than its model)
+        // (the game lifts a cart, a squid, a ghast… itself: a model that reaches below its feet is stood on them)
+        const low = Math.min(...quads.flatMap(q => [q.p[1], q.p[4], q.p[7], q.p[10]]))
+        const lift = /minecart/.test(type) || low < -0.1 ? low : 0
         const made = k === 1 && !lift ? quads : quads.map(q => ({ ...q, p: q.p.map((v, i) => round((v - (i % 3 === 1 ? lift : 0)) * k)) }))
         const over = layers.slice(1).flatMap((t, i) => made.map(q => ({ ...raiseQuad(q, 0.004 * (i + 1)), t: `mc/bedrock/${t}.png` })))
         // a sheep's wool: the dyed pixels alone, in its colour (variant: the game's colour number, white first). Its
@@ -407,4 +432,5 @@ function serve (rest, res) {
   res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'public, max-age=3600' }); res.end(JSON.stringify(found.quads))
 }
 
-module.exports = { blockModel, entityModel, javaState, parseState, serve, stateString }
+const hasBlock = name => !!loadBlockFiles().states[name]
+module.exports = { blockModel, entityModel, javaState, parseState, serve, stateString, hasBlock, DYE }
