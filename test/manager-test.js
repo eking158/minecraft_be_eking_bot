@@ -116,6 +116,18 @@ const term = line => { const out = []; M.terminalLine(line, x => out.push(x)); r
     check('… and the cow on the map: never despawns (whichever bot answered first)', all.mobs.find(x => x.type === 'cow')?.keep === true)
     const small = await (await req(`/map/api/worldmap/all?r=16&world=${encodeURIComponent(meta.current)}&dim=overworld&x0=-50&z0=-50&x1=100&z1=50`)).json()
     check('map tab: a smaller radius (16): the cow 5 blocks from bot1 still, nothing further', small.r === 16 && small.mobs.some(x => x.type === 'cow') && small.mobs.every(x => Math.abs(x.x) <= 16 || Math.abs(x.x - 40) <= 16))
+    { // the map's 3D side, its fast half: every bot's answer merged into one
+      const ask = () => req(`/map/api/entities3d?world=${encodeURIComponent(meta.current)}&dim=overworld&r=24`, { headers: { 'accept-encoding': 'gzip' } })
+      const res = await ask(); const e = await res.json()
+      check('3D: both bots with their health, packed', e.bots.map(b => b.name).join() === 'bot1,봇2' && e.bots.every(b => b.me.health === 17) && res.headers.get('content-encoding') === 'gzip', JSON.stringify(e.bots))
+      check('… overlapping: the wither both see once (with its health), each own zombie, one item and lead', e.mobs.filter(x => x.type === 'wither').length === 1 && e.mobs[0].hp === 300 && e.mobs.length === 3 && e.items.length === 1 && e.leads.length === 1, JSON.stringify(e.mobs))
+      check('… a player once, our own bot not among the players', e.players.map(p => p.name).join() === 'Steve', JSON.stringify(e.players))
+      term('!봇2 away3d'); await wait(200)
+      const after = await (await ask()).json()
+      check('… a bot that left: gone from the answer, with what only it saw', after.bots.map(b => b.name).join() === 'bot1' && after.mobs.length === 2, JSON.stringify(after))
+      term('!봇2 away3d off'); await wait(200)
+      check('… another dimension: no bots', (await (await req(`/map/api/entities3d?world=${encodeURIComponent(meta.current)}&dim=nether`)).json()).bots.length === 0)
+    }
     const mmeta = await (await req('/map/api/worldmap/meta')).json()
     check('map tab: the world map (meta) without any bot\'s address', mmeta.worlds.length === 1)
     check('map tab: a bot-only request: refused', (await req('/map/api/status')).status === 404)

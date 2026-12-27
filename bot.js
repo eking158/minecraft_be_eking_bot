@@ -2624,6 +2624,9 @@ async function start () {
     return { gone, kept, outside }
   }
   // ---- what the terminal, reminders and web page use ----
+  // a mob / our own numbers as the page is told them (the map and the 3D view)
+  const mobView = m => { const t = shortName(m.type); const v = mobVariant(m); return { u: m.uid, type: t, ko: v?.ko || MOB_KO.get(t) || OTHER_MOB_KO[t] || t, ...(v?.key != null ? { variant: v.key } : {}), ...(v?.biome ? { biome: v.biome } : {}), kind: HOSTILE_IDS.includes(t) ? 'hostile' : MOB_KO.has(t) ? 'neutral' : 'animal', named: !!m.named, ...(t === 'wither' && m.health != null ? { hp: Math.round(m.health), maxHp: Math.round(m.maxHealth || 600) } : {}) } }
+  const myNumbers = () => ({ yaw: state.me.yaw || 0, health: state.me.health ?? null, maxHealth: state.me.maxHealth ?? 20, hunger: state.me.hunger ?? null, air: airBubbles(), effects: [...(state.me.effects || new Map())].filter(([, e]) => e.until > Date.now()).map(([id]) => id), name: myName() })
   const api = {
     nearestChest: () => (state.me.pos ? nearestChest(6) : null),
     nearestPortal: () => nearestPortal(8),
@@ -2696,9 +2699,9 @@ async function start () {
       const D = data.road
       return {
         r, center: { x: bx, z: bz }, dimension: dim, palette, cells: terrain ? cells : [], heights: terrain ? heights : [], roadCells: road,
-        me: { ...at(me), y: fy, yaw: state.me.yaw || 0, health: state.me.health ?? null, maxHealth: state.me.maxHealth ?? 20, hunger: state.me.hunger ?? null, air: airBubbles(), effects: [...(state.me.effects || new Map())].filter(([, e]) => e.until > Date.now()).map(([id]) => id), name: myName() }, // (the map tab's table: every bot's numbers)
+        me: { ...at(me), y: fy, ...myNumbers() }, // (the map tab's table: every bot's numbers)
         players: [...state.entities.values()].filter(e => near(e.pos)).map(e => ({ name: e.name, ...at(e.pos), y: Math.floor(e.pos.y - EYE_HEIGHT + 0.05), ...(e.yaw ? { yaw: e.yaw } : {}) })),
-        mobs: [...state.mobs.values()].filter(m => near(m.pos) && !NOT_A_MOB.test(shortName(m.type))).map(m => { const t = shortName(m.type); const v = mobVariant(m); return { u: m.uid, type: t, ko: v?.ko || MOB_KO.get(t) || OTHER_MOB_KO[t] || t, ...(v?.key != null ? { variant: v.key } : {}), ...(v?.biome ? { biome: v.biome } : {}), kind: HOSTILE_IDS.includes(t) ? 'hostile' : MOB_KO.has(t) ? 'neutral' : 'animal', named: !!m.named, ...(t === 'wither' && m.health != null ? { hp: Math.round(m.health), maxHp: Math.round(m.maxHealth || 600) } : {}), ...at(m.pos), y: Math.floor(m.pos.y + 1e-6), ...spawnOf(m) } }),
+        mobs: [...state.mobs.values()].filter(m => near(m.pos) && !NOT_A_MOB.test(shortName(m.type))).map(m => ({ ...mobView(m), ...at(m.pos), y: Math.floor(m.pos.y + 1e-6), ...spawnOf(m) })),
         spawn: spawnCount(), // (몹 한도 세기: every mob we see, each by its unique id — the manager adds the bots up)
         items: [...state.droppedItems.values()].filter(it => near(it.pos)).slice(0, 100).map(it => ({ u: it.uid, id: it.name, name: itemLabel(it.name), count: it.count, ...at(it.pos), y: +it.pos.y.toFixed(2) })),
         path: state.nav?.path ? state.nav.path.slice(state.nav.i || 0, (state.nav.i || 0) + 300).map(p => ({ x: p.x + 0.5, z: p.z + 0.5 })) : [],
@@ -2712,31 +2715,46 @@ async function start () {
         doing: idleText(brain.describe())
       }
     },
-    // the 3D view (status.html, the map's 3D side): the blocks you could see round us (r ≤ 128 across; up and down half that, 16…48)
-    // plus who and what is round, with the way they face, leads and beacon beams. → the answer's JSON text
+    // the 3D view (status.html, the map's 3D side), its slow half: the blocks you could see round us (r ≤ 128 across; up
+    // and down half that, 16…48; voxels.js — only the sections the page doesn't have) and the beacons' beams
     voxels: async (radius, have) => {
       const r = Math.max(8, Math.min(128, Math.round(Number(radius)) || 24))
-      const c = api.mapView(r, false); if (!c) return null
-      const blocks = await voxelSections(state.world, c.center.x, c.me.y, c.center.z, r, Math.max(16, Math.min(48, Math.round(r / 2))), have)
-      const v = api.mapView(r, false); if (!v) return null // (again: that took a while, in slices)
+      const me = state.me.pos
+      if (!me || !state.world || !state.spawned) return null
+      const fy = Math.floor(toFeet(me).y + 0.05)
+      const head = { dimension: state.world.dimension || 'overworld', me: { x: +me.x.toFixed(2), y: fy, z: +me.z.toFixed(2) } }
+      const blocks = await voxelSections(state.world, Math.floor(me.x), fy, Math.floor(me.z), r, Math.max(16, Math.min(48, Math.round(r / 2))), have)
+      if (!state.world || !state.spawned) return null // (that took a while, in slices)
+      return `${JSON.stringify({ ...head, beacons: beacons(state.world) }).slice(0, -1)},${blocks}}`
+    },
+    // … its fast half (asked up to ten times a second): who and what is round us, where exactly, and our numbers
+    entities3d: radius => {
+      const me = state.me.pos
+      if (!me || !state.world || !state.spawned) return null
+      const r = Math.max(8, Math.min(160, Math.round(Number(radius)) || 24))
+      const near = p => p && Math.abs(p.x - me.x) <= r + 1 && Math.abs(p.z - me.z) <= r + 1
+      const at = (p, down = 0) => ({ x: +p.x.toFixed(2), y: +(p.y - down).toFixed(2), z: +p.z.toFixed(2) })
       const all = new Map([...state.mobs.values()].map(m => [m.uid, m]))
       // (a zombie villager's clothes too: the map names only villagers by theirs; a slime's size)
-      const extra = x => !x ? {} : shortName(x.type) === 'zombie_villager_v2' ? { variant: VARIANT_OF.villager_v2[x.variant], biome: VILLAGER_BIOMES[x.markVariant] } : /slime|magma_cube/.test(x.type) && x.width ? { size: x.width } : {}
-      const mobs = v.mobs.map(m => ({ ...m, ...extra(all.get(m.u)), yaw: all.get(m.u)?.yaw || 0, baby: !!all.get(m.u)?.baby }))
-      const near = p => Math.abs(p.x - v.center.x) <= r && Math.abs(p.z - v.center.z) <= r
-      const things = [...state.mobs.values()].filter(m => NOT_A_MOB.test(shortName(m.type)) && near(m.pos))
-        .slice(0, 200).map(m => ({ type: shortName(m.type), x: +m.pos.x.toFixed(1), y: +m.pos.y.toFixed(2), z: +m.pos.z.toFixed(1), yaw: m.yaw || 0 }))
+      const extra = m => shortName(m.type) === 'zombie_villager_v2' ? { variant: VARIANT_OF.villager_v2[m.variant], biome: VILLAGER_BIOMES[m.markVariant] } : /slime|magma_cube/.test(m.type) && m.width ? { size: m.width } : {}
+      const near3 = [...state.mobs.values()].filter(m => near(m.pos))
+      const mobs = near3.filter(m => !NOT_A_MOB.test(shortName(m.type))).map(m => ({ ...mobView(m), ...extra(m), ...at(m.pos), yaw: m.yaw || 0, ...(m.baby ? { baby: true } : {}) }))
+      const things = near3.filter(m => NOT_A_MOB.test(shortName(m.type))).slice(0, 200).map(m => ({ u: m.uid, type: shortName(m.type), ...at(m.pos), yaw: m.yaw || 0 }))
+      const self = { ...at(toFeet(me)), ...myNumbers() }
       // leads: from the led mob's neck to whoever holds it (a knot on a fence, a player, us, another mob)
       const neck = m => [m.pos.x, m.pos.y + (m.height || 1) * 0.7, m.pos.z]
       const holder = uid => {
         const m = all.get(uid); if (m) return /leash_knot/.test(m.type) ? [m.pos.x, m.pos.y + 0.4, m.pos.z] : neck(m)
-        if (uid === String(state.me.uniqueId)) return [v.me.x, v.me.y + 1, v.me.z]
+        if (uid === String(state.me.uniqueId)) return [self.x, self.y + 1, self.z]
         const e = state.entities.get(state.uniqueToRuntime.get(uid)); return e ? [e.pos.x, e.pos.y - EYE_HEIGHT + 1, e.pos.z] : null
       }
       const leads = [...state.mobs.values()].filter(m => m.leadHolder && m.leadHolder !== '-1' && m.leashed !== false && near(m.pos))
-        .map(m => { const h = holder(m.leadHolder); return h && [...neck(m), ...h].map(n => +n.toFixed(2)) }).filter(Boolean)
-      const head = { dimension: v.dimension, me: v.me, players: v.players, mobs, things, items: v.items, leads, beacons: beacons(state.world) }
-      return `${JSON.stringify(head).slice(0, -1)},${blocks}}`
+        .map(m => { const h = holder(m.leadHolder); return h && { u: m.uid, p: [...neck(m), ...h].map(n => +n.toFixed(2)) } }).filter(Boolean)
+      return {
+        dimension: state.world.dimension || 'overworld', me: self, mobs, things, leads,
+        players: [...state.entities.values()].filter(e => near(e.pos)).map(e => ({ name: e.name, ...at(e.pos, EYE_HEIGHT), yaw: e.yaw || 0 })),
+        items: [...state.droppedItems.values()].filter(it => near(it.pos)).slice(0, 100).map(it => ({ u: it.uid, id: it.name, ...at(it.pos) }))
+      }
     },
     dimension: () => state.world.dimension,
     dropSlot: (slot, count) => new Promise(resolve => {
@@ -3166,6 +3184,10 @@ if (config.webPort !== 0 || MANAGED) {
       const m = current ? current.mapView(Number(q.get('r')) || 32, q.get('t') !== '0') : null
       res.writeHead(m ? 200 : 503, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
       res.end(JSON.stringify(m || { error: '봇이 월드에 없어요' }))
+    } else if (req.url.startsWith('/api/entities3d')) {
+      const d = current?.entities3d(new URL(req.url, 'http://x').searchParams.get('r'))
+      res.writeHead(d ? 200 : 503, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+      res.end(JSON.stringify(d || { error: '봇이 월드에 없어요' }))
     } else if (req.url.startsWith('/api/voxels')) {
       const q = new URL(req.url, 'http://x').searchParams
       const send = (code, body) => {

@@ -16,6 +16,7 @@ const path = require('path')
 const http = require('http')
 const crypto = require('crypto')
 const readline = require('readline')
+const zlib = require('zlib')
 const { fork } = require('child_process')
 const { WebGuard, Tunnel, sendJson: sendJsonTo, readJson: readJsonFrom, guardRequest, webSetup } = require('./webguard')
 const { CONFIG_KEYS, cleanConfig } = require('./configkeys')
@@ -599,6 +600,7 @@ function startWeb () {
     if (url.pathname.startsWith('/host/mc/')) { WebAssets.serveAsset(url.pathname.slice(8), res); return }
     if (url.pathname.startsWith('/map/mc/')) { WebAssets.serveAsset(url.pathname.slice(7), res); return }
     if (url.pathname.startsWith('/map/api/worldmap/all')) return mapAll(url, res, sendJson)
+    if (url.pathname === '/map/api/entities3d') return map3d(url, req, res)
     if (url.pathname === '/map/api/worldmap/lists') return mapLists(url, sendJson) // (the map tab: a world's places and chests)
     if (url.pathname.startsWith('/map/api/worldmap/')) {
       const first = botList().find(b => b.mapWorld)
@@ -747,6 +749,38 @@ async function mapAll (url, res, sendJson) {
   const gone = MobWatch.freshGone(watchGone[world]).filter(g => sameDim(g))
   const spawn = { ...SpawnCap.addUp(spawnLists), bots: spawnLists.length, cap: 200 }
   sendJson(200, { r: R, bots, spawn, mobs: [...mobs.values()], players: [...players.values()], items: [...items.values()], places, chests, watchGone: gone, watchTrails: [...trails.values()] })
+}
+// GET /map/api/entities3d?world=&dim=&r= — the map's 3D side, its fast half: every bot of ours in that world and
+// dimension, and the mobs, players, items, things and leads round them, each once. The page asks up to ten times a
+// second: one answer is shared by all viewers for 80 ms (and while it is being gathered)
+const dim3d = d => (d === 'the_end' ? 'end' : d)
+const cache3d = new Map() // "world|dim|r" → { at, body: Promise<{ json, gz }> }
+async function gather3d (world, dim, r) {
+  const list = botList().filter(b => b.ready() && b.mapPos?.worldKey === world)
+  const got = (await Promise.all(list.map(async b => ({ name: b.alias, data: await askBot(b, `/api/entities3d?r=${r}`) })))).filter(x => x.data && dim3d(x.data.dimension) === dim)
+  const ours = new Set(got.map(x => x.data.me.name)) // (our bots are drawn as bots, not again as players)
+  const by = (field, key) => [...new Map(got.flatMap(x => x.data[field] || []).map(e => [key(e), e])).values()]
+  const json = JSON.stringify({
+    bots: got.map(x => ({ name: x.name, me: x.data.me })),
+    mobs: by('mobs', m => m.u), things: by('things', t => t.u), items: by('items', i => i.u), leads: by('leads', l => l.u),
+    players: by('players', p => p.name).filter(p => !ours.has(p.name))
+  })
+  return { json, gz: zlib.gzipSync(json, { level: 1 }) }
+}
+function map3d (url, req, res) {
+  const q = url.searchParams; const world = q.get('world') || ''; const dim = dim3d(q.get('dim') || 'overworld')
+  const r = Math.max(8, Math.min(160, Math.round(Number(q.get('r'))) || 24))
+  const key = `${world}|${dim}|${r}`
+  let c = cache3d.get(key)
+  if (!c || Date.now() - c.at >= 80) {
+    if (cache3d.size > 50) cache3d.clear() // (many worlds or radii asked: start over)
+    cache3d.set(key, c = { at: Date.now(), body: gather3d(world, dim, r) })
+  }
+  c.body.then(({ json, gz }) => {
+    const packed = /\bgzip\b/.test(req.headers['accept-encoding'] || '')
+    res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...(packed ? { 'content-encoding': 'gzip' } : {}) })
+    res.end(packed ? gz : json)
+  })
 }
 // the map tab's places and chests, per world (kept here for all the bots); a version so the page redraws only on change
 const fp = o => { const t = JSON.stringify(o || {}); let h = 0; for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return `${t.length}:${h}` }

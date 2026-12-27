@@ -69,7 +69,10 @@ const blocks = d => {
   m.client.emit('add_item_entity', { entity_id_self: -400n, runtime_entity_id: 400n, item: { network_id: 500, count: 1, metadata: 0, has_stack_id: true, stack_id: 7, block_runtime_id: 0, extra: { has_nbt: false, can_place_on: [], can_destroy: [] } }, position: { x: 3.5, y: 64.25, z: -2.5 }, velocity: { x: 0, y: 0, z: 0 }, metadata: [], is_from_fishing: false })
   await m.wait(300)
 
+  const live = async () => (await fetch('http://127.0.0.1:18310/api/entities3d?r=12')).json()
   const { status, d } = await get('?r=12')
+  check('api/voxels: blocks and beacons only (who is around is api/entities3d)', !d.mobs && !d.players && !d.items && !d.leads, Object.keys(d).join())
+  Object.assign(d, await live())
   const b = blocks(d)
   check('200, the sections round the feet (every listed one sent the first time)', status === 200 && d.keys.length > 0 && d.keys.every(k => d.data[k]) && d.keys.includes('0,3,0') && d.keys.every(k => Math.abs(Number(k.split(',')[0])) <= 1), `${status} ${d.keys.join(' ')}`)
   check('… the grass under us', b.get('0,63,0') === 'grass_block', b.get('0,63,0'))
@@ -96,9 +99,16 @@ const blocks = d => {
     on('-10,65,2') === 'down up' && on('-10,66,2') === 'down east up west' && on('-11,66,2') === 'east up' && on('-9,66,2') === 'up west', ['-10,65,2', '-10,66,2', '-11,66,2', '-9,66,2'].map(on).join(' | '))
   check('… weeping vines: the tip at the bottom, stalk above; a vine under a block lies on it', /^weeping_vines(\[|$)/.test(st('-12,66,5')) && st('-12,67,5') === 'weeping_vines_plant' && on('-12,66,8') === 'up', [st('-12,66,5'), st('-12,67,5'), st('-12,66,8')].join(' · '))
   check('… redstone climbs to the wire on the block beside it', /east=up/.test(st('-12,64,10')) && /west=side/.test(st('-11,65,10')), `${st('-12,64,10')} · ${st('-11,65,10')}`)
-  check('lead: the tied cow to its knot (the let-off one not)', d.leads.length === 1 && d.leads[0][0] === -5.5 && d.leads[0][3] === -7.5 && Math.abs(d.leads[0][4] - 64.775) < 0.01, JSON.stringify(d.leads))
+  check('lead: the tied cow to its knot (the let-off one not)', d.leads.length === 1 && d.leads[0].u === '-911' && d.leads[0].p[0] === -5.5 && d.leads[0].p[3] === -7.5 && Math.abs(d.leads[0].p[4] - 64.775) < 0.01, JSON.stringify(d.leads))
   const beam = d.beacons.find(x => x.x === 3)
   check('beacon: only the one on a whole base with open sky; red from the glass up', d.beacons.length === 1 && !!beam && beam.parts.length === 2 && beam.parts[0][0] === 66 && beam.parts[0][1] === 0 && beam.parts[1][0] === 70 && beam.parts[1][1] === 0xb02e26 && beam.top === 320, JSON.stringify(d.beacons))
+  // health: ours, and a wither's (the bar over it and the panel)
+  m.client.emit('add_entity', { runtime_id: 920n, unique_id: -920n, entity_type: 'minecraft:wither', position: { x: 6.5, y: 66, z: -3.5 }, yaw: 0, metadata: [] })
+  m.client.emit('update_attributes', { runtime_entity_id: 920n, attributes: [{ name: 'minecraft:health', min: 0, max: 600, current: 411, default: 600, modifiers: [] }], tick: 0n })
+  m.client.emit('update_attributes', { runtime_entity_id: 1n, attributes: [{ name: 'minecraft:health', min: 0, max: 20, current: 13, default: 20, modifiers: [] }], tick: 0n })
+  await m.wait(100)
+  const hp = await live(); const w = hp.mobs.find(x => x.type === 'wither')
+  check('health: the wither\'s and our own, with where each is exactly', w?.hp === 411 && w.maxHp === 600 && w.u === '-920' && w.x === 6.5 && hp.me.health === 13 && hp.me.maxHealth === 20 && hp.things.every(t => t.u), JSON.stringify({ w, me: hp.me }))
   // what the page has isn't sent again; a changed block or block data sends its section
   const same = (await get(`?r=12&have=${d.have}`)).d
   check('… asked again with what we have: the same keys, no blocks', same.keys.length === d.keys.length && Object.keys(same.data).length === 0, `${Object.keys(same.data).length} sent`)
