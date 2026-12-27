@@ -2361,7 +2361,7 @@ async function loadMap () {
   if (MAP_ONLY) return loadAll()
   // in view? (following: always) — else only where it is (a few blocks round it, nothing else)
   const v = viewBlocks(); const L = MV.live?.me
-  const inView = MV.follow || !L || (Math.abs(L.x - MV.x) < v.w / 2 + 64 && Math.abs(L.z - MV.z) < v.h / 2 + 64)
+  const inView = (MV.follow && !MV.boss) || !L || (Math.abs(L.x - MV.x) < v.w / 2 + 64 && Math.abs(L.z - MV.z) < v.h / 2 + 64)
   const r = inView ? mapRadius() : 8
   const terrain = inView && MV.ppb >= 1 ? 1 : 0
   try {
@@ -2369,7 +2369,7 @@ async function loadMap () {
     const d = await res.json()
     if (!res.ok) { MV.live = null; $('mapInfo').textContent = d.error || '지도를 못 가져왔어요'; requestDraw(); return }
     MV.live = d
-    if (MV.follow || !MV.centered) {
+    if ((MV.follow && !MV.boss) || !MV.centered) {
       MV.x = d.me.x; MV.z = d.me.z; MV.centered = true
       if (MV.dim !== d.dimension && ['overworld', 'nether', 'end'].includes(d.dimension)) { MV.dim = d.dimension; $('wmDim').value = d.dimension }
     }
@@ -2386,7 +2386,7 @@ async function loadAll () {
     const d = await r.json()
     MV.others = { ...d, world: MV.world, dim: MV.dim }
     const fb = $('mapFollowBot').value
-    const follow = MV.follow && d.bots.find(b => b.name === fb && b.online && b.x != null)
+    const follow = MV.follow && !MV.boss && d.bots.find(b => b.name === fb && b.online && b.x != null)
     const first = d.bots.find(b => b.online && b.x != null && (!MV.world || b.world === MV.world))
     if (follow || (!MV.centered && first)) {
       const b = follow || first; MV.x = b.x; MV.z = b.z; MV.centered = true
@@ -2430,7 +2430,7 @@ function botTable (bots) {
     w.title = `${b.worldName || b.world || ''} · ${dimKo[b.dim] || b.dim || ''}`
     w.append(di, `${b.world && b.world !== MV.world ? (b.worldName || b.world) + ' · ' : ''}${Math.round(b.x)}, ${Math.round(b.y)}, ${Math.round(b.z)}`)
     row.append(w)
-    if (b.x != null) { row.style.cursor = 'pointer'; row.title = '눌러서 지도에서 이 봇 보기'; row.onclick = () => { if (b.world) MV.world = b.world; if (b.dim) { MV.dim = b.dim; $('wmDim').value = b.dim } MV.x = b.x; MV.z = b.z; $('mapFollowBot').value = b.name; loadMeta(); requestDraw() } }
+    if (b.x != null) { row.style.cursor = 'pointer'; row.title = '눌러서 지도에서 이 봇 보기'; row.onclick = () => { MV.boss = null; if (b.world) MV.world = b.world; if (b.dim) { MV.dim = b.dim; $('wmDim').value = b.dim } MV.x = b.x; MV.z = b.z; $('mapFollowBot').value = b.name; loadMeta(); requestDraw() } }
     return row
   })
   $('mapBots').replaceChildren(...rows)
@@ -2474,7 +2474,9 @@ function bossBars (mobs, ctx, dpr) {
   ws.forEach((w, i) => {
     const x = pad; const y = pad + i * (s + 10 * dpr); const frac = Math.max(0, Math.min(1, w.hp / (w.maxHp || 600)))
     const text = `위더 ${w.hp}/${w.maxHp || 600}${frac <= 0.5 ? ' (방어막)' : ''}`; ctx.font = `${8 * dpr}px Galmuri11, sans-serif`
-    ctx.fillStyle = 'rgba(0,0,0,.65)'; ctx.fillRect(x - 2 * dpr, y - 2 * dpr, s + 6 * dpr + Math.max(bw, ctx.measureText(text).width) + 3 * dpr, s + 4 * dpr)
+    const box = { x: x - 2 * dpr, y: y - 2 * dpr, w: s + 6 * dpr + Math.max(bw, ctx.measureText(text).width) + 3 * dpr, h: s + 4 * dpr, u: w.u }
+    ctx.fillStyle = 'rgba(0,0,0,.65)'; ctx.fillRect(box.x, box.y, box.w, box.h); (ctx.canvas.bossHits ||= []).push(box)
+    if (MV.boss?.u === w.u) { ctx.strokeStyle = '#ffe27a'; ctx.lineWidth = 2 * dpr; ctx.strokeRect(box.x, box.y, box.w, box.h) } // (the one followed)
     if (im) ctx.drawImage(im, f[1], f[2], f[3], f[4], x, y, s, s); else { ctx.fillStyle = '#333'; ctx.fillRect(x, y, s, s) }
     const bx = x + s + 4 * dpr; const by = y + s - bh
     ctx.fillStyle = '#3b0d4a'; ctx.fillRect(bx, by, bw, bh)
@@ -2549,9 +2551,24 @@ async function loadSky () {
   requestDraw(); if (v3d.on) v3dHud(v3d.live)
 }
 // a click on a bot's box there picks that bot (2D: the map goes to it and follows; 3D: the camera does)
-const botHit = (cv, e) => {
+const hitAt = (cv, e, hits) => {
   const r = cv.getBoundingClientRect(); const k = cv.width / r.width; const x = (e.clientX - r.left) * k; const y = (e.clientY - r.top) * k
-  return cv.botHits?.find(h => x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h)?.name
+  return hits?.findLast(h => x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h) // (the last drawn is on top)
+}
+const botHit = (cv, e) => hitAt(cv, e, cv.botHits)?.name
+const bossHit = (cv, e) => hitAt(cv, e, cv.bossHits)?.u
+// a click on a wither's box (or its face on the 2D map): the map and the 3D camera go with that wither; again, or a bot
+// picked, or the map dragged: back to as it was. Gone for 5 s (dead, out of sight): back too.
+function pickBoss (u) {
+  MV.boss = MV.boss?.u === u ? null : { u, at: Date.now() }
+  requestDraw(); if (v3d.on) v3dHud(v3d.live)
+  if (!MV.boss) loadMap()
+}
+function bossSeen (mobs) { // → the followed wither, if it is in this list
+  if (!MV.boss) return null
+  const w = mobs.find(m => m.u === MV.boss.u)
+  if (w) MV.boss.at = Date.now(); else if (Date.now() - MV.boss.at > 5000) MV.boss = null
+  return w || null
 }
 function pickBot (name) {
   const sel = $('mapFollowBot'); if (![...sel.options].some(o => o.value === name)) return
@@ -2591,6 +2608,9 @@ function drawMap () {
   if (cv.width !== Math.round(cssW * dpr) || cv.height !== Math.round(cssH * dpr)) { cv.width = Math.round(cssW * dpr); cv.height = Math.round(cssH * dpr) }
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#1d1d1d'; ctx.fillRect(0, 0, cv.width, cv.height)
   ctx.imageSmoothingEnabled = false
+  cv.bossHits = []
+  const boss = bossSeen([...(MV.live && sameWorld() ? MV.live.mobs || [] : []), ...(MV.others && MV.others.world === MV.world && MV.others.dim === MV.dim ? MV.others.mobs || [] : [])])
+  if (boss) { MV.x = boss.x; MV.z = boss.z }
   const ppb = MV.ppb * dpr
   const x0 = MV.x - cv.width / 2 / ppb; const z0 = MV.z - cv.height / 2 / ppb
   const X = x => (x - x0) * ppb; const Z = z => (z - z0) * ppb
@@ -2631,7 +2651,8 @@ function drawMap () {
       for (const it of e.items || []) { if (!on(it.x, it.z) || (it.u && drawn.has('i' + it.u))) continue; drawn.add('i' + it.u); const im = img(`mc/item/${encodeURIComponent(it.id || '')}.png`); if (im) ctx.drawImage(im, X(it.x) - face * 0.35, Z(it.z) - face * 0.35, face * 0.7, face * 0.7); else box(it.x, it.z, Math.max(3 * dpr, cell * 0.5), '#e5e7eb', '#111') }
       for (const mob of e.mobs || []) {
         if (!on(mob.x, mob.z) || (mob.u && drawn.has('m' + mob.u))) continue; drawn.add('m' + mob.u)
-        const ring = mob.named ? '#ffffff' : { hostile: '#c0261b', neutral: '#d08a10' }[mob.kind] || '#202020'
+        if (mob.type === 'wither' && mob.u) { const h = Math.max(face / 2, 12 * dpr); cv.bossHits.push({ x: X(mob.x) - h, y: Z(mob.z) - h, w: 2 * h, h: 2 * h, u: mob.u }) } // (a finger's size at least)
+        const ring = mob.u && MV.boss?.u === mob.u ? '#ffe27a' : mob.named ? '#ffffff' : { hostile: '#c0261b', neutral: '#d08a10' }[mob.kind] || '#202020'
         if (moving) { ctx.fillStyle = ring; ctx.fillRect(X(mob.x) - face / 2, Z(mob.z) - face / 2, face, face); continue }
         let f = faceOf(mob); let im = f && img('mc/tex/' + f[0])
         if (!im && f && f !== FACES[mob.type] && FACES[mob.type]) { f = FACES[mob.type]; im = img('mc/tex/' + f[0]) } // (that kind's picture not there yet / missing: the plain one)
@@ -2766,10 +2787,10 @@ $('wmIn').onclick = () => mapZoom(1); $('wmOut').onclick = () => mapZoom(-1)
 const tileDim = () => (MV.dim === 'nether' && MV.road ? 'nether_road' : MV.dim)
 function showRoadBox () { $('wmRoadBox').hidden = MV.dim !== 'nether'; $('wmRoad').checked = !!MV.road }
 $('wmRoad').onchange = () => { MV.road = $('wmRoad').checked; saveView(); requestDraw() }
-$('wmDim').onchange = () => { MV.dim = $('wmDim').value; showRoadBox(); MV.follow = false; $('mapFollow').checked = false; MV.centered = false; loadMeta() }
-$('wmWorld').onchange = () => { MV.world = $('wmWorld').value; MV.follow = false; $('mapFollow').checked = false; MV.centered = false; placesShown = null; chestsShown = null; loadMeta(); loadLists(); if (MAP_ONLY) saveView() }
-$('mapFollow').onchange = () => { MV.follow = $('mapFollow').checked; saveView(); if (MV.follow) { if (!MAP_ONLY) MV.world = MV.meta?.current || MV.world; loadMap(); loadMeta() } }
-$('mapFollowBot').onchange = () => { MV.follow = true; $('mapFollow').checked = true; saveView(); loadMap(); loadSky() }
+$('wmDim').onchange = () => { MV.boss = null; MV.dim = $('wmDim').value; showRoadBox(); MV.follow = false; $('mapFollow').checked = false; MV.centered = false; loadMeta() }
+$('wmWorld').onchange = () => { MV.boss = null; MV.world = $('wmWorld').value; MV.follow = false; $('mapFollow').checked = false; MV.centered = false; placesShown = null; chestsShown = null; loadMeta(); loadLists(); if (MAP_ONLY) saveView() }
+$('mapFollow').onchange = () => { MV.boss = null; MV.follow = $('mapFollow').checked; saveView(); if (MV.follow) { if (!MAP_ONLY) MV.world = MV.meta?.current || MV.world; loadMap(); loadMeta() } }
+$('mapFollowBot').onchange = () => { MV.boss = null; MV.follow = true; $('mapFollow').checked = true; saveView(); loadMap(); loadSky() }
 $('mapOn').addEventListener('change', loadMap)
 $('mapRadius').addEventListener('change', () => { try { localStorage.setItem('mapRadius', $('mapRadius').value) } catch {} requestDraw(); loadMap() })
 try { const v = localStorage.getItem('mapRadius'); if (v && [...$('mapRadius').options].some(o => o.value === v)) $('mapRadius').value = v } catch {}
@@ -2943,7 +2964,7 @@ cvMap.addEventListener('pointerdown', e => {
   if (touches.size === 2) { // a second finger: from dragging to pinching
     const p = pinchState(); const r = cvMap.getBoundingClientRect()
     pinch = { d0: p.d, ppb0: MV.ppb, wx: MV.x + (p.mx - r.left - r.width / 2) / MV.ppb, wz: MV.z + (p.my - r.top - r.height / 2) / MV.ppb }
-    MV.drag = null; MV.follow = false; $('mapFollow').checked = false
+    MV.drag = null; MV.boss = null; MV.follow = false; $('mapFollow').checked = false
     return
   }
   if (touches.size > 2) return
@@ -2960,11 +2981,11 @@ cvMap.addEventListener('pointermove', e => {
   const r = cvMap.getBoundingClientRect()
   const bx = Math.floor(MV.x + (e.clientX - r.left - r.width / 2) / MV.ppb); const bz = Math.floor(MV.z + (e.clientY - r.top - r.height / 2) / MV.ppb)
   if (MV.drag) {
-    if (Math.hypot(e.clientX - MV.drag.x, e.clientY - MV.drag.z) > 3 && !MV.drag.moved) { MV.drag.moved = true; MV.follow = false; $('mapFollow').checked = false }
+    if (Math.hypot(e.clientX - MV.drag.x, e.clientY - MV.drag.z) > 3 && !MV.drag.moved) { MV.drag.moved = true; MV.boss = null; MV.follow = false; $('mapFollow').checked = false }
     if (MV.drag.moved) { MV.x = MV.drag.cx - (e.clientX - MV.drag.x) / MV.ppb; MV.z = MV.drag.cz - (e.clientY - MV.drag.z) / MV.ppb; requestDraw() }
     return
   }
-  cvMap.style.cursor = botHit(cvMap, e) ? 'pointer' : 'grab'
+  cvMap.style.cursor = botHit(cvMap, e) || bossHit(cvMap, e) ? 'pointer' : 'grab'
   const m = MV.live; const extra = []; let block = ''
   if (m && sameWorld()) {
     const size = 2 * m.r + 1; const cx = bx - (m.center.x - m.r); const cz = bz - (m.center.z - m.r)
@@ -2986,7 +3007,7 @@ const mapDragEnd = e => {
     return
   }
   const click = MV.drag && !MV.drag.moved; MV.drag = null; cvMap.style.cursor = 'grab'
-  if (click && e?.type === 'pointerup') { const bot = botHit(cvMap, e); if (bot) pickBot(bot); else mapClick(e); return }
+  if (click && e?.type === 'pointerup') { const bot = botHit(cvMap, e); const u = bot ? null : bossHit(cvMap, e); if (bot) pickBot(bot); else if (u) pickBoss(u); else mapClick(e); return }
   if (MAP_ONLY) saveView(); loadMap()
 }
 cvMap.addEventListener('pointerup', mapDragEnd); cvMap.addEventListener('pointercancel', mapDragEnd)
@@ -3345,7 +3366,7 @@ function v3dReset () {
   scene.background = new THREE.Color(MV.dim === 'nether' ? 0x3a1010 : MV.dim === 'end' ? 0x15121f : 0x9cc8f0)
   const b = (v3dFollowed() || v3d.live?.bots[0])?.me
   const o = b || v3dSpot(); v3d.origin = { x: Math.round(o.x), y: Math.round(o.y), z: Math.round(o.z) }
-  v3d.follow = v3dFollowed()?.name ?? null; v3d.followAt = null
+  v3d.follow = null; v3d.followAt = null
   controls.target.set(o.x - v3d.origin.x, o.y - v3d.origin.y + 1, o.z - v3d.origin.z)
   camera.position.copy(controls.target).add(new THREE.Vector3(...(b ? [-18, 21, 18] : [-60, 89, 60])))
   v3dCut(); v3dTerrain()
@@ -3368,21 +3389,22 @@ function v3dPose (e, now, dt) {
   rightArm.rotation.set(right[0], right[1], 0); leftArm.rotation.set(left[0], left[1], 0)
   head.rotation.x = -e.pitch * Math.PI / 180
 }
-// each frame: the figures glide to where the last answer put them, and the camera goes with the followed bot (what you
-// turned or moved it by stays)
+// each frame: the figures glide to where the last answer put them, and the camera goes with the followed bot or wither
+// (what you turned or moved it by stays)
 function v3dMove () {
   const now = performance.now(); const dt = Math.min(100, now - (v3d.movedAt || now)); v3d.movedAt = now
   for (const e of v3d.ents.values()) {
     e.g.position.lerpVectors(e.from, e.to, Math.min(1, (now - e.t0) / e.dur))
     if (e.model?.userData.limbs) v3dPose(e, now, dt)
   }
-  const name = v3dFollowed()?.name ?? null; const e = name != null && v3d.ents.get(`b:${name}`)
+  const name = v3dFollowed()?.name ?? null
+  const key = MV.boss ? `m:${MV.boss.u}` : name != null ? `b:${name}` : null; const e = key && v3d.ents.get(key)
   if (!e) return
   const { camera, controls } = v3d.three
-  const delta = v3d.follow === name && v3d.followAt ? e.g.position.clone().sub(v3d.followAt)
-    : e.g.position.clone().add({ x: 0, y: 1, z: 0 }).sub(controls.target) // (another bot picked: over to it, same angle)
+  const delta = v3d.follow === key && v3d.followAt ? e.g.position.clone().sub(v3d.followAt)
+    : e.g.position.clone().add({ x: 0, y: 1, z: 0 }).sub(controls.target) // (another one picked: over to it, same angle)
   camera.position.add(delta); controls.target.add(delta)
-  v3d.follow = name; v3d.followAt = e.g.position.clone()
+  v3d.follow = key; v3d.followAt = e.g.position.clone()
 }
 // one figure (bot, player, mob, thing, item): kept from answer to answer; model: made again only when its look changes
 function v3dFigure (key, p, look, make, tag, dur) {
@@ -3450,6 +3472,7 @@ function v3dHud (d) {
   if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h } // (shown at the box's size: the stylesheet)
   const ctx = cv.getContext('2d'); ctx.clearRect(0, 0, w, h); ctx.imageSmoothingEnabled = false
   if (!d) return
+  cv.bossHits = []; bossSeen(d.mobs)
   bossBars(d.mobs, ctx, dpr)
   drawClock(ctx, dpr)
   botBars(d.bots.filter(b => b.me.health != null).map(b => ({ ...b.me, name: b.name || b.me.name })), ctx, dpr)
@@ -3568,10 +3591,12 @@ $('v3dRate').addEventListener('change', () => { try { localStorage.setItem('v3dR
 let v3dDown = null
 $('v3dBox').addEventListener('pointerdown', e => { v3dDown = { x: e.clientX, y: e.clientY } })
 $('v3dBox').addEventListener('pointerup', e => {
-  const bot = v3dDown && Math.hypot(e.clientX - v3dDown.x, e.clientY - v3dDown.y) <= 5 && botHit($('v3dHud'), e); v3dDown = null
-  if (bot) pickBot(bot)
+  const click = v3dDown && Math.hypot(e.clientX - v3dDown.x, e.clientY - v3dDown.y) <= 5; v3dDown = null
+  if (!click) return
+  const bot = botHit($('v3dHud'), e); const u = bot ? null : bossHit($('v3dHud'), e)
+  if (bot) pickBot(bot); else if (u) pickBoss(u)
 })
-$('v3dBox').addEventListener('pointermove', e => { $('v3dBox').style.cursor = botHit($('v3dHud'), e) ? 'pointer' : '' })
+$('v3dBox').addEventListener('pointermove', e => { $('v3dBox').style.cursor = botHit($('v3dHud'), e) || bossHit($('v3dHud'), e) ? 'pointer' : '' })
 $('v3dFull').addEventListener('click', () => $('v3dBox').requestFullscreen?.().catch(() => {}))
 // (where the map is: the map tab, or a bot's own page without a manager)
 try { if (localStorage.getItem('mapMode') === '3d' && (MAP_ONLY || (!currentBot && !HOST_ONLY))) setMapMode('3d') } catch {}
