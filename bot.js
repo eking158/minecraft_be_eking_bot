@@ -1686,7 +1686,7 @@ async function start () {
     fishHookAdded(id, p)
     // things that fly straight (wither skulls, fireballs): where it set off, for its speed over the whole way — from one
     // packet to the next the timing jitters (skulls coming at us were taken for misses, and not stepped from)
-    if (/wither_skull/.test(p.entity_type)) for (const w of state.mobs.values()) if (/wither$/.test(w.type || '') && w.pos && dist3d(w.pos, p.position) < 5) w.skullAt = Date.now() // (when it last fired one)
+    if (/wither_skull/.test(p.entity_type)) for (const w of state.mobs.values()) if (/wither$/.test(w.type || '') && w.pos && dist3d(w.pos, p.position) < 5) { w.skullAt = Date.now(); if (/dangerous/.test(p.entity_type)) { w.blueAt = w.skullAt; w.blacks = 0 } else w.blacks = (w.blacks || 0) + 1 } // (when it last fired one; the blue one ends a volley, after three black)
     if (/skull|fireball/.test(p.entity_type)) { const e = state.mobs.get(id); e.pos0 = { ...p.position }; e.at0 = Date.now(); const v = p.velocity; if (v && Math.hypot(v.x, v.y, v.z) > 0.05) e.vel = { x: v.x * 20, y: v.y * 20, z: v.z * 20 } }
     noteMobProps(state.mobs.get(id), p.properties)
     if (/wither(?!_skeleton)/.test(p.entity_type) && state.me.pos) log('boss', `나타남: ${p.entity_type} (${fmt(p.position)}, ${dist3d(p.position, state.me.pos).toFixed(1)}블록)`) // (the wither and its skulls)
@@ -2411,6 +2411,10 @@ async function start () {
     }
     if (blockActions && nowDig) state.minedAt = { pos: { ...nowDig.pos }, face: nowDig.face }
     if (state.dead) state.minedAt = null
+    // head stuck in a block over the water (no air by the server, our own eyes out above it): out from under it first, whatever
+    // else we're after — walking, every path fails from there (live 2026-12-27: 95 s in a village's path, drowned)
+    const clipped = me.breathing === false && Date.now() - (me.airLostAt || 0) > 3000 && state.suicide?.phase !== 'drown' && (f => state.pf?.isWater(f.x, f.y, f.z) && !state.pf.isWater(f.x, Math.floor(me.pos.y), f.z) && [f.y + 1, Math.floor(me.pos.y)].some(y => blockInfo(f.x, y, f.z)?.solid))({ x: Math.floor(me.pos.x), y: Math.floor(toFeet(me.pos).y + 0.05), z: Math.floor(me.pos.z) })
+    if (clipped) target = null
     if (state.holdUntil > Date.now()) target = null // just corrected by the server: re-plan before walking on
     if (flee && !forward) { target = { pos: { x: flee.x, y: me.pos.y, z: flee.z } }; stopDistance = 1 }
 
@@ -2558,7 +2562,7 @@ async function start () {
         // 2026-12-25: a pond in a wither crater, 100 s at the same spot, drowned)
         const above = state.pf?.isWater(bx, Math.floor(me.pos.y), bz) && !blockInfo(bx, Math.floor(me.pos.y) + 1, bz)?.solid
         if (above) me.pos = { ...me.pos, y: me.pos.y + 0.1 }
-        else if (headUnder && !forward) { // rock over us: along the water to where it's open, one block at a time
+        else if ((headUnder || clipped) && !forward) { // rock over us: along the water to where it's open, one block at a time
           const out = waterWayOut()
           if (out) {
             const to = (a, b) => a + Math.max(-0.1, Math.min(0.1, b - a))

@@ -81,9 +81,10 @@ module.exports = function install (bot) {
       if (!B.lock) B.lock = { yaw: bot.state.me.yaw, pitch: bot.state.me.pitch, at: now }; else if (now - B.lock.at > 300) B.lock = null
       return true
     }
+    if (mob.hold) return true // (not now, however long we've held it: witherAim)
     // the target darting about: hold the full draw (it keeps) for a moment it's slow — live 2026-12-25, 256 arrows at
     // withers: 44% hit while it hung still, 10–16% while it moved 3+ blocks in the last 0.4 s
-    if (mob.steady === false && now - B.startedAt < 5000) return true
+    if (mob.steady === false && now - B.startedAt < (mob.patience || 5000)) return true
     bot.client.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0 }, transaction_type: 'item_release', actions: [], transaction_data: { action_type: 'release', hotbar_slot: B.slot, held_item: bot.state.inventory[B.slot]?.raw || { network_id: 0 }, head_pos: bot.state.me.pos, hand: 'main_hand' } } })
     bot.log('info', `활을 쐈어요: ${bot.mobLabel(bot.shortName(mob.type))} (${dx.toFixed(1)}블록, 각도 ${(-pitch).toFixed(1)}°)`)
     bot.state.bow = null; bot.state.bowLastAt = now
@@ -699,7 +700,12 @@ module.exports = function install (bot) {
   const stillMine = B => bot.state.witherFight === B
   // how far off we shoot it from: its skulls need ~1 s for 15 blocks — too short to get going from a standing shot (live
   // 2026-12-24, 52 hits: most right after we'd shot, from 10–20 blocks) — while our arrows hit as often from 25–40
-  const SHOOT_FROM = 16; const SHOOT_TO = 28 // (arrows land best at 15–25: 2026-12-26)
+  // (2026-12-26/27, 2,923 arrows: 40–43% hit at any distance from 14 to 40 — but its skulls withered us 4.8 times per 100 s at
+  //  10–14 blocks, 2.1 at 14–17, 1.5 at 17–20, 0.8–1.0 at 20–33)
+  const SHOOT_FROM = 22; const SHOOT_TO = 34
+  // about to reach half: nearer than this we're off, and don't shoot; from here on we do (its blast: dead within 9, 2 health at
+  // 13). One limit for both: "off within 19" with "shoot from 15" drew and dropped the bow 570 times in one fight, 2026-12-28
+  const BLAST_OFF = 16
   const canDigIn = () => (witherTactic() === 'bunker' && countOf('obsidian') >= BUNKER_BLOCKS) || bot.state.inventory.some(it => /_pickaxe$/.test(it?.name || ''))
   // The fight stays round where it began (live 2026-12-24: running off anywhere, it went 180 blocks in 6 minutes — new
   // chunks all the way, and with that much coming in the bots' connections broke, 13 times).
@@ -745,18 +751,27 @@ module.exports = function install (bot) {
     })
     if (goBest(list)) B.ranAt = now
   }
-  // out of sight behind a hill: to a spot 21–27 off it that has it in view (live 2026-12-26: straight toward it, then off
+  // out of sight behind a hill: to a spot 24–30 off it that has it in view (live 2026-12-26: straight toward it, then off
   // it again at 19 for the blast coming, back and forth for 5 minutes without a shot). false: none
   function toView (m, B) {
     const now = Date.now(); const me = bot.state.me.pos; const c = { x: m.pos.x, y: m.pos.y + WITHER_CENTER, z: m.pos.z }
+    const nearly = m.health <= m.maxHealth * 0.57 // (about to blow up at half)
+    if (nearly && B.view?.r < 24) { B.view = null; if (bot.gotoTarget?.hunt) { bot.gotoTarget = null; bot.state.nav = null } }
     if (B.view && bot.gotoTarget?.hunt && bot.gotoTarget.x === B.view.x && bot.gotoTarget.z === B.view.z && now - B.viewAt < 12000 && bot.clearShot(B.view.eye, c)) return true
     if (now - (B.viewAt || 0) < 1000) return !!B.view
     B.viewAt = now; const list = []
-    for (const r of [21, 24, 27]) for (let a = 0; a < 20; a++) {
+    // (open round it as well: seen only from where it is now, two steps of the wither and a tree is in the way again —
+    //  live 2026-12-27, hidden 41–54% of the first half in four fights, 71% of it by leaves)
+    const round = [5, 10].flatMap(d => [0, 1, 2, 3, 4, 5, 6, 7].map(k => ({ x: c.x + Math.cos(k * Math.PI / 4) * d, y: c.y, z: c.z + Math.sin(k * Math.PI / 4) * d })))
+    // (nearer only when nothing further off sees it: in the mountains 59% of the looks found none, 10 minutes without a shot,
+    //  live 2026-12-27; about to reach half, never nearer)
+    for (const r of nearly ? [24, 27, 30] : [24, 27, 30, 20, 17, 14]) for (let a = 0; a < 20; a++) {
+      if (r === 20 && list.length) break
       const x = Math.floor(c.x + Math.cos(a * Math.PI / 10) * r) + 0.5; const z = Math.floor(c.z + Math.sin(a * Math.PI / 10) * r) + 0.5
       const y = bot.surfaceFeet(Math.floor(x), Math.floor(z)); if (y == null || bot.dist2d(me, { x, z }) < 3) continue
       const eye = { x, y: y + bot.EYE_HEIGHT, z }; if (!bot.clearShot(eye, c) || /water|lava/.test(bot.blockInfo(Math.floor(x), y - 1, Math.floor(z))?.name || '')) continue
-      list.push({ x, z, eye, cost: bot.dist2d(me, { x, z }) + 2 * Math.abs(eye.y - me.y) + offHome(B, { x, z }) + holeCost(B, { x, z }) })
+      const open = round.filter(p => bot.clearShot(eye, p)).length / round.length
+      list.push({ x, z, eye, r, cost: (1 - open) * 40 + bot.dist2d(me, { x, z }) + 2 * Math.abs(eye.y - me.y) + offHome(B, { x, z }) + holeCost(B, { x, z }) })
     }
     B.view = goBest(list); if (!B.view) B.noView = now // (a wood all round: through the leaves then, better than nothing)
     if (B.view && now - (B.viewSaid || 0) > 10000) { B.viewSaid = now; bot.log('boss', `위더가 가려서 안 보여요: 보이는 자리로 가요 → ${bot.fmt(B.view.eye)}`) }
@@ -1031,19 +1046,28 @@ module.exports = function install (bot) {
     const yAvg = m.yh.reduce((a, p) => a + p.y, 0) / m.yh.length
     // (+0.55 now: 499 arrows 2026-12-25 passed 0.2–0.3 over at 26+ blocks with +0.8)
     // led by half its speed over the last 0.2 s (it turns about often; live 2026-12-26, 196 arrows replayed: half the
-    // 0.2 s speed would have hit 59%, the whole 0.45 s speed 43%, no lead 52%), and let go only while it isn't darting:
-    // under 3 blocks/s and not changing by 3, 15+ blocks off (darting: 5% hit; nearer than 15: 7%)
-    // and 30 or nearer (live 2026-12-26, 359 arrows: 15–20 blocks 81% hit, 20–25 65%, 25–30 50%, 35+ 32%)
+    // 0.2 s speed would have hit 59%, the whole 0.45 s speed 43%, no lead 52%), and let go only while it isn't darting (below),
+    // 14 to 34 blocks off
     const dh = bot.dist2d(me, c)
     // and not to land while it's still shrugging off the last hit (~0.5 s; live 2026-12-26 with 5 bots shooting: 38 of 152
     // misses reached it and flew on, as if they'd bounced off)
-    // it hangs still for a moment as it fires a skull, then darts off till the next: let go within 1.2 s of one (or
-    // 9 s quiet). Live 2026-12-26, 180 arrows: 0–1.2 s after a skull 86% hit, 1.2–4 s 46%, 4 s+ 66%; with it 74%
+    // it hangs still for a moment as it fires a skull, then darts off
     const sinceSkull = m.skullAt ? now - m.skullAt : Infinity
     // each of us has its own moment in that window (by name), so the others' arrows are in sight to wait for: all
     // letting go on the same skull, 33 of 313 bounced off (live 2026-12-26)
     const slot = [...bot.myName()].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) % 997, 4) % 5 * 130 // shortcut: two names can share a slot (ours spread 0–4)
-    const betweenVolleys = sinceSkull < slot || (sinceSkull > 1200 + slot && sinceSkull < 9000)
+    // the arrow that takes it to half: not within 2.5 s of its blue skull (the last of a volley). Brought there right after
+    // one it drops 40–60 blocks through solid ground and is out of reach for 2 minutes (live 2026-12-27: with /damage at a
+    // set moment, up to 1.3 s after it always dropped, from 1.7 s on never; in 159 fights, 101 of 135 dropped at 0–2 s,
+    // none of 24 at 3 s and later)
+    const nearHalf = m.health > m.maxHealth / 2 && m.health <= m.maxHealth / 2 + 25 // (two arrows)
+    // (nor two black ones into a volley: the blue one comes while the arrow's on its way — live 2026-12-27)
+    const hold = nearHalf && (now + t * 1000 - (m.blueAt || 0) < 2500 || (m.blacks >= 2 && sinceSkull < 1500))
+    const betweenVolleys = !nearHalf && sinceSkull < slot
+    // it darts off 2–4 s after a skull: then and at 5+ blocks/s the drawn arrow waits for it to be over (live 2026-12-27, 527
+    // arrows: 2–4 s after a skull 15% hit, at 5+ blocks/s 19%, as it turns about 16%; else ~50%, at 3–5 blocks/s as well as hanging still)
+    const speed = Math.hypot(v2.x, v2.z); const turn = Math.hypot(v2.x - v8.x, v2.z - v8.z); if (speed >= 5 || turn >= 5) m.dartAt = now // (0.3 s more: turning about it's slow for a moment)
+    const darting = now - (m.dartAt || 0) < 300 || (sinceSkull > 1800 && sinceSkull < 3800)
     let hurtThen = m.hurtAt && now + t * 1000 - m.hurtAt < 550
     // nor within ~0.55 s of another arrow already on its way to it: ours bounced off (live 2026-12-26: 23 of 74 misses
     // reached it at full speed and dropped in front of it, five of us shooting)
@@ -1056,7 +1080,9 @@ module.exports = function install (bot) {
       if (closing > 15 && d < 45 && Math.abs(d / closing - t) < 0.55) hurtThen = true
     }
     for (const [id, e] of AS) if (now - e.at > 2000) AS.delete(id)
-    return { pos: { x: c.x + v2.x * t * 0.5, y: yAvg + WITHER_CENTER - 1 + 0.55, z: c.z + v2.z * t * 0.5 }, steady: Math.hypot(v2.x, v2.z) < 3 && Math.hypot(v2.x - v8.x, v2.z - v8.z) < 3 && dh >= 14 && dh <= 28 && !hurtThen && !betweenVolleys } // (sideways only: up and down is averaged out)
+    // (0.9 s past the full draw at most, 2.7 s while it darts: live 2026-12-27, held 4–5 s 45% hit, let go at once 61%, and over half of all draws
+    //  were thrown away for a skull or a step before the moment came)
+    return { type: m.type, patience: darting ? 3800 : 2000, pos: { x: c.x + v2.x * t * 0.5, y: yAvg + WITHER_CENTER - 1 + 0.55, z: c.z + v2.z * t * 0.5 }, steady: !darting && turn < 4 && dh >= 14 && dh <= SHOOT_TO && !hurtThen && !betweenVolleys, hold } // (sideways only: up and down is averaged out)
   }
   // speed over the last `win` ms of a track [{ at, x, y, z }] (positions in between samples taken on the line between them)
   function trackVel (ph, win) {
@@ -1131,6 +1157,10 @@ module.exports = function install (bot) {
       else if (bot.gotoTarget?.hunt && W.d >= 28) { bot.gotoTarget = null; bot.state.nav = null }
       return true
     }
+    // a walk of our own that isn't the fight's and gets nowhere: dropped after 5 s (live 2026-12-27: 53 s on one spot, no arrow, no step)
+    const gt = bot.gotoTarget
+    if (!gt?.silent || gt.hunt || bot.state.dig || bot.dist2d(bot.state.me.pos, B.gtFrom?.pos || { x: 1e9, z: 0 }) > 1) B.gtFrom = { at: now, pos: { ...bot.state.me.pos } }
+    else if (now - B.gtFrom.at > 5000) { bot.log('boss', `다른 이동이 5초 동안 제자리라 그만두고 싸워요 (${bot.fmt(bot.toFeet(bot.state.me.pos))} → ${Math.round(gt.x)}, ${gt.y ?? '?'}, ${Math.round(gt.z)}, ${gt.archer ? '궁수' : ''})`); bot.gotoTarget = null; bot.state.nav = null }
     const hd = bot.dist2d(bot.state.me.pos, m.pos)
     const center = { x: m.pos.x, y: m.pos.y + WITHER_CENTER, z: m.pos.z }
     const reach = bot.dist3d(bot.state.me.pos, center) - 0.5 // (it's ~1 wide)
@@ -1162,6 +1192,12 @@ module.exports = function install (bot) {
     if (now - (B.lineAt || 0) > 400) { B.lineAt = now; if (bot.clearLine(bot.state.me.pos, center)) { B.lined = now; if (now - (B.noView || 0) < 5000 || bot.clearShot(bot.state.me.pos, center)) B.viewed = now } }
     const hidden = now - (B.viewed || 0) > 1200 // (no way for an arrow)
     const walled = now - (B.lined || 0) > 1200
+    // off we go, a skull or its attention on us: a fully drawn bow shoots first (the aim's on it already), else it's put away
+    const letGo = () => {
+      const b = bot.state.bow; if (!b) return
+      if (b.targetId === W.id && now - b.startedAt >= 1100 && B.ready && !half && !blast && !hidden && W.d <= 42) { const aim = witherAim(m); bowStep(W.id, { ...aim, steady: true }) }
+      if (bot.state.bow) cancelBow()
+    }
     const goTo = cell => bot.startGoto({ x: cell.x + 0.5, y: cell.y, z: cell.z + 0.5 }, { silent: true, task: true, timeoutSec: 30, yTol: 1 })
     if (B.shelter === 'in' && B.kind !== 'bunker' && B.ready && !half && hasBow() && hp >= 14 && !bot.state.eat && now - (B.backAt || 0) > 3000) {
       B.shelter = 'shooting'; B.seenAt = now + 8000; bot.log('boss', `굴 입구에서 위더를 쏴요 (체력 ${Math.round(hp)})`); goTo(B.mouth)
@@ -1216,8 +1252,8 @@ module.exports = function install (bot) {
       if (round && B.short) { if (bot.state.bow) cancelBow(); runFrom(m, 60, B); return true }
       // (a skull on its way while we run round: the step aside first — live 2026-12-25, 25 of 42 skulls that hit us with
       //  0.6 s or more warning came while circling, the run's route straight on)
-      if (round && sk && sk.t < 0.9 && free && now - (B.stepAt || 0) > 250 && stepAround([{ mob: m, d: W.d }], 'retreat', sk.dir)) { if (bot.state.bow) cancelBow(); if (bot.gotoTarget?.hunt) { bot.gotoTarget = null; bot.state.nav = null }; B.stepAt = now; bot.log('boss', '해골을 피해요'); return true }
-      if (round) { if (bot.state.bow) cancelBow(); if (circle(m, B)) { if (now - (B.roundSaid || 0) > 8000) { B.roundSaid = now; bot.log('boss', '위더가 저를 노려요: 둘레를 달려서 피해요') }; return true } }
+      if (round && sk && sk.t < 0.9 && free && now - (B.stepAt || 0) > 250 && stepAround([{ mob: m, d: W.d }], 'retreat', sk.dir)) { letGo(); if (bot.gotoTarget?.hunt) { bot.gotoTarget = null; bot.state.nav = null }; B.stepAt = now; bot.log('boss', '해골을 피해요'); return true }
+      if (round) { letGo(); if (circle(m, B)) { if (now - (B.roundSaid || 0) > 8000) { B.roundSaid = now; bot.log('boss', '위더가 저를 노려요: 둘레를 달려서 피해요') }; return true } }
     }
     if (free && now - (B.stepAt || 0) > 250) {
       const withered = (bot.state.me.effects?.get(20)?.until || 0) > now
@@ -1250,7 +1286,7 @@ module.exports = function install (bot) {
       if (short && half) B.resting = true
       // (below half: hurt or withered, first away from it — eat.js waits for that, 7 s at most)
       B.fleeAt = half && B.resting && W.d < 22 ? B.fleeAt || now : 0
-      const dir = dodge || (!B.ready ? (hd < 14 ? away : null) : blast ? (hd > 24 ? toward : null) : half ? null : (hd < SHOOT_FROM ? slant : hd > SHOOT_TO ? toward : null)) || (half ? null : crowded())
+      const dir = dodge || (!B.ready ? (hd < 14 ? away : null) : blast ? (hd > 24 ? toward : null) : half ? null : (hd < (B.view?.r < SHOOT_FROM && !(m.health <= m.maxHealth * 0.57) && bot.dist2d(bot.state.me.pos, B.view) < 3 ? 13 : SHOOT_FROM) ? slant : hd > SHOOT_TO ? toward : null)) || (half ? null : crowded())
       // far off (it flies about), or out of sight behind a hill (live: 21 blocks off, a hill between, the bot stood
       // still — no step toward it fitted, no line for the bow): walk toward the ground under it
       // at half it digs itself down (live: 40 blocks, through solid stone) and works its way up to us again in a minute or
@@ -1299,16 +1335,19 @@ module.exports = function install (bot) {
       //  live 2026-12-25, in with the sword at 17 and nothing extra, its charge took 9.6, a skull's blast the rest)
       const unbraced = half && !blast && !((bot.state.me.effects?.get(22)?.until || 0) > now) && bot.state.inventory.reduce((n, it) => n + (it?.name === 'golden_apple' ? it.count : 0), 0) > 3
       const charge = half && !blast && !dodge && !B.resting && !unbraced && reach > bot.REACH - 0.2
-      let walk = charge || (B.ready && !dodge && !half && !B.resting && (hd > 36 || (hd > 10 && hidden)))
+      let walk = charge || (B.ready && !dodge && !half && !B.resting && (hd > 40 || (hd > 10 && hidden)))
       // (drawing slows us to a crawl: the bow down to get out of a skull's way; just finding our distance waits
       //  for the shot)
       if (!walk && dir && (dodge || !bot.state.bow)) {
-        if (dodge && bot.state.bow) cancelBow()
+        if (dodge) letGo()
         if (stepAround([{ mob: m, d: W.d }], 'retreat', dir)) { if (bot.gotoTarget?.hunt) { bot.gotoTarget = null; bot.state.nav = null }; B.stepAt = now; if (dodge) bot.log('boss', '해골을 피해요') } else if (dir === toward && B.ready && !dodge) walk = true
       }
-      const run = !dodge && ((blast && W.d < 19 && (half || !walled)) || // (behind a hill its blast doesn't reach us)
+      // its first half, right by it: run till 20 off, no side steps (withered 16 times per 100 s within 10 blocks, live 2026-12-27)
+      B.nearRun = !half && B.ready && !B.resting && (hd < 13 || (!!B.nearRun && hd < 20))
+      const run = !dodge && (B.nearRun || (blast && W.d < (half ? 19 : BLAST_OFF) && (half || !walled)) || // (behind a hill its blast doesn't reach us)
          (B.resting && hd < (B.short ? 46 : 28)) || (unbraced && !B.resting && hd < 21))
-      if (run) { if (bot.state.bow) cancelBow(); runFrom(m, B.short ? 52 : 34, B) } else if (charge) { // right up to it, wherever it has dug itself in
+      if (run) B.leavingAt = now
+      if (run) { letGo(); runFrom(m, B.short ? 52 : B.nearRun ? 28 : 34, B) } else if (charge) { // right up to it, wherever it has dug itself in
         const to = { x: m.pos.x, y: Math.round(m.pos.y), z: m.pos.z }
         if (!bot.gotoTarget || (bot.gotoTarget.hunt && bot.dist3d(B.chargeTo || to, to) > 2)) {
           B.chargeTo = to; bot.startGoto(to, { silent: true, task: true, timeoutSec: 15, yTol: 3 }); if (bot.gotoTarget) bot.gotoTarget.hunt = true
@@ -1323,21 +1362,29 @@ module.exports = function install (bot) {
     // the shot that takes it to half sets off the blast at that moment (live: within 9 blocks dead from full health and
     // diamond armor, 13 blocks −2): not while one of us is that close (45 s at most; a 10 s limit killed three)
     let holdFire = false; let pestAt = null
-    if (blast && !half && (W.d < 15 || someoneNear(m, 15))) { // (12 for the others: one blown up as it came at them, live 2026-12-27)
-      B.holdSince = B.holdSince || now; holdFire = W.d < 15 || now - B.holdSince < 45000
+    // (somebody within 15 for the first 20 s, then 12: three of them, it always had one at 12–15, 2–3 minutes held at 310 of
+    //  600 until the milk was gone, live 2026-12-28; within 10 it kills outright)
+    const held = now - (B.holdSince || now)
+    if (blast && !half && (W.d < BLAST_OFF || someoneNear(m, held < 20000 ? 15 : 12))) {
+      B.holdSince = B.holdSince || now; holdFire = W.d < BLAST_OFF || held < (someoneNear(m, 10) ? 120000 : 45000)
       if (!B.holdSaid) { B.holdSaid = true; bot.log('boss', `곧 절반이라 터져요 (${Math.round(m.health)}): 다들 물러날 때까지 안 쏴요`) }
       if (holdFire && bot.state.bow) cancelBow()
     } // (45 s in all: started anew each time one came near, it held us for minutes, live 2026-12-26)
     // hitting: the sword when it's in reach (either half), else the bow while arrows still work
-    if (meleeOk && reach <= bot.REACH && now - (m.ourHitAt || 0) >= bot.HIT_EVERY_MS) {
+    const leaving = now - (B.leavingAt || 0) < 400
+    // below half: the first hit at once, then up in the wait for the next, which lands on the way down (1.5×: 12 not 8)
+    if (half && !B.resting && !leaving && meleeOk && reach <= bot.REACH - 0.15 && now - (m.ourHitAt || 0) < 1500 && now - m.ourHitAt >= bot.HIT_EVERY_MS - 300 && !bot.state.hop && canHop()) bot.state.hop = { vy: null, y0: null, falling: false }
+    if (half && bot.state.hop && !bot.state.hop.falling) return true
+    // (nor the sword on the hit that takes it there: it blew up on the one hitting it, live 2026-12-27)
+    if (meleeOk && reach <= bot.REACH && (half || !(m.health <= m.maxHealth / 2 + 12)) && now - (m.ourHitAt || 0) >= bot.HIT_EVERY_MS) {
       if (bot.state.bow) cancelBow()
       const strong = bot.bestWeapon()
-      if (holdWeapon(strong)) { m.ourHitAt = now; m.ourHits = (m.ourHits || 0) + 1; bot.state.faceUntil = now + 300; hitEntity(W.id, center) }
+      if (holdWeapon(strong)) { m.ourHitAt = now; m.ourHits = (m.ourHits || 0) + 1; if (bot.state.hop?.falling) m.ourCrits = (m.ourCrits || 0) + 1; bot.state.faceUntil = now + 300; hitEntity(W.id, center) }
     } else if (!half && W.d > 16 && !B.resting && hasBow() && (bot.state.bow || (!bot.state.stepIn && !bot.state.eat && !bot.gotoTarget)) && (pestAt = pestNear())) {
       bowStep(pestAt.id, pestAt.mob)
-    } else if (!half && hasBow() && !hidden && (W.d <= 30 || (bot.state.bow && W.d <= 34)) && !B.resting && !holdFire && (bot.state.bow || (!bot.state.stepIn && !bot.state.eat && !bot.gotoTarget))) { // (not while stepping: the draw would slow us)
+    } else if (!half && hasBow() && !hidden && (W.d <= 38 || (bot.state.bow && W.d <= 42)) && !B.resting && !holdFire && !leaving && (bot.state.bow || (!bot.state.stepIn && !bot.state.eat && !bot.gotoTarget))) { // (not while stepping: the draw would slow us)
       bowStep(W.id, witherAim(m))
-    } else if (bot.state.bow && (half || hidden || W.d > 34)) cancelBow() // (farther than ~30: 30% hit — walk in instead, faster without the draw)
+    } else if (bot.state.bow && (half || hidden || W.d > 42)) cancelBow() // (too far: walk in instead, faster without the draw)
     return true
   }
 

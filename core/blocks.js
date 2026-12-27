@@ -37,7 +37,7 @@ module.exports = function install (bot) {
     const sid = bot.state.world.stateIdAt(x, y, z)
     if (sid === null) return true
     let v = bodyCache.get(sid)
-    if (v === undefined) { const st = bot.state.world.registry.blockStates[sid]; v = bot.state.world.registry.blocksByName[bot.shortName(st?.name || '')]?.boundingBox === 'block'; bodyCache.set(sid, v) }
+    if (v === undefined) { const st = bot.state.world.registry.blockStates[sid]; v = bot.state.world.registry.blocksByName[bot.shortName(st?.name || '')]?.boundingBox === 'block' && !/bamboo$/.test(st?.name || ''); bodyCache.set(sid, v) } // (a bamboo stem is 3 pixels thick: live 2026-12-27, 3 minutes without a shot in a bamboo wood)
     return v
   }
   const clearShot = (a, b, maxDist = 64) => clearLine(a, b, maxDist, bodyAt)
