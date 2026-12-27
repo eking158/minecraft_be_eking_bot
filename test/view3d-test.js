@@ -222,6 +222,10 @@ const blocks = d => {
     const size = t => { const q = M.entityModel(t).quads; const ys = q.flatMap(x => [x.p[1], x.p[4], x.p[7], x.p[10]]); return [Math.min(...ys), Math.max(...ys)] }
     check('… standing on the ground at their size: a zombie 2 high, a sheep\'s legs down, a cart not floating', size('zombie')[0] === 0 && size('zombie')[1] === 2 && size('sheep')[0] === 0 && size('minecart')[0] === 0, JSON.stringify([size('zombie'), size('sheep'), size('minecart')]))
     check('… a kind picks its texture, a baby is smaller', /siamese/.test(M.entityModel('cat', 'siamese').quads[0].t) && Math.max(...M.entityModel('zombie', '', true).quads.flatMap(x => [x.p[1], x.p[4]])) < 1.6, M.entityModel('cat', 'siamese').quads[0].t)
+    // (their files hold the bodies standing up: laid down, a long box along z; a wolf's tail out behind its rump)
+    const zs = q => [q.p[2], q.p[5], q.p[8], q.p[11]]; const span = q => Math.max(...zs(q)) - Math.min(...zs(q))
+    const lies = ['cat', 'ocelot', 'wolf'].filter(t => M.entityModel(t).quads.some(q => span(q) >= 0.5))
+    check('… cats, ocelots and wolves lie along the ground, a wolf\'s tail behind it', lies.length === 3 && Math.max(...M.entityModel('wolf').quads.flatMap(zs)) > 0.7, `${lies.join(' ')} ${Math.max(...M.entityModel('wolf').quads.flatMap(zs))}`)
     const res = await get1(`mc/model/entity/${encodeURIComponent('cow~~0')}.json`); const q = res.body && JSON.parse(res.body)
     const png = q && await get1(q[0].t)
     check('… served: the cow\'s model and its texture; an unknown mob and a path out of the folder: 404', res.status === 200 && png?.status === 200 && png.type === 'image/png' &&

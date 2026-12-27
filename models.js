@@ -334,6 +334,15 @@ function cube (c, tex, w, h, mirrored = false) {
 // bones the game shows only sometimes (its render controllers, which we don't have): saddles, bags, what's held…
 const HIDDEN = /^(mule|rein|bridle|bit[lr]$|bag|saddle|chest\d|helmet$|held_?item|cape|armor)|item$/i
 const RAISED_ARMS = /^(zombie|husk|drowned|zombie_villager|zombie_villager_v2|zombie_pigman)$/
+// cats and wolves: these boxes stand upright in the geometry file, the game lays them down itself (its code and
+// setup animations). lie: the bone's own boxes turn flat; tilt: the bone and what hangs on it (tails); z: moved along
+const CAT_POSE = { body: { lie: true }, tail1: { lie: true, tilt: -38 }, tail2: { lie: true, tilt: 47 } }
+const POSES = { 'geometry.cat': CAT_POSE, 'geometry.ocelot.v1.8': CAT_POSE, 'geometry.wolf': { body: { lie: true }, upperBody: { lie: true, z: -5 }, tail: { tilt: 36 } } }
+const posed = (bone, pose) => {
+  if (!pose) return bone
+  const [x, y, z] = bone.pivot; const dz = pose.z || 0
+  return { ...bone, pivot: [x, y, z + dz], ...(pose.tilt ? { rotation: [pose.tilt, 0, 0] } : {}), cubes: (bone.cubes || []).map(c => ({ ...c, origin: [c.origin[0], c.origin[1], c.origin[2] + dz], ...(pose.lie ? { rotation: [90, 0, 0], pivot: [x, y, z + dz] } : {}) })) }
+}
 const BOAT = () => [...box([-6, 0, -12], [6, 2, 12], 'mc/tex/blocks/oak_planks.png'), ...box([-8, 2, -14], [-6, 7, 14], 'mc/tex/blocks/oak_planks.png'), ...box([6, 2, -14], [8, 7, 14], 'mc/tex/blocks/oak_planks.png'), ...box([-6, 2, -14], [6, 7, -12], 'mc/tex/blocks/oak_planks.png'), ...box([-6, 2, 12], [6, 7, 14], 'mc/tex/blocks/oak_planks.png')]
 const entityCache = new Map()
 // a villager's clothes: the biome's and the job's pictures over the plain body (variant "librarian.desert")
@@ -373,13 +382,14 @@ function entityModel (type, variant = '', baby = false) {
         let w = g.w; let h = g.h
         if (!w || !h) { const png = fs.readFileSync(path.join(BEDROCK, file + '.png')); w = w || png.readUInt32BE(16); h = h || png.readUInt32BE(20) }
         const url = `mc/bedrock/${file}.png`
-        const bones = new Map(g.bones.map(b => [b.name, b]))
+        const shaped = g.bones.map(b => posed(b, POSES[gid]?.[b.name]))
+        const bones = new Map(shaped.map(b => [b.name, b]))
         const player = short(type) === 'player' // (its quads say which limb they are, for the page to move)
         // Bedrock's x runs the other way from ours (as Blockbench reads these files): mirror x, turn x and y backwards
         const flip = v => [-v[0], v[1], v[2]]
         const turnBy = (p, rot, pivot) => ['x', 'y', 'z'].reduce((q, axis, i) => turn(q, axis, (i < 2 ? -1 : 1) * (rot[i] || 0), flip(pivot || [0, 0, 0])), p)
         const quads = []
-        for (const b of g.bones) {
+        for (const b of shaped) {
           if (b.neverRender || HIDDEN.test(b.name)) continue
           for (const c of b.cubes || []) {
             const origin = c.origin || [0, 0, 0]
