@@ -378,6 +378,18 @@
       <div class="sub" id="combatLine"></div>
     </section>
 
+    <section class="card" id="fishCard">
+      <h2>낚시</h2>
+      <div id="fishState">–</div>
+      <div class="sub" id="fishCaught"></div>
+      <div style="margin-top:8px">
+        <button type="button" id="fishStart" title="근처 물에 낚싯대를 던지고, 물면 당기고, 다시 던져요 (!fish)">낚시 시작</button>
+        <button type="button" id="fishStop" title="!fish stop">그만</button>
+        <span class="sub" id="fishMsg"></span>
+      </div>
+      <div class="sub">낚싯대를 가진 봇을 물가(8블록 안)에 두고 시작해요. 낚싯대 내구도 5% 이하, 인벤토리 가득, 새 명령이면 멈춰요.</div>
+    </section>
+
     <section class="card wide" id="mapCard">
       <div class="maphead">
         <h2>지도</h2>
@@ -902,6 +914,10 @@ async function refresh () {
   list($('nearby'), (b?.nearby || []).sort((x, y) => x.distance - y.distance).map(p => [p.name, `${p.biome ? p.biome + ' · ' : ''}${p.distance}m`]), '근처에 아무도 없어요')
   $('biome').textContent = b?.biome ? `바이옴: ${b.biome.ko}` : ''
   const cb = b?.combat, st = d.settings || {}
+  const f = d.fish
+  $('fishState').textContent = !f ? '–' : f.on ? `낚시 중 · 던진 횟수 ${f.casts}` : f.why ? `멈춤: ${f.why}` : '안 하는 중'
+  $('fishCaught').textContent = !f ? '' : `${f.total ? `낚은 것 ${f.total}개: ${f.caught.map(c => `${c.name}${c.count > 1 ? ` x${c.count}` : ''}`).join(', ')}` : '낚은 것 없음'} · 낚싯대 ${f.rod == null ? '없음' : `내구도 ${f.rod}%`}`
+  $('fishStart').disabled = !d.connected || !!f?.on; $('fishStop').disabled = !f?.on
   $('combatLine').textContent = !b ? '' : `전투 ${st.combat?.enabled ? '켜짐' : '꺼짐'} (${st.combat?.style === 'ranged' ? '원거리' : '근접'}) · 무기 ${cb?.weapon || '없음'}${st.combat?.enabled && cb && !cb.canFight ? ' (다이아몬드 이상 검·도끼나 활 필요)' : ''} · 활 ${cb?.bow ? `화살 ${cb.arrows}개` : '없음'} · 방패 ${cb?.shield === 'offhand' ? (cb.shieldUp ? '막는 중' : '왼손') : cb?.shield ? '가방에 있음' : '없음'}${cb?.drawing ? ' · 활 당기는 중' : ''}${cb?.target ? ` · 지금 ${cb.target.kind === 'food' ? '사냥' : '싸우는'} 상대: ${cb.target.mob} (${cb.target.hits}번 때림)` : ''} · 음식 ${cb?.food ?? '?'}개`
   list($('mobs'), (b?.alertMobs || []).sort((x, y) => x.distance - y.distance).map(m => [m.type, `${m.distance}m`, m.distance < 12 ? 'alert' : '']), '없어요')
   $('mobCount').textContent = b ? `보이는 엔티티 ${b.mobCount}개` : ''
@@ -2192,6 +2208,9 @@ async function loadLists () {
 if (MAP_ONLY) { setInterval(() => { if (Date.now() >= selectHold) loadLists() }, 3000); setTimeout(loadLists, 800) }
 // each bot's tab: stay / unstay
 const stayCmd = async line => { try { const r = await post('api/console', { line }); $('botToolsMsg').textContent = (r.replies || []).join(' ') || '보냈어요'; refresh() } catch (err) { $('botToolsMsg').textContent = err.message } }
+const fishCmd = async line => { try { const r = await post('api/console', { line }); $('fishMsg').textContent = (r.replies || []).join(' ') || '보냈어요'; refresh() } catch (err) { $('fishMsg').textContent = err.message } }
+$('fishStart').addEventListener('click', () => fishCmd('!fish'))
+$('fishStop').addEventListener('click', () => fishCmd('!fish stop'))
 $('botStay').addEventListener('click', () => stayCmd('!stay'))
 $('botUnstay').addEventListener('click', () => stayCmd('!unstay'))
 

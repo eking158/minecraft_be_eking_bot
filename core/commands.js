@@ -25,7 +25,7 @@ module.exports = function install (bot) {
         reply(`이동 설정: ${bot.PREFIX}move [time <초|off> | sprint/swim/avoid/boat on/off]`)
         reply(`타기: ${bot.PREFIX}ride [보트|마인카트|말|당나귀|노새|돼지|낙타|라마|스트라이더|...] (근처에 보이는 것에 타기, 기본 보트), ${bot.PREFIX}ride leave (내리기), 보트 조종은 ${bot.PREFIX}boat`)
         reply(`상태: ${bot.PREFIX}status (한눈에 보기), ${bot.PREFIX}health (체력·배고픔·공기), ${bot.PREFIX}air (공기방울)`)
-        reply(`블록: ${bot.PREFIX}block [x y z], ${bot.PREFIX}find <블록> [반경], ${bot.PREFIX}world, ${bot.PREFIX}biome [이름|all|alert on/off], ${bot.PREFIX}sleep [반경], ${bot.PREFIX}wake`)
+        reply(`블록: ${bot.PREFIX}block [x y z], ${bot.PREFIX}find <블록> [반경], ${bot.PREFIX}world, ${bot.PREFIX}biome [이름|all|alert on/off], ${bot.PREFIX}sleep [반경], ${bot.PREFIX}wake, ${bot.PREFIX}fish [stop|status] (자동 낚시)`)
         reply(`정보: ${bot.PREFIX}pos, ${bot.PREFIX}where <이름>, ${bot.PREFIX}players, ${bot.PREFIX}time, ${bot.PREFIX}health, ${bot.PREFIX}inv [all|log], ${bot.PREFIX}remind <10m> <내용>, ${bot.PREFIX}reminders, ${bot.PREFIX}every <1h> <명령> (예약, off <번호|all>), ${bot.PREFIX}plan [run|show|del|stop] (웹에서 만든 블록 계획)`)
         reply(`먹기: ${bot.PREFIX}eat (지금 먹기), ${bot.PREFIX}autoeat [on|off|<배고픔 기준>] / 버리기: ${bot.PREFIX}drop <아이템> [개수|all], ${bot.PREFIX}drop slot <칸> [개수]`)
         reply(`방어구: ${bot.PREFIX}armor (입은 것 보기), ${bot.PREFIX}armor on|off (더 좋은 방어구를 받으면 알아서 입기, 기본 켜짐)`)
@@ -675,6 +675,9 @@ module.exports = function install (bot) {
         bot.startSleep(Number.isFinite(r) && arg ? Math.max(4, Math.min(64, r)) : 24, reply)
         break
       }
+      case 'fish': case '낚시':
+        bot.fishCommand(args[0], reply)
+        break
       case 'wake':
         bot.wake(reply)
         break

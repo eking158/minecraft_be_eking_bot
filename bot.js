@@ -998,6 +998,7 @@ async function start () {
     get startRide () { return startRide },
     get startRoute () { return startRoute },
     get startSleep () { return startSleep },
+    get fishCommand () { return fishCommand },
     get startSuicide () { return startSuicide },
     get startTradeRun () { return startTradeRun },
     get state () { return state },
@@ -1682,6 +1683,7 @@ async function start () {
   client.on('add_entity', p => {
     const id = String(p.runtime_id)
     state.mobs.set(id, { type: p.entity_type, pos: { ...p.position }, uid: String(p.unique_id), seenAddAt: Date.now(), yaw: p.yaw })
+    fishHookAdded(id, p)
     // things that fly straight (wither skulls, fireballs): where it set off, for its speed over the whole way — from one
     // packet to the next the timing jitters (skulls coming at us were taken for misses, and not stepped from)
     if (/wither_skull/.test(p.entity_type)) for (const w of state.mobs.values()) if (/wither$/.test(w.type || '') && w.pos && dist3d(w.pos, p.position) < 5) w.skullAt = Date.now() // (when it last fired one)
@@ -1700,6 +1702,7 @@ async function start () {
   client.on('entity_event', p => { // e.g. hurt_animation when our hit on a boat counted
     const id = String(p.runtime_entity_id)
     if (p.event_id === 'arm_swing') noteSwing(id)
+    if (p.event_id.startsWith('fish_hook')) fishEvent(id, p.event_id)
     if (p.event_id === 'hurt_animation' && state.mobs.has(id)) onMobHurt(id)
     if (p.event_id === 'death_animation' && state.mobs.has(id)) state.mobs.get(id).diedAt = Date.now() // (a watched mob gone: it died)
     if (isBoatType(state.mobs.get(id)?.type) && state.me.pos && dist3d(state.mobs.get(id).pos, state.me.pos) < 8) log('boat', `보트 반응: ${p.event_id}`)
@@ -2145,6 +2148,7 @@ async function start () {
   const { deadlyDrop, startSuicide, suicidePlan, suicideTick } = require('./tasks/suicide')(bot)
   const { PROFS, craftCommand, finishTradeRequest, listVillagers, startTradeRun, tradeLook, tradeSchedule, tradeSettings } = require('./tasks/trade')(bot)
   const { mapTick, worldMapRequest } = require('./tasks/mapper')(bot)
+  const { fishCommand, fishStatus, fishHookAdded, fishEvent } = require('./tasks/fish')(bot)
 
   // a new order / !stop: what each task does is in its row of the task table (brain.track, near busyOtherwise)
   function cancelTasks () {
@@ -2814,6 +2818,7 @@ async function start () {
       dead: !!state.dead,
       biome: biomeOf(state.me.pos),
       sleeping: !!state.sleeping,
+      fish: fishStatus(),
       combat: (() => { const w = bestWeapon(); const h = state.hunt && state.mobs.get(state.hunt.id); return { weapon: w ? itemLabel(w.it.name) : null, canFight: !!(w && w.tier >= 4) || hasBow(), bow: bowSlot() >= 0, arrows: arrowCount(), shield: hasShieldOff() ? 'offhand' : state.inventory.some(it => it?.name === 'shield') ? 'inventory' : null, shieldUp: !!state.shieldUp, drawing: !!state.bow, target: h ? { kind: state.hunt.kind, mob: mobLabel(shortName(h.type)), hits: state.hunt.hits } : null, food: foodCount() } })(),
       recovering: state.recover ? { pos: state.recover.pos, items: lootText(state.recover.items), phase: state.recover.phase } : null,
       riding: state.boat?.riding && state.boat.kind ? rideLabel(state.boat) : null,
