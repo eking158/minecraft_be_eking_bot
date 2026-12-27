@@ -132,6 +132,9 @@ const blocks = d => {
   Object.assign(st0, { swungAt: 0, shieldUp: false, bow: null, eat: null }); st0.me.pitch = 0
   const idle = (await live()).me
   check('animation: swinging, drawing, shield, eating and the look up or down; nothing when idle', doing.act.join() === 'swing,bow,shield,eat' && doing.pitch === 32 && idle.act.length === 0, `${doing.act} ${doing.pitch} / ${idle.act}`)
+  // the arrow's shaft has its picture (faces whose size isn't given take the face's)
+  const flat = (await model('arrow~~0')).filter(q => new Set(q.u.filter((_, i) => i % 2 === 0)).size < 2 || new Set(q.u.filter((_, i) => i % 2 === 1)).size < 2)
+  check('the arrow model: every face shows a part of its picture', flat.length === 0, `${flat.length} flat`)
   // what the page has isn't sent again; a changed block or block data sends its section
   const same = (await get(`?r=12&have=${d.have}`)).d
   check('… asked again with what we have: the same keys, no blocks', same.keys.length === d.keys.length && Object.keys(same.data).length === 0, `${Object.keys(same.data).length} sent`)

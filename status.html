@@ -3070,9 +3070,10 @@ async function v3dBlock (state) {
   return c
 }
 // a mob / player / thing where it stands, turned the way it faces (yaw 0 = south), with a name over it
-async function v3dEntity (o, { type, variant = '', baby = false, skin = null, color }) {
+async function v3dEntity (o, { type, variant = '', baby = false, skin = null, color, query = '' }) {
   const T = v3d.three
-  const shape = await v3dShape(`mc/model/entity/${encodeURIComponent(`${type}~${variant}~${baby ? 1 : 0}`)}.json`, { skin })
+  // (query: past a copy of the model a browser kept from before it was put right)
+  const shape = await v3dShape(`mc/model/entity/${encodeURIComponent(`${type}~${variant}~${baby ? 1 : 0}`)}.json${query}`, { skin })
   const turned = new T.THREE.Group()
   let top = 1.8
   if (shape) {
@@ -3311,10 +3312,14 @@ function v3dFigure (key, p, look, make, tag, dur) {
   const { THREE, scene } = v3d.three; const O = v3d.origin
   const to = new THREE.Vector3(p.x - O.x, p.y - O.y, p.z - O.z)
   let e = v3d.ents.get(key)
+  const went = e && to.clone().sub(e.to) // (an arrow lies the way it last moved; stuck, it stays so)
   if (!e) { e = { g: new THREE.Group(), from: to.clone(), to, t0: 0, dur, look: null, model: null, tag: null, tagKey: '', stride: 0, phase: 0 }; e.g.position.copy(to); scene.add(e.g); v3d.ents.set(key, e) }
-  e.from.copy(e.g.position.distanceTo(to) > 16 ? to : e.g.position); e.to = to; e.t0 = performance.now(); e.dur = dur; e.yaw = p.yaw || 0; e.act = p.act || []; e.pitch = p.pitch || 0
+  if (went?.lengthSq() > 0.01) e.way = went.normalize()
+  e.from.copy(e.g.position.distanceTo(to) > (look === 'arrow' ? 120 : 16) ? to : e.g.position) // (further is a teleport — but an arrow is that fast)
+  e.to = to; e.t0 = performance.now(); e.dur = dur; e.yaw = p.yaw || 0; e.act = p.act || []; e.pitch = p.pitch || 0
   const place = () => {
-    if (e.model && !e.model.isSprite) e.model.rotation.y = Math.PI - e.yaw * Math.PI / 180
+    if (e.model?.userData.flies && e.way) e.model.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), e.way)
+    else if (e.model && !e.model.isSprite) e.model.rotation.y = Math.PI - e.yaw * Math.PI / 180
     if (e.tag) e.tag.position.y = (e.model?.userData.top ?? 1.8) + 0.2
   }
   if (e.look !== look) {
@@ -3325,6 +3330,12 @@ function v3dFigure (key, p, look, make, tag, dur) {
   if (e.tagKey !== tagKey) { e.tagKey = tagKey; if (e.tag) e.g.remove(e.tag); e.tag = tag ? v3dLabel(...tag) : null; if (e.tag) e.g.add(e.tag) }
   place()
   return e
+}
+// an arrow: the game's model, turned about its own middle (its point is at -z)
+async function v3dArrow (t) {
+  const T = v3d.three; const g = new T.THREE.Group(); const m = await v3dEntity(t, { type: 'arrow', color: 0xc9a24a, query: '?2' })
+  m.position.set(0, -0.22, -0.31); g.add(m); g.userData = { flies: true, top: 0.3 }
+  return g
 }
 async function v3dItem (id) { // (a dropped item: its icon, floating)
   const T = v3d.three; const tex = await v3dTexture(`mc/item/${encodeURIComponent(id)}.png`)
@@ -3349,7 +3360,7 @@ function v3dShow (d, dur) {
     const tag = m.hp != null ? [`${m.ko} ${m.hp}/${m.maxHp}`, m.hp / m.maxHp, m.hp <= m.maxHp / 2 ? '#c026d3' : '#a855f7'] : m.kind === 'hostile' || m.named ? [m.ko] : null
     put(`m:${m.u}`, m, `${m.type} ${variant} ${m.baby ? 1 : 0} ${m.size || ''}`, () => v3dEntity(m, { type: m.type, variant, baby: m.baby, color: m.kind === 'hostile' ? 0xd23c3c : 0xeeeeee }), tag)
   }
-  for (const t of d.things) put(`t:${t.u}`, t, t.type, () => v3dEntity(t, { type: t.type, color: 0xc9a24a }))
+  for (const t of d.things) put(`t:${t.u}`, t, t.type, () => t.type === 'arrow' ? v3dArrow(t) : v3dEntity(t, { type: t.type, color: 0xc9a24a }))
   for (const it of d.items) put(`i:${it.u}`, it, it.id, () => v3dItem(it.id))
   for (const [key, e] of v3d.ents) if (!seen.has(key)) { v3d.three.scene.remove(e.g); v3d.ents.delete(key) }
   v3dDrop(v3d.three.leads)

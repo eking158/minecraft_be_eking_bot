@@ -323,7 +323,9 @@ function cube (c, tex, w, h, mirrored = false) {
     faces = {}
     for (const [dir, f] of Object.entries(c.uv || {})) {
       if (!f?.uv) continue
-      const [u, v] = f.uv; const [du, dv] = f.uv_size || [0, 0]
+      const [u, v] = f.uv
+      // (no size given: as big as the face — without it the arrow's shaft had no picture at all)
+      const [du, dv] = f.uv_size || (dir === 'up' || dir === 'down' ? [sx, sz] : dir === 'north' || dir === 'south' ? [sx, sy] : [sz, sy])
       faces[dir] = dir === 'up' || dir === 'down' ? [u + du, v + dv, u, v] : [u, v, u + du, v + dv]
     }
   }
