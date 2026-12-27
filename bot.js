@@ -2712,7 +2712,7 @@ async function start () {
         doing: idleText(brain.describe())
       }
     },
-    // the 3D view (status.html "3D 주변"): the blocks you could see round us (r ≤ 128 across; up and down half that, 16…48)
+    // the 3D view (status.html, the map's 3D side): the blocks you could see round us (r ≤ 128 across; up and down half that, 16…48)
     // plus who and what is round, with the way they face, leads and beacon beams. → the answer's JSON text
     voxels: async (radius, have) => {
       const r = Math.max(8, Math.min(128, Math.round(Number(radius)) || 24))

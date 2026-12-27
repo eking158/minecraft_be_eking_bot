@@ -338,7 +338,8 @@
   #v3dBox { position: relative; width: 100%; aspect-ratio: 4 / 3; max-height: 70vh; background: #9cc8f0; border-radius: 8px; overflow: hidden; touch-action: none; }
   #v3dBox:fullscreen { max-height: none; border-radius: 0; }
   #v3dBox canvas { display: block; width: 100%; height: 100%; }
-  #v3dCard .legend { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-bottom: 8px; }
+  .maphead .mapMode { margin: 0; }
+  #mapCard.mode3d .only2d, #mapCard:not(.mode3d) .only3d { display: none !important; }
 </style>
 </head>
 <body>
@@ -376,42 +377,36 @@
       <div class="sub" id="combatLine"></div>
     </section>
 
-    <section class="card wide" id="v3dCard">
-      <h2>3D 주변</h2>
-      <div class="legend">
-        <label title="켜면 3D 그리는 프로그램(three.js)을 인터넷에서 받아요. 3초마다 봇 주변 블록을 새로 받아요 (휴대폰 데이터를 아끼려면 꺼 두세요)"><input type="checkbox" id="v3dOn"> 켜기</label>
-        <label title="봇 주변 몇 블록까지 볼지. 넓을수록 처음 받는 데 오래 걸리고 무거워요 (휴대폰은 32 이하 권장). 위아래는 32까지 16블록, 48은 24, 64는 32, 96부터 48블록">반경 <select id="v3dRadius"><option>16</option><option selected>24</option><option>32</option><option>48</option><option>64</option><option>96</option><option>128</option></select> 블록</label>
-        <button type="button" id="v3dFull">전체 화면</button>
-        <span class="sub" id="v3dInfo"></span>
-      </div>
-      <div id="v3dBox" hidden></div>
-      <div class="sub">끌어서 돌리고, 휠·두 손가락으로 크게·작게, 오른쪽 끌기·세 손가락으로 옮겨요. 겉에 드러난 블록만 그려요. 봇이 받은 청크 그대로라서 봇이 직접 보지 못한 곳(동굴 안 등)도 보여요. 블록·몹·플레이어는 게임의 모델과 텍스처로 그려요(모델이 없는 것만 색 상자).</div>
-    </section>
-
     <section class="card wide" id="mapCard">
       <div class="maphead">
         <h2>지도</h2>
-        <select id="wmWorld" title="서버 월드"></select>
-        <select id="wmDim" title="차원"><option value="overworld">지상</option><option value="nether">지옥</option><option value="end">엔드</option></select>
-        <label id="wmRoadBox" title="지옥 땅을 높이 15에서 잘라 본 지도: 뚫린 굴(도로)은 바닥이, 막힌 돌은 어둡게 보여요. 조약돌·심층암 조약돌·심층암은 노란색" hidden><input type="checkbox" id="wmRoad"> 높이 15 도로</label>
-        <button type="button" id="wmOut" title="멀리 보기">－</button><button type="button" id="wmIn" title="가까이 보기">＋</button>
-        <label title="봇이 움직이면 지도도 따라가요"><input type="checkbox" id="mapFollow" checked> 봇 따라가기</label>
+        <span class="cdtabs mapMode"><button type="button" data-mode="2d" class="on">2D</button><button type="button" data-mode="3d" title="고른 봇 주변을 입체로. 3D 그리는 프로그램(three.js)을 인터넷에서 받고, 3초마다 주변 블록을 새로 받아요">3D</button></span>
+        <label class="only3d" title="봇 주변 몇 블록까지 볼지. 넓을수록 처음 받는 데 오래 걸리고 무거워요 (휴대폰은 32 이하 권장). 위아래는 32까지 16블록, 48은 24, 64는 32, 96부터 48블록">반경 <select id="v3dRadius"><option>16</option><option selected>24</option><option>32</option><option>48</option><option>64</option><option>96</option><option>128</option></select> 블록</label>
+        <button type="button" id="v3dFull" class="only3d">전체 화면</button>
+        <span class="sub only3d" id="v3dInfo"></span>
+        <select id="wmWorld" class="only2d" title="서버 월드"></select>
+        <select id="wmDim" class="only2d" title="차원"><option value="overworld">지상</option><option value="nether">지옥</option><option value="end">엔드</option></select>
+        <label id="wmRoadBox" class="only2d" title="지옥 땅을 높이 15에서 잘라 본 지도: 뚫린 굴(도로)은 바닥이, 막힌 돌은 어둡게 보여요. 조약돌·심층암 조약돌·심층암은 노란색" hidden><input type="checkbox" id="wmRoad"> 높이 15 도로</label>
+        <button type="button" id="wmOut" class="only2d" title="멀리 보기">－</button><button type="button" id="wmIn" class="only2d" title="가까이 보기">＋</button>
+        <label class="only2d" title="봇이 움직이면 지도도 따라가요"><input type="checkbox" id="mapFollow" checked> 봇 따라가기</label>
         <select id="mapFollowBot" class="maponlyshow" title="봇: 지도가 이 봇을 따라가고, 장소·지옥문·상자의 저장·이동·지나가기도 이 봇이 해요"></select>
-        <label title="봇 주변의 몹·플레이어·아이템·경로를 2초마다 새로 받아요"><input type="checkbox" id="mapOn" checked> 실시간</label>
-        <label title="봇 주변 몇 블록까지 볼지 (지도에 점선 네모로 표시). 서버가 봇에게 약 160블록(10청크)까지 알려 줘요. 봇 페이지의 최신 블록은 64블록까지">반경 <select id="mapRadius"><option>16</option><option>32</option><option>48</option><option selected>64</option><option>96</option><option>128</option><option>160</option></select> 블록</label>
-        <button type="button" id="mobTotalBtn" title="봇마다 주변(고른 반경) 몹 수와 종류별 마릿수">현재 몹 토탈</button>
-        <span id="mapInfo"></span>
+        <label class="only2d" title="봇 주변의 몹·플레이어·아이템·경로를 2초마다 새로 받아요"><input type="checkbox" id="mapOn" checked> 실시간</label>
+        <label class="only2d" title="봇 주변 몇 블록까지 볼지 (지도에 점선 네모로 표시). 서버가 봇에게 약 160블록(10청크)까지 알려 줘요. 봇 페이지의 최신 블록은 64블록까지">반경 <select id="mapRadius"><option>16</option><option>32</option><option>48</option><option selected>64</option><option>96</option><option>128</option><option>160</option></select> 블록</label>
+        <button type="button" id="mobTotalBtn" class="only2d" title="봇마다 주변(고른 반경) 몹 수와 종류별 마릿수">현재 몹 토탈</button>
+        <span id="mapInfo" class="only2d"></span>
       </div>
       <dialog id="mobTotalDlg" class="mcdlg" aria-labelledby="mtTitle">
         <div class="dlghead"><div><b id="mtTitle">현재 몹 토탈</b><div class="sub" id="mtSum"></div></div><button type="button" id="mtClose" title="닫기">✕</button></div>
         <div id="mtBody"></div>
       </dialog>
-      <div id="mapSpawn" class="mapspawn maponlyshow" hidden title="고른 월드·보고 있는 차원에서 우리 봇들 주변에 보이는 몹을 한 마리씩 센 수예요. +@ 는 봇 주변이 아닌 곳의 몹: 봇이 못 봐서 셀 수 없어요. 200 은 Bedrock 전체 몹 한도: 돌아가는 청크(플레이어에게서 시뮬레이션 거리 6청크, 약 96블록 안)에 있는, 스폰 규칙이 있는 종류의 몹이 자연 스폰이든 아니든(번식·이름표·스폰 알) 다 들어가요. 주민·골렘·상인·벡스처럼 스폰 규칙이 없는 몹은 한도 밖. 안 사라짐: 플레이어가 멀어져도 남아서 한도를 계속 차지하는 몹. 서버가 알려 주지 않아서 이름표·길들임·목줄·번식, 원래 안 사라지는 종류, 봇이 보는 동안 아이템을 주웠는지, 플레이어 24블록 안에서 갑자기 나타났는지(스폰 알·명령어·번식)로 짐작해요. 번식해서 다 자란 동물은 구분 못 해요"><div id="mapSpawnTotal"></div><div id="mapSpawnSplit" class="sub"></div></div>
-      <canvas id="map" width="760" height="760" aria-label="지도: 봇들이 다녀간 곳과 이 봇 주변" style="display:block;width:100%;max-width:760px;aspect-ratio:1/1;height:auto;border:2px solid #000;background:#1d1d1d;image-rendering:pixelated;cursor:grab;touch-action:none"></canvas>
-      <div id="mapPick" class="mappick" hidden></div>
+      <div id="mapSpawn" class="mapspawn maponlyshow only2d" hidden title="고른 월드·보고 있는 차원에서 우리 봇들 주변에 보이는 몹을 한 마리씩 센 수예요. +@ 는 봇 주변이 아닌 곳의 몹: 봇이 못 봐서 셀 수 없어요. 200 은 Bedrock 전체 몹 한도: 돌아가는 청크(플레이어에게서 시뮬레이션 거리 6청크, 약 96블록 안)에 있는, 스폰 규칙이 있는 종류의 몹이 자연 스폰이든 아니든(번식·이름표·스폰 알) 다 들어가요. 주민·골렘·상인·벡스처럼 스폰 규칙이 없는 몹은 한도 밖. 안 사라짐: 플레이어가 멀어져도 남아서 한도를 계속 차지하는 몹. 서버가 알려 주지 않아서 이름표·길들임·목줄·번식, 원래 안 사라지는 종류, 봇이 보는 동안 아이템을 주웠는지, 플레이어 24블록 안에서 갑자기 나타났는지(스폰 알·명령어·번식)로 짐작해요. 번식해서 다 자란 동물은 구분 못 해요"><div id="mapSpawnTotal"></div><div id="mapSpawnSplit" class="sub"></div></div>
+      <div id="v3dBox" class="only3d" hidden></div>
+      <div class="sub only3d">끌어서 돌리고, 휠·두 손가락으로 크게·작게, 오른쪽 끌기·세 손가락으로 옮겨요. 겉에 드러난 블록만 그려요. 봇이 받은 청크 그대로라서 봇이 직접 보지 못한 곳(동굴 안 등)도 보여요. 블록·몹·플레이어는 게임의 모델과 텍스처로 그려요(모델이 없는 것만 색 상자).</div>
+      <canvas id="map" class="only2d" width="760" height="760" aria-label="지도: 봇들이 다녀간 곳과 이 봇 주변" style="display:block;width:100%;max-width:760px;aspect-ratio:1/1;height:auto;border:2px solid #000;background:#1d1d1d;image-rendering:pixelated;cursor:grab;touch-action:none"></canvas>
+      <div id="mapPick" class="mappick only2d" hidden></div>
       <div class="mapbots maponlyshow" id="mapBots"></div>
-      <div id="mapTip" class="sub"><span class="maponlyshow">끌어서 옮기고, 휠·두 손가락·－/＋로 크게·작게 봐요 (위가 북쪽). 땅은 봇들이 다녀가며 본 청크를 모은 전체 지도라서, 봇이 다시 가 보기 전까지는 예전 모습이에요. 봇·몹·플레이어·아이템·경로는 2초마다 새로 받아요. 지도를 클릭하면 그 자리의 정보, 장소로 저장, 봇 이동이 나와요</span><span class="maponlyhide">끌어서 옮기고, 휠·두 손가락·－/＋로 크게·작게 봐요 (위가 북쪽). 땅은 봇들이 본 청크를 모은 전체 지도, 이 봇 주변(점선 네모 안)은 지금 이 순간이에요. 지도를 클릭하면 그 자리의 정보가 나와요</span></div>
-      <div class="legend">
+      <div id="mapTip" class="sub only2d"><span class="maponlyshow">끌어서 옮기고, 휠·두 손가락·－/＋로 크게·작게 봐요 (위가 북쪽). 땅은 봇들이 다녀가며 본 청크를 모은 전체 지도라서, 봇이 다시 가 보기 전까지는 예전 모습이에요. 봇·몹·플레이어·아이템·경로는 2초마다 새로 받아요. 지도를 클릭하면 그 자리의 정보, 장소로 저장, 봇 이동이 나와요</span><span class="maponlyhide">끌어서 옮기고, 휠·두 손가락·－/＋로 크게·작게 봐요 (위가 북쪽). 땅은 봇들이 본 청크를 모은 전체 지도, 이 봇 주변(점선 네모 안)은 지금 이 순간이에요. 지도를 클릭하면 그 자리의 정보가 나와요</span></div>
+      <div class="legend only2d">
         <span><svg width="12" height="12" viewBox="0 0 12 12" style="vertical-align:-1px;margin-right:4px"><path d="M6 1 L11 11 L6 8 L1 11 Z" fill="#ffffff" stroke="#111" stroke-width="1.5"/></svg><span class="maponlyshow">봇 (화살표가 보는 방향, 옆에 이름)</span><span class="maponlyhide">이 봇 (화살표가 보는 방향)</span></span>
         <span class="maponlyhide"><svg width="12" height="12" viewBox="0 0 12 12" style="vertical-align:-1px;margin-right:4px"><path d="M6 1 L11 11 L6 8 L1 11 Z" fill="#facc15" stroke="#111" stroke-width="1.5"/></svg>다른 봇 (멀면 얼굴)</span>
         <span><img src="mc/tex/entity/player/wide/steve.png" alt="" style="object-fit:none;object-position:-8px -8px;width:8px;height:8px;transform:scale(1.75);margin:0 8px 0 3px">플레이어 (스킨 얼굴)</span>
@@ -2329,7 +2324,7 @@ async function loadMeta () {
   } catch {}
 }
 async function loadMap () {
-  if (!$('mapOn').checked || document.hidden || !mapShown() || (!MAP_ONLY && noBotPage())) return
+  if ((!$('mapOn').checked && !v3d.on) || document.hidden || !mapShown() || (!MAP_ONLY && noBotPage())) return
   if (MAP_ONLY) return loadAll()
   // in view? (following: always) — else only where it is (a few blocks round it, nothing else)
   const v = viewBlocks(); const L = MV.live?.me
@@ -2402,7 +2397,7 @@ function botTable (bots) {
     w.title = `${b.worldName || b.world || ''} · ${dimKo[b.dim] || b.dim || ''}`
     w.append(di, `${b.world && b.world !== MV.world ? (b.worldName || b.world) + ' · ' : ''}${Math.round(b.x)}, ${Math.round(b.y)}, ${Math.round(b.z)}`)
     row.append(w)
-    if (b.x != null) { row.style.cursor = 'pointer'; row.title = '눌러서 지도에서 이 봇 보기'; row.onclick = () => { if (b.world) MV.world = b.world; if (b.dim) { MV.dim = b.dim; $('wmDim').value = b.dim } MV.x = b.x; MV.z = b.z; $('mapFollowBot').value = b.name; loadMeta(); requestDraw() } }
+    if (b.x != null) { row.style.cursor = 'pointer'; row.title = '눌러서 지도에서 이 봇 보기'; row.onclick = () => { if (b.world) MV.world = b.world; if (b.dim) { MV.dim = b.dim; $('wmDim').value = b.dim } MV.x = b.x; MV.z = b.z; $('mapFollowBot').value = b.name; loadMeta(); requestDraw(); v3dLoad() } }
     return row
   })
   $('mapBots').replaceChildren(...rows)
@@ -2954,7 +2949,8 @@ loadMeta(); loadMap()
 setInterval(() => { if (Date.now() >= selectHold) loadMap() }, 2000); setInterval(() => { if (Date.now() >= selectHold) loadMeta() }, 3000)
 
 // ---- 3D view: the blocks round this bot that show a face (api/voxels), three.js from the CDN when switched on ----
-const v3d = { on: false, three: null, busy: false, keepCam: false, sections: new Map(), have: '', r: 0, blocks: null, built: 0 }
+// the map's 3D side: the blocks round one bot (on the map tab the chosen one, asked through its own address)
+const v3d = { on: false, three: null, busy: false, keepCam: false, sections: new Map(), have: '', r: 0, bot: '', blocks: null, built: 0 }
 async function v3dStart () {
   if (!v3d.three) {
     $('v3dInfo').textContent = '3D 프로그램 받는 중…'
@@ -3119,12 +3115,22 @@ const v3dDrop = group => { // (what is made anew each time: leads and beams)
 }
 async function v3dLoad () {
   if (!v3d.on || !v3d.three || v3d.busy || document.hidden) return
+  const managed = location.pathname.startsWith('/map/') // (?map=1 on a lone bot is that bot's own page)
+  const bot = managed ? $('mapFollowBot').value : ''
+  if (managed && !bot) return // (the bot list isn't here yet)
+  const base = bot ? `/b/${encodeURIComponent(bot)}/` : ''
   v3d.busy = true
   try {
     const r = Number($('v3dRadius').value); const ry = Math.max(16, Math.min(48, Math.round(r / 2))) // (as the bot works it out)
     if (v3d.r !== r) { v3d.r = r; v3d.sections.clear(); v3d.have = '' }
+    if (v3d.bot !== bot) { // (another bot: its own blocks, and the camera back on it)
+      v3d.bot = bot; v3d.sections.clear(); v3d.have = ''; v3d.keepCam = false
+      const { scene } = v3d.three
+      if (v3d.blocks) { scene.remove(v3d.blocks.group); v3d.blocks.group.traverse(o => { if (o.isInstancedMesh) o.dispose() }); v3d.blocks = null }
+      if (v3d.three.group) { scene.remove(v3d.three.group); v3dDrop(v3d.three.group); v3d.three.group = null }
+    }
     if (!v3d.have) $('v3dInfo').textContent = '주변 블록 받는 중…'
-    const res = await fetch(`api/voxels?r=${r}&have=${v3d.have}`, { cache: 'no-store' })
+    const res = await fetch(`${base}api/voxels?r=${r}&have=${v3d.have}`, { cache: 'no-store' })
     const d = await res.json()
     if (!res.ok) { $('v3dInfo').textContent = d.error || `오류 ${res.status}`; return }
     const { THREE, scene, camera, controls } = v3d.three
@@ -3140,7 +3146,7 @@ async function v3dLoad () {
     const group = new THREE.Group()
     const put = async (p, y, opts) => { const g = await v3dEntity(p, opts); g.position.set(p.x - ox, y - oy, p.z - oz); group.add(g); return g }
     const own = o => { o.userData.own = true; group.add(o) }
-    const skin = name => `api/skin?name=${encodeURIComponent(name)}`
+    const skin = name => `${base}api/skin?name=${encodeURIComponent(name)}`
     await Promise.all([
       put(d.me, d.me.y, { type: 'player', skin: skin(d.me.name), color: 0x2f6fe0, label: d.me.name || '봇' }),
       ...d.players.filter(p => p.name !== d.me.name).map(p => put(p, p.y ?? d.me.y, { type: 'player', skin: skin(p.name), color: 0x2fb44a, label: p.name })),
@@ -3166,16 +3172,22 @@ async function v3dLoad () {
     $('v3dInfo').textContent = `${d.me.x.toFixed(0)}, ${d.me.y}, ${d.me.z.toFixed(0)} · 블록 ${v3d.blocks.count.toLocaleString()}개 · 몹 ${d.mobs.length} · 플레이어 ${d.players.length} · 아이템 ${d.items.length}`
   } catch (err) { $('v3dInfo').textContent = `받지 못했어요: ${err.message}` } finally { v3d.busy = false }
 }
-$('v3dOn').addEventListener('change', () => {
-  v3d.on = $('v3dOn').checked; try { localStorage.setItem('v3dOn', v3d.on ? '1' : '0') } catch {}
-  if (v3d.on) v3dStart(); else { $('v3dBox').hidden = true; $('v3dInfo').textContent = '' }
-})
+// 2D / 3D (remembered; 3D loads and asks for blocks only while it is chosen)
+function setMapMode (mode) {
+  v3d.on = mode === '3d'
+  $('mapCard').classList.toggle('mode3d', v3d.on)
+  for (const b of $('mapCard').querySelectorAll('.mapMode button')) b.className = b.dataset.mode === mode ? 'on' : ''
+  if (v3d.on) { v3dStart(); loadMap() } else { $('v3dBox').hidden = true; $('v3dInfo').textContent = ''; requestDraw() }
+}
+for (const b of $('mapCard').querySelectorAll('.mapMode button')) b.onclick = () => { try { localStorage.setItem('mapMode', b.dataset.mode) } catch {} setMapMode(b.dataset.mode) }
+$('mapFollowBot').addEventListener('change', () => v3dLoad())
 // the range is remembered; a phone (a touch screen) starts small
 try { $('v3dRadius').value = localStorage.getItem('v3dR') || (matchMedia('(pointer: coarse)').matches ? '16' : '24') } catch {}
 if (!$('v3dRadius').value) $('v3dRadius').value = '24'
 $('v3dRadius').addEventListener('change', () => { try { localStorage.setItem('v3dR', $('v3dRadius').value) } catch {} v3dLoad() })
-$('v3dFull').addEventListener('click', () => { const b = $('v3dBox'); if (b.hidden) { $('v3dOn').checked = true; $('v3dOn').dispatchEvent(new Event('change')) } b.requestFullscreen?.().catch(() => {}) })
-try { if (localStorage.getItem('v3dOn') === '1' && !MAP_ONLY && !HOST_ONLY) { $('v3dOn').checked = true; v3d.on = true; v3dStart() } } catch {}
+$('v3dFull').addEventListener('click', () => $('v3dBox').requestFullscreen?.().catch(() => {}))
+// (where the map is: the map tab, or a bot's own page without a manager)
+try { if (localStorage.getItem('mapMode') === '3d' && (MAP_ONLY || (!currentBot && !HOST_ONLY))) setMapMode('3d') } catch {}
 setInterval(() => { if (Date.now() >= selectHold) v3dLoad() }, 3000)
 </script>
 </body>

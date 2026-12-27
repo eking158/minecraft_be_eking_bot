@@ -1,4 +1,4 @@
-// The 3D view's blocks (status.html "3D 주변", api/voxels): the blocks round the bot that you could see — those with a
+// The 3D view's blocks (status.html, the map's 3D side; api/voxels): the blocks round the bot that you could see — those with a
 // neighbour that doesn't cover them (air, water, glass, a slab, a plant…). Buried blocks are left out. Like movement,
 // this is the whole received map (no "can the bot see it"). Each block is named by its Java state
 // ("oak_stairs[facing=east,…]"), which the page asks the shape of (mc/model/block/<state>.json, models.js); what joins
