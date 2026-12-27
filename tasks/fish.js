@@ -24,7 +24,10 @@ module.exports = function install (bot) {
   const rod = () => slots().map((it, slot) => ({ it, slot })).filter(r => r.it?.name === 'fishing_rod' && rodLeft(r.it) > WORN).sort((a, b) => rodLeft(b.it) - rodLeft(a.it))[0] || null
   const counts = () => slots().reduce((m, it) => (it ? m.set(it.name, (m.get(it.name) || 0) + it.count) : m), new Map())
   const eye = () => bot.state.me.pos
+  const full = () => slots().filter(Boolean).length >= 36
 
+  // swimming: the water carries us off, so no fishing from in it
+  const wet = () => { const f = bot.toFeet(eye()); return WATER.includes(bot.state.world.blockAt(Math.floor(f.x), Math.floor(f.y + 0.1), Math.floor(f.z))?.name?.replace(/^minecraft:/, '')) }
   // water we can see to cast into: the surface of open water a few blocks off, the open and middling ones first
   function waterSpots () {
     const w = bot.state.world; const feet = bot.toFeet(eye())
@@ -73,7 +76,7 @@ module.exports = function install (bot) {
         if (now - this.at < 1000) return 'running'
         const r = rod()
         if (!r) return this.fail(slots().some(it => it?.name === 'fishing_rod') ? '낚싯대 내구도가 5% 이하라 멈췄어요' : '낚싯대가 없어요')
-        if (slots().filter(Boolean).length >= 36) return this.fail('인벤토리가 가득 차서 멈췄어요')
+        if (full()) return this.fail('인벤토리가 가득 차서 멈췄어요')
         if (!bot.holdWeapon({ slot: r.slot, it: r.it })) return 'running' // (from the backpack into the hand first)
         const spots = waterSpots()
         if (!spots.length) return this.fail('주변 8블록 안에 던질 물이 안 보여요 (물가로 데려가 주세요)')
@@ -146,6 +149,8 @@ module.exports = function install (bot) {
     if (job()) { reply(`이미 낚시 중이에요. ${summary()}`); return }
     if (!bot.state.me.pos || !bot.state.spawned) { reply('아직 월드에 다 들어오지 않았어요'); return }
     if (!rod()) { reply(slots().some(it => it?.name === 'fishing_rod') ? '낚싯대 내구도가 5% 이하라 못 써요' : '낚싯대가 없어요. 낚싯대를 주세요'); return }
+    if (full()) { reply('인벤토리가 가득 차서 못 해요'); return }
+    if (wet()) { reply('물속에서는 못 해요. 물가 땅 위에 세워 주세요'); return }
     if (!waterSpots().length) { reply('주변 8블록 안에 던질 물이 안 보여요 (물가로 데려가 주세요)'); return }
     bot.cancelTasks() // a new order: whatever else was going on stops
     bot.followTarget = ''; bot.gotoTarget = null

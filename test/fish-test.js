@@ -71,6 +71,13 @@ const event = (id, event_id) => m.client.emit('entity_event', { runtime_entity_i
   await m.wait(3000)
   check('!stop: no more casting', uses().length === stopped && (await ask('!fish stop', ['낚시 중이 아니에요'])).includes('아니에요'))
 
+  // standing in the water: the current would carry us off
+  m.put(0, 64, 0, 'water')
+  await m.wait(200)
+  const swim = await ask('!fish', ['물속에서는'])
+  check('in the water: told so', swim.includes('물속에서는'), swim)
+  m.put(0, 64, 0, 'air')
+
   // no water in sight
   m.put(3, 63, 0, 'stone')
   for (let x = 3; x <= 7; x++) for (let z = -2; z <= 2; z++) m.put(x, 63, z, 'stone')
