@@ -1581,6 +1581,12 @@ async function loadCommon () {
     CM = await r.json(); renderCommon()
   } catch {}
 }
+// the phone shortcut's link (!webapp), under the tunnel's address
+function appLine (box, w) {
+  if (!w.app) return
+  const a = el('a', null, '휴대폰 바로가기 링크'); a.href = w.app; a.target = '_blank'; a.rel = 'noopener'; a.title = '휴대폰에서 열고 "홈 화면에 추가". 주소가 바뀌어도 이 링크는 그대로예요 (길게 눌러 복사해서 나눠 주세요)'
+  box.append(el('br'), a)
+}
 function renderCommon (only) {
   const c = CM; if (!c) return
   if (!only || only === 'settings') {
@@ -1609,6 +1615,7 @@ function renderCommon (only) {
   if (!only || only === 'web') {
     const w = c.web || {}; const t = w.tunnel || {}; const box = $('cmTunnelState'); box.replaceChildren()
     if (t.state === 'on' && t.url) { const a = el('a', null, t.url); a.href = t.url; a.target = '_blank'; a.rel = 'noopener'; box.append('켜짐: ', a) } else box.textContent = t.state === 'starting' ? '켜는 중…' : !w.password ? '꺼짐 · 먼저 비밀번호를 정해야 켤 수 있어요' : !w.tunnelAvailable ? '꺼짐 · cloudflared 프로그램이 없어요' : `꺼짐${t.error ? ' · ' + t.error : ''}`
+    appLine(box, w)
     $('cmTunnelOn').disabled = !w.password || !w.tunnelAvailable || t.state !== 'off'; $('cmTunnelOff').disabled = t.state === 'off'
   }
   if (!only || only === 'web' || only === 'discord') { // (password, Discord token / channel: not through the tunnel, and with the current password)
@@ -2032,6 +2039,7 @@ function renderConn (d) {
   } else {
     $('tunnelState').textContent = t.state === 'starting' ? '켜는 중…' : !w.password ? '꺼짐 · 먼저 터미널에서 !webpass <비밀번호> 로 비밀번호를 정해야 켤 수 있어요' : !w.tunnelAvailable ? '꺼짐 · cloudflared 프로그램이 없어요 (README 참고)' : `꺼짐${t.error ? ' · ' + t.error : ''}`
   }
+  appLine($('tunnelState'), w)
   $('tunnelOn').disabled = !w.password || !w.tunnelAvailable || t.state !== 'off'
   $('tunnelOff').disabled = t.state === 'off'
 }

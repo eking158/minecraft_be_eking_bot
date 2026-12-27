@@ -52,7 +52,7 @@ const PREFIX = config.commandPrefix || '!'
 const LEGACY_DIR = path.resolve(process.env.MANAGER_LEGACY_DIR || ROOT) // where the single bot kept its files
 
 // names a bot can't have: they'd clash with commands ("!follow" must not mean a bot called follow)
-const RESERVED = new Set(('all 모두 bots 봇 host 월드 use web 웹 webpass tunnel discord worlds connect disconnect help 상태 내리기 add air autoeat chat 채팅 ' +
+const RESERVED = new Set(('all 모두 bots 봇 host 월드 use web 웹 webpass tunnel webapp discord worlds connect disconnect help 상태 내리기 add air autoeat chat 채팅 ' +
   'biome block boat del delplace drop eat explore find follow go goto health inv leave list mobs move none off on place places players ' +
   'pos range remind reminders remove rename ride route save sleep status stay stop take time timeout tp unstay wake weather where world say ' +
   'chest 상자 combat armor recover suicide road 도로 지옥도로 portal 지옥문 포탈').split(' '))
@@ -368,7 +368,7 @@ function onDiscordMessage ({ author, content }) {
       if (t?.state === 'on' && t.url) return discord.send(`🌐 웹 페이지 주소: ${t.url} (비밀번호로 로그인)`)
       return reply(`지금은 외부 접속 주소가 없어요 (터널 ${t?.state === 'starting' ? '켜는 중' : '꺼짐'})`)
     }
-    if (['webpass', 'tunnel', 'discord'].includes(cmd)) return reply('이 명령어는 관리자 프로그램을 켠 PC 의 터미널에서만 돼요')
+    if (['webpass', 'tunnel', 'webapp', 'discord'].includes(cmd)) return reply('이 명령어는 관리자 프로그램을 켠 PC 의 터미널에서만 돼요')
     const { targets, line, named } = parseTarget(whole)
     if (!line) return reply(`사용법: ${PREFIX}<봇 이름> <명령>, ${PREFIX}all <명령>, 또는 ${PREFIX}<명령> (모든 봇). 봇 목록: ${PREFIX}bots`)
     if (!targets.length) return reply('봇이 없어요')
@@ -540,14 +540,14 @@ function hostUpload (req, url, sendJson) {
     answer()
   })
 }
-let tunnelPost, webpassCommand, tunnelCommand // (webSetup in webguard.js, made in startWeb)
-const webInfo = req => ({ password: guard.hasPassword(), tunnel: tunnel.info(), tunnelAvailable: !!(tunnel.bin || Tunnel.findBin(ROOT, config.cloudflaredPath)), viaTunnel: WebGuard.viaTunnel(req), managed: true })
+let tunnelPost, webpassCommand, tunnelCommand, webappCommand, appLink // (webSetup in webguard.js, made in startWeb)
+const webInfo = req => ({ password: guard.hasPassword(), tunnel: tunnel.info(), tunnelAvailable: !!(tunnel.bin || Tunnel.findBin(ROOT, config.cloudflaredPath)), viaTunnel: WebGuard.viaTunnel(req), app: appLink?.(), managed: true })
 
 function startWeb () {
   const port = process.env.MANAGER_WEB_PORT ? Number(process.env.MANAGER_WEB_PORT) : config.webPort || 8080
   const host = config.webHost || '127.0.0.1'
   const web = webSetup({ port, root: ROOT, cloudflaredPath: config.cloudflaredPath, prefix: PREFIX, log, web: () => mgr.web, setWeb: v => { mgr.web = v; save() }, announce: t => discord.send(t) })
-  ;({ guard, tunnel, tunnelPost, webpassCommand, tunnelCommand } = web)
+  ;({ guard, tunnel, tunnelPost, webpassCommand, tunnelCommand, webappCommand, appLink } = web)
   web.autoStart()
   const page = () => fs.readFileSync(path.join(ROOT, 'status.html'))
 
@@ -1000,6 +1000,7 @@ function terminalLine (line, reply) {
         case 'discord': return discordSettingsCommand({ args, reply, d: mgr.discord, save, link: discord, send: t => discord.send(t), prefix: PREFIX })
         case 'webpass': return reply(webpassCommand(arg))
         case 'tunnel': return reply(tunnelCommand(args))
+        case 'webapp': return reply(webappCommand(arg))
         case 'host': case '월드': { // !host [worlds | start <월드> [봇…|all] | stop]
           const [sub, ...rest] = args
           if (/^(start|open|열기)$/i.test(sub || '')) {

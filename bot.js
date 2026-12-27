@@ -2932,7 +2932,7 @@ function terminalLine (line, reply) {
 }
 
 // ---------- terminal-only commands (also while not in a world) ----------
-// !worlds, !connect [번호|친구 이름|auto], !disconnect, !webpass <비밀번호>|off, !tunnel on|off
+// !worlds, !connect [번호|친구 이름|auto], !disconnect, !webpass <비밀번호>|off, !tunnel on|off, !webapp <GitHub 저장소>|off
 function globalCommand (line, reply) {
   const [cmd, ...args] = line.split(/\s+/)
   const arg = args.join(' ')
@@ -2964,8 +2964,9 @@ function globalCommand (line, reply) {
       return true
     case 'webpass':
     case 'tunnel':
+    case 'webapp':
       if (!guard) { reply('웹 페이지가 꺼져 있어요 (config webPort)'); return true }
-      try { reply(cmd === 'webpass' ? webpassCommand(arg) : tunnelCommand(args)) } catch (err) { reply(err.message) }
+      try { reply(cmd === 'webpass' ? webpassCommand(arg) : cmd === 'webapp' ? webappCommand(arg) : tunnelCommand(args)) } catch (err) { reply(err.message) }
       return true
   }
   return false
@@ -2998,7 +2999,7 @@ function onDiscordMessage ({ author, content }) {
       if (t?.state === 'on' && t.url) return discordOut('reply', `🌐 웹 페이지 주소: ${t.url} (비밀번호로 로그인)`) // unescaped: keep the link clickable
       return reply(`지금은 외부 접속 주소가 없어요 (터널 ${t?.state === 'starting' ? '켜는 중' : '꺼짐'})`)
     }
-    if (['webpass', 'tunnel', 'discord'].includes(cmd)) return reply('이 명령어는 봇을 켠 PC 의 터미널에서만 돼요')
+    if (['webpass', 'tunnel', 'webapp', 'discord'].includes(cmd)) return reply('이 명령어는 봇을 켠 PC 의 터미널에서만 돼요')
     if (!current) {
       const st = { connecting: '접속하는 중', waiting: '재접속 기다리는 중', offline: '접속 끊음' }[shared.status] || shared.status
       return reply(`봇이 지금 월드에 없어요 (${st}). ${PREFIX}worlds 로 목록을 보고 ${PREFIX}connect 로 접속할 수 있어요`)
@@ -3108,13 +3109,13 @@ if (process.env.BOT_TEST) global.__botGlobal = { globalCommand, connectBot, disc
 
 // ---------- web status page ----------
 let guard = null; let tunnel = null
-let tunnelPost, webpassCommand, tunnelCommand // (webSetup in webguard.js)
+let tunnelPost, webpassCommand, tunnelCommand, webappCommand, appLink // (webSetup in webguard.js)
 if (config.webPort !== 0 || MANAGED) {
   // managed: an internal port on this PC only; the manager checks the password and forwards with BOT_WEB_KEY
   const port = MANAGED ? Number(process.env.BOT_WEB_PORT || 0) : config.webPort || 8080
   const host = MANAGED ? '127.0.0.1' : config.webHost || '127.0.0.1'
   const web = webSetup({ port, root: ROOT, cloudflaredPath: config.cloudflaredPath, prefix: PREFIX, log, web: () => data.web, setWeb: v => { data.web = v; saveData() }, announce: t => discordOut('web', t) })
-  ;({ guard, tunnel, tunnelPost, webpassCommand, tunnelCommand } = web)
+  ;({ guard, tunnel, tunnelPost, webpassCommand, tunnelCommand, webappCommand, appLink } = web)
   if (!MANAGED) web.autoStart() // (under the manager this tunnel is never used: the manager has the one tunnel)
   const page = fs.readFileSync(path.join(ROOT, 'status.html'))
   const handler = (req, res) => {
@@ -3176,7 +3177,7 @@ if (config.webPort !== 0 || MANAGED) {
         conn: { status: shared.status, offline: shared.offline, target: targetHost() },
         discord: discord.info(),
         account: account.info(),
-        web: { password: guard.hasPassword(), tunnel: tunnel.info(), tunnelAvailable: !!(tunnel.bin || Tunnel.findBin(ROOT, config.cloudflaredPath)), viaTunnel: WebGuard.viaTunnel(req) },
+        web: { password: guard.hasPassword(), tunnel: tunnel.info(), tunnelAvailable: !!(tunnel.bin || Tunnel.findBin(ROOT, config.cloudflaredPath)), viaTunnel: WebGuard.viaTunnel(req), app: appLink?.() },
         world: shared.world,
         host: shared.host,
         since: shared.since,

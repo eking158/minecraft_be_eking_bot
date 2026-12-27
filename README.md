@@ -394,6 +394,13 @@ npm start
   2. 터미널에서 `!webpass <8글자 이상 비밀번호>` (비밀번호는 해시로만 `data.json` 에 저장돼요)
   3. 웹의 **터널 켜기** 또는 터미널 `!tunnel on` → `https://….trycloudflare.com` 주소가 나와요.
      그 주소로 열고 비밀번호로 로그인하세요. 주소는 터널을 켤 때마다 바뀌어요. 켜 둔 상태는 재시작해도 유지돼요.
+- **휴대폰 바로가기**: 주소가 바뀌어도 그대로인 링크 하나를 만들어요. 누르면 지금 주소를 찾아 웹으로 가요(안드로이드·아이폰, 설치 없음).
+  1. GitHub 에 **빈 공개 저장소**를 새로 만들어요(예: `mc-web`). 다른 파일이 있는 저장소에는 올리지 않아요.
+  2. 터미널에서 `!webapp git@github.com:<계정>/mc-web.git` → 링크(`https://<계정>.github.io/mc-web/#열쇠`)가 나와요. 이 PC 의 SSH 키로 올려요.
+  3. 그 저장소의 **Settings → Pages** 에서 `main` 브랜치를 켜요(처음 한 번).
+  4. 휴대폰에서 링크를 열고 **홈 화면에 추가**. 다른 사람에게도 `#` 뒤까지 통째로 보내요. 웹 비밀번호는 따로 필요하고, 주소가 바뀌면 다시 입력해요.
+  - 저장소에는 암호화한 주소만 올라가요(AES-256). 열쇠는 링크에만 있어요. `!webapp off` 뒤에 다시 켜면 열쇠가 바뀌어 예전 링크는 못 써요. 링크는 `!webapp` 이나 웹의 터널 칸에서 다시 볼 수 있어요.
+  - 새 주소는 이름이 퍼진 뒤에 올리고 GitHub Pages 가 반영하는 데도 잠깐 걸려서, 바뀐 직후 몇 분은 "연결하는 중"에 머물 수 있어요.
 - 비밀번호를 정하면 이 PC 에서도 로그인해야 해요. 5번 틀리면 5분간 막혀요. `!webpass off` 로 지우면 터널도 꺼져요.
 - **Xbox 계정** 칸: 봇이 쓰는 Microsoft(Xbox) 계정의 게이머태그를 보여줘요.
   - **로그인 / 다른 계정으로 바꾸기** → 코드가 나오면 **microsoft.com/link 열기**(코드가 미리 채워져요)에서 봇에 쓸 계정으로 로그인.
@@ -408,7 +415,7 @@ npm start
   - 토큰은 웹으로 절대 보내지 않아요 (코드와 게이머태그만). 웹 비밀번호 보호 뒤에 있어요.
   - 웹에서 바꾼 계정은 `data.json` 의 `xbox` 에 기억돼서 `config.json` 의 `account` 보다 먼저 써요.
 - 이 명령어들은 **터미널에서만** 돼요 (게임 채팅엔 비밀번호가 보이니까): `!worlds`, `!connect [번호|친구 이름|auto]`,
-  `!disconnect`, `!webpass`, `!tunnel on/off`.
+  `!disconnect`, `!webpass`, `!tunnel on/off`, `!webapp`.
 - `!connect http://주소:포트` → 친구 월드 대신 그 **서버(Bedrock Dedicated Server 1.26.71 이상)**에 바로 들어가요. 예: 이 PC에서 연 서버는 `!connect http://127.0.0.1:19132`.
   BDS 1.26.71부터는 예전 UDP 접속(RakNet)이 없고, 서버 포트(TCP)에 HTTP로 연결 정보를 주고받은 뒤 WebRTC로 들어가요(`bdssignal.js`). 다시 친구 월드로 가려면 `!connect 친구 이름`.
 - 접속을 끊어 둔 봇(웹의 접속 끊기, `!disconnect`)은 봇이나 매니저를 다시 켜도 끊긴 채로 있어요(`data.json` 의 `offline`). 접속해 있던 봇은 고른 친구의 월드로 다시 들어가요. 접속 버튼이나 `!connect` 를 누르면 그 상태를 지워요.
@@ -435,7 +442,7 @@ npm start
   한 봇만 게임에 전해요. 봇들이 서로 다른 월드에 있으면 중계된 채팅 앞에 `[월드 이름]` 이 붙어요.
 - **장소는 월드마다** 따로고, 같은 월드의 봇들은 같은 목록을 써요 (한 봇이 `!save 집` 하면 다른 봇도 `!goto 집`).
   장소는 `manager.json` 에 저장돼요. 월드에 들어가기 전에는 장소를 바꿀 수 없어요.
-- **관리자 터미널**: `!bots add|remove|restart <이름>`, `!bots rename <이름> <새 이름>`, `!webpass`, `!tunnel`, `!discord ...`, `!host ...` (전부 관리자 것),
+- **관리자 터미널**: `!bots add|remove|restart <이름>`, `!bots rename <이름> <새 이름>`, `!webpass`, `!tunnel`, `!webapp`, `!discord ...`, `!host ...` (전부 관리자 것),
   `!<이름> 명령` / `!all 명령`, `@<이름> <줄>` → 그 봇의 터미널에 그대로 (예: `@봇2 /time set day`),
   그 외 (`/명령`, 채팅) → 월드마다 한 봇이 실행해요.
 - 봇 이름은 1~16글자 (한글·영문·숫자·`_`·`-`), 명령어와 같은 이름(`follow`, `all` 등)은 안 돼요.
@@ -518,6 +525,7 @@ npm test -- combat nav    # 파일 이름에 그 낱말이 든 테스트만
 TEST_JOBS=1 npm test      # 예전처럼 하나씩
 node test/path-test.js   # 길찾기
 node test/nav-test.js    # 봇 전체 이동: 벽, 문, 달리기, 수영, 크리퍼, 경로, 탐험, 사다리
+node test/webapp-test.js # 휴대폰 바로가기(!webapp): 암호화, 올리기, 바로가기 페이지
 node test/web-test.js    # 웹 비밀번호, 터널, 접속/끊기, Xbox 계정 로그인·전환·로그아웃
 node test/skin-test.js   # 봇 스킨: 64×64·128×128 저장, 다시 접속해서 로그인에 실림, 잘못된 크기, 기본으로
 node test/boat-test.js   # 보트: 수동 명령, 자동으로 물 건너기, 조종 방식 학습
