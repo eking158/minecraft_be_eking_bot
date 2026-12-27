@@ -2473,7 +2473,17 @@ function skinFace (name) {
 }
 // Bedrock effect numbers → the game's effect icon (mc/tex/mob_effect/<name>.png)
 const EFFECT_ICON = { 1: 'speed', 2: 'slowness', 3: 'haste', 4: 'mining_fatigue', 5: 'strength', 6: 'instant_health', 7: 'instant_damage', 8: 'jump_boost', 9: 'nausea', 10: 'regeneration', 11: 'resistance', 12: 'fire_resistance', 13: 'water_breathing', 14: 'invisibility', 15: 'blindness', 16: 'night_vision', 17: 'hunger', 18: 'weakness', 19: 'poison', 20: 'wither', 21: 'health_boost', 22: 'absorption', 23: 'saturation', 24: 'levitation', 25: 'poison', 26: 'conduit_power', 27: 'slow_falling', 28: 'bad_omen', 29: 'hero_of_the_village', 30: 'darkness' }
+// a click on a bot's box there picks that bot (2D: the map goes to it and follows; 3D: the camera does)
+const botHit = (cv, e) => {
+  const r = cv.getBoundingClientRect(); const k = cv.width / r.width; const x = (e.clientX - r.left) * k; const y = (e.clientY - r.top) * k
+  return cv.botHits?.find(h => x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h)?.name
+}
+function pickBot (name) {
+  const sel = $('mapFollowBot'); if (![...sel.options].some(o => o.value === name)) return
+  sel.value = name; v3d.follow = null; sel.dispatchEvent(new Event('change', { bubbles: true }))
+}
 function botBars (bots, ctx, dpr) {
+  const hits = ctx.canvas.botHits = []
   const f = FACES.player; const im = img('mc/tex/' + f[0]); const s = 13 * dpr; const bw = 75 * dpr; const bh = 5 * dpr; const pad = 6 * dpr
   ctx.font = `${8 * dpr}px Galmuri11, sans-serif`
   bots.slice(0, 12).reverse().forEach((b, i) => {
@@ -2482,6 +2492,7 @@ function botBars (bots, ctx, dpr) {
     const fx = (b.effects || []).map(id => EFFECT_ICON[id]).filter(Boolean); const ei = 8 * dpr; const top = ei + 2 * dpr // (the effects row is always there: the boxes don't jump)
     const x = ctx.canvas.width - pad - w + 2 * dpr; const y = ctx.canvas.height - pad - s - 4 * dpr - i * (s + 8 * dpr + top + 3 * dpr) // (3 between boxes)
     ctx.fillStyle = 'rgba(0,0,0,.65)'; ctx.fillRect(x - 2 * dpr, y - 2 * dpr - top, w, s + 8 * dpr + top)
+    hits.push({ x: x - 2 * dpr, y: y - 2 * dpr - top, w, h: s + 8 * dpr + top, name: b.name })
     // the effects it has now: their icons in a row over the bar
     fx.slice(0, 8).forEach((n, k) => { const e = img(`mc/tex/mob_effect/${n}.png`); if (e) ctx.drawImage(e, x + s + 4 * dpr + k * (ei + dpr), y - top, ei, ei) })
     const sf = skinFace(b.name)
@@ -2877,6 +2888,7 @@ cvMap.addEventListener('pointermove', e => {
     if (MV.drag.moved) { MV.x = MV.drag.cx - (e.clientX - MV.drag.x) / MV.ppb; MV.z = MV.drag.cz - (e.clientY - MV.drag.z) / MV.ppb; requestDraw() }
     return
   }
+  cvMap.style.cursor = botHit(cvMap, e) ? 'pointer' : 'grab'
   const m = MV.live; const extra = []; let block = ''
   if (m && sameWorld()) {
     const size = 2 * m.r + 1; const cx = bx - (m.center.x - m.r); const cz = bz - (m.center.z - m.r)
@@ -2898,7 +2910,7 @@ const mapDragEnd = e => {
     return
   }
   const click = MV.drag && !MV.drag.moved; MV.drag = null; cvMap.style.cursor = 'grab'
-  if (click && e?.type === 'pointerup') { mapClick(e); return }
+  if (click && e?.type === 'pointerup') { const bot = botHit(cvMap, e); if (bot) pickBot(bot); else mapClick(e); return }
   if (MAP_ONLY) saveView(); loadMap()
 }
 cvMap.addEventListener('pointerup', mapDragEnd); cvMap.addEventListener('pointercancel', mapDragEnd)
@@ -3394,6 +3406,13 @@ $('v3dRadius').addEventListener('change', () => { try { localStorage.setItem('v3
 try { $('v3dRate').value = localStorage.getItem('v3dRate') || (matchMedia('(pointer: coarse)').matches ? '1' : location.hostname.endsWith('trycloudflare.com') ? '0.5' : '0.25') } catch {}
 if (!$('v3dRate').value) $('v3dRate').value = '0.5'
 $('v3dRate').addEventListener('change', () => { try { localStorage.setItem('v3dRate', $('v3dRate').value) } catch {} })
+let v3dDown = null
+$('v3dBox').addEventListener('pointerdown', e => { v3dDown = { x: e.clientX, y: e.clientY } })
+$('v3dBox').addEventListener('pointerup', e => {
+  const bot = v3dDown && Math.hypot(e.clientX - v3dDown.x, e.clientY - v3dDown.y) <= 5 && botHit($('v3dHud'), e); v3dDown = null
+  if (bot) pickBot(bot)
+})
+$('v3dBox').addEventListener('pointermove', e => { $('v3dBox').style.cursor = botHit($('v3dHud'), e) ? 'pointer' : '' })
 $('v3dFull').addEventListener('click', () => $('v3dBox').requestFullscreen?.().catch(() => {}))
 // (where the map is: the map tab, or a bot's own page without a manager)
 try { if (localStorage.getItem('mapMode') === '3d' && (MAP_ONLY || (!currentBot && !HOST_ONLY))) setMapMode('3d') } catch {}
