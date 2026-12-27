@@ -198,8 +198,8 @@ module.exports = function install (bot) {
   function fishEvent (id, event) {
     const j = job()
     if (!j || id !== j.hook) return
-    bot.log('fish', `찌 신호: ${event}`)
-    if (event === 'fish_hook_hook') j.bite = true
+    // (also fish_hook_bubble / position / tease while a fish comes nearer: dozens a cast, nothing to do)
+    if (event === 'fish_hook_hook') { bot.log('fish', '입질!'); j.bite = true }
   }
 
   return { fishCommand, fishStatus, fishHookAdded, fishEvent }
