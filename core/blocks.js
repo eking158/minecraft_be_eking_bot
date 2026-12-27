@@ -31,8 +31,18 @@ module.exports = function install (bot) {
     }
     return v
   }
+  // ... and what stops an arrow: anything with a body, see-through or not (leaves, mangrove roots, glass)
+  const bodyCache = new Map()
+  function bodyAt (x, y, z) {
+    const sid = bot.state.world.stateIdAt(x, y, z)
+    if (sid === null) return true
+    let v = bodyCache.get(sid)
+    if (v === undefined) { const st = bot.state.world.registry.blockStates[sid]; v = bot.state.world.registry.blocksByName[bot.shortName(st?.name || '')]?.boundingBox === 'block'; bodyCache.set(sid, v) }
+    return v
+  }
+  const clearShot = (a, b, maxDist = 64) => clearLine(a, b, maxDist, bodyAt)
   // nothing opaque between a and b (cells of a and b themselves don't count); walks the cells the line crosses
-  function clearLine (a, b, maxDist = 64) {
+  function clearLine (a, b, maxDist = 64, stops = opaqueAt) {
     const dx = b.x - a.x; const dy = b.y - a.y; const dz = b.z - a.z
     const len = Math.hypot(dx, dy, dz)
     if (len > maxDist) return false
@@ -46,7 +56,7 @@ module.exports = function install (bot) {
     for (let i = 0; i < 400; i++) {
       if (tx <= ty && tx <= tz) { if (tx > 1) break; x += sx; tx += tdx } else if (ty <= tz) { if (ty > 1) break; y += sy; ty += tdy } else { if (tz > 1) break; z += sz; tz += tdz }
       if (x === ex && y === ey && z === ez) return true
-      if (opaqueAt(x, y, z)) return false
+      if (stops(x, y, z)) return false
     }
     return true
   }
@@ -339,5 +349,5 @@ module.exports = function install (bot) {
   const NATURAL = /^(\w*leaves\d?|\w+_ore|\w+_log|\w+_stem|soul_sand|gravel|sand|red_sand|dirt|grass_block|coarse_dirt|podzol|rooted_dirt|dirt_with_roots|mud|clay|mycelium|moss_block|stone|andesite|diorite|granite|tuff|calcite|deepslate|cobbled_deepslate|sandstone|red_sandstone|netherrack|soul_soil|dripstone_block|snow_block|(\w+_)?terracotta)$/
   const DIRS4 = [[1, 0], [-1, 0], [0, 1], [0, -1]]
 
-  return { DIRS4, FACE_DIRS, NATURAL, bestToolFor, blockInfo, canSeeBlock, canSeeMob, checkDig, checkPlace, clearLine, clickBlock, digBlock, digFace, digSec, digTick, feetCell, findVisible, placeAt, placeTick, placeUnderFeet, placeableSlot, selectSlot, toolLeft }
+  return { DIRS4, FACE_DIRS, NATURAL, bestToolFor, blockInfo, canSeeBlock, canSeeMob, checkDig, checkPlace, clearLine, clearShot, clickBlock, digBlock, digFace, digSec, digTick, feetCell, findVisible, placeAt, placeTick, placeUnderFeet, placeableSlot, selectSlot, toolLeft }
 }

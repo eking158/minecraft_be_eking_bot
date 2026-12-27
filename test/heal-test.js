@@ -89,6 +89,31 @@ m.hooks.push((name, p) => {
     check('withered, milk in the backpack, another move going: a golden apple anyway', used[n] === 'golden_apple', used.slice(n).join(','))
     st.weaponMove = null; effect(20, 'remove'); effect(10, 'remove'); inv[20] = EMPTY; send(); setHealth(20); await m.wait(1500)
   }
+  { // withered at the sword with a wither below half: the milk right there (live 2026-12-27: half of all health lost in its
+    // second half was the effect, most of it with milk in the bag, waiting to get 22 blocks off first); at 10 health,
+    // one charge from dead: away first
+    inv[0] = item('milk_bucket'); inv[1] = EMPTY; send(); await m.wait(300)
+    let n = used.length; m.botState().boss = { id: 'w', ready: true, half: true, d: 4 }
+    setHealth(18); effect(20)
+    await m.waitFor(() => used.length > n, 1500); await m.wait(400)
+    check('withered next to a wither below half, health 18: milk at once', used[n] === 'milk_bucket', used.slice(n).join(','))
+    inv[0] = item('milk_bucket'); send(); await m.wait(300); n = used.length
+    setHealth(10); effect(20); await m.wait(1500)
+    check('… at 10 health: not there (away first)', used.length === n, used.slice(n).join(','))
+    m.botState().boss = null; effect(20, 'remove'); inv[1] = item('golden_apple', 6); send(); setHealth(20); await m.wait(1500)
+  }
+  { // running from a creeper: no stopping to drink (live 2026-12-27: milk with it 2 blocks off, blown off a cliff) — at
+    // health 5 or less it can't wait; away from it: drinks
+    await m.sendTerrain(-2, -2, 2, 2, () => [{ y: 63, name: 'grass_block' }]); await m.wait(300)
+    inv[0] = item('milk_bucket'); send(); await m.wait(300)
+    const n = used.length; const st = m.botState()
+    m.client.emit('add_entity', { runtime_id: 950n, unique_id: -950n, entity_type: 'minecraft:creeper', position: { x: 4.5, y: 64, z: 0.5 }, metadata: [] })
+    const ran = await m.waitFor(() => st.flee, 3000); effect(20); let early = false
+    await m.waitFor(() => { if (st.flee && used.length > n) early = true; return !st.flee }, 8000)
+    await m.waitFor(() => used.length > n, 4000); await m.wait(400)
+    check('withered while running from a creeper: away first, then the milk', !!ran && !early && used[n] === 'milk_bucket', `ran ${!!ran}, early ${early}, ${used.slice(n).join(',')}`)
+    m.client.emit('remove_entity', { entity_id_self: -950n }); effect(20, 'remove'); setHealth(20); await m.wait(800)
+  }
   { // health fine, not withered: nothing used; poisoned at 16: no milk (only when low)
     const n = used.length
     setHealth(18); effect(19); await m.wait(1500)

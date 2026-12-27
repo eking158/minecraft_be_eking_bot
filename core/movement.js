@@ -228,6 +228,25 @@ module.exports = function install (bot) {
     const f = bot.toFeet(ls.pos)
     return bot.state.pf.isWater(Math.floor(f.x), Math.floor(f.y + 0.05), Math.floor(f.z))
   }
+  // under water with rock over our head: the first block of the shortest swim to where it's open straight above, or null
+  // (rising alone pressed a bot against the rock for 60 s, live 2026-12-27: drowned)
+  function waterWayOut () {
+    const pf = bot.state.pf; const f = bot.toFeet(bot.state.me.pos)
+    if (!pf) return null
+    const wet = (x, y, z) => pf.isWater(x, y, z)
+    const body = (x, y, z) => wet(x, y, z) && (c => !!c && !c.collide)(pf.cell(x, y + 1, z))
+    const start = { x: Math.floor(f.x), y: Math.floor(f.y + 0.05), z: Math.floor(f.z), from: null }
+    const seen = new Set([`${start.x},${start.y},${start.z}`]); const q = [start]
+    for (let i = 0; i < q.length && i < 1500; i++) {
+      const c = q[i]
+      if (c.from && !wet(c.x, c.y + 1, c.z)) { let n = c; while (n.from !== start) n = n.from; return n } // (head out here)
+      for (const [dx, dy, dz] of [[0, 1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, -1, 0]]) {
+        const n = { x: c.x + dx, y: c.y + dy, z: c.z + dz, from: c }; const k = `${n.x},${n.y},${n.z}`
+        if (!seen.has(k) && body(n.x, n.y, n.z)) { seen.add(k); q.push(n) }
+      }
+    }
+    return null
+  }
   // head under water for a while: say so in the log (once per dive), with our air, so a drowning can be traced
   function watchAir () {
     if (bot.state.me.breathing !== false || bot.state.dead) { bot.state.airWarned = false; return }
@@ -478,5 +497,5 @@ module.exports = function install (bot) {
     bot.state.faceUntil = Date.now() + ms
   }
 
-  return { aimAt, airBubbles, airText, biomeOf, checkBiomes, checkFlee, checkStuck, closeDoorsBehind, endGoto, handleDoor, navigate, noteDoorsWeAreIn, startGoto, underWaterByServer, watchAir }
+  return { aimAt, airBubbles, airText, biomeOf, checkBiomes, checkFlee, checkStuck, closeDoorsBehind, endGoto, handleDoor, navigate, noteDoorsWeAreIn, startGoto, underWaterByServer, watchAir, waterWayOut }
 }

@@ -73,6 +73,9 @@ module.exports = function install (bot) {
     // a wither below half within its charge's reach (~20 blocks): away from it first, then eat (live: hit, stood eating 7
     // blocks off, hit again: 10 → 1; and 16 blocks off, two apples and a milk at 4–6 health: charged, dead)
     const boss = bot.state.boss
+    // (withered with health for a charge (9.6) and to spare: the milk where we stand — live 2026-12-27, 28 fights: the effect
+    //  took 2549 in the second halves, 1828 of it with milk in the bag; charges 563)
+    if (boss?.half && hp > 11 && hasEffect(EFFECT.wither) && !hasEffect(EFFECT.regeneration) && healWith('milk_bucket', '시듦에 걸렸어요')) return true
     if (hp > (hasEffect(EFFECT.wither) ? 4 : 2) && boss?.half && boss.d < 22 && Date.now() - (boss.fleeAt || Date.now()) < (hasEffect(EFFECT.wither) ? 3000 : 7000) /* (withered: 1 health a second for the wait) */) return false
     // still going down for all that (live: an apple's regeneration on, the wither effect taking 1 a second, 7 → 1 in
     // 8s and no second apple): what we lost in the last few seconds, and the steady 1-point ticks of the effect
@@ -269,6 +272,8 @@ module.exports = function install (bot) {
         if (!startEat(c.reason, null)) { bot.state.eatChain = null; c.reply?.(`${c.bites}번 먹었어요 (배고픔 ${bot.state.me.hunger ?? '?'}/20)`) }
         return
       }
+      // (running from a creeper: away first — live 2026-12-27: stopped for milk, it caught up: 13 → 3 and off a cliff)
+      if (bot.state.flee && (bot.state.me.health ?? 20) > 5) return
       if (healCheck() || braceCheck() || feedCheck()) return
       const ae = bot.data.settings.autoEat
       if (ae.enabled && bot.state.me.hunger != null && bot.state.me.hunger <= ae.below && Date.now() >= bot.state.eatCooldownUntil) {

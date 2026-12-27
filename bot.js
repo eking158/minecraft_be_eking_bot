@@ -857,6 +857,7 @@ async function start () {
     get canSeeBlock () { return canSeeBlock },
     get canSeeMob () { return canSeeMob },
     get clearLine () { return clearLine },
+    get clearShot () { return clearShot },
     get checkArmor () { return checkArmor },
     get ChestJob () { return ChestJob },
     get chests () { return chests },
@@ -2127,9 +2128,9 @@ async function start () {
 
   const { nextToWalkable, onBedMessage, onSleepingFlag, startSleep, wake, walkableArea } = require('./tasks/sleep')(bot)
 
-  const { aimAt, airBubbles, airText, biomeOf, checkBiomes, checkFlee, checkStuck, closeDoorsBehind, endGoto, handleDoor, navigate, noteDoorsWeAreIn, startGoto, underWaterByServer, watchAir } = require('./core/movement')(bot)
+  const { aimAt, airBubbles, airText, biomeOf, checkBiomes, checkFlee, checkStuck, closeDoorsBehind, endGoto, handleDoor, navigate, noteDoorsWeAreIn, startGoto, underWaterByServer, watchAir, waterWayOut } = require('./core/movement')(bot)
 
-  const { DIRS4, FACE_DIRS, NATURAL, bestToolFor, blockInfo, canSeeBlock, canSeeMob, checkDig, checkPlace, clearLine, clickBlock, digBlock, digFace, digSec, digTick, feetCell, findVisible, placeAt, placeTick, placeUnderFeet, placeableSlot, selectSlot, toolLeft } = require('./core/blocks')(bot)
+  const { DIRS4, FACE_DIRS, NATURAL, bestToolFor, blockInfo, canSeeBlock, canSeeMob, checkDig, checkPlace, clearLine, clearShot, clickBlock, digBlock, digFace, digSec, digTick, feetCell, findVisible, placeAt, placeTick, placeUnderFeet, placeableSlot, selectSlot, toolLeft } = require('./core/blocks')(bot)
 
   const { boatSlot, boatTick, cantSteer, checkBoatTrip, isBoatType, leaveBoat, maybeBoatTrip, mountTick, onBoatAdded, onEntityLink, rideLabel, rideTick, startBoatRide, startRide, takeBoat } = require('./tasks/boat')(bot)
 
@@ -2551,6 +2552,17 @@ async function start () {
         // 2026-12-25: a pond in a wither crater, 100 s at the same spot, drowned)
         const above = state.pf?.isWater(bx, Math.floor(me.pos.y), bz) && !blockInfo(bx, Math.floor(me.pos.y) + 1, bz)?.solid
         if (above) me.pos = { ...me.pos, y: me.pos.y + 0.1 }
+        else if (headUnder && !forward) { // rock over us: along the water to where it's open, one block at a time
+          const out = waterWayOut()
+          if (out) {
+            const to = (a, b) => a + Math.max(-0.1, Math.min(0.1, b - a))
+            const c = out.x === bx && out.z === bz ? { x: bx + 0.5, z: bz + 0.5 } : { x: out.x + 0.5, z: out.z + 0.5 }
+            const y = out.y + EYE_HEIGHT; const level = Math.abs(me.pos.y - y) < 0.25 // (level with the opening first, or our head is in the rock)
+            if (!level && Math.hypot(c.x - me.pos.x, c.z - me.pos.z) > 0.05 && out.x === bx && out.z === bz) me.pos = { x: to(me.pos.x, c.x), y: me.pos.y, z: to(me.pos.z, c.z) }
+            else me.pos = level ? { x: to(me.pos.x, c.x), y: me.pos.y, z: to(me.pos.z, c.z) } : { ...me.pos, y: to(me.pos.y, y) }
+            me.yaw = yawTo(me.pos, c); move = { x: 0, z: 1 }; inputs.push('up')
+          }
+        }
       }
     }
     if (placeJump) inputs.push('jump_down', 'jumping', 'want_up', ...(placeJump === 'start' ? ['start_jumping'] : []))

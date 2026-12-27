@@ -15,5 +15,18 @@ const { check, done } = tester(m.print)
   check('on the bottom of a pond, nothing to do: swims up until its head is out', s.me.pos.y >= 64, `eyes ${y0.toFixed(1)} → ${s.me.pos.y.toFixed(1)}`)
   await m.wait(1500)
   check('… and stays there, not flying off', s.me.pos.y < 65.5, `eyes ${s.me.pos.y.toFixed(1)}`)
+  // a flooded hole running in under the ground: rock right over our head, open sky 3 blocks to the side. Rising only
+  // pressed us against the rock (live 2026-12-27: 60 s at the same spot in a wither fight, drowned)
+  await m.sendTerrain(-1, -1, 1, 1, (x, z) => {
+    const col = []; const hole = x === 0 && z <= 0 && z >= -3
+    for (let y = 58; y <= 66; y++) if (!hole || y < 60 || (y > 62 && z > -3)) col.push({ y, name: 'stone' }); else if (y <= 62) col.push({ y, name: 'water' })
+    return col
+  })
+  m.client.emit('move_player', { runtime_id: 1n, position: { x: 0.5, y: 62.82, z: 0.5 }, mode: 'teleport' })
+  await m.wait(300)
+  const seen = []; const t = setInterval(() => seen.push({ ...s.me.pos }), 50)
+  await m.waitFor(() => s.me.pos.z < -2 && s.me.pos.y >= 63, 8000); clearInterval(t)
+  check('under a rock ceiling in a flooded hole: swims sideways to where it is open, then up', s.me.pos.z < -2 && s.me.pos.y >= 63, `eyes ${s.me.pos.x.toFixed(1)}, ${s.me.pos.y.toFixed(1)}, ${s.me.pos.z.toFixed(1)}`)
+  check('… never through the rock (head no higher than the ceiling under it)', !seen.some(p => p.z > -2 && p.y + 0.18 > 63.05), `highest ${Math.max(...seen.filter(p => p.z > -2).map(p => p.y)).toFixed(2)}`)
   m.cleanup(); process.exit(done() ? 1 : 0)
 })().catch(e => { m.print(e); process.exit(1) })
