@@ -224,8 +224,9 @@ const blocks = d => {
     check('… a kind picks its texture, a baby is smaller', /siamese/.test(M.entityModel('cat', 'siamese').quads[0].t) && Math.max(...M.entityModel('zombie', '', true).quads.flatMap(x => [x.p[1], x.p[4]])) < 1.6, M.entityModel('cat', 'siamese').quads[0].t)
     // (their files hold the bodies standing up: laid down, a long box along z; a wolf's tail out behind its rump)
     const zs = q => [q.p[2], q.p[5], q.p[8], q.p[11]]; const span = q => Math.max(...zs(q)) - Math.min(...zs(q))
-    const lies = ['cat', 'ocelot', 'wolf'].filter(t => M.entityModel(t).quads.some(q => span(q) >= 0.5))
-    check('… cats, ocelots and wolves lie along the ground, a wolf\'s tail behind it', lies.length === 3 && Math.max(...M.entityModel('wolf').quads.flatMap(zs)) > 0.7, `${lies.join(' ')} ${Math.max(...M.entityModel('wolf').quads.flatMap(zs))}`)
+    const long = { cat: 16, ocelot: 16, wolf: 9, fox: 11, polar_bear: 14, llama: 18 } // (the body's length, in 16ths)
+    const lies = Object.keys(long).filter(t => M.entityModel(t).quads.some(q => span(q) >= long[t] / 16))
+    check('… cats, wolves, foxes, bears and llamas lie along the ground, a wolf\'s tail behind it', lies.length === Object.keys(long).length && Math.max(...M.entityModel('wolf').quads.flatMap(zs)) > 0.7, `${lies.join(' ')} ${Math.max(...M.entityModel('wolf').quads.flatMap(zs))}`)
     const res = await get1(`mc/model/entity/${encodeURIComponent('cow~~0')}.json`); const q = res.body && JSON.parse(res.body)
     const png = q && await get1(q[0].t)
     check('… served: the cow\'s model and its texture; an unknown mob and a path out of the folder: 404', res.status === 200 && png?.status === 200 && png.type === 'image/png' &&

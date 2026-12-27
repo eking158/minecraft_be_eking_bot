@@ -332,12 +332,13 @@ function cube (c, tex, w, h, mirrored = false) {
   return Object.entries(faces).map(([dir, r]) => quad(tex, 0, CORNERS[dir].map(f => f(from, to)), corners([r[0] / w, r[1] / h, r[2] / w, r[3] / h])))
 }
 // bones the game shows only sometimes (its render controllers, which we don't have): saddles, bags, what's held…
-const HIDDEN = /^(mule|rein|bridle|bit[lr]$|bag|saddle|chest\d|helmet$|held_?item|cape|armor)|item$/i
+const HIDDEN = /^(mule|rein|bridle|bit[lr]$|bag|saddle|chest\d|helmet$|held_?item|cape|armor)|item$|sleeping$/i
 const RAISED_ARMS = /^(zombie|husk|drowned|zombie_villager|zombie_villager_v2|zombie_pigman)$/
-// cats and wolves: these boxes stand upright in the geometry file, the game lays them down itself (its code and
+// cats, wolves, foxes, polar bears, llamas: these boxes stand upright in the geometry file, the game lays them down itself (its code and
 // setup animations). lie: the bone's own boxes turn flat; tilt: the bone and what hangs on it (tails); z: moved along
 const CAT_POSE = { body: { lie: true }, tail1: { lie: true, tilt: -38 }, tail2: { lie: true, tilt: 47 } }
-const POSES = { 'geometry.cat': CAT_POSE, 'geometry.ocelot.v1.8': CAT_POSE, 'geometry.wolf': { body: { lie: true }, upperBody: { lie: true, z: -5 }, tail: { tilt: 36 } } }
+const POSES = { 'geometry.cat': CAT_POSE, 'geometry.ocelot.v1.8': CAT_POSE, 'geometry.wolf': { body: { lie: true }, upperBody: { lie: true, z: -5 }, tail: { tilt: 36 } },
+  'geometry.fox': { body: { lie: true }, tail: { lie: true } }, 'geometry.polarbear': { body: { lie: true } }, 'geometry.llama.v1.8': { body: { lie: true } } }
 const posed = (bone, pose) => {
   if (!pose) return bone
   const [x, y, z] = bone.pivot; const dz = pose.z || 0
