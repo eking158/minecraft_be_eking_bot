@@ -14,10 +14,11 @@ const bare = name => { const dir = path.join(tmp, name); git('init', '-q', '--ba
 // the page's own script, with a browser made of these: → where it went, or what it said
 async function page (hash, sealed, { up = true, stored = {} } = {}) {
   const script = /<script>([\s\S]*)<\/script>/.exec(fs.readFileSync(path.join(__dirname, '..', 'webapp', 'index.html'), 'utf8'))[1]
-  const out = { msg: {}, anyway: {} }
+  const out = { msg: {}, anyway: {}, how: {}, now: {} }
   const env = {
     document: { getElementById: id => out[id] },
     location: { hash, replace: url => { out.went = url } },
+    history: { replaceState: (state, title, to) => { out.kept = to } },
     localStorage: { getItem: k => stored[k], setItem: (k, v) => { stored[k] = v } },
     fetch: async url => { if (url.startsWith('address.json')) return { json: async () => sealed }; if (!up) throw new Error('unreachable'); return {} },
     setTimeout: () => {}
@@ -32,15 +33,19 @@ async function page (hash, sealed, { up = true, stored = {} } = {}) {
   const key = webapp.newKey()
   const sealed = webapp.seal(key, url)
   check('the address is not readable in what goes up', !JSON.stringify(sealed).includes('trycloudflare'))
-  check('the page with the link: goes to the address', (await page('#' + key, sealed)).went === url + '/')
-  const stored = {}; await page('#' + key, sealed, { stored })
+  const first = await page('#' + key, sealed)
+  check('the link as handed out: stays, to be put on the home screen', !first.went && first.how.hidden === false && first.now.hidden === false && first.kept === '#go.' + key, first.kept)
+  first.now.onclick(); await new Promise(resolve => setTimeout(resolve, 100))
+  check('… and opens on the button', first.went === url + '/' && first.how.hidden === true)
+  check('from the home-screen icon (go.): goes straight to the address', (await page('#go.' + key, sealed)).went === url + '/')
+  const stored = {}; await page('#go.' + key, sealed, { stored })
   check('… and again without the #… (kept in the browser)', (await page('', sealed, { stored })).went === url + '/')
-  const old = await page('#' + webapp.newKey(), sealed)
+  const old = await page('#go.' + webapp.newKey(), sealed)
   check('another link\'s key: told it is an old link', !old.went && old.msg.textContent.includes('예전 링크'), old.msg.textContent)
-  const down = await page('#' + key, sealed, { up: false })
+  const down = await page('#go.' + key, sealed, { up: false })
   check('the PC not answering: waits, with a way to open anyway', !down.went && down.msg.textContent.includes('연결하는 중') && down.anyway.href === url)
-  check('the tunnel off: says so', (await page('#' + key, { off: true })).msg.textContent.includes('꺼져'))
-  check('an address that is not a tunnel\'s: not followed', !(await page('#' + key, webapp.seal(key, 'https://example.com'))).went)
+  check('the tunnel off: says so', (await page('#go.' + key, { off: true })).msg.textContent.includes('꺼져'))
+  check('an address that is not a tunnel\'s: not followed', !(await page('#go.' + key, webapp.seal(key, 'https://example.com'))).went)
 
   check('GitHub repositories only', !!webapp.repoOf('git@github.com:Someone/mc-web.git') && !!webapp.repoOf('https://github.com/Someone/mc-web') && !webapp.repoOf('/tmp/x') && !webapp.repoOf('--upload-pack=x'))
   check('its GitHub Pages address', webapp.pageUrl('git@github.com:Someone/mc-web.git') === 'https://someone.github.io/mc-web/' && webapp.pageUrl('https://github.com/Someone/someone.github.io') === 'https://someone.github.io/')
@@ -77,7 +82,7 @@ async function page (hash, sealed, { up = true, stored = {} } = {}) {
   await new Promise(resolve => setTimeout(resolve, 50))
   setup.tunnel.set('on', { url })
   await new Promise(resolve => setTimeout(resolve, 50))
-  check('a new tunnel address: goes up, readable with the link', up.length === 2 && up[0][1].off === true && (await page('#' + link.split('#')[1], up[1][1])).went === url + '/', JSON.stringify(up.map(u => Object.keys(u[1]))))
+  check('a new tunnel address: goes up, readable with the link', up.length === 2 && up[0][1].off === true && (await page('#go.' + link.split('#')[1], up[1][1])).went === url + '/', JSON.stringify(up.map(u => Object.keys(u[1]))))
   setup.tunnel.set('off', { url: null })
   await new Promise(resolve => setTimeout(resolve, 50))
   check('the tunnel off: that goes up too', up.length === 3 && up[2][1].off === true)

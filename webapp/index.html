@@ -18,12 +18,18 @@
 <body>
 <img src="icon.png" alt="">
 <p id="msg" role="status">주소를 찾는 중…</p>
+<p id="how" hidden>브라우저 메뉴에서 <b>홈 화면에 추가</b>를 누르세요.<br><small>Chrome ⋮ · 삼성 인터넷 ≡ → 현재 페이지 추가 · iPhone 공유 버튼</small></p>
+<button id="now" hidden>지금 열기</button>
 <a id="anyway" hidden>그래도 열어 보기</a>
 <script>
-const msg = document.getElementById('msg')
+const msg = document.getElementById('msg'); const how = document.getElementById('how'); const now = document.getElementById('now')
 const bytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))
-// the key is in the link (after #); kept too, in case a home-screen icon drops it
-let key = location.hash.slice(1)
+// The key is in the link (after #); kept too, in case a home-screen icon drops it. The link as handed out stays on this
+// page, so it can be put on the home screen (moving on at once, the browser would save the tunnel's address of the
+// moment). The address bar then says go.<key>: that is what the icon opens, and it moves on.
+const hash = location.hash.slice(1)
+const setup = hash !== '' && !hash.startsWith('go.')
+let key = hash.replace(/^go\./, '')
 try { if (key) localStorage.setItem('botKey', key); else key = localStorage.getItem('botKey') || '' } catch {}
 
 async function find () {
@@ -48,7 +54,12 @@ async function go () {
   }
   location.replace(url + '/')
 }
-go()
+if (!setup) go()
+else {
+  history.replaceState(null, '', '#go.' + key)
+  msg.textContent = '먼저 홈 화면에 추가해 주세요.'; how.hidden = now.hidden = false
+  now.onclick = () => { how.hidden = now.hidden = true; msg.textContent = '주소를 찾는 중…'; go() }
+}
 </script>
 </body>
 </html>
