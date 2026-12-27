@@ -380,12 +380,12 @@
     <section class="card wide" id="mapCard">
       <div class="maphead">
         <h2>지도</h2>
-        <span class="cdtabs mapMode"><button type="button" data-mode="2d" class="on">2D</button><button type="button" data-mode="3d" title="고른 봇 주변을 입체로. 3D 그리는 프로그램(three.js)을 인터넷에서 받고, 3초마다 주변 블록을 새로 받아요">3D</button></span>
-        <label class="only3d" title="봇 주변 몇 블록까지 볼지. 넓을수록 처음 받는 데 오래 걸리고 무거워요 (휴대폰은 32 이하 권장). 위아래는 32까지 16블록, 48은 24, 64는 32, 96부터 48블록">반경 <select id="v3dRadius"><option>16</option><option selected>24</option><option>32</option><option>48</option><option>64</option><option>96</option><option>128</option></select> 블록</label>
+        <span class="cdtabs mapMode"><button type="button" data-mode="2d" class="on">2D</button><button type="button" data-mode="3d" title="입체 지도: 본 땅 전체는 지형으로, 고른 봇 주변은 실제 블록으로. 3D 그리는 프로그램(three.js)을 인터넷에서 받고, 3초마다 주변 블록을 새로 받아요">3D</button></span>
+        <label class="only3d" title="봇 주변 몇 블록까지 실제 블록·몹으로 볼지 (그 밖은 지형). 넓을수록 처음 받는 데 오래 걸리고 무거워요 (휴대폰은 32 이하 권장). 위아래는 32까지 16블록, 48은 24, 64는 32, 96부터 48블록">반경 <select id="v3dRadius"><option>16</option><option selected>24</option><option>32</option><option>48</option><option>64</option><option>96</option><option>128</option></select> 블록</label>
         <button type="button" id="v3dFull" class="only3d">전체 화면</button>
         <span class="sub only3d" id="v3dInfo"></span>
-        <select id="wmWorld" class="only2d" title="서버 월드"></select>
-        <select id="wmDim" class="only2d" title="차원"><option value="overworld">지상</option><option value="nether">지옥</option><option value="end">엔드</option></select>
+        <select id="wmWorld" title="서버 월드"></select>
+        <select id="wmDim" title="차원"><option value="overworld">지상</option><option value="nether">지옥</option><option value="end">엔드</option></select>
         <label id="wmRoadBox" class="only2d" title="지옥 땅을 높이 15에서 잘라 본 지도: 뚫린 굴(도로)은 바닥이, 막힌 돌은 어둡게 보여요. 조약돌·심층암 조약돌·심층암은 노란색" hidden><input type="checkbox" id="wmRoad"> 높이 15 도로</label>
         <button type="button" id="wmOut" class="only2d" title="멀리 보기">－</button><button type="button" id="wmIn" class="only2d" title="가까이 보기">＋</button>
         <label class="only2d" title="봇이 움직이면 지도도 따라가요"><input type="checkbox" id="mapFollow" checked> 봇 따라가기</label>
@@ -401,7 +401,7 @@
       </dialog>
       <div id="mapSpawn" class="mapspawn maponlyshow only2d" hidden title="고른 월드·보고 있는 차원에서 우리 봇들 주변에 보이는 몹을 한 마리씩 센 수예요. +@ 는 봇 주변이 아닌 곳의 몹: 봇이 못 봐서 셀 수 없어요. 200 은 Bedrock 전체 몹 한도: 돌아가는 청크(플레이어에게서 시뮬레이션 거리 6청크, 약 96블록 안)에 있는, 스폰 규칙이 있는 종류의 몹이 자연 스폰이든 아니든(번식·이름표·스폰 알) 다 들어가요. 주민·골렘·상인·벡스처럼 스폰 규칙이 없는 몹은 한도 밖. 안 사라짐: 플레이어가 멀어져도 남아서 한도를 계속 차지하는 몹. 서버가 알려 주지 않아서 이름표·길들임·목줄·번식, 원래 안 사라지는 종류, 봇이 보는 동안 아이템을 주웠는지, 플레이어 24블록 안에서 갑자기 나타났는지(스폰 알·명령어·번식)로 짐작해요. 번식해서 다 자란 동물은 구분 못 해요"><div id="mapSpawnTotal"></div><div id="mapSpawnSplit" class="sub"></div></div>
       <div id="v3dBox" class="only3d" hidden></div>
-      <div class="sub only3d">끌어서 돌리고, 휠·두 손가락으로 크게·작게, 오른쪽 끌기·세 손가락으로 옮겨요. 겉에 드러난 블록만 그려요. 봇이 받은 청크 그대로라서 봇이 직접 보지 못한 곳(동굴 안 등)도 보여요. 블록·몹·플레이어는 게임의 모델과 텍스처로 그려요(모델이 없는 것만 색 상자).</div>
+      <div class="sub only3d">끌어서 돌리고, 휠·두 손가락으로 크게·작게, 오른쪽 끌기·세 손가락으로 옮겨요. 먼 땅은 봇들이 본 청크의 지도 자료로 만든 지형이라 동굴·건물 안·나무 밑은 안 보이고, 봇이 다시 가 보기 전까지는 예전 모습이에요. 고른 봇 주변(반경)은 봇이 받은 청크의 실제 블록·몹·플레이어를 게임의 모델과 텍스처로 그려요.</div>
       <canvas id="map" class="only2d" width="760" height="760" aria-label="지도: 봇들이 다녀간 곳과 이 봇 주변" style="display:block;width:100%;max-width:760px;aspect-ratio:1/1;height:auto;border:2px solid #000;background:#1d1d1d;image-rendering:pixelated;cursor:grab;touch-action:none"></canvas>
       <div id="mapPick" class="mappick only2d" hidden></div>
       <div class="mapbots maponlyshow" id="mapBots"></div>
@@ -2950,23 +2950,24 @@ setInterval(() => { if (Date.now() >= selectHold) loadMap() }, 2000); setInterva
 
 // ---- 3D view: the blocks round this bot that show a face (api/voxels), three.js from the CDN when switched on ----
 // the map's 3D side: the blocks round one bot (on the map tab the chosen one, asked through its own address)
-const v3d = { on: false, three: null, busy: false, keepCam: false, sections: new Map(), have: '', r: 0, bot: '', blocks: null, built: 0 }
+const v3d = { on: false, three: null, busy: false, sections: new Map(), have: '', r: 0, bot: '', view: '', origin: null, blocks: null, built: 0, land: new Map(), landBusy: false }
 async function v3dStart () {
   if (!v3d.three) {
     $('v3dInfo').textContent = '3D 프로그램 받는 중…'
     try {
       const [THREE, { OrbitControls }] = await Promise.all([import('three'), import('three/addons/controls/OrbitControls.js')])
       const box = $('v3dBox'); box.hidden = false
-      const renderer = new THREE.WebGLRenderer({ antialias: true }); renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1))
+      const renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true }); renderer.localClippingEnabled = true; renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1))
       box.append(renderer.domElement)
       const scene = new THREE.Scene()
-      const camera = new THREE.PerspectiveCamera(60, 4 / 3, 0.1, 1200); camera.position.set(-18, 22, 18)
-      const controls = new OrbitControls(camera, renderer.domElement); controls.enableDamping = true
+      const camera = new THREE.PerspectiveCamera(60, 4 / 3, 0.5, 30000); camera.position.set(-18, 22, 18)
+      const controls = new OrbitControls(camera, renderer.domElement); controls.enableDamping = true; controls.screenSpacePanning = false; controls.maxDistance = 12000
       scene.add(new THREE.AmbientLight(0xffffff, 1.4)); const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(0.4, 1, 0.25); scene.add(sun)
       const resize = () => { const w = box.clientWidth, h = box.clientHeight; if (!w || !h) return; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix() }
       new ResizeObserver(resize).observe(box)
       renderer.setAnimationLoop(() => { if (!v3d.on || document.hidden) return; controls.update(); renderer.render(scene, camera) })
-      v3d.three = { THREE, renderer, scene, camera, controls, group: null, cube: new THREE.BoxGeometry(1, 1, 1).translate(0.5, 0.5, 0.5), mats: new Map(), textures: new Map(), shapes: new Map(), plain: new Map(), boxMats: new Map(), icons: new Map(), labels: new Map() }
+      v3d.three = { THREE, renderer, scene, camera, controls, group: null, cube: new THREE.BoxGeometry(1, 1, 1).translate(0.5, 0.5, 0.5), mats: new Map(), textures: new Map(), shapes: new Map(), plain: new Map(), boxMats: new Map(), icons: new Map(), labels: new Map(), ground: new THREE.Group(), clip: [[-1, 0, 0], [1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1]].map(n => new THREE.Plane(new THREE.Vector3(...n))) }
+      scene.add(v3d.three.ground)
       resize()
     } catch (err) { $('v3dInfo').textContent = `3D 프로그램을 받지 못했어요: ${err.message}`; return }
   }
@@ -3113,27 +3114,133 @@ async function v3dBeam (b, me) {
 const v3dDrop = group => { // (what is made anew each time: leads and beams)
   group.traverse(o => { if (o.userData.own) o.traverse(c => { if (c.isMesh) { c.geometry.dispose(); if (c.material !== v3d.three.rope) { c.material.map?.dispose(); c.material.dispose() } } }) })
 }
+// the whole seen world as stepped ground (the 3D map's far side): the 2D map's tile pictures draped over its heights.
+// h: the tile's n×n column heights (y + 64, 0: nothing seen), size: the blocks across it
+function v3dGround (h, size) {
+  const { THREE } = v3d.three; const n = Math.sqrt(h.length), c = size / n
+  const pos = [], nor = [], uv = [], index = []
+  const quad = (p, t, normal) => { const k = pos.length / 3; for (const v of p) { pos.push(...v); nor.push(...normal) } uv.push(...t); index.push(k, k + 1, k + 2, k, k + 2, k + 3) }
+  // tops: neighbours of one height joined into rectangles (the colours come from the picture, so nothing is lost)
+  const done = new Uint8Array(n * n)
+  for (let z = 0; z < n; z++) for (let x = 0; x < n; x++) {
+    const i = z * n + x, v = h[i]; if (!v || done[i]) continue
+    let w = 1; while (x + w < n && h[i + w] === v && !done[i + w]) w++
+    let d = 1; grow: while (z + d < n) { for (let k = 0; k < w; k++) if (h[i + d * n + k] !== v || done[i + d * n + k]) break grow; d++ }
+    for (let a = 0; a < d; a++) done.fill(1, i + a * n, i + a * n + w)
+    const y = v - 63, x0 = x * c, x1 = (x + w) * c, z0 = z * c, z1 = (z + d) * c
+    quad([[x0, y, z0], [x0, y, z1], [x1, y, z1], [x1, y, z0]], [x / n, z / n, x / n, (z + d) / n, (x + w) / n, (z + d) / n, (x + w) / n, z / n], [0, 1, 0])
+  }
+  // sides: where a column stands above the one beside it (beside nothing, or at the tile's edge: a short skirt)
+  for (const [dx, dz] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
+    for (let line = 0; line < n; line++) {
+      const top = k => h[dz ? line * n + k : k * n + line]
+      const low = k => { const x = (dz ? k : line) + dx, z = (dz ? line : k) + dz; return (x >= 0 && x < n && z >= 0 && z < n && h[z * n + x]) || Math.max(1, top(k) - 8) }
+      for (let a = 0, b = 1; a < n; a = b, b = a + 1) {
+        const v = top(a), l = v && low(a); if (!v || l >= v) continue
+        while (b < n && top(b) === v && low(b) === l) b++
+        const [s0, s1] = dz > 0 || dx < 0 ? [a, b] : [b, a] // (seen from outside: counter-clockwise)
+        const at = (line + (dx > 0 || dz > 0 ? 1 : 0)) * c, mid = (line + 0.5) / n, yt = v - 63, yb = l - 63
+        const P = (s, y) => dz ? [s * c, y, at] : [at, y, s * c]
+        const U = s => dz ? [s / n, mid] : [mid, s / n]
+        quad([P(s0, yt), P(s0, yb), P(s1, yb), P(s1, yt)], [...U(s0), ...U(s0), ...U(s1), ...U(s1)], [dx, 0, dz])
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry()
+  for (const [name, a, size] of [['position', pos, 3], ['normal', nor, 3], ['uv', uv, 2]]) g.setAttribute(name, new THREE.Float32BufferAttribute(a, size))
+  g.setIndex(index)
+  return g
+}
+async function v3dTile ([s, tx, tz], q) {
+  const T = v3d.three; const { THREE } = T
+  const res = await fetch(`api/worldmap/height?${q}`); if (res.status !== 200) return null
+  const h = new Uint8Array(await res.arrayBuffer())
+  const map = await new THREE.TextureLoader().loadAsync(`api/worldmap/tile?${q}`)
+  map.flipY = false; map.colorSpace = THREE.SRGBColorSpace; map.magFilter = THREE.NearestFilter
+  const mesh = new THREE.Mesh(v3dGround(h, 256 * s), new THREE.MeshLambertMaterial({ map, alphaTest: 0.5, clippingPlanes: T.clip, clipIntersection: true }))
+  mesh.position.set(tx * 256 * s, 0, tz * 256 * s)
+  return mesh
+}
+// which tiles (fine round where the camera looks, coarse far off), each fetched again only when its picture changed
+async function v3dTerrain () {
+  const T = v3d.three; const o = v3d.origin
+  T.ground.position.set(-o.x, -o.y, -o.z)
+  if (v3d.landBusy || !MV.world || MV.tiles.world !== MV.world) return // (the tiles' versions come with the map's meta)
+  v3d.landBusy = true
+  try {
+    const { world, dim } = MV; const { epoch, base, ver } = MV.tiles
+    const at = `world=${encodeURIComponent(world)}&dim=${dim}`
+    const res = await fetch(`api/worldmap/terrain?${at}&x=${Math.round(o.x + T.controls.target.x)}&z=${Math.round(o.z + T.controls.target.z)}`, { cache: 'no-store' })
+    if (!res.ok) return
+    const want = new Map((await res.json()).tiles.map(t => [`${at}&s=${t[0]}&x=${t[1]}&z=${t[2]}&v=${ver.get(`${dim}:${t[0]}:${t[1]},${t[2]}`) ?? base}&e=${epoch || 0}`, t]))
+    const drop = key => { const m = v3d.land.get(key); v3d.land.delete(key); if (m) { T.ground.remove(m); m.geometry.dispose(); m.material.map.dispose(); m.material.dispose() } }
+    for (const key of v3d.land.keys()) if (!key.startsWith(`${at}&`)) drop(key) // (another world or dimension: at once)
+    // nearest detail first; the old tiles stay until the new ones are in (no holes meanwhile)
+    const missing = [...want].filter(([key]) => !v3d.land.has(key)).sort((a, b) => a[1][0] - b[1][0])
+    for (let i = 0; i < missing.length; i += 4) {
+      await Promise.all(missing.slice(i, i + 4).map(async ([key, t]) => { const m = await v3dTile(t, key).catch(() => undefined); if (m === undefined) return; v3d.land.set(key, m); if (m) T.ground.add(m) }))
+    }
+    if ([...want.keys()].every(key => v3d.land.has(key))) for (const key of v3d.land.keys()) if (!want.has(key)) drop(key)
+  } catch {} finally { v3d.landBusy = false }
+}
+// the live box cut out of the terrain (scene coordinates; null: nothing cut)
+function v3dClip (box) {
+  const [x0, x1, y0, y1, z0, z1] = box || [0, 0, 0, 0, 0, 0]
+  v3d.three.clip.forEach((p, i) => { p.constant = [x0, -x1, y0, -y1, z0, -z1][i] })
+}
+const v3dDim = d => d === 'the_end' ? 'end' : d
+// the chosen bot, if it is in the world shown (its dimension is checked on its answer); null: terrain only
+function v3dBot () {
+  if (location.pathname.startsWith('/map/')) { // (?map=1 on a lone bot is that bot's own page)
+    const name = $('mapFollowBot').value
+    const b = MV.others?.bots?.find(x => x.name === name)
+    return b?.online && b.world === MV.world && v3dDim(b.dim) === MV.dim ? { key: name, base: `/b/${encodeURIComponent(name)}/` } : null
+  }
+  return !MV.meta?.current || MV.world === MV.meta.current ? { key: '', base: '' } : null
+}
+function v3dClearLive () {
+  const T = v3d.three
+  if (v3d.blocks) { T.scene.remove(v3d.blocks.group); v3d.blocks.group.traverse(o => { if (o.isInstancedMesh) o.dispose() }); v3d.blocks = null }
+  if (T.group) { T.scene.remove(T.group); v3dDrop(T.group); T.group = null }
+  v3d.sections.clear(); v3d.have = ''; v3dClip(null)
+}
+// where the view's 0,0,0 is without a bot: the 2D map's middle, or the world's own when that is nowhere near it
+function v3dSpot () {
+  const b = MV.meta?.worlds.find(w => w.key === MV.world)?.dims?.[MV.dim]
+  if (b && (MV.x < b.minX || MV.x > b.maxX || MV.z < b.minZ || MV.z > b.maxZ)) return { x: (b.minX + b.maxX) / 2, y: 70, z: (b.minZ + b.maxZ) / 2 }
+  return { x: MV.x, y: 70, z: MV.z }
+}
+// the camera set for a new view (another bot, or bot ↔ bare terrain)
+function v3dLook (view) {
+  if (v3d.view === view) return
+  v3d.view = view
+  const { camera, controls } = v3d.three
+  controls.target.set(0, 1, 0); camera.position.set(...(view.startsWith('bot') ? [-18, 22, 18] : [-60, 90, 60]))
+}
 async function v3dLoad () {
-  if (!v3d.on || !v3d.three || v3d.busy || document.hidden) return
-  const managed = location.pathname.startsWith('/map/') // (?map=1 on a lone bot is that bot's own page)
-  const bot = managed ? $('mapFollowBot').value : ''
-  if (managed && !bot) return // (the bot list isn't here yet)
-  const base = bot ? `/b/${encodeURIComponent(bot)}/` : ''
+  if (!v3d.on || !v3d.three || v3d.busy || document.hidden || (!MV.world && location.pathname.startsWith('/map/'))) return
   v3d.busy = true
   try {
+    const { THREE, scene } = v3d.three
     const r = Number($('v3dRadius').value); const ry = Math.max(16, Math.min(48, Math.round(r / 2))) // (as the bot works it out)
-    if (v3d.r !== r) { v3d.r = r; v3d.sections.clear(); v3d.have = '' }
-    if (v3d.bot !== bot) { // (another bot: its own blocks, and the camera back on it)
-      v3d.bot = bot; v3d.sections.clear(); v3d.have = ''; v3d.keepCam = false
-      const { scene } = v3d.three
-      if (v3d.blocks) { scene.remove(v3d.blocks.group); v3d.blocks.group.traverse(o => { if (o.isInstancedMesh) o.dispose() }); v3d.blocks = null }
-      if (v3d.three.group) { scene.remove(v3d.three.group); v3dDrop(v3d.three.group); v3d.three.group = null }
+    const bot = v3dBot()
+    let d = null
+    if (bot) {
+      if (v3d.r !== r || v3d.bot !== bot.key) { v3dClearLive(); v3d.r = r; v3d.bot = bot.key }
+      if (!v3d.have) $('v3dInfo').textContent = '주변 블록 받는 중…'
+      const res = await fetch(`${bot.base}api/voxels?r=${r}&have=${v3d.have}`, { cache: 'no-store' })
+      const j = await res.json()
+      if (!res.ok) { $('v3dInfo').textContent = j.error || `오류 ${res.status}`; v3d.origin ||= v3dSpot(); v3dTerrain(); return }
+      if (v3dDim(j.dimension) === MV.dim) d = j
     }
-    if (!v3d.have) $('v3dInfo').textContent = '주변 블록 받는 중…'
-    const res = await fetch(`${base}api/voxels?r=${r}&have=${v3d.have}`, { cache: 'no-store' })
-    const d = await res.json()
-    if (!res.ok) { $('v3dInfo').textContent = d.error || `오류 ${res.status}`; return }
-    const { THREE, scene, camera, controls } = v3d.three
+    scene.background = new THREE.Color(MV.dim === 'nether' ? 0x3a1010 : MV.dim === 'end' ? 0x15121f : 0x9cc8f0)
+    if (!d) {
+      v3dClearLive(); v3dLook(`map ${MV.world} ${MV.dim}`)
+      v3d.origin = v3dSpot(); v3dTerrain()
+      $('v3dInfo').textContent = '지형만 보여요 (고른 봇이 이 월드·차원에 없어요)'
+      return
+    }
+    v3dLook(`bot ${bot.key}`)
     let changed = false
     for (const [k, s] of Object.entries(d.data)) { v3d.sections.set(k, s); changed = true }
     const keys = new Set(d.keys)
@@ -3143,10 +3250,14 @@ async function v3dLoad () {
     const was = v3d.blocks
     if (changed || !was || v3d.built !== r || Math.abs(was.at.x - ox) + Math.abs(was.at.y - oy) + Math.abs(was.at.z - oz) > 8) { await v3dBuild(me, r, ry); v3d.built = r }
     v3d.blocks.group.position.set(v3d.blocks.at.x - ox, v3d.blocks.at.y - oy, v3d.blocks.at.z - oz)
+    // (the terrain gives way to the real blocks; shortcut: the whole box, also where the bot has no chunk yet)
+    const c = v3d.blocks.group.position
+    v3dClip([c.x - r, c.x + r, c.y - ry + 0.5, c.y + ry + 1.1, c.z - r, c.z + r])
+    v3d.origin = { x: ox, y: oy, z: oz }; v3dTerrain()
     const group = new THREE.Group()
     const put = async (p, y, opts) => { const g = await v3dEntity(p, opts); g.position.set(p.x - ox, y - oy, p.z - oz); group.add(g); return g }
     const own = o => { o.userData.own = true; group.add(o) }
-    const skin = name => `${base}api/skin?name=${encodeURIComponent(name)}`
+    const skin = name => `${bot.base}api/skin?name=${encodeURIComponent(name)}`
     await Promise.all([
       put(d.me, d.me.y, { type: 'player', skin: skin(d.me.name), color: 0x2f6fe0, label: d.me.name || '봇' }),
       ...d.players.filter(p => p.name !== d.me.name).map(p => put(p, p.y ?? d.me.y, { type: 'player', skin: skin(p.name), color: 0x2fb44a, label: p.name })),
@@ -3167,8 +3278,6 @@ async function v3dLoad () {
     for (const l of d.leads) own(v3dLead(l, me))
     if (v3d.three.group) { scene.remove(v3d.three.group); v3dDrop(v3d.three.group) }
     scene.add(group); v3d.three.group = group
-    scene.background = new THREE.Color(d.dimension === 'nether' ? 0x3a1010 : d.dimension === 'the_end' ? 0x15121f : 0x9cc8f0)
-    if (!v3d.keepCam) { controls.target.set(0, 1, 0); v3d.keepCam = true }
     $('v3dInfo').textContent = `${d.me.x.toFixed(0)}, ${d.me.y}, ${d.me.z.toFixed(0)} · 블록 ${v3d.blocks.count.toLocaleString()}개 · 몹 ${d.mobs.length} · 플레이어 ${d.players.length} · 아이템 ${d.items.length}`
   } catch (err) { $('v3dInfo').textContent = `받지 못했어요: ${err.message}` } finally { v3d.busy = false }
 }
@@ -3180,7 +3289,7 @@ function setMapMode (mode) {
   if (v3d.on) { v3dStart(); loadMap() } else { $('v3dBox').hidden = true; $('v3dInfo').textContent = ''; requestDraw() }
 }
 for (const b of $('mapCard').querySelectorAll('.mapMode button')) b.onclick = () => { try { localStorage.setItem('mapMode', b.dataset.mode) } catch {} setMapMode(b.dataset.mode) }
-$('mapFollowBot').addEventListener('change', () => v3dLoad())
+for (const id of ['mapFollowBot', 'wmWorld', 'wmDim']) $(id).addEventListener('change', () => v3dLoad())
 // the range is remembered; a phone (a touch screen) starts small
 try { $('v3dRadius').value = localStorage.getItem('v3dR') || (matchMedia('(pointer: coarse)').matches ? '16' : '24') } catch {}
 if (!$('v3dRadius').value) $('v3dRadius').value = '24'

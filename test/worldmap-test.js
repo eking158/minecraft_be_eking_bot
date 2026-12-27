@@ -78,6 +78,18 @@ const hills = (x, z) => [(x + z) % 7 === 0 ? 1 : 0, 64 + 63 + ((x * 3 + z) % 5)]
     check('… nowhere any bot has been: nothing', JSON.parse(r5.body).block === null)
     const r3 = res(); handleRequest(new URL('http://x/api/worldmap/tile?dim=overworld&s=1&x=99&z=99'), r3, { maps, current: back.key })
     check('… nothing there: 204', r3.code === 204)
+    // the 3D terrain: which tiles round a point, and the heights under one
+    const q = `world=${encodeURIComponent(back.key)}&dim=overworld`
+    const t1 = res(); handleRequest(new URL(`http://x/api/worldmap/terrain?${q}&x=0&z=0`), t1, { maps, current: back.key })
+    const near = JSON.parse(t1.body).tiles
+    const t2 = res(); handleRequest(new URL(`http://x/api/worldmap/terrain?${q}&x=90000&z=90000`), t2, { maps, current: back.key })
+    const far = JSON.parse(t2.body).tiles
+    check('…/api/worldmap/terrain: fine tiles near the point, one coarse tile per area far off, only where something was seen', near.some(t => t[0] === 1 && t[1] === -1 && t[2] === -1) && near.some(t => t[0] === 2 && t[1] === 1 && t[2] === 1) && far.length > 0 && far.every(t => t[0] === 32), `${t1.body} ${t2.body}`)
+    const h1 = res(); handleRequest(new URL(`http://x/api/worldmap/height?${q}&s=1&x=-1&z=-1`), h1, { maps, current: back.key })
+    const h = require('zlib').gunzipSync(h1.body)
+    check('…/api/worldmap/height: the top block\'s y + 64 per column, 0 where nothing was seen', h1.headers['content-encoding'] === 'gzip' && h.length === 65536 && h[65535] === 64 + back.blockAt('overworld', -1, -1).y && h[0] === 0, `${h.length} ${h[65535]} ${h[0]}`)
+    const h2 = res(); handleRequest(new URL(`http://x/api/worldmap/height?${q}&s=1&x=99&z=99`), h2, { maps, current: back.key })
+    check('… nothing there: 204', h2.code === 204)
   }
   { // a bot's chunk column → its record: the top block of each column (air skipped), the nether from under its roof
     const blocks = { 1: 'air', 2: 'grass_block', 3: 'water', 4: 'bedrock', 5: 'netherrack' }
