@@ -340,6 +340,9 @@
   #v3dBox canvas { display: block; width: 100%; height: 100%; }
   .maphead .mapMode { margin: 0; }
   #v3dBox #v3dHud { position: absolute; left: 0; top: 0; pointer-events: none; }
+  #v3dNet { position: absolute; right: 6px; top: 6px; padding: 2px 6px; border-radius: 4px; background: rgba(0,0,0,.45); color: #fff; font-size: 11px; line-height: 1.4; text-align: right; white-space: pre; font-variant-numeric: tabular-nums; pointer-events: none; }
+  #v3dNet:empty { display: none; }
+  @media (max-width: 500px) { #v3dNet { font-size: 9px; right: 3px; top: 3px; } }
   #mapCard.mode3d .only2d, #mapCard:not(.mode3d) .only3d { display: none !important; }
 </style>
 </head>
@@ -415,7 +418,7 @@
         <div id="mtBody"></div>
       </dialog>
       <div id="mapSpawn" class="mapspawn maponlyshow only2d" hidden title="고른 월드·보고 있는 차원에서 우리 봇들 주변에 보이는 몹을 한 마리씩 센 수예요. +@ 는 봇 주변이 아닌 곳의 몹: 봇이 못 봐서 셀 수 없어요. 200 은 Bedrock 전체 몹 한도: 돌아가는 청크(플레이어에게서 시뮬레이션 거리 6청크, 약 96블록 안)에 있는, 스폰 규칙이 있는 종류의 몹이 자연 스폰이든 아니든(번식·이름표·스폰 알) 다 들어가요. 주민·골렘·상인·벡스처럼 스폰 규칙이 없는 몹은 한도 밖. 안 사라짐: 플레이어가 멀어져도 남아서 한도를 계속 차지하는 몹. 서버가 알려 주지 않아서 이름표·길들임·목줄·번식, 원래 안 사라지는 종류, 봇이 보는 동안 아이템을 주웠는지, 플레이어 24블록 안에서 갑자기 나타났는지(스폰 알·명령어·번식)로 짐작해요. 번식해서 다 자란 동물은 구분 못 해요"><div id="mapSpawnTotal"></div><div id="mapSpawnSplit" class="sub"></div></div>
-      <div id="v3dBox" class="only3d" hidden><canvas id="v3dHud"></canvas></div>
+      <div id="v3dBox" class="only3d" hidden><canvas id="v3dHud"></canvas><div id="v3dNet" title="최근 10초. 위치·블록: 요청하고 답을 받을 때까지(화면이 멈춰 있던 시간 포함). 그리기: 바뀐 블록을 화면에 새로 만드는 데 걸린 시간(그동안 화면이 멈춰요). 멈춤: 화면 한 장이 가장 오래 걸린 시간"></div></div>
       <div class="sub only3d">끌어서 돌리고, 휠·두 손가락으로 크게·작게, 오른쪽 끌기·세 손가락으로 옮겨요. 먼 땅은 봇들이 본 청크의 지도 자료로 만든 지형이라 동굴·건물 안·나무 밑은 안 보이고, 봇이 다시 가 보기 전까지는 예전 모습이에요. 이 월드·차원에 있는 모든 봇의 주변(반경)은 봇이 받은 청크의 실제 블록·몹·플레이어를 게임의 모델과 텍스처로 그려요. 봇을 고르면 카메라가 그 봇을 따라가요.</div>
       <canvas id="map" class="only2d" width="760" height="760" aria-label="지도: 봇들이 다녀간 곳과 이 봇 주변" style="display:block;width:100%;max-width:760px;aspect-ratio:1/1;height:auto;border:2px solid #000;background:#1d1d1d;image-rendering:pixelated;cursor:grab;touch-action:none"></canvas>
       <div id="mapPick" class="mappick only2d" hidden></div>
@@ -3047,7 +3050,7 @@ async function v3dStart () {
       scene.add(new THREE.AmbientLight(0xffffff, 1.4)); const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(0.4, 1, 0.25); scene.add(sun)
       const resize = () => { const w = box.clientWidth, h = box.clientHeight; if (!w || !h) return; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix() }
       new ResizeObserver(resize).observe(box)
-      renderer.setAnimationLoop(() => { if (!v3d.on || document.hidden) return; v3dMove(); controls.update(); renderer.render(scene, camera) })
+      renderer.setAnimationLoop(() => { if (!v3d.on || document.hidden) return; const t = performance.now(); if (v3dFrame) v3dNote('frame', t - v3dFrame); v3dFrame = t; v3dMove(); controls.update(); renderer.render(scene, camera) })
       // (the terrain gives way to the real blocks: up to 12 boxes, one a bot, cut out of its materials)
       const cut = { min: { value: Array.from({ length: 12 }, () => new THREE.Vector3(1, 1, 1)) }, max: { value: Array.from({ length: 12 }, () => new THREE.Vector3()) } }
       v3d.three = { THREE, renderer, scene, camera, controls, cube: new THREE.BoxGeometry(1, 1, 1).translate(0.5, 0.5, 0.5), mats: new Map(), textures: new Map(), shapes: new Map(), plain: new Map(), boxMats: new Map(), icons: new Map(), labels: new Map(), ground: new THREE.Group(), leads: new THREE.Group(), beams: new THREE.Group(), cut }
@@ -3443,13 +3446,39 @@ function v3dHud (d) {
   drawClock(ctx, dpr)
   botBars(d.bots.filter(b => b.me.health != null).map(b => ({ ...b.me, name: b.name || b.me.name })), ctx, dpr)
 }
+// the readout at the top right: what the last 10 s cost (is a stutter the link, the bot or this device's drawing?)
+const v3dSamples = [] // [time, kind, value]
+let v3dFrame = 0
+const v3dNote = (kind, value) => v3dSamples.push([performance.now(), kind, value])
+new PerformanceObserver(list => { for (const e of list.getEntries()) if (/api\/(entities3d|voxels|worldmap)/.test(e.name)) v3dNote('bytes', e.encodedBodySize) }).observe({ type: 'resource' })
+document.addEventListener('visibilitychange', () => { v3dFrame = 0 }) // (no frames while hidden: not a stall)
+setInterval(() => {
+  const now = performance.now()
+  while (v3dSamples.length && now - v3dSamples[0][0] > 10000) v3dSamples.shift()
+  if (!v3d.on) { v3dSamples.length = 0; v3dFrame = 0; $('v3dNet').textContent = ''; return }
+  if (document.hidden || !v3dSamples.length) return
+  const span = Math.max(1, (now - v3dSamples[0][0]) / 1000)
+  const of = kind => v3dSamples.filter(s => s[1] === kind).map(s => s[2])
+  const mean = a => a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length) : '-'
+  const max = a => a.length ? Math.round(Math.max(...a)) : '-'
+  const pos = of('pos'), blocks = of('blocks'), build = of('build'), frames = of('frame')
+  $('v3dNet').textContent = [
+    `위치 ${mean(pos)}ms (최대 ${max(pos)}) · ${(pos.length / span).toFixed(1)}/초`,
+    `블록 ${mean(blocks)}ms (최대 ${max(blocks)})`,
+    `받기 ${Math.round(of('bytes').reduce((x, y) => x + y, 0) / span / 1024)}KB/s`,
+    `그리기 ${build.length}번 (최대 ${max(build)}ms)`,
+    `${Math.round(frames.length / span)}fps · 멈춤 ${max(frames)}ms`
+  ].join('\n')
+}, 1000)
 // one fast answer: ask, then draw it (the view set anew when the world or dimension shown has changed)
 async function v3dAsk () {
   if (!v3d.on || !v3d.three || document.hidden || Date.now() < selectHold || (v3dManaged() && !MV.world)) return
   const r = Number($('v3dRadius').value); const world = MV.world; const dim = MV.dim
   try {
+    const asked = performance.now()
     const res = await fetch(v3dManaged() ? `api/entities3d?world=${encodeURIComponent(world)}&dim=${dim}&r=${r}` : `api/entities3d?r=${r}`, { cache: 'no-store' })
     let d = await res.json()
+    v3dNote('pos', performance.now() - asked)
     if (!res.ok) d = { bots: [], players: [], mobs: [], things: [], items: [], leads: [] }
     else if (!v3dManaged()) d = (MV.meta?.current && world !== MV.meta.current) || v3dDim(d.dimension) !== dim ? { bots: [], players: [], mobs: [], things: [], items: [], leads: [] } : { ...d, bots: [{ name: '', me: d.me }] }
     if (!v3d.on || world !== MV.world || dim !== MV.dim) return
@@ -3477,6 +3506,7 @@ async function v3dLoad () {
     if (v3d.r !== r) { v3d.r = r; v3d.bots.clear(); v3d.sections.clear() }
     let changed = false
     for (const name of v3d.bots.keys()) if (!names.includes(name)) { v3d.bots.delete(name); changed = true } // (left)
+    const asked = performance.now()
     await Promise.all(names.map(async name => {
       const have = v3d.bots.get(name)?.have || ''
       const res = await fetch(`${name ? `/b/${encodeURIComponent(name)}/` : ''}api/voxels?r=${r}&have=${have}`, { cache: 'no-store' })
@@ -3487,12 +3517,13 @@ async function v3dLoad () {
       for (const [k, s] of Object.entries(d.data)) { v3d.sections.set(k, s); changed = true }
       v3d.bots.set(name, { have: d.have, keys: new Set(d.keys), me: d.me, beacons: d.beacons })
     }))
+    if (names.length) v3dNote('blocks', performance.now() - asked)
     if (view !== v3d.view) return
     const bots = [...v3d.bots.values()]
     for (const k of v3d.sections.keys()) if (!bots.some(b => b.keys.has(k))) { v3d.sections.delete(k); changed = true }
     const was = v3d.blocks; const boxes = bots.map(b => b.me)
     const moved = !was || was.r !== r || was.boxes.length !== boxes.length || boxes.some((b, i) => Math.abs(was.boxes[i].x - b.x) + Math.abs(was.boxes[i].y - b.y) + Math.abs(was.boxes[i].z - b.z) > 8)
-    if (changed || moved) await v3dBuild(boxes, r, v3dRy(r))
+    if (changed || moved) { const from = performance.now(); await v3dBuild(boxes, r, v3dRy(r)); v3dNote('build', performance.now() - from) }
     v3dCut()
     const beacons = [...new Map(bots.flatMap(b => b.beacons).map(b => [`${b.x},${b.y},${b.z}`, b])).values()]
     const sig = JSON.stringify(beacons)
