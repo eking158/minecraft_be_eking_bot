@@ -1508,6 +1508,7 @@ module.exports = function install (bot) {
   }
   function hitEntity (runtimeId, pos) {
     bot.aimAt(pos)
+    bot.state.swungAt = Date.now() // (the 3D view swings the arm)
     bot.client.queue('animate', { action_id: 'swing_arm', runtime_entity_id: BigInt(bot.state.me.runtimeId), data: 0, has_swing_source: false, hand: 'main_hand' })
     const slot = bot.state.selectedSlot ?? 0
     bot.client.queue('inventory_transaction', {

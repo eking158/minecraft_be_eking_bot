@@ -350,7 +350,8 @@ function entityModel (type, variant = '', baby = false) {
   let out = null
   try {
     const d = loadEntityFiles().ents.get(short(type))
-    if (/boat|raft/.test(type)) out = { quads: BOAT() } // (the boat's model is built into the game)
+    if (type === 'gear') out = gear(...variant.split('.'))
+    else if (/boat|raft/.test(type)) out = { quads: BOAT() } // (the boat's model is built into the game)
     else if (short(type) === 'tnt') out = { quads: blockModel('tnt').quads.map(q => ({ ...q, p: q.p.map((v, i) => round(v - (i % 3 === 1 ? 0 : 0.5))) })) }
     else if (/^(lightning_bolt|area_effect_cloud)$/.test(short(type))) out = { quads: [] }
     else if (/^(xp_orb|fireball|small_fireball|dragon_fireball)$/.test(short(type))) out = null // (flat sheets: the page's small box is closer)
@@ -371,6 +372,7 @@ function entityModel (type, variant = '', baby = false) {
         if (!w || !h) { const png = fs.readFileSync(path.join(BEDROCK, file + '.png')); w = w || png.readUInt32BE(16); h = h || png.readUInt32BE(20) }
         const url = `mc/bedrock/${file}.png`
         const bones = new Map(g.bones.map(b => [b.name, b]))
+        const player = short(type) === 'player' // (its quads say which limb they are, for the page to move)
         // Bedrock's x runs the other way from ours (as Blockbench reads these files): mirror x, turn x and y backwards
         const flip = v => [-v[0], v[1], v[2]]
         const turnBy = (p, rot, pivot) => ['x', 'y', 'z'].reduce((q, axis, i) => turn(q, axis, (i < 2 ? -1 : 1) * (rot[i] || 0), flip(pivot || [0, 0, 0])), p)
@@ -394,7 +396,7 @@ function entityModel (type, variant = '', baby = false) {
                 }
                 pts.push(...p.map(v => round(v / 16)))
               }
-              quads.push({ ...q, p: pts })
+              quads.push({ ...q, p: pts, ...(player ? { b: limbOf(b, bones) } : {}) })
             }
           }
         }
@@ -413,6 +415,44 @@ function entityModel (type, variant = '', baby = false) {
   } catch { out = null }
   if (entityCache.size < 2000) entityCache.set(key, out)
   return out
+}
+
+// the limb a bone belongs to (the sleeves, the pants and the hat go with theirs)
+const LIMB = /^(head|rightArm|leftArm|rightLeg|leftLeg)$/
+function limbOf (bone, bones) {
+  for (let b = bone, n = 0; b && n < 12; b = bones.get(b.parent), n++) if (LIMB.test(b.name)) return b.name
+  return 'body'
+}
+// what a player wears and holds, over the player model (…/mc/model/entity/gear~<slot>.<item>~0): armour as the game
+// lays it out (the 64×32 equipment pictures), a tool or item as its flat icon in the hand, a whole block as a small
+// cube, the shield on its arm. Coordinates in 16ths, facing -z, the right hand at +x
+function gear (slot, name) {
+  const on = (b, quads) => quads.map(q => ({ ...q, b }))
+  if (['head', 'chest', 'legs', 'feet'].includes(slot)) {
+    const m = /^(\w+?)_(helmet|chestplate|leggings|boots)$/.exec(name); if (!m) return null // (a pumpkin, a head, an elytra: not drawn)
+    const stuff = { golden: 'gold', turtle: 'turtle_scute' }[m[1]] || m[1]
+    const dir = slot === 'legs' ? 'humanoid_leggings' : 'humanoid'
+    const box = (b, from, size, uv, inflate, mirror, file, c) => on(b, cube({ from, size, uv, inflate, mirror }, `mc/tex/entity/equipment/${dir}/${file}.png`, 64, 32).map(q => ({ ...q, c })))
+    const parts = (file, c, more) => {
+      const leg = inflate => [...box('rightLeg', [-0.1, 0, -2], [4, 12, 4], [0, 16], inflate + more, false, file, c), ...box('leftLeg', [-3.9, 0, -2], [4, 12, 4], [0, 16], inflate + more, true, file, c)]
+      if (slot === 'head') return box('head', [-4, 24, -4], [8, 8, 8], [0, 0], 1 + more, false, file, c)
+      if (slot === 'chest') return [...box('body', [-4, 12, -2], [8, 12, 4], [16, 16], 1 + more, false, file, c), ...box('rightArm', [4, 12, -2], [4, 12, 4], [40, 16], 1 + more, false, file, c), ...box('leftArm', [-8, 12, -2], [4, 12, 4], [40, 16], 1 + more, true, file, c)]
+      if (slot === 'legs') return [...box('body', [-4, 12, -2], [8, 12, 4], [16, 16], 0.5 + more, false, file, c), ...leg(0.5)]
+      return leg(0.9)
+    }
+    // (leather: its own brown, with the undyed stitching over it)
+    const quads = stuff === 'leather' ? [...parts('leather', 0xa06540, 0), ...parts('leather_overlay', 0, 0.02)] : parts(stuff, 0, 0)
+    return { quads }
+  }
+  const side = slot === 'off' ? -1 : 1; const arm = slot === 'off' ? 'leftArm' : 'rightArm'
+  if (name === 'shield') return { quads: on(arm, part('mc/tex/entity/shield/shield_base_nopattern.png', [64, 64], [side * 6 - 4.2, 7, -4.5], [12, 22, 1], [0, 0], 0.7)) }
+  const block = hasBlock(name) && blockModel(name)
+  if (block?.full) return { quads: on(arm, block.quads.map(q => ({ ...q, p: q.p.map((v, i) => round((v - 0.5) * 0.3 + [side * 6, 12, -3][i % 3] / 16)) }))) }
+  if (!/^\w+$/.test(name)) return null
+  // the icon, standing along the way we face: its lower left (a tool's handle) at the hand, the upper right ahead and up
+  const x = side * 6; const pts = [[x, 9, 3], [x, 21, 3], [x, 21, -9], [x, 9, -9]]; const uv = [[0, 1], [0, 0], [1, 0], [1, 1]]
+  const face = order => ({ t: `mc/item/${name}.png`, c: 0, p: order.flatMap(i => pts[i].map(n => round(n / 16))), u: order.flatMap(i => uv[i]) })
+  return { quads: on(arm, [face([0, 1, 2, 3]), face([3, 2, 1, 0])]) }
 }
 
 // ---------- web: …/mc/model/block/<state>.json, …/mc/model/entity/<type>~<variant>~<baby>.json, …/mc/bedrock/textures/….png ----------

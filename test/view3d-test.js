@@ -109,6 +109,22 @@ const blocks = d => {
   await m.wait(100)
   const hp = await live(); const w = hp.mobs.find(x => x.type === 'wither')
   check('health: the wither\'s and our own, with where each is exactly', w?.hp === 411 && w.maxHp === 600 && w.u === '-920' && w.x === 6.5 && hp.me.health === 13 && hp.me.maxHealth === 20 && hp.things.every(t => t.u), JSON.stringify({ w, me: hp.me }))
+  // what we wear and hold: the names with the fast answer, their models over the player's (limb by limb)
+  const item = (network_id) => ({ network_id, count: 1, metadata: 0, has_stack_id: true, stack_id: network_id, block_runtime_id: 0, extra: { has_nbt: false, can_place_on: [], can_destroy: [] } })
+  const names = ['diamond_helmet', 'leather_chestplate', 'golden_leggings', 'netherite_boots', 'diamond_sword', 'shield']
+  m.client.emit('item_registry', { itemstates: names.map((n, i) => ({ runtime_id: 600 + i, name: `minecraft:${n}`, component_based: false, version: 0, nbt: { type: 'compound', name: '', value: {} } })) })
+  m.client.emit('inventory_content', { window_id: 'armor', input: [600, 601, 602, 603].map(item), container: { container_id: 'armor' }, storage_item: { network_id: 0 } })
+  m.client.emit('inventory_content', { window_id: 'inventory', input: [item(604)], container: { container_id: 'inventory' }, storage_item: { network_id: 0 } })
+  m.client.emit('inventory_content', { window_id: 'offhand', input: [item(605)], container: { container_id: 'offhand' }, storage_item: { network_id: 0 } })
+  await m.wait(100)
+  const g = (await live()).me.gear
+  check('gear: what we wear and hold, by name', g?.head === 'diamond_helmet' && g.chest === 'leather_chestplate' && g.legs === 'golden_leggings' && g.feet === 'netherite_boots' && g.hand === 'diamond_sword' && g.off === 'shield', JSON.stringify(g))
+  const model = async n => { const r = await fetch(`http://127.0.0.1:18310/mc/model/entity/${encodeURIComponent(n)}.json`); return r.ok ? r.json() : null }
+  const worn = await Promise.all(Object.entries(g).map(([slot, it]) => model(`gear~${slot}.${it}~0`)))
+  const pictures = [...new Set(worn.flatMap(q => (q || []).map(x => x.t)))]
+  const found = await Promise.all(pictures.map(async t => (await fetch(`http://127.0.0.1:18310/${t}`)).ok))
+  check('… each has a model on a limb, and every picture it uses is there', worn.every(q => q?.length && q.every(x => x.b)) && found.every(Boolean), `${worn.map(q => q?.length)} ${pictures.filter((_, i) => !found[i])}`)
+  check('… the player model says which limb each face is on', [...new Set((await model('player~~0')).map(x => x.b))].sort().join() === 'body,head,leftArm,leftLeg,rightArm,rightLeg')
   // what the page has isn't sent again; a changed block or block data sends its section
   const same = (await get(`?r=12&have=${d.have}`)).d
   check('… asked again with what we have: the same keys, no blocks', same.keys.length === d.keys.length && Object.keys(same.data).length === 0, `${Object.keys(same.data).length} sent`)

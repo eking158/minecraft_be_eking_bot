@@ -2740,7 +2740,11 @@ async function start () {
       const near3 = [...state.mobs.values()].filter(m => near(m.pos))
       const mobs = near3.filter(m => !NOT_A_MOB.test(shortName(m.type))).map(m => ({ ...mobView(m), ...extra(m), ...at(m.pos), yaw: m.yaw || 0, ...(m.baby ? { baby: true } : {}) }))
       const things = near3.filter(m => NOT_A_MOB.test(shortName(m.type))).slice(0, 200).map(m => ({ u: m.uid, type: shortName(m.type), ...at(m.pos), yaw: m.yaw || 0 }))
-      const self = { ...at(toFeet(me)), ...myNumbers() }
+      // what we wear and hold (item names), how we hold our head and arms
+      const armor = state.windows?.armor || []
+      const gear = Object.fromEntries(Object.entries({ head: armor[0], chest: armor[1], legs: armor[2], feet: armor[3], hand: state.inventory[state.selectedSlot ?? 0], off: state.windows?.offhand?.[0] }).filter(([, it]) => it).map(([k, it]) => [k, it.name]))
+      const act = Object.entries({ swing: Date.now() - (state.swungAt || 0) < 600, bow: !!state.bow, shield: !!state.shieldUp, eat: !!state.eat }).filter(([, on]) => on).map(([k]) => k)
+      const self = { ...at(toFeet(me)), ...myNumbers(), pitch: Math.round(state.me.pitch || 0), gear, act }
       // leads: from the led mob's neck to whoever holds it (a knot on a fence, a player, us, another mob)
       const neck = m => [m.pos.x, m.pos.y + (m.height || 1) * 0.7, m.pos.z]
       const holder = uid => {

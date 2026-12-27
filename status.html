@@ -3031,26 +3031,30 @@ async function v3dMat (url, tint, clear) {
 }
 // a shape from the bot (mc/model/…: textured quads) → { geometry, materials }, or null (none: the caller draws a box).
 // Each is asked once; skin: a player's own picture instead of the model's
-function v3dShape (path, { clear = false, skin = null } = {}) {
-  const T = v3d.three; const key = path + (skin || '')
+function v3dShape (path, { clear = false, skin = null, limbs = false } = {}) {
+  const T = v3d.three; const key = path + (skin || '') + (limbs ? ' limbs' : '')
   let p = T.shapes.get(key)
   if (!p) {
     p = (async () => {
       const r = await fetch(path); if (!r.ok) return null
       const quads = await r.json()
-      const groups = new Map()
-      for (const q of quads) { const k = `${q.t} ${q.c} ${q.a || 0}`; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(q) }
-      const pos = []; const uv = []; const materials = []; const geometry = new T.THREE.BufferGeometry()
-      for (const list of groups.values()) {
-        const url = skin && await v3dTexture(skin) ? skin : list[0].t
-        const start = pos.length / 3
-        for (const q of list) for (const i of [0, 1, 2, 0, 2, 3]) { pos.push(q.p[i * 3], q.p[i * 3 + 1], q.p[i * 3 + 2]); uv.push(q.u[i * 2], q.u[i * 2 + 1]) }
-        geometry.addGroup(start, pos.length / 3 - start, materials.length)
-        materials.push(await v3dMat(url, list[0].c, clear || !!list[0].a))
+      const build = async all => {
+        const groups = new Map()
+        for (const q of all) { const k = `${q.t} ${q.c} ${q.a || 0}`; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(q) }
+        const pos = []; const uv = []; const materials = []; const geometry = new T.THREE.BufferGeometry()
+        for (const list of groups.values()) {
+          const url = skin && await v3dTexture(skin) ? skin : list[0].t
+          const start = pos.length / 3
+          for (const q of list) for (const i of [0, 1, 2, 0, 2, 3]) { pos.push(q.p[i * 3], q.p[i * 3 + 1], q.p[i * 3 + 2]); uv.push(q.u[i * 2], q.u[i * 2 + 1]) }
+          geometry.addGroup(start, pos.length / 3 - start, materials.length)
+          materials.push(await v3dMat(url, list[0].c, clear || !!list[0].a))
+        }
+        geometry.setAttribute('position', new T.THREE.Float32BufferAttribute(pos, 3)); geometry.setAttribute('uv', new T.THREE.Float32BufferAttribute(uv, 2))
+        geometry.computeVertexNormals()
+        return { geometry, materials }
       }
-      geometry.setAttribute('position', new T.THREE.Float32BufferAttribute(pos, 3)); geometry.setAttribute('uv', new T.THREE.Float32BufferAttribute(uv, 2))
-      geometry.computeVertexNormals()
-      return { geometry, materials }
+      if (!limbs) return build(quads)
+      return Promise.all([...new Set(quads.map(q => q.b))].map(async limb => ({ limb, ...await build(quads.filter(q => q.b === limb)) })))
     })().catch(() => { T.shapes.delete(key); return null })
     T.shapes.set(key, p)
   }
@@ -3082,6 +3086,23 @@ async function v3dEntity (o, { type, variant = '', baby = false, skin = null, co
   }
   turned.userData.top = top
   return turned
+}
+// where a player's limbs turn (16ths: the model's joints; the right hand is at +x, it faces -z)
+const V3D_JOINTS = { body: [0, 0], head: [0, 24], rightArm: [5, 22], leftArm: [-5, 22], rightLeg: [1.9, 12], leftLeg: [-1.9, 12] }
+// a player with its skin and gear ({ head, chest, legs, feet, hand, off: item names }), limbs that can be moved
+async function v3dPlayer (skin, gear = {}) {
+  const T = v3d.three; const root = new T.THREE.Group(); const limbs = {}
+  for (const [name, [x, y]] of Object.entries(V3D_JOINTS)) { limbs[name] = new T.THREE.Group(); limbs[name].position.set(x / 16, y / 16, 0); root.add(limbs[name]) }
+  const shapes = await Promise.all([
+    v3dShape('mc/model/entity/player~~0.json?limbs', { skin, limbs: true }), // (?limbs: not the copy a browser kept from before the limbs were told)
+    ...Object.entries(gear).map(([slot, item]) => v3dShape(`mc/model/entity/${encodeURIComponent(`gear~${slot}.${item}~0`)}.json`, { limbs: true }))
+  ])
+  for (const part of shapes.flatMap(s => s || [])) {
+    const joint = limbs[part.limb]; const mesh = new T.THREE.Mesh(part.geometry, part.materials)
+    mesh.position.copy(joint.position).negate(); joint.add(mesh)
+  }
+  root.userData.top = 2; root.userData.limbs = limbs
+  return root
 }
 // the blocks come 16×16×16 section by section, from each bot the ones we don't have of it; where bots' boxes overlap
 // a section is kept (and drawn) once. boxes: [{ x, y, z }] the bots' places; a block is drawn if it is in one of them
@@ -3296,12 +3317,12 @@ function v3dShow (d, dur) {
   const seen = new Set()
   const put = (key, p, look, make, tag) => { seen.add(key); v3dFigure(key, p, look, make, tag, dur) }
   const skinBase = d.bots[0]?.name ? `/b/${encodeURIComponent(d.bots[0].name)}/` : ''
-  const person = (key, p, base, name, color, tag) => put(key, p, `player ${name}`, () => v3dEntity(p, { type: 'player', skin: `${base}api/skin?name=${encodeURIComponent(name)}`, color }), tag)
+  const person = (key, p, base, name, tag) => put(key, p, `player ${name} ${JSON.stringify(p.gear || {})}`, () => v3dPlayer(`${base}api/skin?name=${encodeURIComponent(name)}`, p.gear), tag)
   for (const b of d.bots) {
     const m = b.me; const name = b.name || m.name || '봇'; const max = Math.round(m.maxHealth || 20)
-    person(`b:${b.name}`, m, b.name ? `/b/${encodeURIComponent(b.name)}/` : '', m.name, 0x2f6fe0, m.health == null ? [name] : [`${name} ${Math.round(m.health)}/${max}`, m.health / max, '#dc2626'])
+    person(`b:${b.name}`, m, b.name ? `/b/${encodeURIComponent(b.name)}/` : '', m.name, m.health == null ? [name] : [`${name} ${Math.round(m.health)}/${max}`, m.health / max, '#dc2626'])
   }
-  for (const p of d.players) person(`p:${p.name}`, p, skinBase, p.name, 0x2fb44a, [p.name])
+  for (const p of d.players) person(`p:${p.name}`, p, skinBase, p.name, [p.name])
   for (const m of d.mobs) {
     const variant = m.biome ? `${m.variant || 'unskilled'}.${m.biome}` : m.variant
     const tag = m.hp != null ? [`${m.ko} ${m.hp}/${m.maxHp}`, m.hp / m.maxHp, m.hp <= m.maxHp / 2 ? '#c026d3' : '#a855f7'] : m.kind === 'hostile' || m.named ? [m.ko] : null

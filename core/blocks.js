@@ -138,7 +138,7 @@ module.exports = function install (bot) {
     return d.z > 0 ? 3 : 2
   }
   const feetCell = () => { const f = bot.toFeet(bot.state.me.pos); return { x: Math.floor(f.x), y: Math.floor(f.y + 0.05), z: Math.floor(f.z) } }
-  const swingArm = () => bot.client.queue('animate', { action_id: 'swing_arm', runtime_entity_id: BigInt(bot.state.me.runtimeId), data: 0, has_swing_source: false, hand: 'main_hand' })
+  const swingArm = () => (bot.state.swungAt = Date.now()) && bot.client.queue('animate', { action_id: 'swing_arm', runtime_entity_id: BigInt(bot.state.me.runtimeId), data: 0, has_swing_source: false, hand: 'main_hand' })
   function selectSlot (slot) {
     const it = bot.state.inventory[slot]
     if (bot.state.selectedSlot === slot || !it) return
