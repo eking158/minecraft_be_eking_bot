@@ -197,9 +197,18 @@ module.exports = function install (bot) {
           reply(c.shield ? '방패가 있으면 왼손에 들고, 몹이 가까이 오면 막을게요' : '방패를 쓰지 않을게요'); break
         }
         if (a === 'wither' || a === '위더') { // !combat wither tunnel|bunker: how we shelter from a wither
-          const t = /^(tunnel|굴|땅굴)$/.test(b) ? 'tunnel' : /^(bunker|방|벙커|흑요석)$/.test(b) ? 'bunker' : null
-          const say = x => x === 'bunker' ? '흑요석 방 (흑요석 16개 필요, 모자라면 깊은 굴)' : '깊은 굴 (16칸 아래, 옆으로 12칸)'
-          if (!t) { reply(`사용법: ${bot.PREFIX}combat wither tunnel|bunker (깊은 굴/흑요석 방) · 지금: ${say(c.witherTactic)}`); break }
+          if (/^(chest|상자|보급)$/.test(b)) { // !combat wither chest <이름>|none: where we fetch apples, milk and arrows in the fight
+            const nm = args.slice(2).join(' ')
+            if (/^(none|없음)$/i.test(nm)) { delete c.witherChest; bot.saveData(); reply('위더 보급 상자를 지웠어요'); break }
+            const real = nm && bot.findChestName(nm)
+            if (!real) { reply(nm ? `'${nm}' 상자가 없어요 (${bot.PREFIX}chest list)` : `사용법: ${bot.PREFIX}combat wither chest <상자 이름>|none · 지금: ${c.witherChest || '없음'}`); break }
+            c.witherChest = real; bot.saveData()
+            const take = Object.entries(bot.data.chests[real].take)
+            reply(`위더와 싸우다 황금 사과나 화살이 떨어지면 '${real}' 상자에서 챙겨 올게요 (${take.length ? take.map(([k, v]) => `${k} ${v}개`).join(', ') : `기본: 황금 사과·우유·화살·음식·검·방어구·방패. 바꾸기: ${bot.PREFIX}chest take ${real} <아이템> <개수>`}). 위더가 못 알아채게 싸울 곳에서 80~120블록 떨어진 상자가 좋아요`); break
+          }
+          const t = /^(open|밖|평지)$/.test(b) ? 'open' : /^(tunnel|굴|땅굴)$/.test(b) ? 'tunnel' : /^(bunker|방|벙커|흑요석)$/.test(b) ? 'bunker' : null
+          const say = x => x === 'bunker' ? '흑요석 방 (흑요석 16개 필요, 모자라면 깊은 굴)' : x === 'tunnel' ? '깊은 굴 (16칸 아래, 옆으로 12칸)' : '트인 곳 (거리를 두고 활, 절반 아래는 검)'
+          if (!t) { reply(`사용법: ${bot.PREFIX}combat wither open|tunnel|bunker (트인 곳/깊은 굴/흑요석 방) / chest <상자 이름> (보급 상자) · 지금: ${say(c.witherTactic)}`); break }
           c.witherTactic = t; bot.saveData(); reply(`위더가 나오면 ${say(t)}에서 싸울게요`); break
         }
         if (a === 'range' || a === '범위') { // !combat range <blocks>: only mobs this close are dealt with

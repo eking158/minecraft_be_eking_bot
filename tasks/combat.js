@@ -118,12 +118,13 @@ module.exports = function install (bot) {
     if (!hasShieldOff()) {
       bot.state.shieldUp = false
       const i = bot.state.inventory.findIndex(it => it?.name === 'shield')
-      if (i >= 0 && !bot.state.offhandMove && Date.now() - (bot.state.offhandFailAt || 0) > 60000) moveToOffhand(i)
+      if (i >= 0 && !bot.state.offhandMove && !bot.state.chestTask && Date.now() - (bot.state.offhandFailAt || 0) > 60000) moveToOffhand(i) // (with a chest open the server refuses it)
       return
     }
     // only when standing about: not while using something (sneaking + a chest / bed doesn't open it), and not while
     // walking anywhere (sneaking slows us to a crawl) — the shield never holds up anything else we're doing
     if (bot.brain.any('holdsShield')) { bot.state.shieldUp = false; return }
+    if (bot.state.boss?.alone && !bot.state.boss.half && bot.state.boss.shelter !== 'in') { bot.state.shieldUp = false; return } // (alone against a wither: on our feet — raised we crawl, and its skulls hit)
     const feet = bot.toFeet(bot.state.me.pos)
     let threat = null
     for (const mob of bot.state.mobs.values()) {
@@ -666,7 +667,7 @@ module.exports = function install (bot) {
     let worst = null
     for (const m of bot.state.mobs.values()) {
       if (!/wither_skull/.test(m.type || '') || !m.vel) continue
-      const v = m.vel; const sp2 = v.x * v.x + v.y * v.y + v.z * v.z
+      const u = bot.state.strafing || { x: 0, z: 0 }; const v = { x: m.vel.x - u.x, y: m.vel.y, z: m.vel.z - u.z }; const sp2 = v.x * v.x + v.y * v.y + v.z * v.z
       if (sp2 < 4) continue // (barely moving)
       const r = { x: c.x - m.pos.x, y: c.y - m.pos.y, z: c.z - m.pos.z }
       const t = (r.x * v.x + r.y * v.y + r.z * v.z) / sp2
@@ -675,7 +676,7 @@ module.exports = function install (bot) {
       const md = Math.hypot(miss.x, miss.y, miss.z)
       // (1.8: skulls going by 1.5–2.5 off hurt 1–2% of the time — live 2026-12-26, 7,000 near skulls; stepping for
       //  each one cancelled the draw ~100 times a fight)
-      if (md > 1.8 || (worst && t > worst.t)) continue
+      if (md > (bot.state.strafing && bot.state.bow ? 1.2 : 1.8) || (worst && t > worst.t)) continue // (going sideways with the bow drawn: only a sure one — alone, every volley of its cost the draw, just as it hangs still, live 2026-12-28)
       // step further along the way it misses us; straight at us: across its path
       let dx = miss.x; let dz = miss.z
       if (Math.hypot(dx, dz) < 0.3) { dx = -v.z; dz = v.x }
@@ -694,8 +695,8 @@ module.exports = function install (bot) {
   //    the stair (1 down: eyes just over the ground, a wide view — 3 down saw only the sky the stair opens on), and once it's below half it comes down to us: the sword
   //  - 'bunker': 16 obsidian round us with a 1×2 opening toward it (its common black skulls can't break obsidian):
   //    we stay in it, shoot through the opening, heal in it, the sword when it comes to the opening
-  // Set with !combat wither tunnel|bunker; the bunker without enough obsidian: the tunnel.
-  const witherTactic = () => bot.data.settings.combat?.witherTactic === 'bunker' ? 'bunker' : 'tunnel'
+  // Set with !combat wither open|tunnel|bunker; 'open' (the default): neither. The bunker without enough obsidian: the tunnel.
+  const witherTactic = () => bot.data.settings.combat?.witherTactic || 'open'
   const TUNNEL_DOWN = 16; const TUNNEL_ALONG = 12; const MOUTH_AT = 1; const BUNKER_BLOCKS = 16
   const stillMine = B => bot.state.witherFight === B
   // how far off we shoot it from: its skulls need ~1 s for 15 blocks — too short to get going from a standing shot (live
@@ -706,11 +707,11 @@ module.exports = function install (bot) {
   // about to reach half: nearer than this we're off, and don't shoot; from here on we do (its blast: dead within 9, 2 health at
   // 13). One limit for both: "off within 19" with "shoot from 15" drew and dropped the bow 570 times in one fight, 2026-12-28
   const BLAST_OFF = 16
-  const canDigIn = () => (witherTactic() === 'bunker' && countOf('obsidian') >= BUNKER_BLOCKS) || bot.state.inventory.some(it => /_pickaxe$/.test(it?.name || ''))
+  const canDigIn = () => witherTactic() !== 'open' && ((witherTactic() === 'bunker' && countOf('obsidian') >= BUNKER_BLOCKS) || bot.state.inventory.some(it => /_pickaxe$/.test(it?.name || '')))
   // The fight stays round where it began (live 2026-12-24: running off anywhere, it went 180 blocks in 6 minutes — new
   // chunks all the way, and with that much coming in the bots' connections broke, 13 times).
   const FIGHT_AREA = 38
-  const offHome = (B, p) => (B.home ? Math.max(0, bot.dist2d(p, B.home) - FIGHT_AREA) : 0)
+  const offHome = (B, p) => (B.home ? Math.max(0, bot.dist2d(p, B.home) - (B.settled ? 15 : FIGHT_AREA)) : 0) // (alone, on the open ground we picked: closer round it)
   // the shafts it dug (live: thrown into one by a blast, 23 blocks down, dead): not running past them, not fighting there
   const HOLE_NEAR = 9
   const PIT = 8 // (deeper than this is a shaft)
@@ -737,6 +738,73 @@ module.exports = function install (bot) {
       if (bot.gotoTarget) { bot.gotoTarget.hunt = true; return to }
     }
     return null
+  }
+  // The wither after us: sideways to it all the while, not standing still. A skull flies at where we were when it was fired and
+  // takes 1–2 s from 22+ blocks, so it goes by behind us (live 2026-12-28, 260 skulls: at a run none of 66 came near us, slowly
+  // with the bow drawn or eating 1 in 5, standing 1 in 2). With an item in use at the pace that allows; else at a run, up and down
+  // single blocks. Called every tick (bot.js tick): moves us, → { side } (a move vector's x: 1 left, -1 right), { run: true } or null
+  const STRAFE = 0.075; const STRAFE_RUN = 0.28 // blocks a tick
+  const HURTS = /lava|fire|magma|cactus|sweet_berry|powder_snow|wither_rose/
+  // is the ground clear along this way (u: a unit vector), `far` blocks, our shoulders' width? steps up only when we may jump
+  function clearWay (u, far, up) {
+    const me = bot.state.me; const pf = bot.state.pf; if (!pf) return false
+    let y = Math.floor(me.pos.y - bot.EYE_HEIGHT + 0.05)
+    for (let d = 0.35; d <= far; d += 0.5) {
+      let F = null
+      for (const w of [-0.28, 0.28]) {
+        const x = Math.floor(me.pos.x + u.x * d - u.z * w); const z = Math.floor(me.pos.z + u.z * d + u.x * w)
+        const f = pf.floorAt(x, y, z) ?? pf.floorAt(x, y - 1, z) ?? (up ? pf.floorAt(x, y + 1, z) ?? pf.floorAt(x, y - 2, z) : null)
+        if (f == null || HURTS.test((bot.blockInfo(x, Math.floor(f), z)?.name || '') + (bot.blockInfo(x, Math.floor(f) - 1, z)?.name || '')) || /water/.test(bot.blockInfo(x, Math.floor(f) - 1, z)?.name || '') || [0, 1].some(h => /leaves/.test(bot.blockInfo(x, Math.floor(f) + h, z)?.name || ''))) return false // (leaves: the paths break them, a run stops at them)
+        F = Math.max(F ?? f, f)
+      }
+      if (F > y + 0.6 && bot.blockInfo(Math.floor(me.pos.x), y + 2, Math.floor(me.pos.z))?.solid) return false // (no room to jump)
+      y = Math.floor(F + 0.05)
+    }
+    return true
+  }
+  const turned = (u, a) => ({ x: u.x * Math.cos(a) - u.z * Math.sin(a), z: u.x * Math.sin(a) + u.z * Math.cos(a) })
+  // which way to run across its line of fire: the way we're going while it's clear, else straight across, or slanting a little
+  function acrossWay (m, B) {
+    const me = bot.state.me.pos; const l = bot.dist2d(me, m.pos) || 1; const away = { x: (me.x - m.pos.x) / l, z: (me.z - m.pos.z) / l }
+    const across = u => Math.abs(u.x * away.z - u.z * away.x) // (1: right across)
+    // (over 20 from where we fight: the side that leads back — run the same way every time, we ended up 180 blocks from the chest)
+    const h = B.home && bot.dist2d(me, B.home) > 20 ? { x: B.home.x - me.x, z: B.home.z - me.z } : null; const back = u => !h || u.x * h.x + u.z * h.z > 0
+    if (B.way && across(B.way) > 0.6 && clearWay(B.way, 1.4, true) && (back(B.way) || Date.now() - (B.volleyAt || 0) < 600)) return B.way // (never turned round while its skulls come)
+    const side = h ? (back(turned(away, Math.PI / 2)) ? 1 : -1) : B.strafe || 1
+    // (not along a cliff while there's another way: a blast threw one with 19 health off it, 16 blocks down, live 2026-12-28)
+    for (const [far, safe] of [[5, true], [2.5, true], [2.5, false]]) for (const a of B.half && l < 22 ? [50, 65, 80, 95] : [90, 70, 110, 50]) for (const s of [side, -side]) { // (below half: off it as well, it charges soon)
+      const u = turned(away, s * a * Math.PI / 180); if (!clearWay(u, far, true) || (safe && [2, 5].some(d => nearEdge(me.x + u.x * d, me.z + u.z * d)))) continue
+      B.strafe = s; return (B.way = u)
+    }
+    return (B.way = null)
+  }
+  const canSlide = m => !!acrossWay(m, bot.state.boss)
+  function strafeTick (inputs) {
+    const B = bot.state.boss; const me = bot.state.me; bot.state.strafing = null
+    const using = bot.state.bow || bot.state.eat; const pf = bot.state.pf
+    if (!pf || !B?.ready || (!using && Date.now() - (B.volleyAt || 0) > 300 && (B.half || Date.now() - (B.viewed || 0) > 1200 || !hasBow())) || ['digging', 'building', 'in', 'shooting'].includes(B.shelter)) return null
+    const m = bot.state.mobs.get(B.id); if (!m || bot.dist2d(m.pos, me.pos) > 50 || (bot.state.bow && bot.state.bow.targetId !== B.id)) return null
+    if (bot.state.eat) { me.yaw = bot.yawTo(me.pos, m.pos); bot.state.faceUntil = Date.now() + 300 }
+    const feet = me.pos.y - bot.EYE_HEIGHT; const y0 = Math.floor(feet + 0.05)
+    let u; let step = STRAFE; let side = 0
+    if (using) {
+      const a = me.yaw * Math.PI / 180; const left = { x: Math.cos(a), z: Math.sin(a) }; B.strafe = B.strafe || 1
+      side = [B.strafe, -B.strafe].find((s, i) => clearWay({ x: left.x * s, z: left.z * s }, i ? 1.6 : 0.6, false)); if (!side) return null
+      B.strafe = side; u = { x: left.x * side, z: left.z * side }
+    } else { u = B.jumping ? B.way : acrossWay(m, B); if (!u) { B.jumping = null; return null } step = STRAFE_RUN }
+    // the highest floor under us there that we aren't below; a wall as high as a block: jump, and over it once we're up
+    const floorUnder = (x, z) => { let f = -Infinity; for (const dx of [-0.3, 0.3]) for (const dz of [-0.3, 0.3]) for (const dy of [1, 0, -1, -2]) { const g = pf.floorAt(Math.floor(x + dx), y0 + dy, Math.floor(z + dz)); if (g != null) { f = Math.max(f, g); break } } return f === -Infinity ? y0 - 1 : f }
+    let nx = me.pos.x + u.x * step; let nz = me.pos.z + u.z * step; let y = feet; const under = floorUnder(nx, nz)
+    if (!using && !B.jumping && floorUnder(me.pos.x + u.x * 0.6, me.pos.z + u.z * 0.6) > feet + 0.6) { B.jumping = { vy: 0.42 }; inputs.push('start_jumping') }
+    if (B.jumping && !using) {
+      inputs.push('jump_down', 'jumping', 'want_up'); y += B.jumping.vy; B.jumping.vy = (B.jumping.vy - 0.08) * 0.98
+      if (under > y + 0.05) { nx = me.pos.x; nz = me.pos.z } // (against the block still)
+      const g = floorUnder(nx, nz); if (B.jumping.vy < 0 && y <= g) { y = g; B.jumping = null }
+    } else { B.jumping = null; y = under < feet ? Math.max(under, feet - 0.4) : under - feet < 0.6 ? under : feet }
+    if (!using) { me.yaw = -Math.atan2(u.x, u.z) * 180 / Math.PI; me.pitch = 0; bot.state.faceUntil = Date.now() + 300 }
+    me.pos = { x: nx, y: y + bot.EYE_HEIGHT, z: nz }
+    bot.state.strafing = { x: u.x * step * 20, z: u.z * step * 20, run: !using }
+    return using ? { side } : { run: true }
   }
   // run (not a step at a time) to about `far` blocks from it; again every second while it comes after us
   function runFrom (m, far, B) {
@@ -776,6 +844,43 @@ module.exports = function install (bot) {
     B.view = goBest(list); if (!B.view) B.noView = now // (a wood all round: through the leaves then, better than nothing)
     if (B.view && now - (B.viewSaid || 0) > 10000) { B.viewSaid = now; bot.log('boss', `위더가 가려서 안 보여요: 보이는 자리로 가요 → ${bot.fmt(B.view.eye)}`) }
     return !!B.view
+  }
+  // Below half it goes by the clock (live 2026-12-28, 100 charges measured): a charge, 18 blocks in 0.45 s right through where
+  // we stood (9.6 through diamond armor, a raised shield doesn't stop it; from 18.2 blocks and further it never reached us, 40
+  // of 40); 1.6 s; four skulls, 1 s apart at 300 health and 0.1 s at the end; 3 s; four more (now and then not); and 4.8 s
+  // after the last one the next charge. In between it only drifts, 2.2 blocks/s. So: at it with the sword from the end of a
+  // charge on, through its first skulls (close up they hardly hurt, the wither effect takes 1 a second), away as the second
+  // four begin — after the first when a charge would be too much for us: 20 off when it charges, and it stops right in front of us
+  const LEAVE = 4.1 // (seconds before the charge: 18 blocks at a run, from a standing start)
+  // { p: seconds since its last charge, due: seconds to the next one (99: not soon; 0: no idea, so any moment) }
+  function clockAt (m, B, hp) {
+    // (its last charge: setPos in bot.js. Not the jolt as it blows up at half: the first one comes ~8.5 s after that)
+    const now = Date.now(); const dashAt = m.dashAt > B.halfAt + 5000 ? m.dashAt : 0; const p = dashAt ? (now - dashAt) / 1000 : 99; const sk = m.skullAt > dashAt ? (now - m.skullAt) / 1000 : null
+    const out = m.inVolley >= 4 || sk > 1.3 // (all four of this lot)
+    const due = B.due = p > 20 || (sk == null && p > 6) ? 0 : sk != null && out && (m.volley >= 2 || hp <= 14 || sk > 3.2) ? 4.8 - sk : 99
+    // go: time to be off — a charge soon, or the second four beginning (their blasts threw us about on the way out, 11 blocks off
+    // as it charged — dead at 153 of 600, live 2026-12-28)
+    return { p, due, go: due <= LEAVE || (sk != null && m.volley >= 2) }
+  }
+  function clockMove (m, B, hd, reach, hp) {
+    const { p, due, go } = clockAt(m, B, hp)
+    const hit = !B.resting && hp > 12 && p > 0.4 && !go
+    B.clockAway = !hit
+    if (hit) {
+      const to = { x: m.pos.x, y: Math.round(m.pos.y), z: m.pos.z }
+      if (reach <= bot.REACH - 0.5) { if (bot.gotoTarget?.hunt) { bot.gotoTarget = null; bot.state.nav = null } } else if (!bot.gotoTarget || (bot.gotoTarget.hunt && bot.dist2d(B.chargeTo || { x: 1e9, z: 0 }, to) > 1.5) || !B.going) {
+        B.chargeTo = to; bot.startGoto(to, { silent: true, task: true, timeoutSec: 8, yTol: 4 }); if (bot.gotoTarget) bot.gotoTarget.hunt = true
+      }
+      B.going = true; return
+    }
+    if (B.going) { B.going = false; if (bot.gotoTarget?.hunt) { bot.gotoTarget = null; bot.state.nav = null }; B.ranAt = 0; B.circleTo = null }
+    if (B.resting) { if (hd < 30) runFrom(m, 36, B); else if (bot.gotoTarget?.hunt) { bot.gotoTarget = null; bot.state.nav = null } } else if (hd > 26 && p > 20) runTo(m, 23); else if (hd < 20) runFrom(m, 23, B); else if (bot.gotoTarget?.hunt) { bot.gotoTarget = null; bot.state.nav = null }
+  }
+  // toward it, to `at` blocks from it (it went off, or never saw us)
+  function runTo (m, at) {
+    if (bot.gotoTarget) return
+    const me = bot.state.me.pos; const d = bot.dist2d(me, m.pos)
+    bot.startGoto({ x: m.pos.x + (me.x - m.pos.x) * at / d, z: m.pos.z + (me.z - m.pos.z) * at / d }, { silent: true, task: true, timeoutSec: 10 }); if (bot.gotoTarget) bot.gotoTarget.hunt = true
   }
   // it's after us: keep running round it, ~23–31 blocks off (its skulls fly at where we are, so a runner is missed; one
   // step aside per skull wasn't enough — live: 11 hits in 85 s on the bot it was after, all its milk gone)
@@ -885,6 +990,89 @@ module.exports = function install (bot) {
       x += (me.x - e.pos.x) / (d * d + 0.1); z += (me.z - e.pos.z) / (d * d + 0.1)
     }
     const l = Math.hypot(x, z); return l > 0.02 ? { x: x / l, z: z / l } : null
+  }
+  // ---- supplies for a wither fight (asked for 2026-12-28): a chest registered with !chest, named with !combat wither chest ----
+  // Its !chest take rules say what and how many; none set: this. The chest is best 80–120 blocks from the fight, out of
+  // the wither's notice (70): it blows a chest up as easily as it does us
+  const SUPPLY_GEAR = { _sword: 1, bow: 1, _helmet: 1, _chestplate: 1, _leggings: 1, _boots: 1, shield: 1 } // (missing after a death: taken whatever the rules say)
+  const SUPPLY_TAKE = { golden_apple: 64, ...SUPPLY_GEAR, milk_bucket: 16, arrow: 192, cooked: 16 }
+  const SUPPLY_FAR = 200
+  function supplyChest () {
+    const name = bot.data.settings.combat?.witherChest && bot.findChestName(bot.data.settings.combat.witherChest); const c = name && bot.data.chests[name]
+    if (!c || (c.dim || 'overworld') !== bot.state.world.dimension || bot.dist2d(bot.state.me.pos, c) > SUPPLY_FAR || Date.now() < (bot.state.supplyAfter || 0)) return null
+    return { name, c }
+  }
+  // off to the chest (the chest job walks there, takes what's missing and ends); false: no chest to go to
+  function goSupply (why, died = false) {
+    const S = supplyChest(); if (!S || bot.state.chestTask) return false
+    if (bot.state.bow) cancelBow()
+    bot.gotoTarget = null; bot.state.nav = null; bot.state.stepIn = null; const before = countOf('golden_apple') + countOf('arrow')
+    const rules = Object.keys(S.c.take).length ? S.c.take : SUPPLY_TAKE; const take = died ? { ...SUPPLY_GEAR, ...rules } : rules
+    // (the empty buckets, what mobs dropped and what its blasts threw up (ten stacks of sand) stay in the chest: with them the bag was full after 4 of 10 milk, live 2026-12-28)
+    const putSlots = bot.state.inventory.slice(0, 36).flatMap((it, i) => (it && /^(bucket|rotten_flesh|bone|string|gunpowder|spider_eye|feather|wither_rose|(red_)?sand(stone)?|(coarse_)?dirt|gravel|flint|granite|diorite|andesite|stick|wheat_seeds|.*_sapling)$/.test(it.name) ? [i] : []))
+    bot.log('boss', `${why}: '${S.name}' 상자로 보급하러 가요 (${bot.dist2d(bot.state.me.pos, S.c).toFixed(0)}블록)`)
+    bot.startChestJob({
+      wither: true, died, name: S.name, pos: { x: S.c.x, y: S.c.y, z: S.c.z }, c: { ...S.c, put: [], putSlots, take },
+      reply: msg => {
+        const got = countOf('golden_apple') + countOf('arrow') > before || (died && (hasBow() || bot.bestWeapon()?.tier >= 4))
+        bot.state.supplyAfter = Date.now() + (got ? 20000 : 300000) // (nothing in it: not again for 5 minutes)
+        if (countOf('milk_bucket') < 2) bot.state.noMilkUntil = Date.now() + 300000 // (none in there: not back for it right away)
+        if (bot.state.witherHunt) bot.state.witherHunt.lastSeen = Date.now() // (3 minutes from now to find it again)
+        bot.log('boss', `보급 ${got ? '끝' : '못 함'} (황금 사과 ${countOf('golden_apple')}개, 우유 ${countOf('milk_bucket')}개, 화살 ${arrowCount()}개): ${msg}`)
+        if (!got) bot.notify(`위더 보급 상자에서 챙기지 못했어요. ${msg}`)
+        if (died && !(bot.bestWeapon()?.tier >= 4) && !hasBow()) { bot.state.witherHunt = null; bot.log('boss', '싸울 무기가 상자에 없어서 위더에게 돌아가지 않아요'); bot.notify('싸울 무기가 상자에 없어서 위더에게 돌아가지 않아요') }
+      }
+    })
+    return true
+  }
+  // back from the dead in a wither fight: a new kit from the chest, then back to it. false: no such chest, or it's too far
+  function resupplyAfterDeath () {
+    const D = bot.state.witherDied; bot.state.witherDied = null
+    bot.state.supplyAfter = 0 // (however short ago we were there)
+    // (dead on the way there: that trip was for apples and milk only, and went on after the respawn — no sword, no armour, live 2026-12-28)
+    if (bot.state.chestTask?.wither) bot.brain.cancel(bot.state.chestTask.job, '죽어서 장비부터 다시 챙겨요')
+    if (!D || !bot.combatOn() || Date.now() - D.at > 120000 || D.dim !== bot.state.world.dimension || bot.dist2d(bot.state.me.pos, D.pos) > 2 * SUPPLY_FAR || bot.state.chestTask || !supplyChest()) return false
+    bot.state.witherHunt = { lastPos: D.pos, lastSeen: Date.now(), lastD: 96 }
+    goSupply('위더에게 죽었어요', true)
+    return true
+  }
+  // alone against it: the fight goes to the most open ground within ~120 blocks — level (to go sideways on), no trees or hills
+  // to lose sight of it behind (live 2026-12-28: alone on a mountainside, out of sight a third of the time, 8 minutes for 110 of 600)
+  function openGround () {
+    const G = 8; const cols = new Map()
+    const col = (i, k) => {
+      const key = i + ',' + k; if (cols.has(key)) return cols.get(key)
+      const x = i * G; const z = k * G; const c = bot.state.world.columns?.get(`${x >> 4},${z >> 4}`); let v = null; let tree = false
+      if (c) for (let y = (c.maxY ?? 320) - 1; y > (c.minY ?? -64); y--) {
+        const b = bot.blockInfo(x, y, z); if (!b || b.air) continue
+        if (/leaves|log$|wood$|mushroom_block/.test(b.name)) { tree = true; continue }
+        if (/water|lava/.test(b.name) || b.solid) { v = { y: y + 1, tree, wet: /water|lava/.test(b.name) }; break }
+      }
+      cols.set(key, v); return v
+    }
+    const me = bot.state.me.pos; const rate = (ci, ck) => {
+      const L = []; let bad = 0; let n = 0
+      for (let di = -4; di <= 4; di++) for (let dk = -4; dk <= 4; dk++) if (di * di + dk * dk <= 20) { n++; const v = col(ci + di, ck + dk); if (!v) return null; L.push(v.y); if (v.tree) bad += 1; if (v.wet) bad += 1 }
+      const mid = [...L].sort((a, b) => a - b)[L.length >> 1]
+      return L.reduce((a, y) => a + Math.min(12, Math.abs(y - mid)), 0) / n + 30 * bad / n
+    }
+    const ci = Math.round(me.x / G); const ck = Math.round(me.z / G); const here = rate(ci, ck); let best = null; const S = supplyChest()
+    for (let di = -14; di <= 14; di++) for (let dk = -14; dk <= 14; dk++) {
+      const c = col(ci + di, ck + dk); if (!c || c.wet || c.tree) continue
+      const v = rate(ci + di, ck + dk); if (v == null) continue
+      const p = { x: (ci + di) * G + 0.5, y: c.y, z: (ck + dk) * G + 0.5 }; const cost = v + bot.dist2d(me, p) * 0.03
+      if (S && (bot.dist2d(p, S.c) > 150 || bot.dist2d(p, S.c) < 50)) continue // (the supply chest: in reach, out of the wither's)
+      if (!best || cost < best.cost) best = { ...p, v, cost }
+    }
+    return best && (here == null || best.cost < here - 1.5) ? { ...best, here } : null
+  }
+  // the moment to eat or drink in a fight alone against it: 1.6 s without a skull coming — right after a volley's fourth one
+  function lull () {
+    const B = bot.state.boss; const m = B && bot.state.mobs.get(B.id); if (!B?.alone || !B.ready || !m?.skullAt) return true
+    if (B.d > 40) return true
+    const sk = Date.now() - m.skullAt; const out = (B.half ? m.inVolley >= 4 : m.volleyOut) || sk > 1300
+    const low = (bot.state.me.health ?? 20) <= 8 ? 1100 : 0 // (then rather a skull at the end of it than the effect all the way down: 11 → 3 waiting, dead at 40 of 600, live 2026-12-28)
+    return sk > 9000 || (out && sk > 450 && sk < (!B.half ? 1700 : m.volley >= 2 ? 3200 : 1400) + low)
   }
   function awayAxis (m) {
     const dx = bot.state.me.pos.x - m.pos.x; const dz = bot.state.me.pos.z - m.pos.z
@@ -1047,7 +1235,7 @@ module.exports = function install (bot) {
     // (+0.55 now: 499 arrows 2026-12-25 passed 0.2–0.3 over at 26+ blocks with +0.8)
     // led by half its speed over the last 0.2 s (it turns about often; live 2026-12-26, 196 arrows replayed: half the
     // 0.2 s speed would have hit 59%, the whole 0.45 s speed 43%, no lead 52%), and let go only while it isn't darting (below),
-    // 14 to 34 blocks off
+    // 14 to 34 blocks off (live 2026-12-26, 359 arrows: 15–20 blocks 81% hit, 20–25 65%, 25–30 50%, 35+ 32%)
     const dh = bot.dist2d(me, c)
     // and not to land while it's still shrugging off the last hit (~0.5 s; live 2026-12-26 with 5 bots shooting: 38 of 152
     // misses reached it and flew on, as if they'd bounced off)
@@ -1056,13 +1244,14 @@ module.exports = function install (bot) {
     // each of us has its own moment in that window (by name), so the others' arrows are in sight to wait for: all
     // letting go on the same skull, 33 of 313 bounced off (live 2026-12-26)
     const slot = [...bot.myName()].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) % 997, 4) % 5 * 130 // shortcut: two names can share a slot (ours spread 0–4)
-    // the arrow that takes it to half: not within 2.5 s of its blue skull (the last of a volley). Brought there right after
+    // the arrow that takes it to half: not within 2.2 s of its blue skull (the last of a volley). Brought there right after
     // one it drops 40–60 blocks through solid ground and is out of reach for 2 minutes (live 2026-12-27: with /damage at a
     // set moment, up to 1.3 s after it always dropped, from 1.7 s on never; in 159 fights, 101 of 135 dropped at 0–2 s,
-    // none of 24 at 3 s and later)
+    // none of 24 at 3 s and later; 208 crossings by 2026-12-28: 3 of 3 at 1.7–1.9 s, 0 of 55 from 1.9 to 3.5)
     const nearHalf = m.health > m.maxHealth / 2 && m.health <= m.maxHealth / 2 + 25 // (two arrows)
     // (nor two black ones into a volley: the blue one comes while the arrow's on its way — live 2026-12-27)
-    const hold = nearHalf && (now + t * 1000 - (m.blueAt || 0) < 2500 || (m.blacks >= 2 && sinceSkull < 1500))
+    if (bot.state.boss) bot.state.boss.nearHalf = nearHalf // (eat.js: an apple's extra health for the blast)
+    const hold = nearHalf && (now + t * 1000 - (m.blueAt || 0) < 2200 || (m.blacks >= 2 && sinceSkull < 1500))
     const betweenVolleys = !nearHalf && sinceSkull < slot
     // it darts off 2–4 s after a skull: then and at 5+ blocks/s the drawn arrow waits for it to be over (live 2026-12-27, 527
     // arrows: 2–4 s after a skull 15% hit, at 5+ blocks/s 19%, as it turns about 16%; else ~50%, at 3–5 blocks/s as well as hanging still)
@@ -1082,7 +1271,7 @@ module.exports = function install (bot) {
     for (const [id, e] of AS) if (now - e.at > 2000) AS.delete(id)
     // (0.9 s past the full draw at most, 2.7 s while it darts: live 2026-12-27, held 4–5 s 45% hit, let go at once 61%, and over half of all draws
     //  were thrown away for a skull or a step before the moment came)
-    return { type: m.type, patience: darting ? 3800 : 2000, pos: { x: c.x + v2.x * t * 0.5, y: yAvg + WITHER_CENTER - 1 + 0.55, z: c.z + v2.z * t * 0.5 }, steady: !darting && turn < 4 && dh >= 14 && dh <= SHOOT_TO && !hurtThen && !betweenVolleys, hold } // (sideways only: up and down is averaged out)
+    return { type: m.type, patience: darting ? 3800 : 2000, pos: { x: c.x + v2.x * t * 0.5, y: yAvg + WITHER_CENTER - 1 + 0.55, z: c.z + v2.z * t * 0.5 }, steady: (!darting || (nearHalf && !!bot.state.boss?.alone)) && turn < 4 && dh >= 14 && dh <= SHOOT_TO && !hurtThen && !betweenVolleys, hold } // (sideways only: up and down is averaged out)
   }
   // speed over the last `win` ms of a track [{ at, x, y, z }] (positions in between samples taken on the line between them)
   function trackVel (ph, win) {
@@ -1098,19 +1287,25 @@ module.exports = function install (bot) {
       if (bot.state.boss) { bot.log('boss', '위더가 안 보여요'); bot.state.boss = null }
       // flown off out of sight (live: 74 blocks in 10s): to where we last saw it, for up to 3 minutes
       const WH = bot.state.witherHunt
+      if (WH && bot.state.chestTask) { WH.lastSeen = Date.now(); return true } // (at our supply chest: it can wait)
       if (!WH) { bot.state.witherFight = null; return false }
       // gone while still close (killed — live: /kill, then the bot walked off to "where it was seen last" with the old
       // shelter record still on, and took it into the next fight): over. Out of sight far off (it flies 70+ blocks): search
       // (how far off it was: from where we are now, not when we last looked — live 2026-12-25: 90 blocks away after running
       //  from a creeper, "gone 25 blocks off: over", and it stood there while the other one fought it alone at 17 of 600)
       WH.goneD = WH.goneD ?? Math.max(WH.lastD, bot.dist3d(bot.state.me.pos, WH.lastPos))
-      if (WH.goneD < 40) { bot.log('boss', `위더가 ${WH.goneD.toFixed(0)}블록 앞에서 사라졌어요: 싸움 끝`); bot.state.witherHunt = null; bot.state.witherFight = null; bot.state.bosses?.clear(); return false }
+      if (WH.goneD < 40) { bot.log('boss', `위더가 ${WH.goneD.toFixed(0)}블록 앞에서 사라졌어요: 싸움 끝`); bot.state.witherHunt = null; bot.state.witherFight = null; bot.state.bosses?.clear(); if (bot.state.deathLoot) bot.startRecover(); return false } // (what we dropped dying in it: now)
       if (Date.now() - WH.lastSeen > 180000 || bot.state.dead) { bot.log('boss', '위더를 3분 동안 못 찾아서 그만둬요'); bot.state.witherHunt = null; bot.state.witherFight = null; return false }
       // (in our shelter: we wait for it there — it comes back; out of it: to where we saw it last)
       if (['in', 'building', 'digging'].includes(bot.state.witherFight?.shelter)) return true
       if (!WH.searchSaid) { WH.searchSaid = true; bot.log('boss', `위더를 마지막으로 본 곳으로 가요: ${bot.fmt(WH.lastPos)}`) }
       if (free && !bot.gotoTarget && !bot.state.eat && bot.dist2d(bot.state.me.pos, WH.lastPos) > 6) { bot.startGoto({ x: WH.lastPos.x, z: WH.lastPos.z }, { silent: true, task: true, timeoutSec: 40 }); if (bot.gotoTarget) bot.gotoTarget.hunt = true }
       return true
+    }
+    // nothing to fight it with (dead in it, and no weapon in the supply chest): not to it, nor after it
+    if (!meleeOk && !hasBow() && !['digging', 'building', 'in', 'shooting'].includes(bot.state.witherFight?.shelter)) {
+      if (bot.gotoTarget?.hunt) { bot.gotoTarget = null; bot.state.nav = null }
+      bot.state.boss = null; bot.state.witherHunt = null; return false
     }
     const now = Date.now(); const m = W.mob
     // (where it has been, for the aim)
@@ -1126,6 +1321,11 @@ module.exports = function install (bot) {
     // said "far off: after it", and the bot walked out of its obsidian room)
     const B = bot.state.boss = bot.state.witherFight = bot.state.witherFight || { since: now }
     B.id = W.id; B.d = W.d; B.home = B.home || { ...bot.state.me.pos }
+    B.alone = !someoneNear(m, 64)
+    if (B.open === undefined && m.health > m.maxHealth * 0.6 && !bot.state.chestTask && B.alone) {
+      const t0 = Date.now(); B.open = openGround()
+      if (B.open) { B.home = { ...B.open }; bot.log('boss', `혼자예요: 트인 평지로 옮겨서 싸워요 → ${bot.fmt(B.open)} (울퉁불퉁한 정도 ${B.open.here?.toFixed(1) ?? '?'} → ${B.open.v.toFixed(1)}, ${Date.now() - t0}ms)`) }
+    }
     if (R.said === undefined && bot.state.bosses.size > 1) R.said = true // (already said it for the first)
     if (!R.said) { R.said = true; bot.log('boss', `위더와 싸워요 (${W.d.toFixed(1)}블록, 체력 ${m.health ?? '?'}/${m.maxHealth ?? '?'})`); bot.notify('위더가 나타났어요. 싸울게요') }
     // just made: its health climbs from almost nothing to full in ~10s, it can't be hurt and it blows up at the end
@@ -1148,6 +1348,7 @@ module.exports = function install (bot) {
     // itself in, and then stands still for 5–15 s at a time — everybody at it with the sword then (~8 a hit)
     // about to reach half: it blows up there and then (live: killed a bot from 16 health close by) — keep well off
     if (half && !R.halfAt) R.halfAt = now
+    B.halfAt = R.halfAt
     const blast = R.ready && m.health != null && m.maxHealth > 0 && (half ? now - R.halfAt < 4000 : m.health <= m.maxHealth * (W.d < 8 || someoneNear(m, 8) ? 0.57 : 0.535)) // (an arrow takes ~10: two to go; four with somebody right by it — three were in the air when we stopped, live 2026-12-27)
     if (now - (B.logAt || 0) > 5000) { B.logAt = now; bot.log('boss', `위더: ${bot.fmt(m.pos)} (${W.d.toFixed(1)}블록), 체력 ${m.health ?? '?'}/${m.maxHealth ?? '?'}${R.ready ? '' : ' (생기는 중)'}`) }
     // beaten (health 0): it stays there 10 s more and then blows up (live: killed two standing by it) — all away, nothing to hit
@@ -1157,20 +1358,44 @@ module.exports = function install (bot) {
       else if (bot.gotoTarget?.hunt && W.d >= 28) { bot.gotoTarget = null; bot.state.nav = null }
       return true
     }
+    // short of apples or arrows: to the supply chest, if there is one (a wither almost beaten first)
+    if (bot.state.chestTask) {
+      // its first half it can come after us all the way, and blows the chest up with everything in it (live 2026-12-28, 2 of 4 trips):
+      // still close by as we near it — not there, on with the fight. Below half it's left behind
+      const T = bot.state.chestTask; const at = { x: T.pos.x + 0.5, z: T.pos.z + 0.5 }
+      if (T.wither && !T.died && !half && T.phase === 'walk' && W.d < 40 && bot.dist2d(bot.state.me.pos, at) < 60) {
+        bot.log('boss', `위더가 따라와요 (${W.d.toFixed(0)}블록): 상자를 부술 수 있어서 보급을 미뤄요`)
+        bot.brain.cancel(T.job, '위더가 따라와요'); bot.gotoTarget = null; bot.state.nav = null; bot.state.supplyAfter = now + 60000
+      }
+      return true
+    }
+    if (R.ready && free && !B.luring && !bot.state.eat && !bot.state.dig && !(half && m.health <= (B.alone ? 90 : 60) && countOf('golden_apple') > 1)) {
+      // (alone, every skull is at us and milk is what keeps us going; below half, what's missing as it begins, or while it's down its shaft)
+      const few = B.alone && B.kit0?.milk > 2 && countOf('milk_bucket') < 2 && now > (bot.state.noMilkUntil || 0) ? '우유가 거의 떨어졌어요' : B.alone && half && (B.waiting || now - R.halfAt < 8000) && (countOf('milk_bucket') < 6 || countOf('golden_apple') < 10) ? '후반전에 쓸 우유·사과가 모자라요' : countOf('golden_apple') <= 4 ? `황금 사과가 ${countOf('golden_apple')}개 남았어요` : !half && arrowCount() < 8 && bowSlot() >= 0 ? `화살이 ${arrowCount()}개 남았어요` : null
+      // (alone, below half: only right after a charge, with 9 s and more to the next — off as one was due, the way led past it: charged
+      //  within 3 s, dead at 152 and at 155 of 600, live 2026-12-28)
+      if (few && !(B.alone && half && !blast && clockAt(m, B, bot.state.me.health ?? 20).go) && goSupply(few)) return true
+    }
     // a walk of our own that isn't the fight's and gets nowhere: dropped after 5 s (live 2026-12-27: 53 s on one spot, no arrow, no step)
     const gt = bot.gotoTarget
     if (!gt?.silent || gt.hunt || bot.state.dig || bot.dist2d(bot.state.me.pos, B.gtFrom?.pos || { x: 1e9, z: 0 }) > 1) B.gtFrom = { at: now, pos: { ...bot.state.me.pos } }
     else if (now - B.gtFrom.at > 5000) { bot.log('boss', `다른 이동이 5초 동안 제자리라 그만두고 싸워요 (${bot.fmt(bot.toFeet(bot.state.me.pos))} → ${Math.round(gt.x)}, ${gt.y ?? '?'}, ${Math.round(gt.z)}, ${gt.archer ? '궁수' : ''})`); bot.gotoTarget = null; bot.state.nav = null }
     const hd = bot.dist2d(bot.state.me.pos, m.pos)
     const center = { x: m.pos.x, y: m.pos.y + WITHER_CENTER, z: m.pos.z }
-    const reach = bot.dist3d(bot.state.me.pos, center) - 0.5 // (it's ~1 wide)
+    // (from our eyes to the nearest point of its body, 1 wide and 3 high: to its middle, one hovering over us was "out of
+    //  reach" with its feet a block above our head)
+    const eye = bot.state.me.pos; const near = (v, a, b) => Math.max(a, Math.min(b, v))
+    const body = { x: near(eye.x, m.pos.x - 0.45, m.pos.x + 0.45), y: near(eye.y, m.pos.y + 0.1, m.pos.y + 2.9), z: near(eye.z, m.pos.z - 0.45, m.pos.z + 0.45) }
+    const reach = bot.dist3d(eye, body)
     // the underground tunnel (asked for): dig a stair tunnel into the ground, away from it, and fight from inside —
     // it has to come down to the way in to get at us (it can't fly over us in there), and its skulls only come from
     // the front, where the shield is. Only when digging fails do we fight it in the open (below)
     const hp = bot.state.me.health ?? 20
+    // (alone, with a golden apple's extra on and in full health: from 14 — it hangs about 12–16 off us, a minute without a shot)
+    const off = B.alone && hp >= 18 && (bot.state.me.effects?.get(22)?.until || 0) > now ? 14 : BLAST_OFF
     // a tunnel when it's close (or we're low); seen from far off: straight to the open-ground fight (following it)
     // (no pickaxe: no digging in — by hand it takes minutes, and four of ten died doing it, live 2026-12-24)
-    if (B.shelter === undefined && !canDigIn()) { B.shelter = 'out'; bot.log('boss', '곡괭이가 없어서 굴은 못 파요: 밖에서 거리를 두고 싸워요') }
+    if (B.shelter === undefined && !canDigIn()) { B.shelter = 'out'; bot.log('boss', `${witherTactic() === 'open' ? '' : '곡괭이가 없어서 굴은 못 파요: '}트인 곳에서 거리를 두고 싸워요`) }
     if (B.shelter === undefined) { if (W.d <= 20 || hp <= 10) startShelter(B, m); else { B.shelter = 'out'; bot.log('boss', `위더가 멀리 있어요 (${W.d.toFixed(0)}블록): 따라가서 싸워요`) } }
     if (bot.canSeeMob(m)) B.seenAt = now; else if (!B.seenAt) B.seenAt = now
     // it went off (it doesn't keep after us — live) and we're well: out of the tunnel, after it
@@ -1239,20 +1464,37 @@ module.exports = function install (bot) {
       }
       return true
     }
+    // to the open ground, the wither in tow: only while it's after us and no more than 28 off (live 2026-12-28: further ahead
+    // it stayed where it was, and we walked back to it, for 3 minutes)
+    if (B.open && !half && B.ready) {
+      if (bot.dist2d(bot.state.me.pos, B.open) < 10 || now - (B.openAt || now) > 90000) { B.open = null; B.settled = true } else if (W.d < 28 && now - (m.skullAt || 0) < 6000 && now - (m.skullAt || 0) > (m.volleyOut ? 450 : 1300)) { // (not through its skulls: across their line first, below)
+        B.openAt = B.openAt || now
+        if (free && !bot.state.eat && !(bot.gotoTarget?.hunt && bot.gotoTarget.x === B.open.x)) { if (bot.state.bow) cancelBow(); bot.startGoto({ x: B.open.x, z: B.open.z }, { silent: true, task: true, timeoutSec: 60 }); if (bot.gotoTarget) bot.gotoTarget.hunt = true; B.openTries = (B.openTries || 0) + 1; if (!bot.gotoTarget || B.openTries > 20) B.open = null } // (no way there: here then)
+        if (B.open) return true
+      }
+    }
     // moving: a skull first, then the distance for this half
     // it's after us (a skull came our way in the last ~2 s): run, don't step
     // (below half: while we rest or wait for it to come up — live: healing 32 blocks off, standing still, shot dead there)
-    if (B.ready && !blast && (half ? (B.resting && W.d >= 14) || B.waiting : !B.resting) && !bot.state.eat && !bot.state.dig && !bot.state.place && !bot.followTarget && (!bot.gotoTarget || bot.gotoTarget.hunt)) {
+    // (a step under way — round one of its skeletons — when it's time to be off: dropped; one hung 5 s, charged from 7 blocks, dead, live 2026-12-28)
+    if (B.alone && half && !blast && bot.state.stepIn && clockAt(m, B, hp).go) { bot.state.stepIn = null; free = !bot.state.dig && !bot.state.place && !bot.followTarget && (!bot.gotoTarget || bot.gotoTarget.hunt) }
+    // alone, its four skulls coming one after another: across their line at a run, nothing else (strafeTick does the running) —
+    // and on for 0.45 s after the last: stopped to drink or draw at once, we stood where it was aimed (3 health each, live 2026-12-28)
+    // (below half too, while we're off it: standing at 20–30 to heal, five milks went on skulls that hit us again, live 2026-12-28)
+    const volley = B.alone && B.ready && (!half || (!blast && B.clockAway && W.d > 8)) && now - (m.skullAt || 0) < ((half ? m.inVolley >= 4 : m.volleyOut) ? 450 : 1300) && !bot.state.eat && canSlide(m)
+    if (volley) { B.volleyAt = now; if (bot.gotoTarget?.hunt) { bot.gotoTarget = null; bot.state.nav = null } }
+    if (!volley && B.ready && !blast && (half ? (B.resting && W.d >= 14) || B.waiting : !B.resting) && !bot.state.eat && !bot.state.dig && !bot.state.place && !bot.followTarget && (!bot.gotoTarget || bot.gotoTarget.hunt)) {
       // (a shot nearly drawn goes out first when there's still time to get out of the way after it — three bots it was
       //  always after got one off every 9 s each, and the fights went on until the milk was gone)
       const sk = skullThreat(); const left = bot.state.bow ? Math.max(0, 1150 - (now - bot.state.bow.startedAt)) / 1000 : 9
-      if (sk && sk.t < left + 0.55) B.afterUs = now
+      if (sk && sk.t < left + 0.55 && (half || B.short || hidden || (W.d < 18 && !B.alone) || !canSlide(m))) B.afterUs = now // (going sideways as we shoot: they pass behind us)
+      if (B.alone && !half && now - (m.skullAt || 0) < 300 && !m.volleyOut && !canSlide(m)) B.afterUs = now // (its four skulls, no level way sideways: round it on foot)
       const round = now - (B.afterUs || 0) < 900
       // (short of milk and apples: right away from it, not round it — live 2026-12-25, circling 15–25 off it kept hitting us to the end)
       if (round && B.short) { if (bot.state.bow) cancelBow(); runFrom(m, 60, B); return true }
       // (a skull on its way while we run round: the step aside first — live 2026-12-25, 25 of 42 skulls that hit us with
       //  0.6 s or more warning came while circling, the run's route straight on)
-      if (round && sk && sk.t < 0.9 && free && now - (B.stepAt || 0) > 250 && stepAround([{ mob: m, d: W.d }], 'retreat', sk.dir)) { letGo(); if (bot.gotoTarget?.hunt) { bot.gotoTarget = null; bot.state.nav = null }; B.stepAt = now; bot.log('boss', '해골을 피해요'); return true }
+      if (round && !B.alone && sk && sk.t < 0.9 && free && now - (B.stepAt || 0) > 250 && stepAround([{ mob: m, d: W.d }], 'retreat', sk.dir)) { letGo(); if (bot.gotoTarget?.hunt) { bot.gotoTarget = null; bot.state.nav = null }; B.stepAt = now; bot.log('boss', '해골을 피해요'); return true }
       if (round) { letGo(); if (circle(m, B)) { if (now - (B.roundSaid || 0) > 8000) { B.roundSaid = now; bot.log('boss', '위더가 저를 노려요: 둘레를 달려서 피해요') }; return true } }
     }
     if (free && now - (B.stepAt || 0) > 250) {
@@ -1262,8 +1504,12 @@ module.exports = function install (bot) {
       // (nearly done: fewer breaks — live 2026-12-25: two fights lost at 30 and 10 of its 600 left, the three of us taking
       //  turns to heal for a minute while 13 hits were missing. One charge takes 9.6)
       const last = half && m.health > 0 && m.health <= 100
-      if (half && withered && hp <= (last ? 11 : 15)) B.resting = true
-      const dodge = half && !blast && (hd < 6 || B.resting) ? null : skullThreat()?.dir // (at it with the sword: stay on it; hurt: run, no side steps)
+      // (alone: nobody else keeps it busy, so once at it we stay at it, down to 12 — a charge takes 9.6, the effect 1 a second till we're out)
+      const low = B.alone ? (threatsNear(6).length ? 14 : 12) : 13 // (its skeletons on us as well: 10 gone in 2 s, live 2026-12-28)
+      if (half && withered && hp <= (B.alone ? 12 : last ? 11 : 15)) B.resting = true
+      // alone, below half: by its clock (clockMove below), no side steps of our own
+      const clock = B.alone && half && !blast
+      const dodge = clock || (half && !blast && (hd < 6 || B.resting)) ? null : skullThreat()?.dir // (at it with the sword: stay on it; hurt: run, no side steps)
       const away = { x: (bot.state.me.pos.x - m.pos.x) / (hd || 1), z: (bot.state.me.pos.z - m.pos.z) / (hd || 1) }
       const toward = { x: -away.x, z: -away.z }
       // (too close: off it on a slant, not straight back — a skull is aimed at where we are, and one fired from under 15
@@ -1272,21 +1518,24 @@ module.exports = function install (bot) {
       const slant = { x: away.x * 0.6 - away.z * 0.8 * side, z: away.z * 0.6 + away.x * 0.8 * side }
       // low: off it, out of its sight if we can, until healed (someone else has its attention)
       // (its charge takes ~10 through diamond armor: below half we go sooner)
-      if (hp <= (last ? 10 : half ? 13 : 8)) B.resting = true; else if (hp >= (last ? 14 : half ? 17 : 16)) B.resting = false
+      // (alone, its first half: right out of its sight, 50 off — it doesn't come after us there nor shoot — and back in good health)
+      const solo1 = B.alone && !half
+      if (hp <= (last ? 10 : half ? low : solo1 ? 12 : 8)) B.resting = true; else if (hp >= (last ? 14 : half ? 17 : solo1 ? 18 : 16) && !(solo1 && withered)) B.resting = false
       // nearly out of milk or apples, someone else at it: well off, out of the fight, and let them take it (live 2026-12-25:
       // the one it was after drank all 10 milk and ate 19 of 20 apples, two fights running; a fight before, dead that way)
-      const have = name => bot.state.inventory.reduce((n, it) => n + (it?.name === name ? it.count : 0), 0)
-      if (B.kit0 === undefined) B.kit0 = { milk: have('milk_bucket'), apples: have('golden_apple') } // (a fight without them from the start: not "short")
+      if (B.kit0 === undefined) B.kit0 = { milk: countOf('milk_bucket'), apples: countOf('golden_apple') } // (a fight without them from the start: not "short")
       // (by the apples; the milk only when we came without: live 2026-12-26, 40 of 49 left the fight short of milk alone,
       //  13 of 20 apples still in the bag — an apple outheals the wither effect too)
-      const short = (B.kit0.apples > 4 ? have('golden_apple') <= 4 : B.kit0.milk > 2 && have('milk_bucket') <= 2) && someoneNear(m, 40)
-      if (short !== !!B.short) { B.short = short; if (short) bot.log('boss', `우유 ${have('milk_bucket')}개, 황금 사과 ${have('golden_apple')}개 남았어요: 멀리 물러나서 다른 봇에게 맡겨요`) }
+      const short = (B.kit0.apples > 4 ? countOf('golden_apple') <= 4 : B.kit0.milk > 2 && countOf('milk_bucket') <= 2) && someoneNear(m, 40)
+      if (short !== !!B.short) { B.short = short; if (short) bot.log('boss', `우유 ${countOf('milk_bucket')}개, 황금 사과 ${countOf('golden_apple')}개 남았어요: 멀리 물러나서 다른 봇에게 맡겨요`) }
       // (its first half: on with the bow from where we are — live 2026-12-26: all five off it at 310 of 600, two arrows short
       //  of half, not one shot in 90 s while it hunted the last one down)
       if (short && half) B.resting = true
       // (below half: hurt or withered, first away from it — eat.js waits for that, 7 s at most)
       B.fleeAt = half && B.resting && W.d < 22 ? B.fleeAt || now : 0
-      const dir = dodge || (!B.ready ? (hd < 14 ? away : null) : blast ? (hd > 24 ? toward : null) : half ? null : (hd < (B.view?.r < SHOOT_FROM && !(m.health <= m.maxHealth * 0.57) && bot.dist2d(bot.state.me.pos, B.view) < 3 ? 13 : SHOOT_FROM) ? slant : hd > SHOOT_TO ? toward : null)) || (half ? null : crowded())
+      // (out of sight and not a skull from it for 8 s: walled in somewhere — up to it, no keeping off; 5 minutes back and forth, live 2026-12-28)
+      const shut = B.alone && !half && hidden && now - (m.skullAt || 0) > 8000
+      const dir = volley || shut || (B.alone && B.ready && !half && now - (m.skullAt || 0) < 3600) ? null : dodge || (!B.ready ? (hd < 14 ? away : null) : blast ? (hd > 24 ? toward : null) : half ? null : (hd < (B.view?.r < SHOOT_FROM && !(m.health <= m.maxHealth * 0.57) && bot.dist2d(bot.state.me.pos, B.view) < 3 ? 13 : B.alone ? 20 : SHOOT_FROM) ? slant : hd > SHOOT_TO ? toward : null)) || (half ? null : crowded())
       // far off (it flies about), or out of sight behind a hill (live: 21 blocks off, a hill between, the bot stood
       // still — no step toward it fitted, no line for the bow): walk toward the ground under it
       // at half it digs itself down (live: 40 blocks, through solid stone) and works its way up to us again in a minute or
@@ -1325,17 +1574,19 @@ module.exports = function install (bot) {
       B.underSaid = false
       // the wither skeletons it calls at half (three, 4.5 a hit through diamond) before the wither itself: two hits each
       // (live 2026-12-25: right past them at it, 20 → 3 in 7 s between the four of them). 8 s at a time at most
-      const ws = half && !blast && !B.resting && !dodge && W.d > 5 && [...bot.state.mobs.values()].some(x => bot.shortName(x.type) === 'wither_skeleton' && bot.dist3d(x.pos, bot.toFeet(bot.state.me.pos)) < 6 && bot.canSeeMob(x))
+      // (alone: they come after us while we run and heal — them first, whatever our health, but not as it's about to charge)
+      const ws = half && !blast && (B.alone ? hp > 5 && W.d > 3 && !clockAt(m, B, hp).go : !B.resting && !dodge && W.d > 5) && [...bot.state.mobs.values()].some(x => bot.shortName(x.type) === 'wither_skeleton' && bot.dist3d(x.pos, bot.toFeet(bot.state.me.pos)) < (B.alone ? 8 : 6) && bot.canSeeMob(x))
       if (!ws) B.wsFrom = 0; else if (now > (B.wsRest || 0)) {
         B.wsFrom = B.wsFrom || now
-        if (now - B.wsFrom < 8000) { if (bot.gotoTarget?.hunt && !bot.state.archerChase) { bot.gotoTarget = null; bot.state.nav = null }; return false }
+        if (B.alone || now - B.wsFrom < 8000) { if (bot.gotoTarget?.hunt && !bot.state.archerChase) { bot.gotoTarget = null; bot.state.nav = null }; return false }
         B.wsRest = now + 10000; B.wsFrom = 0
       }
       // (below half, not braced — no golden apple's extra on and apples to spare: off to 22+, where eat.js braces, then in;
       //  live 2026-12-25, in with the sword at 17 and nothing extra, its charge took 9.6, a skull's blast the rest)
       const unbraced = half && !blast && !((bot.state.me.effects?.get(22)?.until || 0) > now) && bot.state.inventory.reduce((n, it) => n + (it?.name === 'golden_apple' ? it.count : 0), 0) > 3
-      const charge = half && !blast && !dodge && !B.resting && !unbraced && reach > bot.REACH - 0.2
-      let walk = charge || (B.ready && !dodge && !half && !B.resting && (hd > 40 || (hd > 10 && hidden)))
+      const charge = !clock && half && !blast && !dodge && !B.resting && !unbraced && reach > bot.REACH - 0.2
+      if (clock && !volley) { clockMove(m, B, hd, reach, hp); if (B.clockAway) B.leavingAt = now } // (and the sword below, when it's in reach)
+      let walk = charge || (B.ready && !volley && !dodge && !half && !B.resting && (hd > 40 || (hd > 10 && hidden)))
       // (drawing slows us to a crawl: the bow down to get out of a skull's way; just finding our distance waits
       //  for the shot)
       if (!walk && dir && (dodge || !bot.state.bow)) {
@@ -1343,17 +1594,19 @@ module.exports = function install (bot) {
         if (stepAround([{ mob: m, d: W.d }], 'retreat', dir)) { if (bot.gotoTarget?.hunt) { bot.gotoTarget = null; bot.state.nav = null }; B.stepAt = now; if (dodge) bot.log('boss', '해골을 피해요') } else if (dir === toward && B.ready && !dodge) walk = true
       }
       // its first half, right by it: run till 20 off, no side steps (withered 16 times per 100 s within 10 blocks, live 2026-12-27)
-      B.nearRun = !half && B.ready && !B.resting && (hd < 13 || (!!B.nearRun && hd < 20))
-      const run = !dodge && (B.nearRun || (blast && W.d < (half ? 19 : BLAST_OFF) && (half || !walled)) || // (behind a hill its blast doesn't reach us)
-         (B.resting && hd < (B.short ? 46 : 28)) || (unbraced && !B.resting && hd < 21))
+      // (alone: only as its next four are about due — till then nothing comes, near or not, and there's an arrow or two in it)
+      const sk = now - (m.skullAt || 0)
+      B.nearRun = !volley && !shut && !half && B.ready && !B.resting && (B.alone ? sk > 3600 && !bot.state.bow : true) && (hd < 13 || (!!B.nearRun && hd < 20))
+      const run = !clock && !volley && !dodge && (B.nearRun || (blast && W.d < (half ? 19 : off) && (half || !walled)) || // (behind a hill its blast doesn't reach us)
+         (B.resting && hd < (B.short || (B.alone && !half) ? 46 : 28)) || (unbraced && !B.resting && hd < 21))
       if (run) B.leavingAt = now
-      if (run) { letGo(); runFrom(m, B.short ? 52 : B.nearRun ? 28 : 34, B) } else if (charge) { // right up to it, wherever it has dug itself in
+      if (run) { letGo(); runFrom(m, B.short || (B.resting && B.alone && !half) ? 52 : B.nearRun ? 28 : 34, B) } else if (charge) { // right up to it, wherever it has dug itself in
         const to = { x: m.pos.x, y: Math.round(m.pos.y), z: m.pos.z }
         if (!bot.gotoTarget || (bot.gotoTarget.hunt && bot.dist3d(B.chargeTo || to, to) > 2)) {
           B.chargeTo = to; bot.startGoto(to, { silent: true, task: true, timeoutSec: 15, yTol: 3 }); if (bot.gotoTarget) bot.gotoTarget.hunt = true
           if (now - (B.walkSaid || 0) > 10000) { B.walkSaid = now; bot.log('boss', `위더가 내려와 있어요: 칼로 달려들어요 (${W.d.toFixed(0)}블록)`) }
         }
-      } else if (walk && hidden && toView(m, B)) { /* on the way there */ } else if (walk) {
+      } else if (clock) { /* moved already */ } else if (walk && hidden && toView(m, B)) { /* on the way there */ } else if (walk) {
         if (!bot.gotoTarget) { bot.startGoto({ x: m.pos.x, z: m.pos.z }, { silent: true, task: true, timeoutSec: 15 }); if (bot.gotoTarget) { bot.gotoTarget.hunt = true; if (now - (B.walkSaid || 0) > 10000) { B.walkSaid = now; bot.log('boss', `위더 쪽으로 걸어가요 (${hd.toFixed(0)}블록${hidden ? ', 안 보여요' : ''})`) } } }
         if (bot.gotoTarget?.hunt) { bot.gotoTarget.x = m.pos.x; bot.gotoTarget.z = m.pos.z }
       } else if (bot.gotoTarget?.hunt && !half && hd <= SHOOT_TO - 2 && !hidden) { bot.gotoTarget = null; bot.state.nav = null } // (in sight, in range: stop and shoot)
@@ -1365,24 +1618,29 @@ module.exports = function install (bot) {
     // (somebody within 15 for the first 20 s, then 12: three of them, it always had one at 12–15, 2–3 minutes held at 310 of
     //  600 until the milk was gone, live 2026-12-28; within 10 it kills outright)
     const held = now - (B.holdSince || now)
-    if (blast && !half && (W.d < BLAST_OFF || someoneNear(m, held < 20000 ? 15 : 12))) {
-      B.holdSince = B.holdSince || now; holdFire = W.d < BLAST_OFF || held < (someoneNear(m, 10) ? 120000 : 45000)
+    if (blast && !half && (W.d < off || someoneNear(m, held < 20000 ? 15 : 12))) {
+      B.holdSince = B.holdSince || now; holdFire = W.d < off || held < (someoneNear(m, 10) ? 120000 : 45000)
       if (!B.holdSaid) { B.holdSaid = true; bot.log('boss', `곧 절반이라 터져요 (${Math.round(m.health)}): 다들 물러날 때까지 안 쏴요`) }
       if (holdFire && bot.state.bow) cancelBow()
     } // (45 s in all: started anew each time one came near, it held us for minutes, live 2026-12-26)
+    // alone, its first half: a volley of four at us every 5–7 s (1–2 s long), and it darts about 1.8–3.8 s after the last one. One
+    // arrow right after the volley; the next drawn while it darts and let go as it settles, or at the first skull at the latest
+    const sinceSkull = now - (m.skullAt || 0); const inIt = B.alone && !half && sinceSkull < (m.volleyOut ? 450 : 1300)
+    if (inIt && bot.state.bow?.targetId === W.id) letGo() // (not fully drawn yet: put away, and sideways at a run)
+    const notNow = !bot.state.bow && !hidden && (inIt || (B.alone && !half && sinceSkull > 3600 && sinceSkull < 8000 && hd < 13))
     // hitting: the sword when it's in reach (either half), else the bow while arrows still work
     const leaving = now - (B.leavingAt || 0) < 400
     // below half: the first hit at once, then up in the wait for the next, which lands on the way down (1.5×: 12 not 8)
-    if (half && !B.resting && !leaving && meleeOk && reach <= bot.REACH - 0.15 && now - (m.ourHitAt || 0) < 1500 && now - m.ourHitAt >= bot.HIT_EVERY_MS - 300 && !bot.state.hop && canHop()) bot.state.hop = { vy: null, y0: null, falling: false }
+    if (half && !B.resting && !leaving && meleeOk && reach <= bot.REACH - 0.15 && now - (m.ourHitAt || 0) < 1500 && now - m.ourHitAt >= bot.HIT_EVERY_MS - 300 && !bot.state.hop && (now - (m.posAt || 0) > 300 || Math.hypot(m.vel?.x || 0, m.vel?.z || 0) < 5) && canHop()) bot.state.hop = { vy: null, y0: null, falling: false }
     if (half && bot.state.hop && !bot.state.hop.falling) return true
     // (nor the sword on the hit that takes it there: it blew up on the one hitting it, live 2026-12-27)
     if (meleeOk && reach <= bot.REACH && (half || !(m.health <= m.maxHealth / 2 + 12)) && now - (m.ourHitAt || 0) >= bot.HIT_EVERY_MS) {
       if (bot.state.bow) cancelBow()
       const strong = bot.bestWeapon()
-      if (holdWeapon(strong)) { m.ourHitAt = now; m.ourHits = (m.ourHits || 0) + 1; if (bot.state.hop?.falling) m.ourCrits = (m.ourCrits || 0) + 1; bot.state.faceUntil = now + 300; hitEntity(W.id, center) }
-    } else if (!half && W.d > 16 && !B.resting && hasBow() && (bot.state.bow || (!bot.state.stepIn && !bot.state.eat && !bot.gotoTarget)) && (pestAt = pestNear())) {
+      if (holdWeapon(strong)) { m.ourHitAt = now; m.ourHits = (m.ourHits || 0) + 1; if (bot.state.hop?.falling) m.ourCrits = (m.ourCrits || 0) + 1; bot.state.faceUntil = now + 300; hitEntity(W.id, body) }
+    } else if (!half && !notNow && W.d > 16 && !B.resting && hasBow() && (bot.state.bow || (!bot.state.stepIn && !bot.state.eat && !bot.gotoTarget)) && (pestAt = pestNear())) {
       bowStep(pestAt.id, pestAt.mob)
-    } else if (!half && hasBow() && !hidden && (W.d <= 38 || (bot.state.bow && W.d <= 42)) && !B.resting && !holdFire && !leaving && (bot.state.bow || (!bot.state.stepIn && !bot.state.eat && !bot.gotoTarget))) { // (not while stepping: the draw would slow us)
+    } else if (notNow) { /* sideways at a walk till it's over */ } else if (!half && hasBow() && !hidden && (W.d <= 38 || (bot.state.bow && W.d <= 42)) && !B.resting && !holdFire && !leaving && (bot.state.bow || (!bot.state.stepIn && !bot.state.eat && !bot.gotoTarget))) { // (not while stepping: the draw would slow us)
       bowStep(W.id, witherAim(m))
     } else if (bot.state.bow && (half || hidden || W.d > 42)) cancelBow() // (too far: walk in instead, faster without the draw)
     return true
@@ -1568,5 +1826,5 @@ module.exports = function install (bot) {
     })
   }
 
-  return { arrowCount, bowSlot, closeInvScreen, finishOffhand, finishWeaponMove, fireballTick, guardRange, guardTick, hasBow, hasShieldOff, hitEntity, holdWeapon, hopTick, huntOrderText, huntRadius, mobOnUs, onMobGone, onMobHurt, shieldTick, skullComing, startHuntOrder }
+  return { arrowCount, bowSlot, closeInvScreen, finishOffhand, finishWeaponMove, fireballTick, guardRange, guardTick, hasBow, hasShieldOff, hitEntity, holdWeapon, hopTick, huntOrderText, huntRadius, lull, mobOnUs, onMobGone, onMobHurt, resupplyAfterDeath, shieldTick, skullComing, startHuntOrder, strafeTick }
 }

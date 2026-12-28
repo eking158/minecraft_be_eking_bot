@@ -75,8 +75,18 @@ module.exports = function install (bot) {
     const boss = bot.state.boss
     // (withered with health for a charge (9.6) and to spare: the milk where we stand — live 2026-12-27, 28 fights: the effect
     //  took 2549 in the second halves, 1828 of it with milk in the bag; charges 563)
+    // (alone, below half: tasks/combat.js clockMove goes by its clock. Nothing eaten or drunk till we're out of its charge's
+    //  reach — live 2026-12-28, a milk and an apple on the way out: charged at 9–11 blocks, 9.6 each time)
+    if (boss?.half && boss.alone && boss.due != null && boss.d < 18.5 && hp > 2.5 && !(hp <= 8 && boss.due > 2)) return false
+    // (on our way to the supply chest: on, there's plenty there — live 2026-12-28, four milks on one trip)
+    if (boss && bot.state.chestTask && hp > 6) return false
+    // (alone against a wither: only in the lull after its four skulls — eating slows us to where the next ones hit; drunk any
+    //  time, the next four hit us drinking, and so on until all ten milks were gone, live 2026-12-28)
+    if (boss?.alone && hp > 4 && !bot.lull()) return false
+    // (and the milk before an apple: an apple is 8 or so, the effect takes 1 a second for 40 s — dead with 8 milk in the bag, same day)
+    if (boss?.alone && hp >= 3 && hasEffect(EFFECT.wither) && healWith('milk_bucket', '시듦에 걸렸어요')) return true
     if (boss?.half && hp > 11 && hasEffect(EFFECT.wither) && !hasEffect(EFFECT.regeneration) && healWith('milk_bucket', '시듦에 걸렸어요')) return true
-    if (hp > (hasEffect(EFFECT.wither) ? 4 : 2) && boss?.half && boss.d < 22 && Date.now() - (boss.fleeAt || Date.now()) < (hasEffect(EFFECT.wither) ? 3000 : 7000) /* (withered: 1 health a second for the wait) */) return false
+    if (hp > (hasEffect(EFFECT.wither) ? 4 : 2) && boss?.half && boss.d < (boss.alone ? 19 : 22) && Date.now() - (boss.fleeAt || Date.now()) < (hasEffect(EFFECT.wither) ? 3000 : 7000) /* (withered: 1 health a second for the wait) */) return false
     // still going down for all that (live: an apple's regeneration on, the wither effect taking 1 a second, 7 → 1 in
     // 8s and no second apple): what we lost in the last few seconds, and the steady 1-point ticks of the effect
     const now = Date.now()
@@ -114,7 +124,7 @@ module.exports = function install (bot) {
   // (not with it far off or deep underground: it can't charge from there — live 2026-12-25, 75 apples gone waiting on it)
   function braceCheck () {
     const boss = bot.state.boss
-    if (!boss || !boss.ready || (!boss.half && apples() <= 8) || boss.d < 20 || boss.d > 45 || bot.state.eat || bot.state.dead || hasEffect(EFFECT.absorption) || bot.skullComing()) return false // (withered too: that's most of a fight — live 2026-12-25, charged at 19 with no extra and dead 3 s later)
+    if (!boss || !boss.ready || (!boss.half && (boss.alone ? !boss.nearHalf : apples() <= 8)) || (boss.d < 20 && !(boss.alone && boss.nearHalf && !boss.half)) || boss.d > 45 || bot.state.eat || bot.state.dead || hasEffect(EFFECT.absorption) || bot.skullComing() || !bot.lull()) return false // (withered too: that's most of a fight — live 2026-12-25, charged at 19 with no extra and dead 3 s later)
     if (Date.now() < Math.max(bot.state.healAt || 0, bot.state.eatCooldownUntil, bot.state.braceAt || 0)) return false
     if (apples() <= 3) return false
     bot.state.braceAt = Date.now() + 8000 // (the effect's packet may be late: not two in a row)
@@ -124,7 +134,7 @@ module.exports = function install (bot) {
   // fights of 6 minutes at 11 hunger, 16 steaks in the bag, none ever eaten — the fight never let us)
   function feedCheck () {
     const boss = bot.state.boss
-    if (!boss || boss.d < 18 || bot.state.eat || bot.state.dead || (bot.state.me.hunger ?? 20) >= 18 || bot.skullComing()) return false
+    if (!boss || boss.d < 18 || bot.state.eat || bot.state.dead || (bot.state.me.hunger ?? 20) >= 18 || bot.skullComing() || !bot.lull()) return false
     if (Date.now() < Math.max(bot.state.healAt || 0, bot.state.eatCooldownUntil, bot.state.feedAt || 0) || bot.mobOnUs()) return false
     if (!bot.state.inventory.some(it => it && bot.FOOD.has(it.name) && !bot.FOOD.get(it.name).risky)) return false
     bot.state.feedAt = Date.now() + 4000
@@ -199,6 +209,7 @@ module.exports = function install (bot) {
       })
       bot.state.selectedSlot = slot
     }
+    bot.state.bow = null // (another item in hand: a draw under way is over — kept, it "let go" an undrawn bow afterwards, live 2026-12-28)
     bot.state.eat = {
       reason, reply, slot, food, method, forced: !!only, raw: item.raw, startTick: bot.state.tick, flagSent: false, step: 'wait',
       startCount: item.count, startHunger: bot.state.me.hunger, resyncs: 0
@@ -273,7 +284,7 @@ module.exports = function install (bot) {
         return
       }
       // (running from a creeper: away first — live 2026-12-27: stopped for milk, it caught up: 13 → 3 and off a cliff)
-      if (bot.state.flee && (bot.state.me.health ?? 20) > 5) return
+      if (bot.state.flee && (bot.state.me.health ?? 20) > (bot.state.boss?.alone ? 8 : 5)) return
       if (healCheck() || braceCheck() || feedCheck()) return
       const ae = bot.data.settings.autoEat
       if (ae.enabled && bot.state.me.hunger != null && bot.state.me.hunger <= ae.below && Date.now() >= bot.state.eatCooldownUntil) {

@@ -365,7 +365,10 @@ if (!Number.isFinite(data.settings.combat.huntBelow)) data.settings.combat.huntB
 if (!['melee', 'ranged'].includes(data.settings.combat.style)) data.settings.combat.style = 'melee' // preferred fighting style
 if (!Number.isFinite(data.settings.combat.range)) data.settings.combat.range = 4 // only mobs this close are dealt with (asked for: never gone after)
 if (!Number.isFinite(data.settings.combat.huntRadius)) data.settings.combat.huntRadius = 32 // !hunt: round the spot it was given
-if (!['tunnel', 'bunker'].includes(data.settings.combat.witherTactic)) data.settings.combat.witherTactic = 'tunnel' // !combat wither: how we shelter from a wither
+// !combat wither: how we fight one. 'open' since 2026-12-28 — every wither beaten was beaten in the open, none from a tunnel;
+// 'tunnel' was written here as the default before, so it's changed over once
+if (!data.settings.combat.witherOpen) { data.settings.combat.witherOpen = true; if (data.settings.combat.witherTactic !== 'bunker') data.settings.combat.witherTactic = 'open' }
+if (!['open', 'tunnel', 'bunker'].includes(data.settings.combat.witherTactic)) data.settings.combat.witherTactic = 'open'
 if (data.settings.combat.shieldHit === undefined) data.settings.combat.shieldHit = true // keep the shield up while hitting (live: 3 hits instead of 5 against 12 mobs, the hits still land)
 if (data.settings.combat.shield === undefined) data.settings.combat.shield = true // hold a shield in the left hand and block // hunt animals only with this much food or less
 // going back for our things after dying: on/off and which items count as worth it (parts of item ids; '인챈트' = anything enchanted)
@@ -933,6 +936,8 @@ async function start () {
     get MANAGED () { return MANAGED },
     get MELEE_TARGETS () { return MELEE_TARGETS },
     get mobLabel () { return mobLabel },
+    get lull () { return lull },
+    get resupplyAfterDeath () { return resupplyAfterDeath }, // (test/chest-test.js)
     get mobOnUs () { return mobOnUs },
     get skullComing () { return skullComing },
     get moveSummary () { return moveSummary },
@@ -1187,6 +1192,8 @@ async function start () {
     const now = Date.now()
     const last = e.posAt || e.seenAddAt // (the first move: from where it appeared)
     if (e.pos0 && now - e.at0 > 120) { const dt = (now - e.at0) / 1000; e.vel = { x: ((x ?? e.pos.x) - e.pos0.x) / dt, y: ((y ?? e.pos.y) - e.pos0.y) / dt, z: ((z ?? e.pos.z) - e.pos0.z) / dt } } else if (e.pos0 && e.vel) { /* (the server's own, until we've seen it fly a while) */ } else if (last && now - last > 20 && now - last < 1000) { const dt = (now - last) / 1000; e.vel = { x: ((x ?? e.pos.x) - e.pos.x) / dt, y: ((y ?? e.pos.y) - e.pos.y) / dt, z: ((z ?? e.pos.z) - e.pos.z) / dt } }
+    // a wither charging (below half it does so by the clock: tasks/combat.js clockMove)
+    if (/wither$/.test(e.type || '') && e.vel && now - (e.dashAt || 0) > 2000 && Math.hypot(e.vel.x, e.vel.y, e.vel.z) > 27) { e.dashAt = now; e.volley = 0; if (state.boss?.half) log('boss', `위더 돌진 (${dist3d(e.pos, state.me.pos).toFixed(0)}블록)`) }
     e.posAt = now
     if (x !== undefined) e.pos.x = x
     if (y !== undefined) e.pos.y = y
@@ -1557,6 +1564,7 @@ async function start () {
     if (state.recover && state.deathLoot) state.deathLoot.onRecover = true // (died going back for our things: see startRecover)
     state.dead = true
     state.deadSince = Date.now()
+    state.witherDied = state.witherHunt && Date.now() - state.witherHunt.lastSeen < 15000 && state.me.pos ? { pos: state.witherHunt.lastPos, dim: state.world?.dimension, at: Date.now() } : state.witherDied
     state.witherFight = null // (a wither shelter back where we died is no use)
     state.respawnTries = 0
     state.eat = null
@@ -1597,6 +1605,7 @@ async function start () {
     notify('다시 살아났어요!')
     setTimeout(() => { // give the spawn area's chunks a moment to arrive
       if (state.dead || !state.me.pos) return
+      if (resupplyAfterDeath()) return // (in a wither fight, with a supply chest: a new kit first — bare-handed to our things, it's waiting there)
       const ej = state.explore?.dead ? state.explore.job : null // (exploring, waiting for us to come back)
       // died working on the nether road with nothing left to work or fight with: the supply chests first, then back
       // for our things (asked for) — the road's own loop does the supplying and starts the recovery after it
@@ -1686,7 +1695,7 @@ async function start () {
     fishHookAdded(id, p)
     // things that fly straight (wither skulls, fireballs): where it set off, for its speed over the whole way — from one
     // packet to the next the timing jitters (skulls coming at us were taken for misses, and not stepped from)
-    if (/wither_skull/.test(p.entity_type)) for (const w of state.mobs.values()) if (/wither$/.test(w.type || '') && w.pos && dist3d(w.pos, p.position) < 5) { w.skullAt = Date.now(); if (/dangerous/.test(p.entity_type)) { w.blueAt = w.skullAt; w.blacks = 0 } else w.blacks = (w.blacks || 0) + 1 } // (when it last fired one; the blue one ends a volley, after three black)
+    if (/wither_skull/.test(p.entity_type)) for (const w of state.mobs.values()) if (/wither$/.test(w.type || '') && w.pos && dist3d(w.pos, p.position) < 5) { if (Date.now() - (w.skullAt || 0) > 2000) { w.volley = (w.volley || 0) + 1; w.inVolley = 0 } w.inVolley = (w.inVolley || 0) + 1; w.volleyOut = /dangerous/.test(p.entity_type) && w.inVolley >= 3; /* (its first half: a blue one ends it — now and then one begins it too) */ w.skullAt = Date.now(); if (/dangerous/.test(p.entity_type)) { w.blueAt = w.skullAt; w.blacks = 0 } else w.blacks = (w.blacks || 0) + 1 } // (when it last fired one; the blue one ends a volley, after three black)
     if (/skull|fireball/.test(p.entity_type)) { const e = state.mobs.get(id); e.pos0 = { ...p.position }; e.at0 = Date.now(); const v = p.velocity; if (v && Math.hypot(v.x, v.y, v.z) > 0.05) e.vel = { x: v.x * 20, y: v.y * 20, z: v.z * 20 } }
     noteMobProps(state.mobs.get(id), p.properties)
     if (/wither(?!_skeleton)/.test(p.entity_type) && state.me.pos) log('boss', `나타남: ${p.entity_type} (${fmt(p.position)}, ${dist3d(p.position, state.me.pos).toFixed(1)}블록)`) // (the wither and its skulls)
@@ -1743,7 +1752,7 @@ async function start () {
     // a big correction while walking: we weren't where we thought (that's how we slip off edges). Stand still a
     // moment and plan again from where the server says we are
     if (kind === 'correction' && off >= 1.5 && (gotoTarget || followTarget) && !state.place) {
-      state.nav = null; state.holdUntil = Date.now() + 500
+      state.nav = null; state.holdUntil = Date.now() + (state.boss ? 100 : 500) // (a wither's blasts throw us about: on at once)
     }
     // small corrections are normal while walking (server physics vs our estimate); only log big jumps
     if (off >= 2 && Date.now() - state.moveDiag.lastLogAt > 3000) {
@@ -2095,7 +2104,7 @@ async function start () {
   state.roam = null // { anchor, nextAt }
   function combatOn () { return !!data.settings.combat?.enabled }
 
-  const { arrowCount, bowSlot, closeInvScreen, finishOffhand, finishWeaponMove, fireballTick, guardRange, guardTick, hasBow, hasShieldOff, hitEntity, holdWeapon, hopTick, huntOrderText, huntRadius, mobOnUs, onMobGone, onMobHurt, shieldTick, skullComing, startHuntOrder } = require('./tasks/combat')(bot)
+  const { arrowCount, bowSlot, closeInvScreen, finishOffhand, finishWeaponMove, fireballTick, guardRange, guardTick, hasBow, hasShieldOff, hitEntity, holdWeapon, hopTick, huntOrderText, huntRadius, lull, mobOnUs, onMobGone, onMobHurt, resupplyAfterDeath, shieldTick, skullComing, startHuntOrder, strafeTick } = require('./tasks/combat')(bot)
 
   const { RecoverJob, lootText, noteDeathLoot, noteValuables, recoverDied, startRecover } = require('./tasks/recover')(bot)
 
@@ -2550,7 +2559,7 @@ async function start () {
     runEvery(TASK_TICKS)
     if (state.tick % 20n === 5n) checkStuck(!!(target && (aim || climb || navInfo)) && !state.eat, !!(gotoTarget || followTarget) && !state.dead) // (not target: it's null for a moment after a pull-back)
     if (!aim) {
-      if (state.sprinting && !(state.stepIn?.quick && forward)) { inputs.push('stop_sprinting'); state.sprinting = false }
+      if (state.sprinting && !(state.stepIn?.quick && forward) && !state.strafing?.run) { inputs.push('stop_sprinting'); state.sprinting = false }
       if (state.swimming) { inputs.push('stop_swimming'); state.swimming = false }
       // standing still in deep water, or on the bottom with our head under: keep paddling up so we don't drown
       const fy = Math.floor(toFeet(me.pos).y + 0.05); const bx = Math.floor(me.pos.x); const bz = Math.floor(me.pos.z)
@@ -2577,6 +2586,10 @@ async function start () {
     }
     if (placeJump) inputs.push('jump_down', 'jumping', 'want_up', ...(placeJump === 'start' ? ['start_jumping'] : []))
     if (forward) { move = { x: 0, z: 1 }; inputs.push('up') }
+    // (drawing the bow or drinking with a wither after us: sideways meanwhile)
+    const slide = !owner && !flee && !clipped && !state.dead && !target && !aim && !(state.holdUntil > Date.now()) ? strafeTick(inputs) : (state.strafing = null)
+    if (slide?.side) { move = { x: slide.side, z: 0 }; inputs.push(slide.side > 0 ? 'left' : 'right') }
+    if (slide?.run) { move = { x: 0, z: 1 }; if (!state.sprinting) inputs.push('start_sprinting'); inputs.push('up', 'sprint_down', 'sprinting'); state.sprinting = true }
     state.sentRot = { yaw: me.yaw, pitch: me.pitch } // (which way the server has us facing: bowStep lets go only once the aim is there)
     client.queue('player_auth_input', {
       pitch: me.pitch,
