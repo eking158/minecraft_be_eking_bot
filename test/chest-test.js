@@ -145,6 +145,13 @@ const count = (arr, n) => arr.reduce((a, it) => a + (nameOf(it) === n ? it.count
       await m.waitFor(() => m.logs.slice(n).some(l => l.includes('상자 정리 끝')), 25000); await m.wait(200)
       check('… dead on the way to it: the kit all the same', gear.every(g => box.every(it => nameOf(it) !== g)), `left in the chest: ${box.map(nameOf).filter(Boolean).join(' ')}`)
     }
+    { // the wither in sight as we go there bare-handed, out of sight once we've the kit: back to it all the same (live 2026-12-29)
+      box = Array(27).fill(EMPTY); gear.forEach((n, i) => { box[i] = item(n, 1) }); box[10] = item('golden_apple', 40); inv = Array(36).fill(EMPTY); send(); await m.wait(200); const n = m.logs.length
+      m.botState().witherDied = { pos: { x: -14.5, y: 72, z: 14.5 }, dim: 'overworld', at: Date.now() }; global.__botKit.resupplyAfterDeath(); await m.wait(400); const seen = m.botState().mobs.size
+      m.client.emit('remove_entity', { entity_id_self: -990n }); await m.waitFor(() => m.logs.slice(n).some(l => l.includes('보급 끝')), 25000); await m.wait(600)
+      check('… it in sight on the way, gone by then: back to where it was', seen > 0 && !!m.botState().witherHunt && m.logs.slice(n).some(l => l.includes('마지막으로 본 곳으로 가요')), `in sight ${seen}, hunt ${!!m.botState().witherHunt}`)
+      m.client.emit('add_entity', { runtime_id: 990n, unique_id: -990n, entity_type: 'minecraft:wither', position: { x: -14.5, y: 72, z: 70.5 }, metadata: [] }); hp(990n, 600); await m.wait(300)
+    }
     await rekit(false); check('… and no weapon in there: not back to it', !m.botState().witherHunt && m.logs.some(l => l.includes('무기가 상자에 없어서')), `hunt ${!!m.botState().witherHunt}`)
     { // two supply chests: the gear in one, milk and apples in the other
       await ask('!chest untake 통 torch', ['빼기']); await ask('!chest take 통 golden_apple 20', ['빼기']); await ask('!chest take 통 milk_bucket 5', ['빼기'])

@@ -47,6 +47,8 @@ module.exports = function install (bot) {
   // first. Checked every tick from checkEat; while eating/drinking nothing else (fighting holds off, like eating).
   const hasEffect = id => (bot.state.me.effects?.get(id)?.until || 0) > Date.now()
   const EFFECT = { regeneration: 10, poison: 19, wither: 20, absorption: 22 }
+  // a golden apple's extra health still on: the effect stays for its 2 minutes when that's long gone (live 2026-12-29)
+  const braced = () => hasEffect(EFFECT.absorption) && !(bot.state.me.absorption < 2)
   function haveSomewhere (name) { return bot.state.inventory.findIndex(it => it?.name === name) }
   function healWith (name, why) {
     const i = haveSomewhere(name)
@@ -77,7 +79,10 @@ module.exports = function install (bot) {
     //  took 2549 in the second halves, 1828 of it with milk in the bag; charges 563)
     // (alone, below half: tasks/combat.js clockMove goes by its clock. Nothing eaten or drunk till we're out of its charge's
     //  reach — live 2026-12-28, a milk and an apple on the way out: charged at 9–11 blocks, 9.6 each time)
-    if (boss?.half && boss.alone && boss.due != null && boss.d < 18.5 && hp > 2.5 && !(hp <= 8 && boss.due > 2)) return false
+    // (withered and at 12 or less: there's time for the milk and to get out of its reach after it — it cost us 12 → 8 each time,
+    //  live 2026-12-28, seven of seven deaths with milk in the bag)
+    const milkNow = !!boss && hp <= 12 && hasEffect(EFFECT.wither) && boss.due > 2 + Math.max(0, 18.5 - boss.d) / 5
+    if (boss?.half && boss.alone && boss.due != null && boss.d < 18.5 && hp > 2.5 && !(hp <= 8 && boss.due > 2) && !milkNow) return false
     // (on our way to the supply chest: on, there's plenty there — live 2026-12-28, four milks on one trip)
     if (boss && bot.state.chestTask && hp > 6) return false
     // (alone against a wither: only in the lull after its four skulls — eating slows us to where the next ones hit; drunk any
@@ -103,7 +108,7 @@ module.exports = function install (bot) {
     }
     // a wither below half close by, us low: an apple before the milk — its 4 extra take the charge that comes while we
     // drink (live 2026-12-25: milk at 9.6 and at 12.5 health, 14–16 blocks off, charged for 9.6, dead)
-    if (hp != null && hp <= 15 && boss?.half && boss.d < 22 && !hasEffect(EFFECT.absorption) && healWith('golden_apple', '위더가 가까워요')) return true
+    if (hp != null && hp <= 15 && boss?.half && boss.d < 22 && !braced() && healWith('golden_apple', '위더가 가까워요')) return true
     // (an apple's regeneration going and health above 12: it outheals the wither effect — keep the milk for later; live
     //  2026-12-25, all five drank all 10 in a night fight, each a few seconds before the next skull)
     const saveMilk = hasEffect(EFFECT.regeneration) && hp != null && hp > 12 // (not "falling": the effect alone takes 1 a second, so that is always true)
@@ -124,7 +129,7 @@ module.exports = function install (bot) {
   // (not with it far off or deep underground: it can't charge from there — live 2026-12-25, 75 apples gone waiting on it)
   function braceCheck () {
     const boss = bot.state.boss
-    if (!boss || !boss.ready || (!boss.half && (boss.alone ? !boss.nearHalf : apples() <= 8)) || (boss.d < 20 && !(boss.alone && boss.nearHalf && !boss.half)) || boss.d > 45 || bot.state.eat || bot.state.dead || hasEffect(EFFECT.absorption) || bot.skullComing() || !bot.lull()) return false // (withered too: that's most of a fight — live 2026-12-25, charged at 19 with no extra and dead 3 s later)
+    if (!boss || !boss.ready || (!boss.half && (boss.alone ? !boss.nearHalf : apples() <= 8)) || (boss.d < 20 && !(boss.alone && boss.nearHalf && !boss.half)) || boss.d > 45 || bot.state.eat || bot.state.dead || braced() || bot.skullComing() || !bot.lull()) return false // (withered too: that's most of a fight — live 2026-12-25, charged at 19 with no extra and dead 3 s later)
     if (Date.now() < Math.max(bot.state.healAt || 0, bot.state.eatCooldownUntil, bot.state.braceAt || 0)) return false
     if (apples() <= 3) return false
     bot.state.braceAt = Date.now() + 8000 // (the effect's packet may be late: not two in a row)

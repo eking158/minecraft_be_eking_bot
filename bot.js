@@ -1393,6 +1393,7 @@ async function start () {
         state.me.health = a.current; state.me.maxHealth = a.max
         if (a.current <= 0) onDeath(); else if (state.dead && state.respawnRequestedAt) onAlive()
       }
+      if (a.name === 'minecraft:absorption') { state.me.absorption = a.current }
       if (a.name === 'minecraft:player.hunger') { state.me.hunger = a.current; onHungerChanged() }
     }
   })

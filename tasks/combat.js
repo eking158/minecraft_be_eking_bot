@@ -731,9 +731,13 @@ module.exports = function install (bot) {
     const me = bot.state.me.pos
     return (byHole(B, to) ? 14 : 0) + (byHole(B, { x: (me.x + to.x) / 2, z: (me.z + to.z) / 2 }) ? 14 : 0)
   }
+  // water there (the top of the ground at x, z): we get along at 2 blocks/s in it. A crater below sea level fills up — 7 of 20
+  // deaths alone against it were at water level, where 9% of the fight was; 6 s on one spot as it charged (live 2026-12-29)
+  const wetAt = (x, z) => { const y = bot.surfaceFeet(Math.floor(x), Math.floor(z)); return y != null && /water/.test(bot.blockInfo(Math.floor(x), y - 1, Math.floor(z))?.name || '') }
+  const wetRound = p => [[0, 0], [2, 0], [-2, 0], [0, 2], [0, -2]].filter(([dx, dz]) => wetAt(p.x + dx, p.z + dz)).length >= 2
   // go to the best of these spots (the first we can start for); each { x, z, cost }
   function goBest (list) {
-    for (const to of list) { const y = bot.surfaceFeet(Math.floor(to.x), Math.floor(to.z)); if (y != null && nearEdge(to.x, to.z, y)) to.cost += 12 }
+    for (const to of list) { const y = bot.surfaceFeet(Math.floor(to.x), Math.floor(to.z)); if (y != null && nearEdge(to.x, to.z, y)) to.cost += 12; if (wetAt(to.x, to.z)) to.cost += 25 }
     for (const to of list.sort((a, b) => a.cost - b.cost).slice(0, 4)) {
       if (bot.state.stepIn) bot.state.stepIn = null
       bot.gotoTarget = null; bot.state.nav = null
@@ -815,10 +819,15 @@ module.exports = function install (bot) {
     if (now - (B.ranAt || 0) < 1000 && bot.gotoTarget?.hunt) return
     if (bot.dist2d(me, m.pos) >= far - 2) return
     const a0 = Math.atan2(me.z - m.pos.z, me.x - m.pos.x)
+    // a second at a run and hardly anywhere (a crater, a wall, water: the spot straight off it can't be walked to): for 4 s
+    // where the ground lets us go instead (live 2026-12-28: at 12 health and less, 41 of 198 times it took over 10 s to get 18
+    // blocks off, once back and forth in a pit for 14 s, 17 → 1 — then a blast and the fall after it)
+    if (m.health !== 0 && B.ranFrom && now - B.ranAt >= 900 && now - B.ranAt < 1600 && !bot.state.eat && bot.dist2d(me, B.ranFrom) < 3) B.slowAt = now
+    if (now - (B.slowAt || 0) < 4000) { const to = walkOut(m, far, B); if (to) { B.ranAt = now; B.ranFrom = { ...me }; B.ranTo = Math.atan2(to.z - me.z, to.x - me.x); return } }
     // straight off it; bent toward where the fight began when that leads too far away
     // no way through where the last run went (a second on and still here: in a crater the server kept putting us back at the same
     // spot, the same way tried ten times over, till it blew up — two of two, live 2026-12-28): another way, for 8 s
-    // (only then: the ways it adds lead past the wither — in the fight, 12 of 101 charges found us within 18 blocks, 7 of 187 without it)
+    // (only then: the ways it adds lead past the wither; in the fight walkOut, above, does this)
     if (m.health === 0 && B.ranFrom && now - B.ranAt >= 900 && now - B.ranAt < 1600 && !bot.state.eat && bot.dist2d(me, B.ranFrom) < 1.2) B.noWay = [...(B.noWay || []), { a: B.ranTo, at: now }]
     B.noWay = (B.noWay || []).filter(w => now - w.at < 8000)
     const list = [0, 0.5, -0.5, 1, -1, 1.5, -1.5, ...(B.noWay.length ? [2.2, -2.2, 3.1] : [])].map(turn => {
@@ -826,6 +835,24 @@ module.exports = function install (bot) {
       return { ...to, a, cost: Math.abs(turn) * 8 + offHome(B, to) + holeCost(B, to) + (B.noWay.some(w => Math.cos(w.a - a) > 0.75) ? 150 : 0) }
     })
     const to = goBest(list); if (to) { B.ranAt = now; B.ranFrom = { ...me }; B.ranTo = to.a }
+  }
+  // of all we can walk to from here, the spot that gets us off it in the fewest steps (not round it to its other side)
+  function walkOut (m, far, B) {
+    const me = bot.state.me.pos; const r = bot.state.pf?.reach(bot.toFeet(me), 1500, { full: true }); if (!r) return null
+    const hd = bot.dist2d(me, m.pos) || 1; const ux = (me.x - m.pos.x) / hd; const uz = (me.z - m.pos.z) / hd; let best = null
+    for (const n of r.nodes) {
+      const x = n.x + 0.5; const z = n.z + 0.5; const d = Math.hypot(x - m.pos.x, z - m.pos.z); if (d < hd + 3) continue
+      const side = ((x - m.pos.x) * ux + (z - m.pos.z) * uz) / d
+      const cost = n.d - 2 * Math.min(d, far) + (side < -0.2 ? 15 : 0) + (byHole(B, { x, z }) ? 14 : 0) + nearBase({ x, z }) * 0.5
+      if (!best || cost < best.cost) best = { x, y: n.y, z, cost, d }
+    }
+    if (!best) return null
+    bot.gotoTarget = null; bot.state.nav = null; bot.state.stepIn = null
+    bot.startGoto({ x: best.x, y: best.y, z: best.z }, { silent: true, task: true, timeoutSec: 12, yTol: 1 })
+    if (!bot.gotoTarget) return null
+    bot.gotoTarget.hunt = true
+    if (Date.now() - (B.outSaid || 0) > 8000) { B.outSaid = Date.now(); bot.log('boss', `길이 막혀서 걸어갈 수 있는 쪽으로 물러나요 (${hd.toFixed(0)} → ${best.d.toFixed(0)}블록)`) }
+    return best
   }
   // out of sight behind a hill: to a spot 24–30 off it that has it in view (live 2026-12-26: straight toward it, then off
   // it again at 19 for the blast coming, back and forth for 5 minutes without a shot). false: none
@@ -872,7 +899,10 @@ module.exports = function install (bot) {
   }
   function clockMove (m, B, hd, reach, hp) {
     const { p, due, go } = clockAt(m, B, hp)
-    const hit = !B.resting && hp > 12 && p > 0.4 && !go
+    // over water (or we're in some): not in after it — off it on dry land, it comes to us; 40 s of that at most
+    const wet = reach > bot.REACH - 0.5 && (wetRound(m.pos) || !!bot.state.pf?.isWater(Math.floor(bot.state.me.pos.x), Math.floor(bot.toFeet(bot.state.me.pos).y + 0.05), Math.floor(bot.state.me.pos.z)))
+    if (!wet) B.wetSince = 0; else if (!B.wetSince) { B.wetSince = Date.now(); if (Date.now() - (B.wetSaid || 0) > 20000) { B.wetSaid = Date.now(); bot.log('boss', '위더가 물 위에 있어요: 마른 땅에서 기다려요') } }
+    const hit = !B.resting && hp > (m.health <= 8 ? 6 : 12) && p > 0.4 && !go && !(wet && Date.now() - B.wetSince < 40000)
     B.clockAway = !hit
     if (hit) {
       const to = { x: m.pos.x, y: Math.round(m.pos.y), z: m.pos.z }
@@ -882,7 +912,9 @@ module.exports = function install (bot) {
       B.going = true; return
     }
     if (B.going) { B.going = false; if (bot.gotoTarget?.hunt) { bot.gotoTarget = null; bot.state.nav = null }; B.ranAt = 0; B.circleTo = null }
-    if (B.resting) { if (hd < 30) runFrom(m, 36, B); else if (bot.gotoTarget?.hunt) { bot.gotoTarget = null; bot.state.nav = null } } else if (hd > 26 && p > 20) runTo(m, 23); else if (hd < 20) runFrom(m, 23, B); else if (bot.gotoTarget?.hunt) { bot.gotoTarget = null; bot.state.nav = null }
+    // (to heal: well off it — aiming at 36 we were 20 off as a rule, withered again before we'd healed, and half of all its charges
+    //  met us at 12 health or less: 12 of the 15 deaths in 866 of them, live 2026-12-28)
+    if (B.resting) { if (hd < 44) runFrom(m, 52, B); else if (bot.gotoTarget?.hunt) { bot.gotoTarget = null; bot.state.nav = null } } else if (hd > 26 && p > 20) runTo(m, 23); else if (hd < 20) runFrom(m, 23, B); else if (bot.gotoTarget?.hunt) { bot.gotoTarget = null; bot.state.nav = null }
   }
   // toward it, to `at` blocks from it (it went off, or never saw us)
   function runTo (m, at) {
@@ -895,7 +927,7 @@ module.exports = function install (bot) {
   function circle (m, B) {
     const now = Date.now(); const me = bot.state.me.pos
     if (bot.gotoTarget?.hunt && B.circleTo && bot.dist2d(me, B.circleTo) > 3 && now - B.circledAt < 2500) return true
-    const a0 = Math.atan2(me.z - m.pos.z, me.x - m.pos.x); const lo = B.half ? 24 : 23 // (below half we only do this while resting or waiting: further off)
+    const a0 = Math.atan2(me.z - m.pos.z, me.x - m.pos.x); const lo = B.half ? (B.alone && B.resting ? 40 : 24) : 23 // (below half we only do this while resting or waiting: further off)
     const r = Math.max(lo, Math.min(lo + 8, bot.dist2d(me, m.pos)))
     B.side = B.side || (Math.random() < 0.5 ? 1 : -1)
     const list = [0.7, 0.45, -0.7].map(t => {
@@ -1067,10 +1099,10 @@ module.exports = function install (bot) {
       cols.set(key, v); return v
     }
     const me = bot.state.me.pos; const rate = (ci, ck) => {
-      const L = []; let bad = 0; let n = 0
-      for (let di = -4; di <= 4; di++) for (let dk = -4; dk <= 4; dk++) if (di * di + dk * dk <= 20) { n++; const v = col(ci + di, ck + dk); if (!v) return null; L.push(v.y); if (v.tree) bad += 1; if (v.wet) bad += 1 }
+      const L = []; L.wet = 0; let bad = 0; let n = 0 // (water twice as bad as a tree)
+      for (let di = -4; di <= 4; di++) for (let dk = -4; dk <= 4; dk++) if (di * di + dk * dk <= 20) { n++; const v = col(ci + di, ck + dk); if (!v) return null; L.push(v.y); if (v.tree) bad += 1; if (v.wet) { bad += 1; L.wet++ } }
       const mid = [...L].sort((a, b) => a - b)[L.length >> 1]
-      return L.reduce((a, y) => a + Math.min(12, Math.abs(y - mid)), 0) / n + 30 * bad / n
+      return L.reduce((a, y) => a + Math.min(12, Math.abs(y - mid)), 0) / n + 30 * bad / n + 30 * L.wet / n
     }
     const ci = Math.round(me.x / G); const ck = Math.round(me.z / G); const here = rate(ci, ck); let best = null; const S = supplyChests()
     for (let di = -14; di <= 14; di++) for (let dk = -14; dk <= 14; dk++) {
@@ -1182,6 +1214,9 @@ module.exports = function install (bot) {
     }
     // nothing to fight it with (dead in it, and no weapon in the supply chest): not to it, nor after it
     if (!meleeOk && !hasBow()) {
+      // (on our way to the chest for a new kit, it in sight: back to it after that — live 2026-12-29, two fights ended there, the
+      //  bot at its chest in a new kit for 8 minutes, the wither 40 blocks off)
+      if (bot.state.chestTask?.wither && bot.state.witherHunt) { bot.state.witherHunt = { lastPos: { ...W.mob.pos }, lastSeen: Date.now(), lastD: 96 }; return true }
       if (bot.gotoTarget?.hunt) { bot.gotoTarget = null; bot.state.nav = null }
       // (dying, the bag is emptied a moment before we're told: what we were at, for onDeath — else no new kit from the chest, live 2026-12-28)
       if (bot.state.witherHunt) bot.state.witherLeft = bot.state.witherHunt
@@ -1350,6 +1385,8 @@ module.exports = function install (bot) {
       // (its first half: on with the bow from where we are — live 2026-12-26: all five off it at 310 of 600, two arrows short
       //  of half, not one shot in 90 s while it hunted the last one down)
       if (short && half) B.resting = true
+      // (alone, one hit from beaten: at it, no going off to heal — live 2026-12-29, 0.09 of 600 left, a minute off it, then dead)
+      if (B.alone && half && m.health <= 8 && hp > 6) B.resting = false
       // (below half: hurt or withered, first away from it — eat.js waits for that, 7 s at most)
       B.fleeAt = half && B.resting && W.d < 22 ? B.fleeAt || now : 0
       // (out of sight and not a skull from it for 8 s: walled in somewhere — up to it, no keeping off; 5 minutes back and forth, live 2026-12-28)

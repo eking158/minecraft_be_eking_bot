@@ -102,6 +102,21 @@ m.hooks.push((name, p) => {
     check('… at 10 health: not there (away first)', used.length === n, used.slice(n).join(','))
     m.botState().boss = null; effect(20, 'remove'); inv[1] = item('golden_apple', 6); send(); setHealth(20); await m.wait(1500)
   }
+  { // alone against one below half, 24 off: an apple's extra health on → none; the effect still there but the extra gone → another (live 2026-12-29)
+    const abs = v => m.client.emit('update_attributes', { runtime_entity_id: 1n, attributes: [{ name: 'minecraft:absorption', min: 0, max: 16, current: v, default: 0, modifiers: [] }], tick: 0n })
+    inv[1] = item('golden_apple', 6); send(); setHealth(20); effect(22, 'add', 120); abs(4); await m.wait(300); let n = used.length
+    m.botState().boss = { id: 'w', ready: true, half: true, alone: true, d: 24, due: 99 }; await m.wait(1500)
+    check('an apple\'s extra health on: no other apple', used.length === n, used.slice(n).join(','))
+    abs(0); await m.waitFor(() => used.length > n, 3000); await m.wait(400)
+    check('… the extra gone, its effect not: another', used[n] === 'golden_apple', used.slice(n).join(','))
+    // withered at 11, 10 blocks off: the milk there when no charge is due for a while, else away first
+    abs(4); effect(10, 'remove'); m.botState().boss = null; await m.wait(2000); inv[0] = item('milk_bucket'); send(); await m.wait(300); n = used.length
+    m.botState().boss = { id: 'w', ready: true, half: true, alone: true, d: 10, due: 3 }; setHealth(11); effect(20); await m.wait(1200)
+    check('withered at 11 by it, a charge due in 3 s: away first', used.length === n, used.slice(n).join(','))
+    m.botState().boss.due = 99; await m.waitFor(() => used.length > n, 2000); await m.wait(400)
+    check('… none due: the milk right there', used[n] === 'milk_bucket', used.slice(n).join(','))
+    m.botState().boss = null; effect(20, 'remove'); effect(22, 'remove'); effect(10, 'remove'); setHealth(20); await m.wait(1500)
+  }
   { // running from a creeper: no stopping to drink (live 2026-12-27: milk with it 2 blocks off, blown off a cliff) — at
     // health 5 or less it can't wait; away from it: drinks
     await m.sendTerrain(-2, -2, 2, 2, () => [{ y: 63, name: 'grass_block' }]); await m.wait(300)

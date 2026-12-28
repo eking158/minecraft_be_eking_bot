@@ -395,7 +395,7 @@ class Pathfinder {
   }
 
   // every spot we can walk to from `from` (feet), flood-filled with the same moves as find(); stops after maxNodes.
-  // returns { nodes, capped } or null when the start isn't known. An area that isn't capped (closed all round, no
+  // returns { nodes (each with d: steps from the start), capped } or null when the start isn't known. An area that isn't capped (closed all round, no
   // unloaded terrain at its edge) is a pit / cave we're shut in, however big.
   // full: keep going past ladders and unloaded terrain (to list everything we can walk to, not to judge "shut in")
   reach (from, maxNodes = 400, { full = false } = {}) {
@@ -403,6 +403,7 @@ class Pathfinder {
     let start = null
     for (const y of [fy, fy + 1, fy - 1]) { const F = this.floorAt(sx, y, sz); if (F !== null) { start = { x: sx, y, z: sz, F }; break } }
     if (!start) { if (this.world.stateIdAt(sx, fy, sz) === null) return null; start = { x: sx, y: fy, z: sz, F: from.y } }
+    start.d = 0
     const key = n => `${n.x},${n.y},${n.z}`
     const seen = new Set([key(start)]); const nodes = [start]; const queue = [start]
     let climb = false
@@ -415,7 +416,7 @@ class Pathfinder {
         if (this.world.stateIdAt(cur.x + dx, cur.y, cur.z + dz) === null) { if (full) continue; return { nodes, capped: true } }
         const step = this.stepTo(cur.x, cur.z, cur.y, cur.F, cur.x + dx, cur.z + dz)
         if (!step) continue
-        const n = { x: cur.x + dx, y: step.y, z: cur.z + dz, F: step.F }
+        const n = { x: cur.x + dx, y: step.y, z: cur.z + dz, F: step.F, d: cur.d + 1 }
         if (seen.has(key(n))) continue
         seen.add(key(n)); nodes.push(n); queue.push(n)
         if (nodes.length >= maxNodes) return { nodes, capped: true, climb }
