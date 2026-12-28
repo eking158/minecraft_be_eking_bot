@@ -1248,12 +1248,16 @@ module.exports = function install (bot) {
       }
       return true
     }
-    if (R.ready && free && !B.luring && !bot.state.eat && !bot.state.dig && !(half && m.health <= (B.alone ? 90 : 60) && countOf('golden_apple') > 1)) {
+    // (almost beaten: finished first — but not alone with the last milk gone: withered to death there with it at 13–47 of 600,
+    //  all 16 milk drunk, 5 of the 12 fights lost to a death by day on 2026-12-28)
+    const dry = B.alone && B.kit0?.milk > 2 && countOf('milk_bucket') < 2 && m.health > 12 && supplyChests().some(mayHaveMilk)
+    if (R.ready && free && !B.luring && !bot.state.eat && !bot.state.dig && (dry || !(half && m.health <= (B.alone ? 90 : 60) && countOf('golden_apple') > 1))) {
       // (alone, every skull is at us and milk is what keeps us going; below half, what's missing as it begins, or while it's down its shaft)
       const few = B.alone && B.kit0?.milk > 2 && countOf('milk_bucket') < 2 && supplyChests().some(mayHaveMilk) ? '우유가 거의 떨어졌어요' : B.alone && half && (B.waiting || now - R.halfAt < 8000) && (countOf('milk_bucket') < 6 || countOf('golden_apple') < 10) ? '후반전에 쓸 우유·사과가 모자라요' : countOf('golden_apple') <= 4 ? `황금 사과가 ${countOf('golden_apple')}개 남았어요` : !half && arrowCount() < 8 && bowSlot() >= 0 ? `화살이 ${arrowCount()}개 남았어요` : null
       // (alone, below half: only right after a charge, with 9 s and more to the next — off as one was due, the way led past it: charged
       //  within 3 s, dead at 152 and at 155 of 600, live 2026-12-28)
-      if (few && !(B.alone && half && !blast && clockAt(m, B, bot.state.me.health ?? 20).go) && goSupply(few)) return true
+      // (the milk gone and well off it: at once — off it for long, any moment counts as "a charge due", and we stood 50 off till dead)
+      if (few && !(B.alone && half && !blast && !(dry && W.d > 26) && clockAt(m, B, bot.state.me.health ?? 20).go) && goSupply(few)) return true
     }
     // a walk of our own that isn't the fight's and gets nowhere: dropped after 5 s (live 2026-12-27: 53 s on one spot, no arrow, no step)
     const gt = bot.gotoTarget

@@ -170,6 +170,15 @@ const count = (arr, n) => arr.reduce((a, it) => a + (nameOf(it) === n ? it.count
     m.botState().supplyAfter = {}; send(); const n = m.logs.length; const o1 = opens
     await m.waitFor(() => m.logs.slice(n).some(l => l.includes('보급 못 함')), 25000); await m.wait(3000)
     check('… the chest empty: says so, one trip only', m.logs.slice(n).some(l => l.includes('보급 못 함')) && opens === o1 + 1, `opens ${opens - o1}`)
+    { // almost beaten (50 left) but one milk to go, alone: to the chest all the same (live 2026-12-28: 5 withered to death there); milk enough: not
+      const st = m.botState(); box = Array(27).fill(null).map((_, i) => (i < 6 ? item('milk_bucket', 1) : EMPTY)); await ask('!chest take 창고 milk_bucket 5', ['빼기'])
+      inv = Array(36).fill(EMPTY); inv[0] = item('diamond_sword', 1); inv[1] = item('bow', 1); inv[2] = item('arrow', 64); inv[3] = item('golden_apple', 20); inv[4] = item('milk_bucket', 1)
+      const three = [...inv.keys()].filter(i => !inv[i]?.network_id).slice(0, 2); for (const i of three) inv[i] = item('milk_bucket', 1); send(); hp(990n, 250); await m.wait(300)
+      if (st.boss) { st.boss.kit0 = { milk: 10, apples: 20 } } st.supplyAfter = {}; st.noMilkUntil = {}; hp(990n, 50); await m.wait(9000); const o2 = opens
+      await m.wait(2500); check('… almost beaten, milk enough: stays at it', opens === o2, `opens ${opens - o2}`)
+      for (const i of three) inv[i] = EMPTY; st.supplyAfter = {}; st.noMilkUntil = {}; send(); await m.waitFor(() => count(inv, 'milk_bucket') >= 5, 20000)
+      check('… almost beaten, one milk left: to the chest for more', count(inv, 'milk_bucket') === 5, `milk ${count(inv, 'milk_bucket')}, opens ${opens - o2}`)
+    }
     m.client.emit('remove_entity', { entity_id_self: -990n }); await ask('!combat off', ['껐어요']); r = await ask('!combat wither chest none', ['지웠어요']); check('!combat wither chest none', r.includes('지웠어요'), r)
   }
   { // another world: its own (empty) chest list; back: the list is there again
