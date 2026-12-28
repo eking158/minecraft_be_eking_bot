@@ -711,7 +711,20 @@ module.exports = function install (bot) {
   // The fight stays round where it began (live 2026-12-24: running off anywhere, it went 180 blocks in 6 minutes — new
   // chunks all the way, and with that much coming in the bots' connections broke, 13 times).
   const FIGHT_AREA = 38
-  const offHome = (B, p) => (B.home ? Math.max(0, bot.dist2d(p, B.home) - (B.settled ? 15 : FIGHT_AREA)) : 0) // (alone, on the open ground we picked: closer round it)
+  const offHome = (B, p) => (B.home ? Math.max(0, bot.dist2d(p, B.home) - (B.settled ? 15 : FIGHT_AREA)) : 0) + 2 * nearBase(p) // (alone, on the open ground we picked: closer round it)
+  // where we respawn and our supply chests: not run to, and the wither not drawn there (live 2026-12-28: below half it came after
+  // us from 60 blocks off right up to the bed, blew the chest up and killed us 44 times as we respawned)
+  const BASE_OFF = 60
+  const bases = () => [...(bot.data.settings.combat?.witherChests || []).map(n => bot.data.chests[bot.findChestName(n)]), bot.state.respawnAt].filter(b => b && (b.dim || 'overworld') === bot.state.world.dimension)
+  const nearBase = p => bases().reduce((n, b) => Math.max(n, BASE_OFF - bot.dist2d(p, b)), 0)
+  // the middle of the fight: here — near one of those, on past the wither, well off it
+  function fightHome (m) {
+    const me = bot.state.me.pos; const b = bases().sort((a, c) => bot.dist2d(me, a) - bot.dist2d(me, c))[0]; const d = b && bot.dist2d(b, m.pos)
+    if (!b || !d || bot.dist2d(me, b) >= BASE_OFF + FIGHT_AREA) return { ...me }
+    const r = BASE_OFF + FIGHT_AREA; const h = { x: b.x + (m.pos.x - b.x) * r / d, y: me.y, z: b.z + (m.pos.z - b.z) * r / d }
+    bot.log('boss', `침대·보급 상자가 가까워요 (${bot.dist2d(me, b).toFixed(0)}블록): 떨어진 곳으로 끌고 가요 → ${bot.fmt(h)}`)
+    return h
+  }
   // the shafts it dug (live: thrown into one by a blast, 23 blocks down, dead): not running past them, not fighting there
   const HOLE_NEAR = 9
   const PIT = 8 // (deeper than this is a shaft)
@@ -813,11 +826,15 @@ module.exports = function install (bot) {
     if (bot.dist2d(me, m.pos) >= far - 2) return
     const a0 = Math.atan2(me.z - m.pos.z, me.x - m.pos.x)
     // straight off it; bent toward where the fight began when that leads too far away
-    const list = [0, 0.5, -0.5, 1, -1, 1.5, -1.5].map(turn => {
-      const to = { x: m.pos.x + Math.cos(a0 + turn) * far, z: m.pos.z + Math.sin(a0 + turn) * far }
-      return { ...to, cost: Math.abs(turn) * 8 + offHome(B, to) + holeCost(B, to) }
+    // no way through where the last run went (a second on and still here: in a crater the server kept putting us back at the same
+    // spot, the same way tried ten times over, till it blew up — two of two, live 2026-12-28): another way, for 8 s
+    if (B.ranFrom && now - B.ranAt >= 900 && now - B.ranAt < 1600 && !bot.state.eat && bot.dist2d(me, B.ranFrom) < 1.2) B.noWay = [...(B.noWay || []), { a: B.ranTo, at: now }]
+    B.noWay = (B.noWay || []).filter(w => now - w.at < 8000)
+    const list = [0, 0.5, -0.5, 1, -1, 1.5, -1.5, ...(B.noWay.length ? [2.2, -2.2, 3.1] : [])].map(turn => {
+      const to = { x: m.pos.x + Math.cos(a0 + turn) * far, z: m.pos.z + Math.sin(a0 + turn) * far }; const a = Math.atan2(to.z - me.z, to.x - me.x)
+      return { ...to, a, cost: Math.abs(turn) * 8 + offHome(B, to) + holeCost(B, to) + (B.noWay.some(w => Math.cos(w.a - a) > 0.75) ? 150 : 0) }
     })
-    if (goBest(list)) B.ranAt = now
+    const to = goBest(list); if (to) { B.ranAt = now; B.ranFrom = { ...me }; B.ranTo = to.a }
   }
   // out of sight behind a hill: to a spot 24–30 off it that has it in view (live 2026-12-26: straight toward it, then off
   // it again at 19 for the blast coming, back and forth for 5 minutes without a shot). false: none
@@ -997,16 +1014,21 @@ module.exports = function install (bot) {
   const SUPPLY_GEAR = { _sword: 1, bow: 1, _helmet: 1, _chestplate: 1, _leggings: 1, _boots: 1, shield: 1 } // (missing after a death: taken whatever the rules say)
   const SUPPLY_TAKE = { golden_apple: 64, ...SUPPLY_GEAR, milk_bucket: 16, arrow: 192, cooked: 16 }
   const SUPPLY_FAR = 200
-  function supplyChest () {
-    const name = bot.data.settings.combat?.witherChest && bot.findChestName(bot.data.settings.combat.witherChest); const c = name && bot.data.chests[name]
-    if (!c || (c.dim || 'overworld') !== bot.state.world.dimension || bot.dist2d(bot.state.me.pos, c) > SUPPLY_FAR || Date.now() < (bot.state.supplyAfter || 0)) return null
-    return { name, c }
+  // the ones we could go to now, nearest first (supplyAfter: { name: until } — just been there, or nothing in it)
+  function supplyChests () {
+    return (bot.data.settings.combat?.witherChests || []).map(n => bot.findChestName(n)).filter(Boolean).map(name => ({ name, c: bot.data.chests[name] }))
+      .filter(({ name, c }) => (c.dim || 'overworld') === bot.state.world.dimension && bot.dist2d(bot.state.me.pos, c) <= SUPPLY_FAR && Date.now() >= (bot.state.supplyAfter?.[name] || 0))
+      .sort((a, b) => bot.dist2d(bot.state.me.pos, a.c) - bot.dist2d(bot.state.me.pos, b.c))
   }
-  // off to the chest (the chest job walks there, takes what's missing and ends); false: no chest to go to
-  function goSupply (why, died = false) {
-    const S = supplyChest(); if (!S || bot.state.chestTask) return false
+  const mayHaveMilk = S => Date.now() >= (bot.state.noMilkUntil?.[S.name] || 0)
+  const restSupply = (key, name, ms) => { bot.state[key] = { ...bot.state[key], [name]: Date.now() + ms } }
+  // off to the nearest chest (the chest job walks there, takes what's missing and ends), then to the next one for what it
+  // didn't have (seen: the ones this trip has been to); false: no chest to go to
+  function goSupply (why, died = false, seen = new Set()) {
+    const L = supplyChests().filter(s => !seen.has(s.name)); const S = (countOf('milk_bucket') < 2 && L.find(mayHaveMilk)) || L[0]
+    if (!S || bot.state.chestTask) return false
     if (bot.state.bow) cancelBow()
-    bot.gotoTarget = null; bot.state.nav = null; bot.state.stepIn = null; const before = countOf('golden_apple') + countOf('arrow')
+    bot.gotoTarget = null; bot.state.nav = null; bot.state.stepIn = null
     const rules = Object.keys(S.c.take).length ? S.c.take : SUPPLY_TAKE; const take = died ? { ...SUPPLY_GEAR, ...rules } : rules
     // (the empty buckets, what mobs dropped and what its blasts threw up (ten stacks of sand) stay in the chest: with them the bag was full after 4 of 10 milk, live 2026-12-28)
     const putSlots = bot.state.inventory.slice(0, 36).flatMap((it, i) => (it && /^(bucket|rotten_flesh|bone|string|gunpowder|spider_eye|feather|wither_rose|(red_)?sand(stone)?|(coarse_)?dirt|gravel|flint|granite|diorite|andesite|stick|wheat_seeds|.*_sapling)$/.test(it.name) ? [i] : []))
@@ -1014,11 +1036,14 @@ module.exports = function install (bot) {
     bot.startChestJob({
       wither: true, died, name: S.name, pos: { x: S.c.x, y: S.c.y, z: S.c.z }, c: { ...S.c, put: [], putSlots, take },
       reply: msg => {
-        const got = countOf('golden_apple') + countOf('arrow') > before || (died && (hasBow() || bot.bestWeapon()?.tier >= 4))
-        bot.state.supplyAfter = Date.now() + (got ? 20000 : 300000) // (nothing in it: not again for 5 minutes)
-        if (countOf('milk_bucket') < 2) bot.state.noMilkUntil = Date.now() + 300000 // (none in there: not back for it right away)
+        const got = /꺼낸 것/.test(msg)
+        seen.add(S.name); restSupply('supplyAfter', S.name, got ? 20000 : 300000) // (nothing in it: not again for 5 minutes)
+        if (countOf('milk_bucket') < 2) restSupply('noMilkUntil', S.name, 300000) // (none in there: not back for it right away)
         if (bot.state.witherHunt) bot.state.witherHunt.lastSeen = Date.now() // (3 minutes from now to find it again)
         bot.log('boss', `보급 ${got ? '끝' : '못 함'} (황금 사과 ${countOf('golden_apple')}개, 우유 ${countOf('milk_bucket')}개, 화살 ${arrowCount()}개): ${msg}`)
+        const on = [...bot.state.inventory, ...(bot.state.windows.armor || [])].map(it => it?.name || '')
+        const bare = died && ((!(bot.bestWeapon()?.tier >= 4) && !hasBow()) || ['_helmet', '_chestplate', '_leggings', '_boots'].some(k => !on.some(n => n.endsWith(k))))
+        if ((bare || countOf('milk_bucket') < 2 || countOf('golden_apple') <= 4 || (arrowCount() < 8 && bowSlot() >= 0)) && goSupply('아직 모자란 것이 있어요', died, seen)) return
         if (!got) bot.notify(`위더 보급 상자에서 챙기지 못했어요. ${msg}`)
         if (died && !(bot.bestWeapon()?.tier >= 4) && !hasBow()) { bot.state.witherHunt = null; bot.log('boss', '싸울 무기가 상자에 없어서 위더에게 돌아가지 않아요'); bot.notify('싸울 무기가 상자에 없어서 위더에게 돌아가지 않아요') }
       }
@@ -1028,10 +1053,10 @@ module.exports = function install (bot) {
   // back from the dead in a wither fight: a new kit from the chest, then back to it. false: no such chest, or it's too far
   function resupplyAfterDeath () {
     const D = bot.state.witherDied; bot.state.witherDied = null
-    bot.state.supplyAfter = 0 // (however short ago we were there)
+    bot.state.supplyAfter = {}; bot.state.noMilkUntil = {} // (however short ago we were there)
     // (dead on the way there: that trip was for apples and milk only, and went on after the respawn — no sword, no armour, live 2026-12-28)
     if (bot.state.chestTask?.wither) bot.brain.cancel(bot.state.chestTask.job, '죽어서 장비부터 다시 챙겨요')
-    if (!D || !bot.combatOn() || Date.now() - D.at > 120000 || D.dim !== bot.state.world.dimension || bot.dist2d(bot.state.me.pos, D.pos) > 2 * SUPPLY_FAR || bot.state.chestTask || !supplyChest()) return false
+    if (!D || !bot.combatOn() || Date.now() - D.at > 120000 || D.dim !== bot.state.world.dimension || bot.dist2d(bot.state.me.pos, D.pos) > 2 * SUPPLY_FAR || bot.state.chestTask || !supplyChests().length) return false
     bot.state.witherHunt = { lastPos: D.pos, lastSeen: Date.now(), lastD: 96 }
     goSupply('위더에게 죽었어요', true)
     return true
@@ -1056,12 +1081,13 @@ module.exports = function install (bot) {
       const mid = [...L].sort((a, b) => a - b)[L.length >> 1]
       return L.reduce((a, y) => a + Math.min(12, Math.abs(y - mid)), 0) / n + 30 * bad / n
     }
-    const ci = Math.round(me.x / G); const ck = Math.round(me.z / G); const here = rate(ci, ck); let best = null; const S = supplyChest()
+    const ci = Math.round(me.x / G); const ck = Math.round(me.z / G); const here = rate(ci, ck); let best = null; const S = supplyChests()
     for (let di = -14; di <= 14; di++) for (let dk = -14; dk <= 14; dk++) {
       const c = col(ci + di, ck + dk); if (!c || c.wet || c.tree) continue
       const v = rate(ci + di, ck + dk); if (v == null) continue
       const p = { x: (ci + di) * G + 0.5, y: c.y, z: (ck + dk) * G + 0.5 }; const cost = v + bot.dist2d(me, p) * 0.03
-      if (S && (bot.dist2d(p, S.c) > 150 || bot.dist2d(p, S.c) < 50)) continue // (the supply chest: in reach, out of the wither's)
+      if (S.length && S.every(s => bot.dist2d(p, s.c) > 150)) continue // (a supply chest in reach)
+      if (nearBase(p) > 10) continue // (… and out of the wither's, the bed too)
       if (!best || cost < best.cost) best = { ...p, v, cost }
     }
     return best && (here == null || best.cost < here - 1.5) ? { ...best, here } : null
@@ -1320,7 +1346,7 @@ module.exports = function install (bot) {
     // the shelter is ours, not one wither's (live: a second wither 24 blocks off became the target, its fresh record
     // said "far off: after it", and the bot walked out of its obsidian room)
     const B = bot.state.boss = bot.state.witherFight = bot.state.witherFight || { since: now }
-    B.id = W.id; B.d = W.d; B.home = B.home || { ...bot.state.me.pos }
+    B.id = W.id; B.d = W.d; B.home = B.home || fightHome(m)
     B.alone = !someoneNear(m, 64)
     if (B.open === undefined && m.health > m.maxHealth * 0.6 && !bot.state.chestTask && B.alone) {
       const t0 = Date.now(); B.open = openGround()
@@ -1365,13 +1391,13 @@ module.exports = function install (bot) {
       const T = bot.state.chestTask; const at = { x: T.pos.x + 0.5, z: T.pos.z + 0.5 }
       if (T.wither && !T.died && !half && T.phase === 'walk' && W.d < 40 && bot.dist2d(bot.state.me.pos, at) < 60) {
         bot.log('boss', `위더가 따라와요 (${W.d.toFixed(0)}블록): 상자를 부술 수 있어서 보급을 미뤄요`)
-        bot.brain.cancel(T.job, '위더가 따라와요'); bot.gotoTarget = null; bot.state.nav = null; bot.state.supplyAfter = now + 60000
+        bot.brain.cancel(T.job, '위더가 따라와요'); bot.gotoTarget = null; bot.state.nav = null; for (const s of supplyChests()) restSupply('supplyAfter', s.name, 60000) // (nor to another one)
       }
       return true
     }
     if (R.ready && free && !B.luring && !bot.state.eat && !bot.state.dig && !(half && m.health <= (B.alone ? 90 : 60) && countOf('golden_apple') > 1)) {
       // (alone, every skull is at us and milk is what keeps us going; below half, what's missing as it begins, or while it's down its shaft)
-      const few = B.alone && B.kit0?.milk > 2 && countOf('milk_bucket') < 2 && now > (bot.state.noMilkUntil || 0) ? '우유가 거의 떨어졌어요' : B.alone && half && (B.waiting || now - R.halfAt < 8000) && (countOf('milk_bucket') < 6 || countOf('golden_apple') < 10) ? '후반전에 쓸 우유·사과가 모자라요' : countOf('golden_apple') <= 4 ? `황금 사과가 ${countOf('golden_apple')}개 남았어요` : !half && arrowCount() < 8 && bowSlot() >= 0 ? `화살이 ${arrowCount()}개 남았어요` : null
+      const few = B.alone && B.kit0?.milk > 2 && countOf('milk_bucket') < 2 && supplyChests().some(mayHaveMilk) ? '우유가 거의 떨어졌어요' : B.alone && half && (B.waiting || now - R.halfAt < 8000) && (countOf('milk_bucket') < 6 || countOf('golden_apple') < 10) ? '후반전에 쓸 우유·사과가 모자라요' : countOf('golden_apple') <= 4 ? `황금 사과가 ${countOf('golden_apple')}개 남았어요` : !half && arrowCount() < 8 && bowSlot() >= 0 ? `화살이 ${arrowCount()}개 남았어요` : null
       // (alone, below half: only right after a charge, with 9 s and more to the next — off as one was due, the way led past it: charged
       //  within 3 s, dead at 152 and at 155 of 600, live 2026-12-28)
       if (few && !(B.alone && half && !blast && clockAt(m, B, bot.state.me.health ?? 20).go) && goSupply(few)) return true

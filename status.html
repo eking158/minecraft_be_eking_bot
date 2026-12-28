@@ -249,6 +249,10 @@
   .chestTile > span:last-child { min-width: 0; display: grid; gap: 2px; }
   .chestTile .cn { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chestTile .cc { font-size: 12px; color: #4f4f4f; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .wfRow { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+  .wfRow > :first-child { flex: 1; min-width: 0; }
+  .wfRow > span:first-child > * { display: block; overflow-wrap: anywhere; }
+  .wfRow button { flex: none; min-width: 34px; }
   .chestIco { flex: none; width: 28px; height: 30px; display: grid; grid-template-rows: 10px 20px; }
   .chestIco i { display: block; background: #8b5a2b url('mc/tex/entity/chest/normal.png') no-repeat; background-size: 128px 128px; image-rendering: pixelated; }
   .chestIco i:first-child { background-position: -28px -28px; } .chestIco i:last-child { background-position: -28px -66px; }
@@ -391,6 +395,19 @@
         <span class="sub" id="fishMsg"></span>
       </div>
       <div class="sub">낚싯대를 가진 봇을 물가(8블록 안)에 두고 시작해요. 낚싯대 내구도 5% 이하, 인벤토리 가득, 새 명령이면 멈춰요.</div>
+    </section>
+
+    <section class="card" id="witherCard">
+      <h2>위더 전투</h2>
+      <div id="wfState">–</div>
+      <div class="sub" id="wfKit"></div>
+      <button type="button" id="wfOn" hidden title="전투 모드가 켜져 있어야 위더와 싸워요 (!combat on)" style="margin-top:8px">전투 모드 켜기</button>
+      <div style="margin-top:8px"><label title="!combat wither open|tunnel|bunker">싸우는 방법 <select id="wfTactic"><option value="open">트인 곳 (추천)</option><option value="tunnel">깊은 굴 (곡괭이 필요)</option><option value="bunker">흑요석 방 (흑요석 16개)</option></select></label></div>
+      <div style="margin-top:8px" title="혼자 싸우다 우유·황금 사과·화살이 모자라거나 죽으면 이 상자들에서 챙겨요 (!combat wither chest)">보급 상자</div>
+      <div id="wfChests"></div>
+      <div class="wfRow"><select id="wfChest" aria-label="추가할 보급 상자"></select><button type="button" id="wfAdd" title="고른 상자를 위더 보급 상자로 추가" aria-label="고른 상자를 위더 보급 상자로 추가">+</button></div>
+      <div class="sub" id="wfChestNote"></div>
+      <div class="sub" id="wfMsg" role="status"></div>
     </section>
 
     <section class="card wide" id="mapCard">
@@ -921,6 +938,7 @@ async function refresh () {
   $('fishState').textContent = !f ? '–' : f.on ? `낚시 중 · 던진 횟수 ${f.casts}` : f.why ? `멈춤: ${f.why}` : '안 하는 중'
   $('fishCaught').textContent = !f ? '' : `${f.total ? `낚은 것 ${f.total}개: ${f.caught.map(c => `${c.name}${c.count > 1 ? ` x${c.count}` : ''}`).join(', ')}` : '낚은 것 없음'} · 낚싯대 ${f.rod == null ? '없음' : `내구도 ${f.rod}%`}`
   $('fishStart').disabled = !d.connected || !!f?.on; $('fishStop').disabled = !f?.on
+  renderWither(d)
   $('combatLine').textContent = !b ? '' : `전투 ${st.combat?.enabled ? '켜짐' : '꺼짐'} (${st.combat?.style === 'ranged' ? '원거리' : '근접'}) · 무기 ${cb?.weapon || '없음'}${st.combat?.enabled && cb && !cb.canFight ? ' (다이아몬드 이상 검·도끼나 활 필요)' : ''} · 활 ${cb?.bow ? `화살 ${cb.arrows}개` : '없음'} · 방패 ${cb?.shield === 'offhand' ? (cb.shieldUp ? '막는 중' : '왼손') : cb?.shield ? '가방에 있음' : '없음'}${cb?.drawing ? ' · 활 당기는 중' : ''}${cb?.target ? ` · 지금 ${cb.target.kind === 'food' ? '사냥' : '싸우는'} 상대: ${cb.target.mob} (${cb.target.hits}번 때림)` : ''} · 음식 ${cb?.food ?? '?'}개`
   list($('mobs'), (b?.alertMobs || []).sort((x, y) => x.distance - y.distance).map(m => [m.type, `${m.distance}m`, m.distance < 12 ? 'alert' : '']), '없어요')
   $('mobCount').textContent = b ? `보이는 엔티티 ${b.mobCount}개` : ''
@@ -1306,6 +1324,48 @@ function renderChests (d, force) {
   }
 }
 
+// each bot's tab, 위더 전투: how it fights one, and which of this world's chests it fetches its supplies from
+let wfShown = null
+function renderWither (d) {
+  const st = d.settings?.combat || {}; const b = d.bot; const cb = b?.combat; const w = cb?.wither
+  $('wfState').textContent = w ? `싸우는 중 · 위더 체력 ${w.health == null ? '?' : Math.round(w.health)}${w.max ? `/${Math.round(w.max)}` : ''} · ${w.distance}블록${w.alone ? ' · 혼자' : ''}${w.supply ? ' · 보급하러 가는 중' : ''}` : !st.enabled ? '전투 모드가 꺼져 있어서 위더와 싸우지 않아요' : '지금은 위더와 싸우고 있지 않아요'
+  $('wfOn').hidden = !!st.enabled
+  $('wfKit').textContent = cb ? `가진 것: 우유 ${cb.milk}개 · 황금 사과 ${cb.apples}개 · 화살 ${cb.arrows}개` : ''
+  $('wfTactic').value = st.witherTactic || 'open'
+  const mine = st.witherChests || []
+  const at = o => `${o.x}, ${o.y}, ${o.z}${dimOf(o) === 'overworld' ? '' : dimOf(o) === 'nether' ? ' · 지옥' : ' · 엔드'}`
+  const left = Object.entries(d.chests || {}).filter(([n]) => !mine.includes(n)).sort((x, y) => x[0].localeCompare(y[0], 'ko'))
+  const rows = mine.map(n => {
+    const c = d.chests?.[n]; if (!c) return [n, '이 월드에 없음']
+    const here = dimOf(c) === (b?.world?.dimension || 'overworld'); const far = b?.pos && here ? Math.round(Math.hypot(b.pos.x - c.x - 0.5, b.pos.z - c.z - 0.5)) : null
+    const take = Object.entries(c.take || {})
+    return [n, `${at(c)}${b && !here ? ' · 다른 차원이라 지금은 못 가요' : far == null ? '' : ` · ${far}블록${far > 200 ? ' (200블록 밖이라 안 가요)' : ''}`} · 꺼낼 것: ${take.length ? take.map(([k, q]) => `${itemOpts.find(o => o.id === k)?.ko || k} ${q}개`).join(', ') : '기본'}`]
+  })
+  const sig = JSON.stringify([rows.map(r => r[0]), left])
+  if (sig !== wfShown) { // (the rows and the list only when they change: a button under the finger stays put)
+    wfShown = sig; const was = $('wfChest').value
+    $('wfChests').replaceChildren(...rows.map(([n]) => {
+      const r = el('div', 'wfRow'); const t = el('span'); t.append(el('b', null, n), el('span', 'sub'))
+      const x = el('button', null, '−'); x.type = 'button'; x.title = `'${n}' 상자를 위더 보급 상자에서 빼기 (상자는 그대로 있어요)`; x.setAttribute('aria-label', x.title)
+      x.onclick = () => wfSave({ witherChestDel: n }, `'${n}' 상자를 뺐어요.`)
+      r.append(t, x); return r
+    }))
+    $('wfChest').replaceChildren(...(left.length ? left.map(([n, c]) => { const o = el('option', null, `${n} (${at(c)})`); o.value = n; return o }) : [Object.assign(el('option', null, mine.length ? '더 추가할 상자가 없어요' : '이 월드에 등록된 상자가 없어요'), { value: '' })]))
+    if (left.some(([n]) => n === was)) $('wfChest').value = was
+    $('wfChest').disabled = $('wfAdd').disabled = !left.length
+  }
+  rows.forEach(([, text], i) => { $('wfChests').children[i].querySelector('.sub').textContent = text })
+  const plain = mine.some(n => d.chests?.[n] && !Object.keys(d.chests[n].take || {}).length)
+  $('wfChestNote').textContent = mine.length ? [mine.length > 1 && '가까운 상자부터 가고, 모자란 것이 있으면 다음 상자로 가요.', plain && '기본: 황금 사과 64, 우유 16, 화살 192, 익힌 음식 16, 없는 장비'].filter(Boolean).join(' · ') : left.length ? '상자를 고르고 +를 누르면 싸우다 모자란 것을 챙겨 와요.' : `상자는 ${d.managed ? '지도 탭의 상자 목록' : '아래 상자 칸'}이나 게임에서 !chest add 로 등록해요.`
+}
+const wfSave = async (combat, done) => {
+  const msg = $('wfMsg'); document.activeElement?.blur(); msg.textContent = '저장 중…'
+  try { await post('api/settings', { combat }); msg.textContent = done } catch (err) { msg.textContent = err.message }
+  refresh()
+}
+$('wfOn').addEventListener('click', () => wfSave({ enabled: true }, '전투 모드를 켰어요.'))
+$('wfTactic').addEventListener('change', () => wfSave({ witherTactic: $('wfTactic').value }, '싸우는 방법을 바꿨어요.'))
+$('wfAdd').addEventListener('click', () => { const n = $('wfChest').value; if (n) wfSave({ witherChestAdd: n }, `'${n}' 상자를 추가했어요.`) })
 // the editor: the rules of one chest. put: [id], take: [[id, count]]; tab 'put' | 'take'; the item grid below adds to
 // the tab shown (a click on a chosen one: put → out of the list, take → its count)
 const CD = { name: null, chest: null, put: [], take: [], tab: 'put', cat: 'all', sel: null, dirty: false }

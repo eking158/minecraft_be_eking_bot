@@ -369,6 +369,8 @@ if (!Number.isFinite(data.settings.combat.huntRadius)) data.settings.combat.hunt
 // 'tunnel' was written here as the default before, so it's changed over once
 if (!data.settings.combat.witherOpen) { data.settings.combat.witherOpen = true; if (data.settings.combat.witherTactic !== 'bunker') data.settings.combat.witherTactic = 'open' }
 if (!['open', 'tunnel', 'bunker'].includes(data.settings.combat.witherTactic)) data.settings.combat.witherTactic = 'open'
+if (!Array.isArray(data.settings.combat.witherChests)) data.settings.combat.witherChests = data.settings.combat.witherChest ? [data.settings.combat.witherChest] : [] // (one name until 2026-12-28)
+delete data.settings.combat.witherChest
 if (data.settings.combat.shieldHit === undefined) data.settings.combat.shieldHit = true // keep the shield up while hitting (live: 3 hits instead of 5 against 12 mobs, the hits still land)
 if (data.settings.combat.shield === undefined) data.settings.combat.shield = true // hold a shield in the left hand and block // hunt animals only with this much food or less
 // going back for our things after dying: on/off and which items count as worth it (parts of item ids; '인챈트' = anything enchanted)
@@ -417,6 +419,20 @@ function updateSettings ({ alertMobs, alertRadius, weatherAlerts, autoEat, biome
       s.combat.style = combat.style
     }
     if (combat.shield !== undefined) s.combat.shield = !!combat.shield
+    if (combat.witherTactic !== undefined) {
+      if (!['open', 'tunnel', 'bunker'].includes(combat.witherTactic)) throw new Error('위더 전술은 open(트인 곳), tunnel(깊은 굴), bunker(흑요석 방)예요')
+      s.combat.witherTactic = combat.witherTactic
+    }
+    if (combat.witherChestAdd !== undefined) { // (one of this world's chests)
+      const real = findChestName(combat.witherChestAdd)
+      if (!real) throw new Error(`'${combat.witherChestAdd}' 상자가 이 월드에 없어요`)
+      if (!s.combat.witherChests.includes(real)) s.combat.witherChests.push(real)
+    }
+    if (combat.witherChestDel !== undefined) { // (gone from this world, or another world's: can go too)
+      const t = String(combat.witherChestDel).toLowerCase(); const left = s.combat.witherChests.filter(n => n.toLowerCase() !== t)
+      if (left.length === s.combat.witherChests.length) throw new Error(`'${combat.witherChestDel}' 상자는 위더 보급 상자가 아니에요`)
+      s.combat.witherChests = left
+    }
     if (combat.huntBelow !== undefined) {
       const n = Number(combat.huntBelow)
       if (!Number.isFinite(n) || n < 0 || n > 256) throw new Error('사냥 기준 음식 개수는 0~256 이어야 해요')
@@ -638,6 +654,13 @@ function findChestName (text) {
   const t = String(text || '').trim().replace(/\s+/g, ' ').toLowerCase()
   return Object.keys(data.chests).find(n => n.toLowerCase() === t) || null
 }
+// a wither supply chest was given another name (here, or by another bot): ours still, by where it is
+function followWitherChests (before) {
+  data.settings.combat.witherChests = [...new Set(data.settings.combat.witherChests.map(name => {
+    const c = before[name]; if (!c || data.chests[name]) return name
+    return Object.keys(data.chests).find(n => { const o = data.chests[n]; return o.x === c.x && o.y === c.y && o.z === c.z && (o.dim || 'overworld') === (c.dim || 'overworld') }) || name
+  }))]
+}
 const chestsReady = () => { if (!shared.worldKey) throw new Error('월드에 들어간 뒤에 상자를 정할 수 있어요 (상자는 월드마다 따로예요)') }
 const chests = {
   save (name, pos, by) {
@@ -672,8 +695,8 @@ const chests = {
     if (newName.length > 30) throw new Error('상자 이름은 30자까지 돼요')
     const clash = findChestName(newName)
     if (clash && clash !== real) throw new Error(`'${clash}' 이름의 상자가 벌써 있어요`)
-    const c = data.chests[real]; delete data.chests[real]; data.chests[newName] = c
-    chestsChanged()
+    const before = { ...data.chests }; const c = data.chests[real]; delete data.chests[real]; data.chests[newName] = c
+    followWitherChests(before); chestsChanged()
     log('info', `상자 이름 변경 (${by}): ${real} → ${newName}`)
     return { from: real, to: newName }
   },
@@ -1565,6 +1588,11 @@ async function start () {
     state.dead = true
     state.deadSince = Date.now()
     state.witherDied = state.witherHunt && Date.now() - state.witherHunt.lastSeen < 15000 && state.me.pos ? { pos: state.witherHunt.lastPos, dim: state.world?.dimension, at: Date.now() } : state.witherDied
+    // a wither right where we respawn: 44 deaths in 8 minutes, each within seconds of the last (live 2026-12-28). Dead we're
+    // no target and lose nothing more: back a minute later, one more minute each time (5 at most)
+    state.campedDeaths = Date.now() - (state.aliveAt || 0) < 45000 && state.me.pos && [...state.mobs.values()].some(m => shortName(m.type) === 'wither' && dist3d(m.pos, state.me.pos) < 64) ? (state.campedDeaths || 0) + 1 : 0
+    state.respawnHold = state.campedDeaths ? Date.now() + Math.min(5, state.campedDeaths) * 60000 : 0
+    if (state.respawnHold) notify(`살아나자마자 근처의 위더에게 또 죽었어요. ${Math.min(5, state.campedDeaths)}분 뒤에 살아날게요`)
     state.witherFight = null // (a wither shelter back where we died is no use)
     state.respawnTries = 0
     state.eat = null
@@ -1587,7 +1615,7 @@ async function start () {
     log('info', `봇이 죽었어요${cause ? ` (${cause})` : ''}. 리스폰을 기다려요`)
   }
   function requestRespawn () {
-    if (!state.me.runtimeId) return
+    if (!state.me.runtimeId || Date.now() < (state.respawnHold || 0)) return
     const rid = BigInt(state.me.runtimeId)
     const zero = { x: 0, y: 0, z: 0 }
     client.queue('player_action', { runtime_entity_id: rid, action: 'respawn', position: zero, result_position: zero, face: -1 })
@@ -1605,6 +1633,7 @@ async function start () {
     notify('다시 살아났어요!')
     setTimeout(() => { // give the spawn area's chunks a moment to arrive
       if (state.dead || !state.me.pos) return
+      state.respawnAt = { ...toFeet(state.me.pos), dim: state.world.dimension }
       if (resupplyAfterDeath()) return // (in a wither fight, with a supply chest: a new kit first — bare-handed to our things, it's waiting there)
       const ej = state.explore?.dead ? state.explore.job : null // (exploring, waiting for us to come back)
       // died working on the nether road with nothing left to work or fight with: the supply chests first, then back
@@ -1629,6 +1658,12 @@ async function start () {
     log('death', text)
     discordOut('alert', escapeMd(text))
   }
+  // where we come back after dying (our bed, else the world's spawn): the server says so on joining and when a bed is used
+  client.on('set_spawn_position', p => {
+    const q = p.player_position; if (p.spawn_type !== 'player' || !q || Math.abs(q.x) > 3e7 || Math.abs(q.z) > 3e7) return // (none: the lowest number there is)
+    state.respawnAt = { x: q.x, y: q.y, z: q.z, dim: DIMS[Number(p.dimension)] || 'overworld' }
+    log('info', `리스폰 위치: ${q.x}, ${q.y}, ${q.z} (${state.respawnAt.dim})`)
+  })
   client.on('respawn', p => {
     if (p.state === 0) { // searching for a spawn point: we're dead (or logged in while dead)
       onDeath()
@@ -2847,7 +2882,7 @@ async function start () {
       biome: biomeOf(state.me.pos),
       sleeping: !!state.sleeping,
       fish: fishStatus(),
-      combat: (() => { const w = bestWeapon(); const h = state.hunt && state.mobs.get(state.hunt.id); return { weapon: w ? itemLabel(w.it.name) : null, canFight: !!(w && w.tier >= 4) || hasBow(), bow: bowSlot() >= 0, arrows: arrowCount(), shield: hasShieldOff() ? 'offhand' : state.inventory.some(it => it?.name === 'shield') ? 'inventory' : null, shieldUp: !!state.shieldUp, drawing: !!state.bow, target: h ? { kind: state.hunt.kind, mob: mobLabel(shortName(h.type)), hits: state.hunt.hits } : null, food: foodCount() } })(),
+      combat: (() => { const w = bestWeapon(); const h = state.hunt && state.mobs.get(state.hunt.id); const n = id => state.inventory.reduce((a, it) => a + (it?.name === id ? it.count : 0), 0); const B = state.boss; const wm = B && state.mobs.get(B.id); return { milk: n('milk_bucket'), apples: n('golden_apple'), wither: wm ? { health: wm.health ?? null, max: wm.maxHealth ?? null, distance: Math.round(B.d), alone: !!B.alone, supply: !!state.chestTask?.wither } : null, weapon: w ? itemLabel(w.it.name) : null, canFight: !!(w && w.tier >= 4) || hasBow(), bow: bowSlot() >= 0, arrows: arrowCount(), shield: hasShieldOff() ? 'offhand' : state.inventory.some(it => it?.name === 'shield') ? 'inventory' : null, shieldUp: !!state.shieldUp, drawing: !!state.bow, target: h ? { kind: state.hunt.kind, mob: mobLabel(shortName(h.type)), hits: state.hunt.hits } : null, food: foodCount() } })(),
       recovering: state.recover ? { pos: state.recover.pos, items: lootText(state.recover.items), phase: state.recover.phase } : null,
       riding: state.boat?.riding && state.boat.kind ? rideLabel(state.boat) : null,
       bedTask: state.bedTask ? state.bedTask.phase : null,
@@ -3096,7 +3131,8 @@ if (MANAGED) {
       else if (msg?.t === 'places' && msg.worldKey === shared.worldKey) {
         data.bookmarks = msg.places || {}; data.placesVersion++; saveData()
       } else if (msg?.t === 'chests' && msg.worldKey === shared.worldKey) {
-        data.chests = msg.chests || {}; data.chestWorlds[shared.worldKey] = data.chests; data.chestsVersion++; saveData()
+        const before = data.chests; data.chests = msg.chests || {}; followWitherChests(before)
+        data.chestWorlds[shared.worldKey] = data.chests; data.chestsVersion++; saveData()
       } else if (msg?.t === 'discordIn') onDiscordMessage({ author: String(msg.author || '?'), content: String(msg.content || '') })
       else if (msg?.t === 'console') terminalLine(String(msg.line || ''), text => ipcSend({ t: 'console', id: msg.id, text: String(text) }))
       else if (msg?.t === 'common') { commonSettings = msg.settings || null; applyCommon() }

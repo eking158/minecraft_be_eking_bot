@@ -731,6 +731,27 @@ const removeAll = () => { for (const id of mobs.keys()) m.client.emit('remove_en
     check('alone, wither below half: 20 off for its charge, at it through its first skulls, 18+ off again 4.7 s after the eighth', before >= 19.5 && h1 - h0 >= 6 && after >= 18.2, `${before.toFixed(1)} off before, hits ${h1 - h0} + ${h2 - h1} + ${h3 - h2}, ${after.toFixed(1)} off after`)
     removeAll(); m.say('Eking The God', '!stop'); await ask('!combat off'); await m.wait(300)
   }
+  { // alone, below half, our bed 20 behind us: 20 off it for its charge, but not to the bed (live 2026-12-28: it came along, 44 deaths there)
+    removeAll(); await m.sendTerrain(-5, -5, 5, 5, () => [{ y: 63, name: 'grass_block' }]); await m.wait(300)
+    m.client.emit('move_player', { runtime_id: 1n, position: { x: 0.5, y: 65.62, z: 0.5 }, mode: 'teleport' }); await m.wait(300)
+    m.client.emit('set_spawn_position', { spawn_type: 'player', player_position: { x: -20, y: 64, z: 0 }, dimension: 0, world_position: { x: 0, y: 64, z: 0 } })
+    inv = Array(36).fill(EMPTY); inv[0] = item('diamond_sword'); send(); await ask('!combat on'); await m.wait(300)
+    const w = addMob('wither', 10.5, 0.5, { hp: 1000, y: 64 }); const health = v => m.client.emit('update_attributes', { runtime_entity_id: BigInt(w), attributes: [{ name: 'minecraft:health', min: 0, max: 600, current: v, default: 600, modifiers: [] }], tick: 0n })
+    health(600); await m.wait(200); health(280); await m.wait(8500); const p = m.botState().me.pos; const off = Math.hypot(p.x - 10.5, p.z - 0.5); const bed = Math.hypot(p.x + 20, p.z)
+    check('alone, wither below half, the bed behind us: off it to the side, not to the bed', off >= 19 && bed >= 28, `${off.toFixed(1)} off it, ${bed.toFixed(1)} from the bed`)
+    m.botState().respawnAt = null; removeAll(); m.say('Eking The God', '!stop'); await ask('!combat off'); await m.wait(300)
+  }
+  { // it's beaten and about to blow up, and there's no getting past one spot (the server puts us back): out another way
+    removeAll(); await m.sendTerrain(-5, -5, 5, 5, () => [{ y: 63, name: 'grass_block' }]); await m.wait(300)
+    const put = (x, z) => m.client.emit('move_player', { runtime_id: 1n, position: { x, y: 65.62, z }, mode: 'teleport' }); put(0.5, 0.5); await m.wait(300)
+    inv = Array(36).fill(EMPTY); inv[0] = item('diamond_sword'); send(); await ask('!combat on'); await m.wait(300)
+    const w = addMob('wither', 4.5, 0.5, { hp: 1000, y: 64 }); const health = v => m.client.emit('update_attributes', { runtime_entity_id: BigInt(w), attributes: [{ name: 'minecraft:health', min: 0, max: 600, current: v, default: 600, modifiers: [] }], tick: 0n })
+    const wall = setInterval(() => { const p = m.botState().me.pos; if (p.x < -1 && Math.abs(p.z - 0.5) < 9) put(-0.5, p.z) }, 50)
+    health(600); await m.wait(100); health(100); await m.wait(200); health(0); const t0 = Date.now(); const off = () => Math.hypot(m.botState().me.pos.x - 4.5, m.botState().me.pos.z - 0.5)
+    await m.waitFor(() => off() >= 14, 9500); clearInterval(wall)
+    check('wither beaten, no way through behind us: out another way before it blows up', off() >= 14, `${off().toFixed(1)} off after ${Date.now() - t0} ms`)
+    removeAll(); m.say('Eking The God', '!stop'); await ask('!combat off'); await m.wait(300)
+  }
   { // alone, its first half, on ground with a step up or down every few blocks: while its four skulls come, across its line at a run
     // (live 2026-12-28: at a run none of 66 skulls came near, standing 1 in 2)
     const steps = (x, z) => Array.from({ length: 1 + (Math.floor(((z % 8) + 8) % 8 / 4)) }, (_, i) => ({ y: 63 + i, name: 'grass_block' }))

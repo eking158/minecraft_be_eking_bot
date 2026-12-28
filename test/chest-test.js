@@ -118,13 +118,15 @@ const count = (arr, n) => arr.reduce((a, it) => a + (nameOf(it) === n ? it.count
     const o0 = opens; await ask('!combat on', ['켰어요'])
     await m.waitFor(() => m.logs.some(l => l.includes('위더가 따라와요')), 15000); await m.wait(1000)
     check('wither fight, 2 apples left, it comes after us: not to the chest (it would blow it up)', m.logs.some(l => l.includes('위더가 따라와요')) && opens === o0, `opens ${opens - o0}`)
-    m.client.emit('move_entity', { runtime_entity_id: 990n, flags: 0, position: { x: -14.5, y: 72, z: 70.5 }, rotation: { x: 0, y: 0, z: 0 } }); m.botState().supplyAfter = 0 // (left behind)
+    m.client.emit('move_entity', { runtime_entity_id: 990n, flags: 0, position: { x: -14.5, y: 72, z: 70.5 }, rotation: { x: 0, y: 0, z: 0 } }); m.botState().supplyAfter = {} // (left behind)
     await m.waitFor(() => m.logs.some(l => l.includes('보급 끝')), 25000)
     check('wither fight, 2 apples left: to the supply chest, apples, arrows and milk taken', opens > o0 && count(inv, 'golden_apple') === 20 && count(inv, 'arrow') === 80 && count(inv, 'milk_bucket') === 1, `opens ${opens - o0}, apples ${count(inv, 'golden_apple')}, arrows ${count(inv, 'arrow')}, milk ${count(inv, 'milk_bucket')}`)
+    const cb = (await (await fetch('http://127.0.0.1:18103/api/status')).json()).bot.combat
+    check('… and the page gets the fight and what it carries', cb.milk === 1 && cb.apples === 20 && cb.wither?.health === 600 && cb.wither.max === 600 && cb.wither.distance > 0, JSON.stringify(cb))
     // the chest full to the last slot and the bag as well, with empty buckets: they change places with the milk (live 2026-12-28)
     box = Array(27).fill(null).map((_, i) => (i < 5 ? item('milk_bucket', 1) : item('dirt', 64)))
     inv = Array(36).fill(null).map((_, i) => (i === 0 ? item('diamond_sword', 1) : i === 1 ? item('bow', 1) : i === 2 ? item('arrow', 64) : i === 3 ? item('golden_apple', 2) : i < 9 ? item('bucket', 1) : item('cobblestone', 64)))
-    await ask('!chest take 창고 milk_bucket 5', ['빼기']); m.botState().supplyAfter = 0; send(); const n2 = m.logs.length
+    await ask('!chest take 창고 milk_bucket 5', ['빼기']); m.botState().supplyAfter = {}; send(); const n2 = m.logs.length
     await m.waitFor(() => m.logs.slice(n2).some(l => l.includes('상자 정리 끝')), 25000)
     check('… chest and bag both full: the empty buckets change places with the milk', count(inv, 'milk_bucket') === 5 && count(inv, 'bucket') === 0 && count(box, 'bucket') === 5, `milk ${count(inv, 'milk_bucket')}, buckets left ${count(inv, 'bucket')}, in the chest ${count(box, 'bucket')}`)
     // dead in that fight, everything dropped: the gear out of the chest as well, though its rules name only apples, arrows and milk
@@ -144,10 +146,28 @@ const count = (arr, n) => arr.reduce((a, it) => a + (nameOf(it) === n ? it.count
       check('… dead on the way to it: the kit all the same', gear.every(g => box.every(it => nameOf(it) !== g)), `left in the chest: ${box.map(nameOf).filter(Boolean).join(' ')}`)
     }
     await rekit(false); check('… and no weapon in there: not back to it', !m.botState().witherHunt && m.logs.some(l => l.includes('무기가 상자에 없어서')), `hunt ${!!m.botState().witherHunt}`)
+    { // two supply chests: the gear in one, milk and apples in the other
+      await ask('!chest untake 통 torch', ['빼기']); await ask('!chest take 통 golden_apple 20', ['빼기']); await ask('!chest take 통 milk_bucket 5', ['빼기'])
+      r = await ask('!combat wither chest 통', ['챙겨 올게요']); check('!combat wither chest: a second one added', r.includes('창고, 통'), r)
+      const two = async (big, small) => {
+        box = Array(27).fill(EMPTY); big.forEach((it, i) => { box[i] = it }); barrel = Array(27).fill(EMPTY); small.forEach((it, i) => { barrel[i] = it }); inv = Array(36).fill(EMPTY); send(); await m.wait(200)
+        const n = m.logs.length; m.botState().witherDied = { pos: { x: -14.5, y: 72, z: 14.5 }, dim: 'overworld', at: Date.now() }; global.__botKit.resupplyAfterDeath()
+        const went = () => m.logs.slice(n).filter(l => /보급 (끝|못 함)/.test(l)).length
+        await m.waitFor(() => went() > 1, 25000); await m.wait(1500); return went()
+      }
+      const food = [item('golden_apple', 40), ...Array(5).fill(0).map(() => item('milk_bucket', 1))]
+      let trips = await two(gear.map(n => item(n, 1)), food)
+      check('… dead, the gear in one and the food in the other: both, once each', trips === 2 && gear.every(g => box.every(it => nameOf(it) !== g)) && count(inv, 'milk_bucket') === 5 && count(inv, 'golden_apple') === 20, `trips ${trips}, milk ${count(inv, 'milk_bucket')}, apples ${count(inv, 'golden_apple')}, left ${box.map(nameOf).filter(Boolean).join(' ')}`)
+      trips = await two([], [...gear.map(n => item(n, 1)), ...food])
+      check('… nothing at all in the nearer one: on to the other, and back to the wither', trips === 2 && count(inv, 'milk_bucket') === 5 && !!m.botState().witherHunt, `trips ${trips}, milk ${count(inv, 'milk_bucket')}, hunt ${!!m.botState().witherHunt}`)
+      trips = await two([item('milk_bucket', 1)], []); check('… short in both: each once, no going round', trips === 2, `trips ${trips}`)
+      r = await ask('!combat wither chest del 통', ['뺐어요', '아니에요']); check('!combat wither chest del', r.includes('지금: 창고'), r); await m.wait(300)
+      const st = m.botState(); st.witherHunt = { lastPos: { x: -14.5, y: 72, z: 70.5 }, lastSeen: Date.now(), lastD: 96 }
+    }
     inv[0] = item('diamond_sword', 1); inv[1] = item('bow', 1); inv[2] = item('arrow', 64)
     // nothing left in it: one try, says so, and no second trip straight after
     box = Array(27).fill(EMPTY); inv[3] = item('golden_apple', 1); for (let i = 0; i < 36; i++) if (i !== 3 && nameOf(inv[i]) === 'golden_apple') inv[i] = EMPTY
-    m.botState().supplyAfter = 0; send(); const n = m.logs.length; const o1 = opens
+    m.botState().supplyAfter = {}; send(); const n = m.logs.length; const o1 = opens
     await m.waitFor(() => m.logs.slice(n).some(l => l.includes('보급 못 함')), 25000); await m.wait(3000)
     check('… the chest empty: says so, one trip only', m.logs.slice(n).some(l => l.includes('보급 못 함')) && opens === o1 + 1, `opens ${opens - o1}`)
     m.client.emit('remove_entity', { entity_id_self: -990n }); await ask('!combat off', ['껐어요']); r = await ask('!combat wither chest none', ['지웠어요']); check('!combat wither chest none', r.includes('지웠어요'), r)
@@ -161,6 +181,16 @@ const count = (arr, n) => arr.reduce((a, it) => a + (nameOf(it) === n ? it.count
     check('back in the first world: its chests are back', r.includes('창고'), r)
     r = await ask('!chest del 먼창고', ['지웠어요', '없어요'])
     check('!chest del', r.includes('지웠어요'), r)
+  }
+  { // dead again right after the respawn, a wither there: we stay dead a while (not round and round)
+    const st = m.botState(); const die = async alive => { st.aliveAt = Date.now() - alive; st.respawnRequestedAt = 0; m.client.emit('set_health', { health: 0 }); m.client.emit('death_info', { cause: 'death.attack.wither', messages: ['Yee 158'] }); await m.wait(6500); return !!st.respawnRequestedAt }
+    const up = async () => { m.client.emit('set_health', { health: 20 }); await m.wait(300) }
+    check('dead right after a respawn, nothing about: up again at once', await die(5000)); await up()
+    m.client.emit('add_entity', { runtime_id: 991n, unique_id: -991n, entity_type: 'minecraft:wither', position: { x: 10.5, y: 72, z: 20.5 }, metadata: [] })
+    check('dead by a wither after a long fight: up again at once', await die(300000)); await up()
+    check('… again seconds after the respawn: not yet', !(await die(5000)) && st.respawnHold - Date.now() > 50000, String(st.respawnHold - Date.now()))
+    st.respawnHold = Date.now(); check('… the minute over: up', await m.waitFor(() => st.respawnRequestedAt, 8000)); await up()
+    await die(5000); check('… and once more: two minutes', st.respawnHold - Date.now() > 110000, String(st.respawnHold - Date.now()))
   }
 
   m.cleanup()
