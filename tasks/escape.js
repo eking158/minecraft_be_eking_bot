@@ -515,7 +515,7 @@ module.exports = function install (bot) {
     const st = bot.state
     if (!st.me.pos || st.dead || st.escape || st.sleeping || st.boat || st.road || st.dig || st.place || bot.gotoTarget || bot.followTarget) return false
     if (bot.data.settings.move.escape === false || bot.brain.stack.length) return false
-    // fighting (a wither shelter we built and shut ourselves, a bow drawn …) or any other task going on: not idle
+    // fighting (a bow drawn …) or any other task going on: not idle
     if (st.boss || st.bow || st.hunt || st.huntOrder || st.guard || st.eat || bot.brain.describe() !== '쉬는 중') return false
     // (a road paused somewhere else doesn't matter here — live: Yee 158 had one paused in that world and stood in the
     //  cage for good; only being in the road's tunnel does, or working on it: st.road)

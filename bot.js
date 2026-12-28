@@ -365,10 +365,7 @@ if (!Number.isFinite(data.settings.combat.huntBelow)) data.settings.combat.huntB
 if (!['melee', 'ranged'].includes(data.settings.combat.style)) data.settings.combat.style = 'melee' // preferred fighting style
 if (!Number.isFinite(data.settings.combat.range)) data.settings.combat.range = 4 // only mobs this close are dealt with (asked for: never gone after)
 if (!Number.isFinite(data.settings.combat.huntRadius)) data.settings.combat.huntRadius = 32 // !hunt: round the spot it was given
-// !combat wither: how we fight one. 'open' since 2026-12-28 — every wither beaten was beaten in the open, none from a tunnel;
-// 'tunnel' was written here as the default before, so it's changed over once
-if (!data.settings.combat.witherOpen) { data.settings.combat.witherOpen = true; if (data.settings.combat.witherTactic !== 'bunker') data.settings.combat.witherTactic = 'open' }
-if (!['open', 'tunnel', 'bunker'].includes(data.settings.combat.witherTactic)) data.settings.combat.witherTactic = 'open'
+delete data.settings.combat.witherTactic; delete data.settings.combat.witherOpen // (how to fight a wither, until 2026-12-28: always in the open now)
 if (!Array.isArray(data.settings.combat.witherChests)) data.settings.combat.witherChests = data.settings.combat.witherChest ? [data.settings.combat.witherChest] : [] // (one name until 2026-12-28)
 delete data.settings.combat.witherChest
 if (data.settings.combat.shieldHit === undefined) data.settings.combat.shieldHit = true // keep the shield up while hitting (live: 3 hits instead of 5 against 12 mobs, the hits still land)
@@ -419,10 +416,6 @@ function updateSettings ({ alertMobs, alertRadius, weatherAlerts, autoEat, biome
       s.combat.style = combat.style
     }
     if (combat.shield !== undefined) s.combat.shield = !!combat.shield
-    if (combat.witherTactic !== undefined) {
-      if (!['open', 'tunnel', 'bunker'].includes(combat.witherTactic)) throw new Error('위더 전술은 open(트인 곳), tunnel(깊은 굴), bunker(흑요석 방)예요')
-      s.combat.witherTactic = combat.witherTactic
-    }
     if (combat.witherChestAdd !== undefined) { // (one of this world's chests)
       const real = findChestName(combat.witherChestAdd)
       if (!real) throw new Error(`'${combat.witherChestAdd}' 상자가 이 월드에 없어요`)
@@ -1587,13 +1580,14 @@ async function start () {
     if (state.recover && state.deathLoot) state.deathLoot.onRecover = true // (died going back for our things: see startRecover)
     state.dead = true
     state.deadSince = Date.now()
-    state.witherDied = state.witherHunt && Date.now() - state.witherHunt.lastSeen < 15000 && state.me.pos ? { pos: state.witherHunt.lastPos, dim: state.world?.dimension, at: Date.now() } : state.witherDied
+    const wh = state.witherHunt || (Date.now() - (state.witherLeft?.lastSeen || 0) < 1500 ? state.witherLeft : null) // (left a moment ago: the bag emptied as we died)
+    state.witherDied = wh && Date.now() - wh.lastSeen < 15000 && state.me.pos ? { pos: wh.lastPos, dim: state.world?.dimension, at: Date.now() } : state.witherDied
     // a wither right where we respawn: 44 deaths in 8 minutes, each within seconds of the last (live 2026-12-28). Dead we're
     // no target and lose nothing more: back a minute later, one more minute each time (5 at most)
     state.campedDeaths = Date.now() - (state.aliveAt || 0) < 45000 && state.me.pos && [...state.mobs.values()].some(m => shortName(m.type) === 'wither' && dist3d(m.pos, state.me.pos) < 64) ? (state.campedDeaths || 0) + 1 : 0
     state.respawnHold = state.campedDeaths ? Date.now() + Math.min(5, state.campedDeaths) * 60000 : 0
     if (state.respawnHold) notify(`살아나자마자 근처의 위더에게 또 죽었어요. ${Math.min(5, state.campedDeaths)}분 뒤에 살아날게요`)
-    state.witherFight = null // (a wither shelter back where we died is no use)
+    state.witherFight = null
     state.respawnTries = 0
     state.eat = null
     gotoTarget = null // follow and stay continue after respawn
@@ -2198,7 +2192,7 @@ async function start () {
   function cancelTasks () {
     brain.cancelAll()
     state.lowHpExplore = null
-    state.witherHunt = null; state.witherFight = null // (no more looking for a wither that flew off; our shelter's forgotten)
+    state.witherHunt = null; state.witherFight = null // (no more looking for a wither that flew off)
   }
 
   const { ExploreJob, parseStops, startExplore, startRoute, surfaceFeet, teleportTo } = require('./tasks/explore')(bot)

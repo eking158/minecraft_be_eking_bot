@@ -402,7 +402,6 @@
       <div id="wfState">–</div>
       <div class="sub" id="wfKit"></div>
       <button type="button" id="wfOn" hidden title="전투 모드가 켜져 있어야 위더와 싸워요 (!combat on)" style="margin-top:8px">전투 모드 켜기</button>
-      <div style="margin-top:8px"><label title="!combat wither open|tunnel|bunker">싸우는 방법 <select id="wfTactic"><option value="open">트인 곳 (추천)</option><option value="tunnel">깊은 굴 (곡괭이 필요)</option><option value="bunker">흑요석 방 (흑요석 16개)</option></select></label></div>
       <div style="margin-top:8px" title="혼자 싸우다 우유·황금 사과·화살이 모자라거나 죽으면 이 상자들에서 챙겨요 (!combat wither chest)">보급 상자</div>
       <div id="wfChests"></div>
       <div class="wfRow"><select id="wfChest" aria-label="추가할 보급 상자"></select><button type="button" id="wfAdd" title="고른 상자를 위더 보급 상자로 추가" aria-label="고른 상자를 위더 보급 상자로 추가">+</button></div>
@@ -1331,7 +1330,6 @@ function renderWither (d) {
   $('wfState').textContent = w ? `싸우는 중 · 위더 체력 ${w.health == null ? '?' : Math.round(w.health)}${w.max ? `/${Math.round(w.max)}` : ''} · ${w.distance}블록${w.alone ? ' · 혼자' : ''}${w.supply ? ' · 보급하러 가는 중' : ''}` : !st.enabled ? '전투 모드가 꺼져 있어서 위더와 싸우지 않아요' : '지금은 위더와 싸우고 있지 않아요'
   $('wfOn').hidden = !!st.enabled
   $('wfKit').textContent = cb ? `가진 것: 우유 ${cb.milk}개 · 황금 사과 ${cb.apples}개 · 화살 ${cb.arrows}개` : ''
-  $('wfTactic').value = st.witherTactic || 'open'
   const mine = st.witherChests || []
   const at = o => `${o.x}, ${o.y}, ${o.z}${dimOf(o) === 'overworld' ? '' : dimOf(o) === 'nether' ? ' · 지옥' : ' · 엔드'}`
   const left = Object.entries(d.chests || {}).filter(([n]) => !mine.includes(n)).sort((x, y) => x[0].localeCompare(y[0], 'ko'))
@@ -1364,7 +1362,6 @@ const wfSave = async (combat, done) => {
   refresh()
 }
 $('wfOn').addEventListener('click', () => wfSave({ enabled: true }, '전투 모드를 켰어요.'))
-$('wfTactic').addEventListener('change', () => wfSave({ witherTactic: $('wfTactic').value }, '싸우는 방법을 바꿨어요.'))
 $('wfAdd').addEventListener('click', () => { const n = $('wfChest').value; if (n) wfSave({ witherChestAdd: n }, `'${n}' 상자를 추가했어요.`) })
 // the editor: the rules of one chest. put: [id], take: [[id, count]]; tab 'put' | 'take'; the item grid below adds to
 // the tab shown (a click on a chosen one: put → out of the list, take → its count)

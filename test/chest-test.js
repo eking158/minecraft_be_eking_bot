@@ -188,6 +188,11 @@ const count = (arr, n) => arr.reduce((a, it) => a + (nameOf(it) === n ? it.count
     check('dead right after a respawn, nothing about: up again at once', await die(5000)); await up()
     m.client.emit('add_entity', { runtime_id: 991n, unique_id: -991n, entity_type: 'minecraft:wither', position: { x: 10.5, y: 72, z: 20.5 }, metadata: [] })
     check('dead by a wither after a long fight: up again at once', await die(300000)); await up()
+    { // the bag emptied a moment before we're told we died: still dead in that fight (a new kit from the chest then)
+      inv = Array(36).fill(EMPTY); inv[0] = item('diamond_sword', 1); send(); m.say('Eking The God', '!stop'); await m.wait(300); await ask('!combat on', ['켰어요']); await m.waitFor(() => st.witherHunt, 6000); const hunt = !!st.witherHunt; st.witherDied = null
+      inv = Array(36).fill(EMPTY); send(); await m.wait(250); st.aliveAt = 0; m.client.emit('set_health', { health: 0 }); await m.wait(100)
+      check('dead against a wither, the bag emptied first: remembered', hunt && !!st.witherDied, `fighting ${hunt}, remembered ${!!st.witherDied}`); st.witherDied = null; await up(); await ask('!combat off', ['껐어요'])
+    }
     check('… again seconds after the respawn: not yet', !(await die(5000)) && st.respawnHold - Date.now() > 50000, String(st.respawnHold - Date.now()))
     st.respawnHold = Date.now(); check('… the minute over: up', await m.waitFor(() => st.respawnRequestedAt, 8000)); await up()
     await die(5000); check('… and once more: two minutes', st.respawnHold - Date.now() > 110000, String(st.respawnHold - Date.now()))
