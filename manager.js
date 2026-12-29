@@ -828,12 +828,12 @@ function mapEdit (req, target, sendJson) {
       if (rest.dim && b.mapPos?.dim && rest.dim !== b.mapPos.dim) return sendJson(409, { error: `'${b.alias}' 봇은 지금 다른 차원(${b.mapPos.dim})에 있어요` })
       line = y === null ? `!goto ${x} ${z}` : `!goto ${x} ${y} ${z}`
     }
-    // a click on the nether's map → gather ancient debris from there: !mine (the bot checks the numbers; from another
-    // dimension it goes through the portal first)
+    // a click on the map → gather from there: !mine, ancient debris in the nether, diamonds in the overworld (y: the tunnels'
+    // height; the bot checks the numbers; from another dimension it goes through the portal first)
     if (target === '/api/mine') {
       const n = ['want', 'len', 'x', 'y', 'z'].map(k => Math.floor(Number(rest[k] ?? NaN)))
-      if (!n.every(Number.isFinite) || !['left', 'right'].includes(rest.side) || !['east', 'west', 'south', 'north'].includes(rest.dir)) return sendJson(400, { error: '개수·칸수·좌표를 확인해 주세요' })
-      const r = await postBot(b, '/api/console', { line: `!mine debris ${n[0]} ${n[1]} ${rest.side} ${rest.dir} ${n[2]} ${n[3]} ${n[4]}` })
+      if (!n.every(Number.isFinite) || !['left', 'right'].includes(rest.side) || !['east', 'west', 'south', 'north'].includes(rest.dir) || !['debris', 'diamond'].includes(rest.ore || 'debris')) return sendJson(400, { error: '개수·칸수·좌표를 확인해 주세요' })
+      const r = await postBot(b, '/api/console', { line: `!mine ${rest.ore || 'debris'} ${n[0]} ${n[1]} ${rest.side} ${rest.dir} ${n[2]} ${n[4]} 높이 ${n[3]}` })
       return sendJson(r.status, { ok: r.status === 200, message: `[${b.alias}] ${(r.body?.replies || []).join(' ') || '보냈어요'}` })
     }
     if (line || (target === '/api/places' && ['go', 'tp', 'through'].includes(rest.action))) {

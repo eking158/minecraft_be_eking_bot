@@ -22,7 +22,7 @@ module.exports = function install (bot) {
         reply(`장소: ${bot.PREFIX}save <이름> [x y z], ${bot.PREFIX}places [지상|지옥|엔드] (차원별), ${bot.PREFIX}place <이름>, ${bot.PREFIX}go <이름>, ${bot.PREFIX}tp <이름>, ${bot.PREFIX}rename <옛 이름> <새 이름>, ${bot.PREFIX}delplace <이름>`)
         reply(`경로/탐험: ${bot.PREFIX}route <장소|x y z>, <...> [loop], ${bot.PREFIX}explore [반경] (기본: 거리 제한 없음), ${bot.PREFIX}explore status`)
         reply(`지옥: ${bot.PREFIX}portal [nether|overworld|<저장한 지옥문>] (지옥문으로 넘어가기), ${bot.PREFIX}portal save <이름> [x y z] / list / del <이름> (지옥문 저장), ${bot.PREFIX}road <x1> <y> <z1> <x2> <z2> [over] (지옥 도로 파기), ${bot.PREFIX}road stop|status|cancel, ${bot.PREFIX}road chest <상자...>`)
-        reply(`광물 모으기: ${bot.PREFIX}mine 잔해 <개수> <직진 칸수> [왼쪽|오른쪽] [동|서|남|북] [x z] (지옥에서 굴을 ㄹ자로 파며 고대의 잔해 모으기), ${bot.PREFIX}mine stop|status|cancel, ${bot.PREFIX}mine chest <상자...>`)
+        reply(`광물 모으기: ${bot.PREFIX}mine <잔해|다이아> <개수> <직진 칸수> [왼쪽|오른쪽] [동|서|남|북] [x z] [높이 <n>] (굴을 ㄹ자로 파며 지옥에서 고대의 잔해, 지상에서 다이아몬드 모으기), ${bot.PREFIX}mine stop|status|cancel, ${bot.PREFIX}mine chest <상자...>`)
         reply(`이동 설정: ${bot.PREFIX}move [time <초|off> | sprint/swim/avoid/boat on/off]`)
         reply(`타기: ${bot.PREFIX}ride [보트|마인카트|말|당나귀|노새|돼지|낙타|라마|스트라이더|...] (근처에 보이는 것에 타기, 기본 보트), ${bot.PREFIX}ride leave (내리기), 보트 조종은 ${bot.PREFIX}boat`)
         reply(`상태: ${bot.PREFIX}status (한눈에 보기), ${bot.PREFIX}health (체력·배고픔·공기), ${bot.PREFIX}air (공기방울)`)

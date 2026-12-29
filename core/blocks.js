@@ -214,7 +214,7 @@ module.exports = function install (bot) {
       const it = bot.state.inventory[s]
       if (!it || !(it.count > 0)) continue
       const n = bot.shortName(it.name); const def = bot.state.world.registry.blocksByName[n]
-      if (only) { if (n === only) return { slot: s, name: n, pref: 0 }; continue }
+      if (only) { if (only instanceof RegExp ? only.test(n) : n === only) return { slot: s, name: n, pref: 0 }; continue } // (a name, or a pattern: any stone)
       if (!def || def.boundingBox !== 'block' || /powder|anvil|tnt|bed$|chest|door|leaves|shulker|barrel|furnace|table|_ore$/.test(n)) continue
       // sand/gravel fall, so only when nothing else: fine under our feet (there's a block below)
       const pref = /^(dirt|cobblestone|stone|cobbled_deepslate|netherrack|grass_block|coarse_dirt)$/.test(n) ? 0 : /sand|gravel/.test(n) ? 2 : 1
@@ -240,7 +240,7 @@ module.exports = function install (bot) {
   function placeAt (spot, done = () => {}, { block, quick = false } = {}) {
     if (!bot.state.me.pos) return done('아직 위치를 몰라요')
     const item = placeableSlot(block)
-    if (!item) return done(block ? `단축바에 ${bot.itemLabel(block)}이 없어요` : '단축바에 놓을 블록(흙, 돌 등)이 없어요')
+    if (!item) return done(block ? `단축바에 ${bot.withI(block instanceof RegExp ? '돌 블록' : bot.itemLabel(block))} 없어요` : '단축바에 놓을 블록(흙, 돌 등)이 없어요')
     const e = bot.state.me.pos
     let best = null
     FACE_DIRS.forEach(([dx, dy, dz], face) => { // the support sits at spot - dir, and we click its face pointing at spot

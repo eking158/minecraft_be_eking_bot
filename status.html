@@ -2890,11 +2890,13 @@ cvMap.addEventListener('wheel', e => {
   const r = cvMap.getBoundingClientRect(); const dir = wheelAcc < 0 ? 1 : -1; wheelAcc = 0
   mapZoom(dir, { dx: e.clientX - r.left - r.width / 2, dz: e.clientY - r.top - r.height / 2 })
 }, { passive: false })
-// gather ancient debris from the clicked spot (!mine): how many, how far a lane goes, which way and which side to move
+// gather from the clicked spot (!mine), ancient debris in the nether, diamonds in the overworld: how many, how far a lane goes, which way and which side to move
 // over to; a button per bot (null: this page's own bot). What was typed last stays for the next click
-const MINE = { want: 10, len: 100, y: 14, side: 'left', dir: 'east' }
+const MINE = { want: 10, len: 100, side: 'left', dir: 'east' }
+const ORES = { nether: { ore: 'debris', ko: '고대의 잔해', y: 14, min: 7, max: 116, how: '' }, overworld: { ore: 'diamond', ko: '다이아몬드', y: -58, min: -59, max: 14, how: ' 이 자리에서 굴 높이까지 계단을 만들고 시작해요.' } }
 function mineForm (x, z, bots) {
   const f = el('form', 'picksave'); f.autocomplete = 'off'
+  const O = ORES[MV.dim]; const yKey = `y_${O.ore}`; MINE[yKey] ??= O.y
   const num = (k, label, min, max) => { const i = el('input'); i.type = 'number'; i.step = 1; i.min = min; i.max = max; i.required = true; i.value = MINE[k]; i.style.width = '5em'; i.oninput = () => { MINE[k] = i.value }; const l = el('label', 'sub'); l.append(`${label} `, i); return l }
   const pick = (k, opts, title) => {
     const bar = el('span', 'watchpick'); bar.title = title
@@ -2907,14 +2909,14 @@ function mineForm (x, z, bots) {
     if (!f.reportValidity()) return
     msg.className = 'sub'; msg.textContent = '…'
     try {
-      const r = await fetch(bot ? 'api/mine' : 'api/console', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(bot ? { world: MV.world, bot, ...MINE, x, z } : { line: `!mine debris ${MINE.want} ${MINE.len} ${MINE.side} ${MINE.dir} ${x} ${MINE.y} ${z}` }) })
+      const r = await fetch(bot ? 'api/mine' : 'api/console', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(bot ? { world: MV.world, bot, ...MINE, ore: O.ore, y: MINE[yKey], x, z } : { line: `!mine ${O.ore} ${MINE.want} ${MINE.len} ${MINE.side} ${MINE.dir} ${x} ${z} 높이 ${MINE[yKey]}` }) })
       const res = await r.json()
       msg.className = r.ok ? 'ok' : 'err'; msg.textContent = r.ok ? (res.message || (res.replies || []).join(' ') || '보냈어요') : (res.error || '실패')
     } catch (err) { msg.className = 'err'; msg.textContent = err.message }
   }
-  const btns = (bots || [null]).map(b => { const btn = el('button', '', b ? `${b} 여기서 캐기` : '여기서 캐기'); btn.type = 'button'; btn.title = '이 자리에서 고대의 잔해를 캐기 시작해요 (다른 차원에 있으면 지옥문으로 넘어가요)'; btn.onclick = () => send(b); return btn })
+  const btns = (bots || [null]).map(b => { const btn = el('button', '', b ? `${b} 여기서 캐기` : '여기서 캐기'); btn.type = 'button'; btn.title = `이 자리에서 ${O.ko} 캐기를 시작해요.${O.how} (다른 차원에 있으면 지옥문으로 넘어가요)`; btn.onclick = () => send(b); return btn })
   f.onsubmit = ev => { ev.preventDefault() } // (Enter in a box doesn't start it: which bot is a button)
-  f.append(el('span', '', '⛏ 고대의 잔해'), num('want', '개수', 1, 640), num('len', '직진 칸수', 8, 500), num('y', '높이', 7, 116),
+  f.append(el('span', '', `⛏ ${O.ko}`), num('want', '개수', 1, 640), num('len', '직진 칸수', 8, 500), num(yKey, '굴 높이', O.min, O.max),
     pick('dir', [['east', '동'], ['west', '서'], ['south', '남'], ['north', '북']], '처음 파 나갈 방향'), pick('side', [['left', '왼쪽으로'], ['right', '오른쪽으로']], '한 줄을 다 파면 옮겨 갈 쪽'), ...btns, msg)
   return f
 }
@@ -2990,7 +2992,7 @@ async function mapClick (e) {
     if (ok) { msg.className = 'ok'; msg.textContent = `${K.ko} '${name}' 저장했어요 (${where})`; nm.value = ''; y.value = ''; y.dataset.auto = '' }
   }
   box.append(form)
-  if (!MAP_ONLY) { if (MV.dim === 'nether') box.append(mineForm(bx, bz, null)); return } // (a bot's own page has no manager to pick a bot through)
+  if (!MAP_ONLY) { if (ORES[MV.dim]) box.append(mineForm(bx, bz, null)); return } // (a bot's own page has no manager to pick a bot through)
   // send a bot here (!goto; it stops staying first): a button for every bot in this world, the nearest first (buttons,
   // not a dropdown: the map redraws every 2 s and a dropdown closed before a choice was made; asked for 2026-12-19 —
   // only the one chosen bot could be sent from here). A bot in the other dimension can't walk there.
@@ -3021,7 +3023,7 @@ async function mapClick (e) {
   mv.onsubmit = ev => { ev.preventDefault(); (goBtns.find(x => !x.disabled))?.click() } // (Enter in the height box: the nearest bot)
   if (goBtns.length) mv.append(my, ...goBtns, mmsg); else mv.append(el('span', 'sub', '이 월드에 접속한 봇이 없어요'))
   box.append(mv)
-  if (MV.dim === 'nether' && list.length) box.append(mineForm(bx, bz, list.map(b => b.name)))
+  if (ORES[MV.dim] && list.length) box.append(mineForm(bx, bz, list.map(b => b.name)))
   // 지옥 도로 블록 from here: the block at this spot (the nether; on the road layer the floor at the road's height)
   if (MV.dim === 'nether' && block && !block.solid && /^[a-z0-9_]+$/.test(block.name || '')) {
     const rb = el('form', 'picksave'); const rmsg = el('span', 'sub')

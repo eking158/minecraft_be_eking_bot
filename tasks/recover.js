@@ -14,7 +14,7 @@ module.exports = function install (bot) {
   // (during the nether road everything we carry counts — cobblestone, pickaxes, armor, food — except the nether junk:
   //  asked for, the bots lost a chest's worth of supplies at every death)
   const valuablesNow = () => [...(bot.state.inventory || []), ...(bot.state.windows?.armor || []), ...(bot.state.windows?.offhand || [])]
-    .filter(it => it && (valuableMatch(it) || (bot.workData()?.active && bot.workHere() && !bot.ROAD_JUNK.test(it.name)))).map(it => ({ name: it.name, count: it.count, ench: isEnchanted(it) }))
+    .filter(it => it && (valuableMatch(it) || (bot.workData()?.active && bot.workHere() && !bot.isJunk(it.name)))).map(it => ({ name: it.name, count: it.count, ench: isEnchanted(it) }))
   // the server empties our inventory (and drops it) just BEFORE it says we died: keep what we had over the last few
   // seconds, before each inventory update, so the death can use the fullest one
   function noteValuables () {
@@ -108,8 +108,9 @@ module.exports = function install (bot) {
     const L = R
     // died working on the nether road: the way there may be our own stairs and tunnels the path search can't find
     // a way through — dig our way like the road does (live: "no way" and a whole load of supplies lost)
+    const t = { x: Math.floor(L.pos.x), y: Math.round(L.pos.y), z: Math.floor(L.pos.z) }
+    if (bot.mineReturn(t, r => recoverWalked(r))) return
     if (bot.workData()?.active && bot.workHere() && bot.state.world.dimension === 'nether') {
-      const t = { x: Math.floor(L.pos.x), y: Math.round(L.pos.y), z: Math.floor(L.pos.z) }
       return bot.digWalkTo(t, r => recoverWalked(r === 'ok' ? 'arrived' : 'noway'), { maxSteps: 600 })
     }
     bot.startGoto({ x: L.pos.x, y: L.pos.y, z: L.pos.z }, { silent: true, task: true, timeoutSec: Math.ceil((R.until - Date.now()) / 1000), onDone: r => recoverWalked(r) })

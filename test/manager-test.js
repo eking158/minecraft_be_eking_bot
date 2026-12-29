@@ -149,7 +149,9 @@ const term = line => { const out = []; M.terminalLine(line, x => out.push(x)); r
     check('… with a height typed: !goto x y z', rr.status === 200 && (await received('봇2', 'consoleApi')).some(x => x.line === '!goto 5 70 6'))
     // gather ancient debris from the clicked spot: !mine with what was typed in the form
     rr = await req('/map/api/mine', { body: { world: meta.current, bot: '봇2', want: '10', len: '100', side: 'right', dir: 'south', x: 40, y: '14', z: -8 } })
-    check('map tab: click → gather debris from there: !mine sent to 봇2', rr.status === 200 && (await received('봇2', 'consoleApi')).some(x => x.line === '!mine debris 10 100 right south 40 14 -8'))
+    check('map tab: click → gather debris from there: !mine sent to 봇2', rr.status === 200 && (await received('봇2', 'consoleApi')).some(x => x.line === '!mine debris 10 100 right south 40 -8 높이 14'))
+    rr = await req('/map/api/mine', { body: { world: meta.current, bot: '봇2', ore: 'diamond', want: 10, len: 100, side: 'left', dir: 'east', x: 40, y: -53, z: -8 } })
+    check('map tab: click in the overworld → diamonds', rr.status === 200 && (await received('봇2', 'consoleApi')).some(x => x.line === '!mine diamond 10 100 left east 40 -8 높이 -53'))
     rr = await req('/map/api/mine', { body: { world: meta.current, bot: '봇2', want: 10, len: 100, side: 'left; !stop', dir: 'south', x: 40, y: 14, z: -8 } })
     check('… something odd in it: refused', rr.status === 400)
     rr = await req('/map/api/goto', { body: { world: meta.current, bot: '봇2', dim: 'nether', x: 5, z: 6 } })

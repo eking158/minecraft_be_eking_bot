@@ -461,13 +461,20 @@ module.exports = function install (bot) {
   const angry = mob => (mob.angryAt || 0) > Date.now() - 20000
   // a mob right on us, hitting (eat.js: get it off first)
   const mobOnUs = () => threatsNear(3.2).some(n => n.reach <= bot.REACH && !/creeper|skeleton|witch|pillager/.test(bot.shortName(n.mob.type).replace('wither_skeleton', 'melee')))
+  // at the mine (!mine), on another level: a cave below the steps we laid, a ledge above. It can't get at us nor we at it, so
+  // the work goes on — unless we've just been hit (live: ten zombies under the stairs, the bot "fought" them for minutes)
+  const offLevel = mob => {
+    const D = bot.workData(); if (!(D?.kind && D.active && bot.state.road)) return false
+    const dy = mob.pos.y - bot.toFeet(bot.state.me.pos).y
+    return (dy <= -1.5 || dy >= 2.5) && Date.now() - ((bot.state.hurtLog || []).at(-1)?.at || 0) > 4000
+  }
   function threatsNear (r) {
     const feet = bot.toFeet(bot.state.me.pos)
     const out = []
     for (const [id, mob] of bot.state.mobs) {
       const t = bot.shortName(mob.type)
       if ((!bot.MELEE_TARGETS.has(t) && !angry(mob) && !(t === 'creeper' && bot.state.flee)) || mob.named) continue // (a creeper that caught up while we run: a hit knocks it back — any fight, as in the wither's)
-      if (Math.abs(mob.pos.y - feet.y) > 3) continue
+      if (Math.abs(mob.pos.y - feet.y) > 3 || (!/skeleton|stray|bogged|parched/.test(t) && offLevel(mob))) continue
       const d = bot.dist3d(mob.pos, feet)
       // (!mine: a calm one is left alone even right on us — live: hitting one that stood in the tunnel set its group on us, 7.8 a hit)
       const D = bot.workData()
@@ -1798,5 +1805,5 @@ module.exports = function install (bot) {
     })
   }
 
-  return { arrowCount, bowSlot, closeInvScreen, finishOffhand, finishWeaponMove, fireballTick, guardRange, guardTick, hasBow, hasShieldOff, hitEntity, holdWeapon, hopTick, huntOrderText, huntRadius, lull, mobOnUs, onMobGone, onMobHurt, resupplyAfterDeath, shieldTick, skullComing, startHuntOrder, strafeTick, witherReady }
+  return { arrowCount, bowSlot, closeInvScreen, finishOffhand, finishWeaponMove, fireballTick, guardRange, guardTick, hasBow, hasShieldOff, hitEntity, holdWeapon, hopTick, huntOrderText, huntRadius, lull, mobOnUs, offLevel, onMobGone, onMobHurt, resupplyAfterDeath, shieldTick, skullComing, startHuntOrder, strafeTick, witherReady }
 }

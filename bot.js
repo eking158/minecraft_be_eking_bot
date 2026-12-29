@@ -992,6 +992,7 @@ async function start () {
     get lull () { return lull },
     get resupplyAfterDeath () { return resupplyAfterDeath }, // (test/chest-test.js)
     get mobOnUs () { return mobOnUs },
+    get offLevel () { return offLevel },
     get skullComing () { return skullComing },
     get moveSummary () { return moveSummary },
     get multiBotHelp () { return multiBotHelp },
@@ -1031,7 +1032,18 @@ async function start () {
     get RECOVER_DEFAULT () { return RECOVER_DEFAULT },
     get RecoverJob () { return RecoverJob },
     get resolveMob () { return resolveMob },
-    get ROAD_JUNK () { return ROAD_JUNK },
+    get isJunk () { return isJunk },
+    get isOreItem () { return isOreItem },
+    get workDim () { return workDim },
+    get aboveMine () { return aboveMine },
+    get floorAt () { return floorAt },
+    get inTunnels () { return inTunnels },
+    get onOurWay () { return onOurWay },
+    get kindOf () { return kindOf },
+    get mineApproach () { return mineApproach },
+    get mineEntry () { return mineEntry },
+    get mineReturn () { return mineReturn },
+    get shapeOf () { return shapeOf },
     get roadHere () { return roadHere },
     get roadHereActive () { return roadHereActive },
     get roadStatus () { return roadStatus },
@@ -1504,9 +1516,11 @@ async function start () {
     if (it && who === '봇') addPickedUp(it)
     // ancient debris picked up while on the nether road (whichever way: dug and walked over, or gone to fetch): tell
     // everyone in the game chat (and Discord) — asked for
-    if (it && who === '봇' && it.name === 'ancient_debris' && workData()?.active && workHere()) {
-      const D = workData(); D.stats.debrisPicked = (D.stats.debrisPicked || 0) + it.count; saveData()
-      say(`고대의 잔해를 주웠어요! (${D.kind ? `${mineGot(D)}/${D.want}개` : `지금까지 ${D.stats.debrisPicked}개`})`)
+    if (it && who === '봇' && isOreItem(it.name) && workData()?.active && workHere()) {
+      const D = workData(); const ko = D.kind ? kindOf(D).ko : '고대의 잔해'
+      D.stats.debrisPicked = (D.stats.debrisPicked || 0) + it.count; saveData()
+      const tell = D.kind === 'diamond' ? roadSay : say // (diamonds come by the dozen: Discord only)
+      tell(`${withEul(ko)} 주웠어요! (${D.kind ? `${mineGot(D)}/${D.want}개` : `지금까지 ${D.stats.debrisPicked}개`})`)
     }
   })
   // This server doesn't always send the slot update when we pick something up (seen: none for 2+ minutes), so
@@ -1606,7 +1620,7 @@ async function start () {
       D.deathTimes = [...(D.deathTimes || []).filter(t => Date.now() - t < 10 * 60000), Date.now()]
       state.road = null
       // (live: 3 deaths in 2 minutes on the way to the start, each one losing a chest's worth of cobblestone)
-      if (D.deathTimes.length >= 3) { D.active = false; D.deathTimes = []; notify(`${mine ? '고대의 잔해 모으기' : '지옥 도로'}: 10분 안에 3번 죽어서 작업을 멈췄어요 (${mine ? mineProgress(D) : `${D.done}/${D.len}블록`}). 위험한 곳인지 확인한 뒤 ${PREFIX}${mine ? 'mine' : 'road'} 로 이어서 해요`) }
+      if (D.deathTimes.length >= 3) { D.active = false; D.deathTimes = []; notify(`${workName()}: 10분 안에 3번 죽어서 작업을 멈췄어요 (${mine ? mineProgress(D) : `${D.done}/${D.len}블록`}). 위험한 곳인지 확인한 뒤 ${PREFIX}${mine ? 'mine' : 'road'} 로 이어서 해요`) }
       saveData()
     }
     if (state.dead) { if (cause && state.deathLoot && !state.deathLoot.cause) state.deathLoot.cause = cause; return } // the reason came after the health hit 0
@@ -2187,7 +2201,7 @@ async function start () {
   state.roam = null // { anchor, nextAt }
   function combatOn () { return !!data.settings.combat?.enabled }
 
-  const { arrowCount, bowSlot, closeInvScreen, finishOffhand, finishWeaponMove, fireballTick, guardRange, guardTick, hasBow, hasShieldOff, hitEntity, holdWeapon, hopTick, huntOrderText, huntRadius, lull, mobOnUs, onMobGone, onMobHurt, resupplyAfterDeath, shieldTick, skullComing, startHuntOrder, strafeTick, witherReady } = require('./tasks/combat')(bot)
+  const { arrowCount, bowSlot, closeInvScreen, finishOffhand, finishWeaponMove, fireballTick, guardRange, guardTick, hasBow, hasShieldOff, hitEntity, holdWeapon, hopTick, huntOrderText, huntRadius, lull, mobOnUs, offLevel, onMobGone, onMobHurt, resupplyAfterDeath, shieldTick, skullComing, startHuntOrder, strafeTick, witherReady } = require('./tasks/combat')(bot)
 
   const { RecoverJob, lootText, noteDeathLoot, noteValuables, recoverDied, startRecover } = require('./tasks/recover')(bot)
 
@@ -2235,8 +2249,8 @@ async function start () {
 
   const { TravelJob, nearestPortal, onDimensionArrived, otherDim, sendStillInput, stepInTick, travelDim, walkOnto } = require('./tasks/portal')(bot)
 
-  const { ROAD_JUNK, cobbleCount, debrisInSight, debrisItemNear, digWalkTo, hurtFloor, inRoad, lavaToSeal, noteTrail, placeable, reach, roadBusy, roadCell, roadFree, roadHere, roadNeeds, roadSay, roadStatus, roadTrip, setupRoad, stopRoad, trailRoute, workData, workHere, workName } = require('./tasks/road')(bot)
-  const { goHome, leaveMine, mayMine, mineChests, mineCommand, mineGot, mineHere, mineHoming, mineNext, mineProgress, nextLeg, noteMinePlaced } = require('./tasks/mine')(bot)
+  const { cobbleCount, debrisInSight, debrisItemNear, digWalkTo, hurtFloor, inRoad, isJunk, isOreItem, lavaToSeal, noteTrail, placeable, reach, roadBusy, roadCell, roadFree, roadHere, roadNeeds, roadSay, roadStatus, roadTrip, setupRoad, stopRoad, trailRoute, workData, workDim, workHere, workName } = require('./tasks/road')(bot)
+  const { aboveMine, floorAt, goHome, inTunnels, kindOf, leaveMine, mayMine, mineApproach, mineChests, mineCommand, mineEntry, mineGot, mineHere, mineHoming, mineNext, mineProgress, mineReturn, nextLeg, noteMinePlaced, onOurWay, shapeOf } = require('./tasks/mine')(bot)
 
   const { deadlyDrop, startSuicide, suicidePlan, suicideTick } = require('./tasks/suicide')(bot)
   const { PROFS, craftCommand, finishTradeRequest, listVillagers, startTradeRun, tradeLook, tradeSchedule, tradeSettings } = require('./tasks/trade')(bot)

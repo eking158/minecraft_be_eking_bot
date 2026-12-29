@@ -184,6 +184,9 @@ module.exports = function install (bot) {
     let feetY = me.pos.y - bot.EYE_HEIGHT
     if (st.y0 == null) st.y0 = feetY
     // a step up: our own jump arc, capped at the step's top (as in escapeMoveTick)
+    // (put back on the ground by the server after the jump: jump again. Live: every fourth step up the mine's stairs it stood
+    // there until the 5s were over)
+    if (st.jumped && st.vy == null && feetY <= st.y0 + 0.01 && st.to.y > feetY + 0.4) st.jumped = false
     if (st.to.y > feetY + 0.05 && st.vy == null && !st.jumped) { st.vy = 0.42; st.jumped = true; inputs.push('start_jumping') }
     if (st.vy != null) {
       inputs.push('jump_down', 'jumping', 'want_up')
@@ -275,7 +278,7 @@ module.exports = function install (bot) {
 
     // from down in the mine: our own trail back to the portal, else dig our way (live: no path out of the stairs it had
     // come down by). Only what the mine may break. false: not mining
-    mining () { const D = bot.workData(); return !!(D?.kind && D.active && bot.state.road && bot.state.world.dimension === 'nether') }
+    mining () { const D = bot.workData(); return !!(D?.kind && D.active && bot.state.road && bot.workDim() === 'nether' && bot.state.world.dimension === 'nether') }
     digBack () {
       const known = knownPortal()
       if (!known || !this.mining() || (this.digs = (this.digs || 0) + 1) > 2) return false
