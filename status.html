@@ -3362,8 +3362,8 @@ async function v3dStart () {
       renderer.setAnimationLoop(() => { if (!v3d.on || document.hidden) return; const t = performance.now(); if (v3dFrame) v3dNote('frame', t - v3dFrame); v3dFrame = t; v3dMove(); controls.update(); renderer.render(scene, camera) })
       // (the terrain gives way to the real blocks: up to 12 boxes, one a bot, cut out of its materials)
       const cut = { min: { value: Array.from({ length: 12 }, () => new THREE.Vector3(1, 1, 1)) }, max: { value: Array.from({ length: 12 }, () => new THREE.Vector3()) } }
-      v3d.three = { THREE, renderer, scene, camera, controls, cube: new THREE.BoxGeometry(1, 1, 1).translate(0.5, 0.5, 0.5), mats: new Map(), textures: new Map(), shapes: new Map(), plain: new Map(), boxMats: new Map(), icons: new Map(), labels: new Map(), ground: new THREE.Group(), leads: new THREE.Group(), beams: new THREE.Group(), cut }
-      scene.add(v3d.three.ground, v3d.three.leads, v3d.three.beams)
+      v3d.three = { THREE, renderer, scene, camera, controls, cube: new THREE.BoxGeometry(1, 1, 1).translate(0.5, 0.5, 0.5), mats: new Map(), textures: new Map(), shapes: new Map(), plain: new Map(), boxMats: new Map(), icons: new Map(), labels: new Map(), saved: new THREE.Group(), savedMats: new Map(), ground: new THREE.Group(), leads: new THREE.Group(), beams: new THREE.Group(), cut }
+      scene.add(v3d.three.ground, v3d.three.leads, v3d.three.beams, v3d.three.saved)
       resize()
     } catch (err) {
       $('v3dBox').hidden = true
@@ -3745,6 +3745,36 @@ async function v3dItem (id) { // (a dropped item: its icon, floating)
   return s
 }
 // the fast answer: who and what is there now
+// what is saved in this world and dimension, in its place: places and portals the same size however far (they are for
+// finding the way), chests' names as things in the world, so a storage room is only full of them from near by
+function v3dMarks () {
+  const T = v3d.three; const O = v3d.origin; if (!O) return
+  const mine = MAP_ONLY ? last?.world === MV.world : !MV.meta?.current || MV.world === MV.meta.current // (the lists are this world's)
+  const here = o => mine ? Object.entries(o || {}).filter(([, p]) => dimOf(p) === MV.dim && [p.x, p.y, p.z].every(Number.isFinite)) : []
+  const all = [...here(placesData?.places).map(([name, p]) => p.portal ? ['portal', name, Math.floor(p.x) + 0.5, p.y + 3, Math.floor(p.z) + 0.5] : ['place', name, p.x, p.y + 1, p.z]),
+    ...here(chestsData?.chests).map(([name, c]) => ['chest', name, c.x + 0.5, c.y + 1.05, c.z + 0.5])]
+  const h = $('v3dBox').clientHeight; const sig = JSON.stringify([all, O, h])
+  if (sig === v3d.markSig) return
+  v3d.markSig = sig; v3dDrop(T.saved)
+  for (const [kind, name, x, y, z] of all) {
+    const key = `${kind}|${name}`; let m = T.savedMats.get(key)
+    if (!m) {
+      const c = document.createElement('canvas'); const g = c.getContext('2d'); g.font = 'bold 26px system-ui, sans-serif'
+      c.width = Math.ceil(g.measureText(name).width) + 52; c.height = 40
+      const map = new T.THREE.CanvasTexture(c); const img = new Image()
+      const draw = () => {
+        g.clearRect(0, 0, c.width, 40); g.fillStyle = kind === 'portal' ? 'rgba(76,29,149,.8)' : kind === 'chest' ? 'rgba(92,58,20,.8)' : 'rgba(20,83,45,.8)'; g.fillRect(0, 0, c.width, 40)
+        g.font = 'bold 26px system-ui, sans-serif'; g.fillStyle = '#fff'; g.textBaseline = 'middle'; g.fillText(name, 44, 21)
+        g.imageSmoothingEnabled = false; if (img.naturalWidth) g.drawImage(img, 6, 4, 32, 32); map.needsUpdate = true
+      }
+      img.onload = draw; img.src = kind === 'portal' ? PORTAL_ICON : kind === 'chest' ? 'mc/item/chest.png' : 'mc/item/filled_map.png'; draw()
+      m = { w: c.width / 40, mat: new T.THREE.SpriteMaterial({ map, depthTest: false, sizeAttenuation: kind === 'chest' }) }; T.savedMats.set(key, m)
+    }
+    const sp = new T.THREE.Sprite(m.mat); const size = kind === 'chest' ? 0.45 : 20 * 1.155 / Math.max(200, h) // (20 px high: the camera sees 1.155 blocks at one block's distance)
+    sp.scale.set(size * m.w, size, 1); sp.center.set(0.5, 0); sp.position.set(x - O.x, y - O.y, z - O.z); sp.renderOrder = 8; sp.userData = { kind, name }
+    T.saved.add(sp)
+  }
+}
 function v3dShow (d, dur) {
   const seen = new Set()
   const put = (key, p, look, make, tag) => { seen.add(key); v3dFigure(key, p, look, make, tag, dur) }
@@ -3820,7 +3850,7 @@ async function v3dAsk () {
     const anew = v3d.view !== `${world}|${dim}`
     if (anew) { v3d.view = `${world}|${dim}`; v3dReset() }
     v3dShow(d, Math.max(50, Math.min(3000, v3d.liveAt - before)))
-    v3dHud(d)
+    v3dHud(d); v3dMarks()
     if (anew) v3dLoad()
     $('v3dInfo').textContent = d.bots.length ? `블록 ${(v3d.blocks?.count || 0).toLocaleString()}개 · 봇 ${d.bots.length} · 몹 ${d.mobs.length} · 플레이어 ${d.players.length} · 아이템 ${d.items.length}` : '지형만 보여요 (이 월드·차원에 접속한 봇이 없어요)'
   } catch (err) { $('v3dInfo').textContent = `받지 못했어요: ${err.message}` }
@@ -3925,6 +3955,13 @@ function v3dBlockAt (e) {
     c.other = { x: x + dx * s, y, z: z + dz * s }
   }
   return c
+}
+// a saved thing's name clicked: { kind, name }
+function v3dMarkAt (e) {
+  const T = v3d.three; if (!T?.saved.children.length) return null
+  const r = T.renderer.domElement.getBoundingClientRect(); const ray = new T.THREE.Raycaster()
+  ray.setFromCamera(new T.THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), T.camera)
+  return ray.intersectObject(T.saved, true)[0]?.object.userData || null
 }
 // the portal blocks joined to this one (or beside it: its frame clicked), lowest first
 function v3dPortalOf (c) {
@@ -4049,6 +4086,7 @@ $('v3dBox').addEventListener('pointerup', e => {
   const bot = botHit($('v3dHud'), e); const u = bot ? null : bossHit($('v3dHud'), e)
   if (bot) return pickBot(bot)
   if (u) return pickBoss(u)
+  const m = v3dMarkAt(e); if (m) return m.kind === 'chest' ? openChest(m.name) : openPlace(m.name)
   const c = v3dBlockAt(e); if (c) v3dPick(c); else v3dPickClose()
 })
 $('v3dBox').addEventListener('pointermove', e => { $('v3dBox').style.cursor = botHit($('v3dHud'), e) || bossHit($('v3dHud'), e) ? 'pointer' : '' })
