@@ -1,4 +1,4 @@
-// A horse's speed and jump (add_entity / update_attributes) on api/map and api/entities3d. Run: node test/horse-test.js
+// A tamed horse's speed and jump (add_entity / update_attributes) on api/map and api/entities3d. Run: node test/horse-test.js
 const { loadBot, tester } = require('./mock')
 const m = loadBot({ port: 18312 })
 const { check, done } = tester(m.print)
@@ -9,9 +9,10 @@ const find = (d, u) => (d.mobs || []).find(x => x.u === u)
   await m.spawn()
   await m.sendTerrain(-1, -1, 0, 0, () => [{ y: 63, name: 'grass_block' }])
   const attrs = (move, jump) => [{ name: 'minecraft:health', min: 0, value: 22, max: 22 }, { name: 'minecraft:movement', min: 0, value: move, max: 1 }, { name: 'minecraft:horse.jump_strength', min: 0, value: jump, max: 2 }]
-  m.client.emit('add_entity', { runtime_id: 950n, unique_id: -950n, entity_type: 'minecraft:horse', position: { x: 3.5, y: 64, z: 0.5 }, attributes: attrs(0.3375, 1.0), metadata: [] })
+  m.client.emit('add_entity', { runtime_id: 950n, unique_id: -950n, entity_type: 'minecraft:horse', position: { x: 3.5, y: 64, z: 0.5 }, attributes: attrs(0.3375, 1.0), metadata: [{ key: 'flags', type: 'long', value: { tamed: true } }] })
   m.client.emit('add_entity', { runtime_id: 951n, unique_id: -951n, entity_type: 'minecraft:cow', position: { x: -3.5, y: 64, z: 0.5 }, attributes: [{ name: 'minecraft:movement', min: 0, value: 0.25, max: 1 }], metadata: [] })
-  m.client.emit('add_entity', { runtime_id: 952n, unique_id: -952n, entity_type: 'minecraft:donkey', position: { x: 5.5, y: 64, z: 0.5 }, metadata: [] }) // (no attributes sent)
+  m.client.emit('add_entity', { runtime_id: 952n, unique_id: -952n, entity_type: 'minecraft:donkey', position: { x: 5.5, y: 64, z: 0.5 }, metadata: [{ key: 'flags', type: 'long', value: { tamed: true } }] }) // (no attributes sent)
+  m.client.emit('add_entity', { runtime_id: 953n, unique_id: -953n, entity_type: 'minecraft:horse', position: { x: 7.5, y: 64, z: 0.5 }, attributes: attrs(0.2, 0.7), metadata: [{ key: 'flags', type: 'long', value: { tamed: false } }] })
   await m.wait(200)
 
   let d = await api('map?r=16&t=0')
@@ -21,6 +22,11 @@ const find = (d, u) => (d.mobs || []).find(x => x.u === u)
   check('horse: health', h && h.hp === 22 && h.maxHp === 22, JSON.stringify(h))
   check('cow: no horse numbers', find(d, '-951') && !find(d, '-951').horse)
   check('donkey without attributes: no numbers', find(d, '-952') && !find(d, '-952').horse)
+  check('wild horse: no numbers', find(d, '-953') && !find(d, '-953').horse)
+  m.client.emit('set_entity_data', { runtime_entity_id: 953n, metadata: [{ key: 'flags', type: 'long', value: { tamed: true } }], properties: { ints: [], floats: [] }, tick: 0n })
+  await m.wait(100)
+  const h2 = find(await api('map?r=16&t=0'), '-953')?.horse
+  check('… once tamed: its numbers', h2 && Math.abs(h2.speed - 8.43) < 0.05 && h2.hp === 22, JSON.stringify(h2))
 
   m.client.emit('update_attributes', { runtime_entity_id: 950n, attributes: [{ name: 'minecraft:health', min: 0, max: 22, current: 15, default: 22, modifiers: [] }, { name: 'minecraft:movement', min: 0, max: 1, current: 0.1125, default: 0.1125, modifiers: [] }], tick: 0n })
   await m.wait(100)
