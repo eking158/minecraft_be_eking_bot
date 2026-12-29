@@ -2636,6 +2636,24 @@ function bossSeen (mobs) { // → the followed wither, if it is in this list
   if (w) MV.boss.at = Date.now(); else if (Date.now() - MV.boss.at > 5000) MV.boss = null
   return w || null
 }
+// a click on a horse (donkey, mule): its numbers in a grey box beside it, until a click anywhere else
+const horseHit = (cv, e) => hitAt(cv, e, cv.horseHits)?.u
+const horseLines = h => [h.speed != null && `속도 ${h.speed}블록/초`, h.jump != null && `점프 ${h.jump}블록`, h.hp != null && `체력 ${h.hp}/${h.maxHp}`].filter(Boolean)
+function horseBox (mobs, ctx, dpr, X, Z) {
+  if (!MV.horse) return
+  const h = mobs.find(m => m.u === MV.horse.u && m.horse)
+  if (h) MV.horse.at = Date.now(); else { if (Date.now() - MV.horse.at > 5000) MV.horse = null; return } // (out of sight a while: gone)
+  const lines = [h.ko, ...horseLines(h.horse)]
+  ctx.save(); ctx.font = `${12 * dpr}px Galmuri11, system-ui, sans-serif`
+  const lh = 16 * dpr; const pad = 6 * dpr; const w = Math.max(...lines.map(t => ctx.measureText(t).width)) + 2 * pad; const hh = lines.length * lh + 2 * pad
+  let x = X(h.x) + 14 * dpr; let y = Z(h.z) - hh / 2
+  if (x + w > ctx.canvas.width) x = X(h.x) - 14 * dpr - w // (no room on the right: on its left)
+  y = Math.max(2 * dpr, Math.min(ctx.canvas.height - hh - 2 * dpr, y))
+  ctx.fillStyle = 'rgba(64,64,64,.72)'; ctx.beginPath(); ctx.roundRect(x, y, w, hh, 4 * dpr); ctx.fill()
+  ctx.fillStyle = '#fff'; ctx.textAlign = 'left'; ctx.textBaseline = 'top'
+  lines.forEach((t, i) => ctx.fillText(t, x + pad, y + pad + i * lh + 2 * dpr))
+  ctx.restore()
+}
 function pickBot (name) {
   const sel = $('mapFollowBot'); if (![...sel.options].some(o => o.value === name)) return
   sel.value = name; v3d.follow = null; sel.dispatchEvent(new Event('change', { bubbles: true }))
@@ -2674,7 +2692,7 @@ function drawMap () {
   if (cv.width !== Math.round(cssW * dpr) || cv.height !== Math.round(cssH * dpr)) { cv.width = Math.round(cssW * dpr); cv.height = Math.round(cssH * dpr) }
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#1d1d1d'; ctx.fillRect(0, 0, cv.width, cv.height)
   ctx.imageSmoothingEnabled = false
-  cv.bossHits = []
+  cv.bossHits = []; cv.horseHits = []
   const boss = bossSeen([...(MV.live && sameWorld() ? MV.live.mobs || [] : []), ...(MV.others && MV.others.world === MV.world && MV.others.dim === MV.dim ? MV.others.mobs || [] : [])])
   if (boss) { MV.x = boss.x; MV.z = boss.z }
   const ppb = MV.ppb * dpr
@@ -2718,6 +2736,7 @@ function drawMap () {
       for (const mob of e.mobs || []) {
         if (!on(mob.x, mob.z) || (mob.u && drawn.has('m' + mob.u))) continue; drawn.add('m' + mob.u)
         if (mob.type === 'wither' && mob.u) { const h = Math.max(face / 2, 12 * dpr); cv.bossHits.push({ x: X(mob.x) - h, y: Z(mob.z) - h, w: 2 * h, h: 2 * h, u: mob.u }) } // (a finger's size at least)
+        if (mob.horse && mob.u) { const h = Math.max(face / 2, 12 * dpr); cv.horseHits.push({ x: X(mob.x) - h, y: Z(mob.z) - h, w: 2 * h, h: 2 * h, u: mob.u }) }
         const ring = mob.u && MV.boss?.u === mob.u ? '#ffe27a' : mob.named ? '#ffffff' : { hostile: '#c0261b', neutral: '#d08a10' }[mob.kind] || '#202020'
         if (moving) { ctx.fillStyle = ring; ctx.fillRect(X(mob.x) - face / 2, Z(mob.z) - face / 2, face, face); continue }
         let f = faceOf(mob); let im = f && img('mc/tex/' + f[0])
@@ -2822,6 +2841,7 @@ function drawMap () {
   const others = MV.others && MV.others.world === MV.world && MV.others.dim === MV.dim ? MV.others : null
   if (others) { entities(others); for (const b of others.bots) if (!MAP_ONLY || (b.online && b.x != null && b.world === MV.world && b.dim === MV.dim)) arrow(b.x, b.z, b.yaw, MAP_ONLY ? '#ffffff' : '#facc15', b.name) }
   bossBars([...(m && sameWorld() ? m.mobs || [] : []), ...(others?.mobs || [])], ctx, dpr)
+  horseBox([...(m && sameWorld() ? m.mobs || [] : []), ...(others?.mobs || [])], ctx, dpr, X, Z)
   drawClock(ctx, dpr)
   if (MAP_ONLY) botBars((MV.botStats || []).filter(b => b.online && b.health != null), ctx, dpr)
   if (MAP_ONLY) return // (every bot is in others there)
@@ -3051,7 +3071,7 @@ cvMap.addEventListener('pointermove', e => {
     if (MV.drag.moved) { MV.x = MV.drag.cx - (e.clientX - MV.drag.x) / MV.ppb; MV.z = MV.drag.cz - (e.clientY - MV.drag.z) / MV.ppb; requestDraw() }
     return
   }
-  cvMap.style.cursor = botHit(cvMap, e) || bossHit(cvMap, e) ? 'pointer' : 'grab'
+  cvMap.style.cursor = botHit(cvMap, e) || bossHit(cvMap, e) || horseHit(cvMap, e) ? 'pointer' : 'grab'
   const m = MV.live; const extra = []; let block = ''
   if (m && sameWorld()) {
     const size = 2 * m.r + 1; const cx = bx - (m.center.x - m.r); const cz = bz - (m.center.z - m.r)
@@ -3073,7 +3093,11 @@ const mapDragEnd = e => {
     return
   }
   const click = MV.drag && !MV.drag.moved; MV.drag = null; cvMap.style.cursor = 'grab'
-  if (click && e?.type === 'pointerup') { const bot = botHit(cvMap, e); const u = bot ? null : bossHit(cvMap, e); if (bot) pickBot(bot); else if (u) pickBoss(u); else mapClick(e); return }
+  if (click && e?.type === 'pointerup') {
+    const hu = horseHit(cvMap, e); if (hu) { MV.horse = { u: hu, at: Date.now() }; requestDraw(); return }
+    if (MV.horse) { MV.horse = null; requestDraw(); return } // (a click off the horse only closes its box)
+    const bot = botHit(cvMap, e); const u = bot ? null : bossHit(cvMap, e); if (bot) pickBot(bot); else if (u) pickBoss(u); else mapClick(e); return
+  }
   if (MAP_ONLY) saveView(); loadMap()
 }
 cvMap.addEventListener('pointerup', mapDragEnd); cvMap.addEventListener('pointercancel', mapDragEnd)
@@ -3159,14 +3183,17 @@ async function v3dStart () {
 }
 const cssHex = (() => { const c = document.createElement('canvas').getContext('2d'); return css => { c.fillStyle = '#000'; c.fillStyle = css; return c.fillStyle } })() // (hsl(…) etc. → #rrggbb for three.js)
 // a name over a head, with a health bar under it when frac is given
-function v3dLabel (text, frac = null, color = '#dc2626') {
-  const T = v3d.three; const key = `${text}|${frac == null ? '' : Math.round(frac * 40)}|${color}`
+// (sub: a smaller second line under it — a horse's numbers)
+function v3dLabel (text, frac = null, color = '#dc2626', sub = '') {
+  const T = v3d.three; const key = `${text}|${frac == null ? '' : Math.round(frac * 40)}|${color}|${sub}`
   let sp = T.labels.get(key)
   if (!sp) {
     const c = document.createElement('canvas'); const g = c.getContext('2d'); g.font = 'bold 28px system-ui, sans-serif'
-    c.width = Math.max(frac == null ? 0 : 120, Math.ceil(g.measureText(text).width) + 16); c.height = frac == null ? 40 : 56
+    const bar = frac == null ? 0 : 16; g.font = '22px system-ui, sans-serif'; const sw = sub ? Math.ceil(g.measureText(sub).width) + 16 : 0; g.font = 'bold 28px system-ui, sans-serif'
+    c.width = Math.max(frac == null ? 0 : 120, Math.ceil(g.measureText(text).width) + 16, sw); c.height = 40 + bar + (sub ? 30 : 0)
     g.font = 'bold 28px system-ui, sans-serif'; g.fillStyle = 'rgba(0,0,0,.55)'; g.fillRect(0, 0, c.width, c.height); g.fillStyle = '#fff'; g.textBaseline = 'middle'; g.textAlign = 'center'; g.fillText(text, c.width / 2, 21)
     if (frac != null) { g.fillStyle = '#222'; g.fillRect(8, 40, c.width - 16, 10); g.fillStyle = color; g.fillRect(8, 40, (c.width - 16) * Math.max(0, Math.min(1, frac)), 10) }
+    if (sub) { g.fillStyle = 'rgba(96,96,96,.8)'; g.fillRect(0, 40 + bar, c.width, 30); g.fillStyle = '#fff'; g.font = '22px system-ui, sans-serif'; g.fillText(sub, c.width / 2, 40 + bar + 15) }
     sp = { mat: new T.THREE.SpriteMaterial({ map: new T.THREE.CanvasTexture(c), depthTest: false }), w: c.width / 80, h: c.height / 80 }; T.labels.set(key, sp)
   }
   const s = new T.THREE.Sprite(sp.mat); s.scale.set(sp.w, sp.h, 1); s.center.set(0.5, 0); s.renderOrder = 10; return s
@@ -3522,7 +3549,7 @@ function v3dShow (d, dur) {
   for (const p of d.players) person(`p:${p.name}`, p, skinBase, p.name, [p.name])
   for (const m of d.mobs) {
     const variant = m.biome ? `${m.variant || 'unskilled'}.${m.biome}` : m.variant
-    const tag = m.hp != null ? [`${m.ko} ${m.hp}/${m.maxHp}`, m.hp / m.maxHp, m.hp <= m.maxHp / 2 ? '#c026d3' : '#a855f7'] : m.kind === 'hostile' || m.named ? [m.ko] : null
+    const tag = m.hp != null ? [`${m.ko} ${m.hp}/${m.maxHp}`, m.hp / m.maxHp, m.hp <= m.maxHp / 2 ? '#c026d3' : '#a855f7'] : m.horse ? [m.ko, m.horse.hp != null ? m.horse.hp / m.horse.maxHp : null, '#dc2626', horseLines(m.horse).join(' · ')] : m.kind === 'hostile' || m.named ? [m.ko] : null
     put(`m:${m.u}`, m, `${m.type} ${variant} ${m.baby ? 1 : 0} ${m.size || ''}`, () => v3dEntity(m, { type: m.type, variant, baby: m.baby, color: m.kind === 'hostile' ? 0xd23c3c : 0xeeeeee, query: /^(cat|wolf|ocelot|fox|polar_bear|llama|trader_llama)$/.test(m.type) ? '?2' : '' }), tag)
   }
   for (const t of d.things) put(`t:${t.u}`, t, t.type, () => t.type === 'arrow' ? v3dArrow(t) : v3dEntity(t, { type: t.type, color: 0xc9a24a }))
