@@ -183,6 +183,8 @@ class Tunnel {
     })
   }
 
+  renew () { try { this.proc?.kill() } catch {} } // (still wanted, so the exit above starts it again with a new address)
+
   stop () {
     this.want = false
     if (this.proc) { try { this.proc.kill() } catch {} } else this.set('off', { url: null })
@@ -254,13 +256,17 @@ function webSetup ({ port, root, cloudflaredPath, prefix, log, web, setWeb, anno
   const setWanted = on => setWeb({ ...cur(), tunnel: on })
 
   // the phone shortcut (webapp.js): { repo, key } in the settings; each new address (or "off") goes up to it
-  let wanted = null; let publishing = Promise.resolve()
+  let wanted = null; let publishing = Promise.resolve(); let renewed = 0
   function publishApp (url, app = cur().app) {
     if (!app) return
     wanted = url
     publishing = publishing.then(async () => {
-      if (url) await webapp.waitForName(new URL(url).hostname, () => url !== wanted)
+      const found = !url || await webapp.waitForName(new URL(url).hostname, () => url !== wanted)
       if (url !== wanted) return // (a newer address is already waiting)
+      // Cloudflare can take 14 minutes to register the name it gave, or never does (cloudflared issue 1835): after 20, a new tunnel. 3 times
+      // at most, in case it's only this PC that can't ask 1.1.1.1
+      if (!found && renewed < 3) { renewed++; log('warn', '새 주소가 인터넷에 등록되지 않아서 터널을 새로 열어요'); return tunnel.renew() }
+      if (found && url) renewed = 0
       await webapp.publish(app.repo, url ? webapp.seal(app.key, url) : { off: true })
       log('info', `바로가기에 ${url ? '새 주소를' : '꺼짐을'} 올렸어요`)
     }).catch(err => log('warn', `바로가기 주소를 못 올렸어요: ${err.message}`))

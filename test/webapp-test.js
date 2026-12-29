@@ -83,6 +83,10 @@ async function page (hash, sealed, { up = true, stored = {} } = {}) {
   setup.tunnel.set('on', { url })
   await new Promise(resolve => setTimeout(resolve, 50))
   check('a new tunnel address: goes up, readable with the link', up.length === 2 && up[0][1].off === true && (await page('#go.' + link.split('#')[1], up[1][1])).went === url + '/', JSON.stringify(up.map(u => Object.keys(u[1]))))
+  let renews = 0; setup.tunnel.renew = () => { renews++ }; webapp.waitForName = async () => false
+  for (let i = 1; i <= 4; i++) { setup.tunnel.set('on', { url: `https://dead-${i}.trycloudflare.com` }); await new Promise(resolve => setTimeout(resolve, 50)) }
+  check('a name never registered: a new tunnel instead of that address, 3 times at most', renews === 3 && up.length === 3, `${renews} ${up.length}`)
+  up.pop()
   setup.tunnel.set('off', { url: null })
   await new Promise(resolve => setTimeout(resolve, 50))
   check('the tunnel off: that goes up too', up.length === 3 && up[2][1].off === true)
