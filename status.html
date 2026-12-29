@@ -3357,7 +3357,11 @@ async function v3dStart () {
       v3d.three = { THREE, renderer, scene, camera, controls, cube: new THREE.BoxGeometry(1, 1, 1).translate(0.5, 0.5, 0.5), mats: new Map(), textures: new Map(), shapes: new Map(), plain: new Map(), boxMats: new Map(), icons: new Map(), labels: new Map(), ground: new THREE.Group(), leads: new THREE.Group(), beams: new THREE.Group(), cut }
       scene.add(v3d.three.ground, v3d.three.leads, v3d.three.beams)
       resize()
-    } catch (err) { $('v3dInfo').textContent = `3D 프로그램을 받지 못했어요: ${err.message}`; return }
+    } catch (err) {
+      $('v3dBox').hidden = true
+      $('v3dInfo').textContent = /WebGL/.test(err.message) ? '이 브라우저에서는 3D(WebGL)를 쓸 수 없어요. 원격 데스크톱이거나 그래픽 가속이 꺼져 있으면 이래요. 브라우저 설정에서 그래픽 가속을 켜거나, 휴대폰이나 다른 PC에서 열어 주세요. 2D 지도는 그대로 돼요.' : `3D 프로그램을 받지 못했어요: ${err.message}`
+      return
+    }
   }
   $('v3dBox').hidden = false
   await v3dAsk()
