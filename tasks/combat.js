@@ -469,7 +469,9 @@ module.exports = function install (bot) {
       if ((!bot.MELEE_TARGETS.has(t) && !angry(mob) && !(t === 'creeper' && bot.state.flee)) || mob.named) continue // (a creeper that caught up while we run: a hit knocks it back — any fight, as in the wither's)
       if (Math.abs(mob.pos.y - feet.y) > 3) continue
       const d = bot.dist3d(mob.pos, feet)
-      if (t === 'zombie_pigman' && d > 2 && !angry(mob)) continue
+      // (!mine: a calm one is left alone even right on us — live: hitting one that stood in the tunnel set its group on us, 7.8 a hit)
+      const D = bot.workData()
+      if (t === 'zombie_pigman' && !angry(mob) && (d > 2 || (D?.kind && D.active))) continue
       if (d > r || !bot.canSeeMob(mob)) continue
       out.push({ id, mob, d, reach: reachTo(mob) })
     }

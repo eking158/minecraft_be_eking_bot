@@ -22,6 +22,7 @@ module.exports = function install (bot) {
         reply(`장소: ${bot.PREFIX}save <이름> [x y z], ${bot.PREFIX}places [지상|지옥|엔드] (차원별), ${bot.PREFIX}place <이름>, ${bot.PREFIX}go <이름>, ${bot.PREFIX}tp <이름>, ${bot.PREFIX}rename <옛 이름> <새 이름>, ${bot.PREFIX}delplace <이름>`)
         reply(`경로/탐험: ${bot.PREFIX}route <장소|x y z>, <...> [loop], ${bot.PREFIX}explore [반경] (기본: 거리 제한 없음), ${bot.PREFIX}explore status`)
         reply(`지옥: ${bot.PREFIX}portal [nether|overworld|<저장한 지옥문>] (지옥문으로 넘어가기), ${bot.PREFIX}portal save <이름> [x y z] / list / del <이름> (지옥문 저장), ${bot.PREFIX}road <x1> <y> <z1> <x2> <z2> [over] (지옥 도로 파기), ${bot.PREFIX}road stop|status|cancel, ${bot.PREFIX}road chest <상자...>`)
+        reply(`광물 모으기: ${bot.PREFIX}mine 잔해 <개수> <직진 칸수> [왼쪽|오른쪽] [동|서|남|북] [x z] (지옥에서 굴을 ㄹ자로 파며 고대의 잔해 모으기), ${bot.PREFIX}mine stop|status|cancel, ${bot.PREFIX}mine chest <상자...>`)
         reply(`이동 설정: ${bot.PREFIX}move [time <초|off> | sprint/swim/avoid/boat on/off]`)
         reply(`타기: ${bot.PREFIX}ride [보트|마인카트|말|당나귀|노새|돼지|낙타|라마|스트라이더|...] (근처에 보이는 것에 타기, 기본 보트), ${bot.PREFIX}ride leave (내리기), 보트 조종은 ${bot.PREFIX}boat`)
         reply(`상태: ${bot.PREFIX}status (한눈에 보기), ${bot.PREFIX}health (체력·배고픔·공기), ${bot.PREFIX}air (공기방울)`)
@@ -263,7 +264,7 @@ module.exports = function install (bot) {
         const sub = (words[0] || '').toLowerCase()
         if (!sub) {
           if (!bot.data.road || !bot.roadHere() || bot.data.road.finishedAt) { reply(`사용법: ${bot.PREFIX}road <x1> <y> <z1> <x2> <z2> [over] / ${bot.PREFIX}road stop|status|cancel / ${bot.PREFIX}road chest <상자 이름...>`); break }
-          bot.cancelTasks(); bot.data.road.active = true; bot.saveData()
+          bot.cancelTasks(); if (bot.mineHere()) bot.data.mine.active = false; bot.data.road.active = true; bot.saveData()
           reply(`지옥 도로를 이어서 팔게요 (${bot.data.road.done}/${bot.data.road.len}블록)`)
           break
         }
@@ -274,7 +275,7 @@ module.exports = function install (bot) {
           reply(`runtime ${R ? 'O' : 'X'} / busy ${R?.busy ? `${R.why} ${Math.round((now - R.busySince) / 1000)}초` : '-'} / 멈춘 지 ${R?.lastMoveAt ? Math.round((now - R.lastMoveAt) / 1000) + '초' : '-'} / wait ${R?.waitUntil > now ? Math.round((R.waitUntil - now) / 1000) + '초 ' + (R.waitWhy || '') : '-'} / retreat ${R?.retreat ? 'O' : '-'} / goto ${bot.gotoTarget ? 'O' : '-'} stepIn ${bot.state.stepIn ? 'O' : '-'} dig ${bot.state.dig ? bot.state.dig.phase : '-'} place ${bot.state.place ? bot.state.place.phase : '-'} hunt ${bot.state.hunt ? 'O' : '-'} eat ${bot.state.eat ? 'O' : '-'} weaponMove ${bot.state.weaponMove ? 'O' : '-'} chest ${bot.state.chestTask ? bot.state.chestTask.phase : '-'} recover ${bot.state.recover ? 'O' : '-'} deathLoot ${bot.state.deathLoot ? 'O' : '-'} dimChange ${bot.state.dimChange ? 'O' : '-'}`)
           break
         }
-        if (['cancel', '취소', '삭제'].includes(sub)) { if (bot.state.road) bot.stopRoad(true); bot.data.road = null; bot.saveData(); reply('지옥 도로 작업을 지웠어요'); break }
+        if (['cancel', '취소', '삭제'].includes(sub)) { if (bot.state.road && bot.data.road?.active) bot.stopRoad(true); bot.data.road = null; bot.saveData(); reply('지옥 도로 작업을 지웠어요'); break }
         if (['chest', '상자'].includes(sub)) {
           const list = words.slice(1).join(' ').split(/\s*,\s*|\s+/).filter(Boolean)
           if (!list.length) { reply(`지옥 도로 보급 상자: ${(bot.data.roadChests || []).join(', ') || '없음'} (바꾸기: ${bot.PREFIX}road chest <상자 이름> [이름...], 지우기: ${bot.PREFIX}road chest none)`); break }
@@ -289,6 +290,7 @@ module.exports = function install (bot) {
         bot.setupRoad(words, reply)
         break
       }
+      case 'mine': case '광물': case '채굴': bot.mineCommand(arg, reply); break // tasks/mine.js
       case 'portal': case '지옥문': case '포탈': { // !portal [nether|overworld]: through the nearest nether portal
         const a = (arg || '').toLowerCase()
         const sub = (args[0] || '').toLowerCase()

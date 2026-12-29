@@ -26,8 +26,9 @@ There is no build step and no linter.
   - `commands`: chat and terminal `!commands`
   - `movement`: navigation, doors, fleeing, stuck detection, biomes, air
   - `blocks`: digging, placing, line of sight, tools
-- **tasks/** has one file per job: chest, portal, road, recover, sleep, explore, escape, suicide, combat, boat, eat, armor, items, trade, mapper, plan.
+- **tasks/** has one file per job: chest, portal, road, mine, recover, sleep, explore, escape, suicide, combat, boat, eat, armor, items, trade, mapper, plan.
   - `plan` (block plans made on the web page, `!plan`, `!every`) runs outside the Brain: each block starts an existing job (startGoto, the chest job, the trade round, a `!command`) and `planTick` polls until it has ended. It is not cancelled by `cancelTasks()` (its own blocks call that); `!stop` stops it.
+  - `mine` (`!mine`, ancient debris) has no loop of its own: while `data.mine` is active, `workData()` in `road` returns it instead of `data.road`, and the road's loop does the lava, fights, supplies and deaths. `D.kind` tells the two apart; `mine` holds the tunnel's shape and what may be broken (`mayMine`).
 - **brain.js** decides what to do next: Job, Brain and Phases, with priorities, pausing and resuming, and jobs started by jobs.
 - **pathfinder.js** plans paths and **world.js** holds the block map. Reuse these for movement instead of writing new movement code.
 - Pure helper modules that tests can load directly: `mobwatch.js`, `spawncap.js` (mob-cap counting), `worldmap.js` (whole-world map), `webguard.js` (password, tunnel, and the web/login/`!webpass`/`!tunnel` code bot.js and manager.js share: `webSetup`, `guardRequest`, `readJson`), `configkeys.js` (the config keys the web page may change, and their check), `korean.js` (particles, on/off words), `webassets.js`. `discordlink.js` (Discord gateway/REST link) and `xboxaccount.js` (device-code login, account switch) are used by both bot.js and manager.js.

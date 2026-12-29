@@ -498,6 +498,7 @@ module.exports = function install (bot) {
     // the road digs its own stairs, also while it's paused (live: the pit escape pillared three bots up to the nether
     // roof, and later, with the road paused for a moment, dug one from y15 up to y51)
     if (bot.state.road || (bot.data.road && bot.data.road.worldKey === bot.shared.worldKey && !bot.data.road.finishedAt)) return false
+    if (bot.mineHere() && !bot.data.mine.finishedAt && bot.state.world.dimension === 'nether') return false // (nor from a mine's tunnels: !mine)
     // inside the road's tunnel (also once it's finished: a closed tube between portals looks like a pit) — never build
     // or dig in there (live: 4 cobblestones pillared up inside the finished road)
     if (bot.inRoad()) return false

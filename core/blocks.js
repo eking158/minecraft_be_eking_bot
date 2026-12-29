@@ -236,7 +236,8 @@ module.exports = function install (bot) {
   }
   // put a block into cell `spot` (air or water/lava) by clicking the side of a solid neighbour facing it, standing still
   const FACE_DIRS = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]] // face index → direction
-  function placeAt (spot, done = () => {}, { block } = {}) {
+  // quick: no answer in 0.7s counts as refused (lava runs a block every 0.5s in the nether; an answer takes 0.1s)
+  function placeAt (spot, done = () => {}, { block, quick = false } = {}) {
     if (!bot.state.me.pos) return done('아직 위치를 몰라요')
     const item = placeableSlot(block)
     if (!item) return done(block ? `단축바에 ${bot.itemLabel(block)}이 없어요` : '단축바에 놓을 블록(흙, 돌 등)이 없어요')
@@ -251,7 +252,7 @@ module.exports = function install (bot) {
     })
     if (!best) return done('붙일 블록이 옆에 없거나 너무 멀어요')
     bot.state.dig = null
-    bot.state.place = { slot: item.slot, name: item.name, spot: { ...spot }, click: best.sup, face: best.face, clickPos: best.clickPos, still: true, phase: 'start', done }
+    bot.state.place = { slot: item.slot, name: item.name, spot: { ...spot }, click: best.sup, face: best.face, clickPos: best.clickPos, still: true, waitMs: quick ? 700 : 3000, phase: 'start', done }
     bot.log('dig', `블록 놓기 시작: ${item.name} → (${spot.x}, ${spot.y}, ${spot.z}) 자리 (${blockInfo(spot.x, spot.y, spot.z)?.name || '?'})`)
   }
   function sendPlace (p) {
@@ -303,9 +304,9 @@ module.exports = function install (bot) {
       if (it && !(bot.state.invAt >= p.sentAt)) bot.state.inventory[p.slot] = it.count > 1 ? { ...it, count: it.count - 1, raw: { ...it.raw, count: it.count - 1 } } : null
       bot.log('dig', `블록 놓기 성공: ${now.name} (${p.spot.x}, ${p.spot.y}, ${p.spot.z}), 내 위치 ${bot.fmt(bot.toFeet(bot.state.me.pos))}`)
       p.done('ok')
-    } else if (Date.now() - p.sentAt > 3000) {
+    } else if (Date.now() - p.sentAt > (p.waitMs || 3000)) {
       bot.state.place = null
-      bot.log('dig', `블록 놓기 실패: 3초 기다려도 (${p.spot.x}, ${p.spot.y}, ${p.spot.z}) 그대로예요`)
+      bot.log('dig', `블록 놓기 실패: ${(p.waitMs || 3000) / 1000}초 기다려도 (${p.spot.x}, ${p.spot.y}, ${p.spot.z}) 그대로예요`)
       bot.askInventory() // (often the held stack we sent no longer matched the server's: get the real inventory before the next try)
       p.done('refused')
     }

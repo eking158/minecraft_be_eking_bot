@@ -547,7 +547,7 @@ function armorLabel (id) {
   const m = /^([a-z]+)_(helmet|chestplate|leggings|boots|sword|axe|pickaxe|shovel|hoe)$/.exec(id || '')
   return m && ARMOR_KO_MAT[m[1]] ? `${ARMOR_KO_MAT[m[1]]} ${ARMOR_KO_PIECE[m[2]]}` : null
 }
-const ITEM_KO = { fishing_rod: '낚싯대', waterlily: '수련잎', name_tag: '이름표', nautilus_shell: '앵무조개 껍데기', tripwire_hook: '철사 덫 갈고리', lily_pad: '수련잎', enchanted_book: '마법이 부여된 책', glass_bottle: '유리병', ink_sac: '먹물 주머니', leather_boots: '가죽 부츠', potion: '물약', bowl: '그릇', shears: '가위', bow: '활', arrow: '화살', shield: '방패', crossbow: '쇠뇌', carrot_on_a_stick: '당근 낚싯대', warped_fungus_on_a_stick: '뒤틀린 균 낚싯대', saddle: '안장', leather: '가죽', feather: '깃털', wool: '양털', white_wool: '흰색 양털', rabbit_hide: '토끼 가죽', rotten_flesh: '썩은 살점', bone: '뼈', arrow: '화살', gunpowder: '화약', string: '실', spider_eye: '거미 눈', diamond: '다이아몬드', emerald: '에메랄드', iron_ingot: '철 주괴', gold_ingot: '금 주괴', dirt: '흙', cobblestone: '조약돌', egg: '달걀', wheat_seeds: '밀 씨앗', torch: '횃불', stick: '막대기', coal: '석탄', oak_planks: '참나무 판자', oak_log: '참나무 원목' }
+const ITEM_KO = { ancient_debris: '고대의 잔해', gravel: '자갈', flint: '부싯돌', quartz_ore: '네더 석영 광석', nether_gold_ore: '네더 금 광석', undyed_shulker_box: '셜커 상자', bedrock: '기반암', portal: '지옥문', soul_soil: '영혼 흙', soul_sand: '영혼 모래', magma: '마그마 블록', bone_block: '뼈 블록', gold_block: '금 블록', crying_obsidian: '우는 흑요석', obsidian: '흑요석', glowstone: '발광석', polished_basalt: '윤나는 현무암', basalt: '현무암', cracked_polished_blackstone_bricks: '금 간 윤나는 흑암 벽돌', polished_blackstone_bricks: '윤나는 흑암 벽돌', gilded_blackstone: '금 박힌 흑암', blackstone: '흑암', nether_brick_stairs: '네더 벽돌 계단', nether_brick_fence: '네더 벽돌 울타리', red_nether_brick: '붉은 네더 벽돌', nether_brick: '네더 벽돌', netherrack: '네더랙', fishing_rod: '낚싯대', waterlily: '수련잎', name_tag: '이름표', nautilus_shell: '앵무조개 껍데기', tripwire_hook: '철사 덫 갈고리', lily_pad: '수련잎', enchanted_book: '마법이 부여된 책', glass_bottle: '유리병', ink_sac: '먹물 주머니', leather_boots: '가죽 부츠', potion: '물약', bowl: '그릇', shears: '가위', bow: '활', arrow: '화살', shield: '방패', crossbow: '쇠뇌', carrot_on_a_stick: '당근 낚싯대', warped_fungus_on_a_stick: '뒤틀린 균 낚싯대', saddle: '안장', leather: '가죽', feather: '깃털', wool: '양털', white_wool: '흰색 양털', rabbit_hide: '토끼 가죽', rotten_flesh: '썩은 살점', bone: '뼈', arrow: '화살', gunpowder: '화약', string: '실', spider_eye: '거미 눈', diamond: '다이아몬드', emerald: '에메랄드', iron_ingot: '철 주괴', gold_ingot: '금 주괴', dirt: '흙', cobblestone: '조약돌', egg: '달걀', wheat_seeds: '밀 씨앗', torch: '횃불', stick: '막대기', coal: '석탄', oak_planks: '참나무 판자', oak_log: '참나무 원목' }
 const itemLabel = id => FOOD.get(id)?.ko || armorLabel(id) || ITEM_KO[id] || (/(^|_)bed$/.test(id || '') ? '침대' : id)
 // Korean words for common blocks → search term for World.matchNames (which matches every id containing it)
 const BLOCK_ALIASES = {
@@ -906,6 +906,34 @@ async function start () {
     get digFace () { return digFace },
     get digSec () { return digSec },
     get digWalkTo () { return digWalkTo },
+    get debrisInSight () { return debrisInSight },
+    get debrisItemNear () { return debrisItemNear },
+    get hurtFloor () { return hurtFloor },
+    get lavaToSeal () { return lavaToSeal },
+    get placeable () { return placeable },
+    get reach () { return reach },
+    get roadBusy () { return roadBusy },
+    get roadFree () { return roadFree },
+    get roadSay () { return roadSay },
+    get roadTrip () { return roadTrip },
+    get cobbleCount () { return cobbleCount },
+    get roadCell () { return roadCell },
+    get trailRoute () { return trailRoute },
+    get workData () { return workData },
+    get workHere () { return workHere },
+    get workName () { return workName },
+    get goHome () { return goHome },
+    get leaveMine () { return leaveMine },
+    get mayMine () { return mayMine },
+    get mineChests () { return mineChests },
+    get mineCommand () { return mineCommand },
+    get mineGot () { return mineGot },
+    get mineHere () { return mineHere },
+    get mineHoming () { return mineHoming },
+    get mineNext () { return mineNext },
+    get mineProgress () { return mineProgress },
+    get nextLeg () { return nextLeg },
+    get noteMinePlaced () { return noteMinePlaced },
     get DIM_KO () { return DIM_KO },
     get DIRS4 () { return DIRS4 },
     get dist2d () { return dist2d },
@@ -1476,9 +1504,9 @@ async function start () {
     if (it && who === '봇') addPickedUp(it)
     // ancient debris picked up while on the nether road (whichever way: dug and walked over, or gone to fetch): tell
     // everyone in the game chat (and Discord) — asked for
-    if (it && who === '봇' && it.name === 'ancient_debris' && data.road?.active && data.road.worldKey === shared.worldKey) {
-      const D = data.road; D.stats.debrisPicked = (D.stats.debrisPicked || 0) + it.count; saveData()
-      say(`고대의 잔해를 주웠어요! (지금까지 ${D.stats.debrisPicked}개)`)
+    if (it && who === '봇' && it.name === 'ancient_debris' && workData()?.active && workHere()) {
+      const D = workData(); D.stats.debrisPicked = (D.stats.debrisPicked || 0) + it.count; saveData()
+      say(`고대의 잔해를 주웠어요! (${D.kind ? `${mineGot(D)}/${D.want}개` : `지금까지 ${D.stats.debrisPicked}개`})`)
     }
   })
   // This server doesn't always send the slot update when we pick something up (seen: none for 2+ minutes), so
@@ -1572,13 +1600,13 @@ async function start () {
   // We count as alive again once the health goes back above 0; if that doesn't happen we ask again every 5s.
   state.dead = false
   function onDeath (cause, messages) {
-    if (!state.dead && state.road && data.road) { // the road carries on after the respawn — unless we keep dying
-      const D = data.road
+    if (!state.dead && state.road && workData()) { // the road carries on after the respawn — unless we keep dying
+      const D = workData(); const mine = !!D.kind
       D.stats.deaths = (D.stats.deaths || 0) + 1
       D.deathTimes = [...(D.deathTimes || []).filter(t => Date.now() - t < 10 * 60000), Date.now()]
       state.road = null
       // (live: 3 deaths in 2 minutes on the way to the start, each one losing a chest's worth of cobblestone)
-      if (D.deathTimes.length >= 3) { D.active = false; D.deathTimes = []; notify(`지옥 도로: 10분 안에 3번 죽어서 작업을 멈췄어요 (${D.done}/${D.len}블록). 위험한 곳인지 확인한 뒤 ${PREFIX}road 로 이어서 해요`) }
+      if (D.deathTimes.length >= 3) { D.active = false; D.deathTimes = []; notify(`${mine ? '고대의 잔해 모으기' : '지옥 도로'}: 10분 안에 3번 죽어서 작업을 멈췄어요 (${mine ? mineProgress(D) : `${D.done}/${D.len}블록`}). 위험한 곳인지 확인한 뒤 ${PREFIX}${mine ? 'mine' : 'road'} 로 이어서 해요`) }
       saveData()
     }
     if (state.dead) { if (cause && state.deathLoot && !state.deathLoot.cause) state.deathLoot.cause = cause; return } // the reason came after the health hit 0
@@ -1644,7 +1672,7 @@ async function start () {
       const ej = state.explore?.dead ? state.explore.job : null // (exploring, waiting for us to come back)
       // died working on the nether road with nothing left to work or fight with: the supply chests first, then back
       // for our things (asked for) — the road's own loop does the supplying and starts the recovery after it
-      if (state.deathLoot && data.road?.active && data.road.worldKey === shared.worldKey && roadNeeds().length) {
+      if (state.deathLoot && workData()?.active && workHere() && roadNeeds().length) {
         state.recoverAfterSupply = true
         log('info', '보급품부터 챙기고 죽은 자리로 아이템을 찾으러 갈게요')
         return
@@ -1701,13 +1729,16 @@ async function start () {
       const before = shortName(world.blockAt(p.position.x, p.position.y, p.position.z)?.name || '')
       world.handleUpdateBlock(p)
       const after = shortName(world.blockAt(p.position.x, p.position.y, p.position.z)?.name || '')
-      if (before === 'cobblestone' && after !== 'cobblestone') log('warn', `[지옥 도로] 조약돌이 사라졌어요: (${p.position.x}, ${p.position.y}, ${p.position.z}) → ${after}, 캐는 중: ${state.dig ? `${state.dig.name} (${state.dig.pos.x}, ${state.dig.pos.y}, ${state.dig.pos.z}) ${state.dig.phase}` : '없음'}, 내 위치 ${fmt(toFeet(state.me.pos))}`)
+      if (before === 'cobblestone' && after !== 'cobblestone' && !workData()?.kind) log('warn', `[${workName()}] 조약돌이 사라졌어요: (${p.position.x}, ${p.position.y}, ${p.position.z}) → ${after}, 캐는 중: ${state.dig ? `${state.dig.name} (${state.dig.pos.x}, ${state.dig.pos.y}, ${state.dig.pos.z}) ${state.dig.phase}` : '없음'}, 내 위치 ${fmt(toFeet(state.me.pos))}`)
       return
     }
     world.handleUpdateBlock(p)
     if ((p.layer || 0) === 0 && state.me.pos) blockPlacedNear(p.position) // (someone walling us in: step away)
   })
   client.on('update_subchunk_blocks', p => world.handleUpdateSubchunkBlocks(p))
+  // gravel and sand: gone from where it was as it starts to fall, and there again where it lands (live: neither comes as
+  // update_block — the bot thought the cell was empty and kept trying to step into landed gravel)
+  client.on('update_block_synced', p => world.handleUpdateBlock(p))
   client.on('block_entity_data', p => world.handleBlockEntity(p))
   client.on('network_chunk_publisher_update', p => world.handlePublisherUpdate(p))
   client.on('biome_definition_list', p => { try { world.handleBiomeDefinitions(p) } catch (err) { log('warn', `바이옴 목록 해석 실패: ${err.message}`) } })
@@ -2111,7 +2142,7 @@ async function start () {
   //  even hit back: live, bot_2 died to magma cubes on the way back for its things.)
   const brain = new Brain({ log: msg => log('brain', msg) })
   const idleText = d => (d === '쉬는 중' ? '대기 중' : d) // (nothing going on)
-  const roadHereActive = () => !!(state.road || (data.road?.active && data.road.worldKey === shared.worldKey))
+  const roadHereActive = () => !!(state.road || (workData()?.active && workHere())) // (the road, or the mine: tasks/mine.js)
   for (const [name, o] of [
     ['탐험', { show: 'hidden', active: () => state.explore, tags: ['holdsShield', 'work'] }], // (shown by the ExploreJob)
     ['경로 이동', { show: 'hidden', active: () => state.route, tags: ['holdsShield', 'work'] }], // (shown by the RouteJob)
@@ -2204,7 +2235,8 @@ async function start () {
 
   const { TravelJob, nearestPortal, onDimensionArrived, otherDim, sendStillInput, stepInTick, travelDim, walkOnto } = require('./tasks/portal')(bot)
 
-  const { ROAD_JUNK, cobbleCount, digWalkTo, inRoad, noteTrail, roadCell, roadHere, roadNeeds, roadStatus, setupRoad, stopRoad } = require('./tasks/road')(bot)
+  const { ROAD_JUNK, cobbleCount, debrisInSight, debrisItemNear, digWalkTo, hurtFloor, inRoad, lavaToSeal, noteTrail, placeable, reach, roadBusy, roadCell, roadFree, roadHere, roadNeeds, roadSay, roadStatus, roadTrip, setupRoad, stopRoad, trailRoute, workData, workHere, workName } = require('./tasks/road')(bot)
+  const { goHome, leaveMine, mayMine, mineChests, mineCommand, mineGot, mineHere, mineHoming, mineNext, mineProgress, nextLeg, noteMinePlaced } = require('./tasks/mine')(bot)
 
   const { deadlyDrop, startSuicide, suicidePlan, suicideTick } = require('./tasks/suicide')(bot)
   const { PROFS, craftCommand, finishTradeRequest, listVillagers, startTradeRun, tradeLook, tradeSchedule, tradeSettings } = require('./tasks/trade')(bot)
@@ -2373,7 +2405,7 @@ async function start () {
     [20n, 5n, () => watchAir()],
     [60n, 7n, () => { if (state.spawned) armorTick() }],
     [1n, 0n, () => brain.tick({}, state.tick)], // the Brain's jobs, each at its old cadence: hunting (5) alongside, then the main job (chest 5, portal 10, sleep 1 / bed 5 …), then the shield (4)
-    [4n, 1n, () => noteTrail()]
+    [1n, 0n, () => noteTrail()] // (every tick: every 4th, sprinting, it missed cells and the way back was cut off)
   ]
   const runEvery = list => { for (const [n, at, fn] of list) if (state.tick % n === at) fn() }
 
