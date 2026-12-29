@@ -142,11 +142,13 @@ module.exports = function install (bot) {
     const feet = bot.toFeet(bot.state.me.pos)
     const out = []
     for (const [id, mob] of bot.state.mobs) {
+      if (mob.diedAt) continue // (falling over: nothing to run from any more)
       const t = bot.shortName(mob.type)
       // "only creepers" = the ones we run from / always keep away from: creepers. (Named hostile mobs are only kept
       // away from in paths: running from them made the bot stop dead whenever its way passed one.)
       if (onlyCreepers ? !(t === 'creeper' || (mob.named && bot.HOSTILE_IDS.includes(t) && !runOnly) || (anyHostile && RUN_FROM.has(t))) : !bot.HOSTILE_IDS.includes(t)) continue
-      if (Math.abs(mob.pos.y - feet.y) > 4 || bot.dist2d(mob.pos, feet) > radius) continue
+      // (already running from one: 2 more up or down, or on a slope at just 4 we start and stop ten times a second — live 2026-12-29)
+      if (Math.abs(mob.pos.y - feet.y) > (bot.state.flee ? 6 : 4) || bot.dist2d(mob.pos, feet) > radius) continue
       if (!bot.canSeeMob(mob)) continue // behind a wall / under the ground: we don't know it's there
       out.push({ id, type: t, pos: mob.pos, d: bot.dist2d(mob.pos, feet), named: !!mob.named })
     }
@@ -167,7 +169,7 @@ module.exports = function install (bot) {
     const weak = idle && !canFightBack()
     // archers shoot from ~15 blocks: from them, unarmed, we keep going until 20 away (live: shot dead by a skeleton)
     const archer = weak ? dangerMobs(bot.state.flee ? 20 : 14, true, !idle, true).find(o => SHOOTERS.has(o.type)) : null
-    const c = dangerMobs(bot.state.flee ? 9 : 5, true, !idle, weak)[0] || archer
+    const c = dangerMobs(bot.state.flee ? 9 : 5, true, !idle, weak).find(o => Date.now() - (bot.state.mobs.get(o.id)?.duelAt || 0) > 400) || archer // (one we stand and fight: combat.js creeperDuel)
     if (!c) {
       if (bot.state.flee) { bot.log('move', `${bot.state.flee.what || '크리퍼'}에게서 멀어졌어요`); bot.state.flee = null; bot.state.nav = null }
       return null

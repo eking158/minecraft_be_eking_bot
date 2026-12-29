@@ -4,7 +4,7 @@ const { loadBot, tester } = require('./mock')
 const m = loadBot({ port: 18099 })
 const { check, done } = tester(m.print)
 const EMPTY = { network_id: 0 }
-const IDS = { diamond_sword: 701, stone_sword: 702, wooden_sword: 703, rotten_flesh: 704, beef: 705, bow: 706, arrow: 707, shield: 708, diamond_pickaxe: 709, obsidian: 710, cobblestone: 711, milk_bucket: 712, golden_apple: 713 }
+const IDS = { diamond_sword: 701, stone_sword: 702, wooden_sword: 703, rotten_flesh: 704, beef: 705, bow: 706, arrow: 707, shield: 708, diamond_pickaxe: 709, obsidian: 710, cobblestone: 711, milk_bucket: 712, golden_apple: 713, diamond_helmet: 714, diamond_chestplate: 715, diamond_leggings: 716, diamond_boots: 717 }
 let stackId = 300
 const item = name => ({ network_id: IDS[name], count: 1, metadata: 0, has_stack_id: true, stack_id: stackId++, block_runtime_id: 0, extra: { has_nbt: false, can_place_on: [], can_destroy: [] } })
 let inv = Array(36).fill(EMPTY)
@@ -84,6 +84,12 @@ m.hooks.push((name, p) => {
   }
 })
 const ask = async (cmd, ms = 2000) => { const n = m.chats().length; m.say('Eking The God', cmd); return (await m.waitFor(() => m.chats()[n], ms)) || '' }
+const walkAtUs = (id, each = () => {}) => setInterval(() => { // (3 blocks a second, up to 2.5 off us)
+  const mb = mobs.get(id); if (!mb) return
+  each(); const me = m.botState().me.pos; const dx = me.x - mb.pos.x; const dz = me.z - mb.pos.z; const d = Math.hypot(dx, dz); if (d < 2.5) return
+  mb.pos.x += dx / d * 0.3; mb.pos.z += dz / d * 0.3; m.client.emit('move_entity', { runtime_entity_id: BigInt(id), flags: 0, position: { ...mb.pos }, rotation: { x: 0, y: 0, z: 0 } })
+}, 100)
+const wearDiamond = on => m.client.emit('inventory_content', { window_id: 'armor', input: ['helmet', 'chestplate', 'leggings', 'boots'].map(k => on ? item(`diamond_${k}`) : EMPTY) })
 const removeAll = () => { for (const id of mobs.keys()) m.client.emit('remove_entity', { entity_id_self: -BigInt(id) }); mobs.clear() }
 
 ;(async () => {
@@ -721,6 +727,43 @@ const removeAll = () => { for (const id of mobs.keys()) m.client.emit('remove_en
     const moved = Math.abs(m.botState().me.pos.z - z0); const secs = (Date.now() - t0) / 1000; clearInterval(watch)
     check('alone, four skulls coming, steps in the ground: across at a run, over the steps', moved >= secs * 3.5 && up >= 64.9 && !air, `${moved.toFixed(1)} blocks in ${secs.toFixed(1)} s, up to y ${up.toFixed(1)}, under the ground ${air} times`)
     removeAll(); m.say('Eking The God', '!stop'); await ask('!combat off'); await m.wait(300)
+  }
+  { // alone with a wither, a creeper comes at us: beaten where we stand, no running from it (live 2026-12-29, at night: 8 s of running
+    // from one, withered 16 → 9 with no milk, then dead by it); in poor health: away from it as ever
+    for (const hp of [20, 9]) {
+      removeAll(); await m.sendTerrain(-4, -3, 4, 3, () => [{ y: 63, name: 'grass_block' }]); await m.wait(300)
+      m.client.emit('move_player', { runtime_id: 1n, position: { x: 0.5, y: 65.62, z: 0.5 }, mode: 'teleport' }); await m.wait(300)
+      inv = Array(36).fill(EMPTY); inv[0] = item('diamond_sword'); send(); wearDiamond(true); await ask('!combat on'); await m.wait(300)
+      const w = addMob('wither', 26.5, 0.5, { hp: 1000, y: 70 })
+      m.client.emit('update_attributes', { runtime_entity_id: BigInt(w), attributes: [{ name: 'minecraft:health', min: 0, max: 600, current: 600, default: 600, modifiers: [] }], tick: 0n }); await m.wait(1500)
+      m.botState().me.health = hp
+      const p0 = { ...m.botState().me.pos }; const c = addMob('creeper', p0.x, p0.z + 7, { hp: 3 }); let ran = 0
+      const come = walkAtUs(c, () => { const me = m.botState().me.pos; ran = Math.max(ran, Math.hypot(me.x - p0.x, me.z - p0.z)) })
+      if (hp === 20) await m.waitFor(() => !mobs.has(c), 8000); else await m.wait(4000)
+      clearInterval(come)
+      if (hp === 20) check('alone with a wither, a creeper comes: beaten with the sword, no running', !mobs.has(c) && ran < 4, `hits ${hits.get(c)}, went ${ran.toFixed(1)}`)
+      else check('… at 9 health: away from it', ran >= 6, `went ${ran.toFixed(1)}, hits ${hits.get(c)}`)
+    }
+    m.botState().me.health = 20; wearDiamond(false); removeAll(); m.say('Eking The God', '!stop'); await ask('!combat off'); await m.wait(300)
+  }
+  { // no wither: on the way somewhere in diamond armour, a creeper on us: beaten, then on to where we were going (asked for
+    // 2026-12-29); without the armour its blast could finish us: away from it
+    for (const armour of [true, false]) {
+      removeAll(); m.client.emit('move_player', { runtime_id: 1n, position: { x: 0.5, y: 65.62, z: 0.5 }, mode: 'teleport' }); await m.wait(300)
+      inv = Array(36).fill(EMPTY); inv[0] = item('diamond_sword'); send(); wearDiamond(armour); await ask('!combat on'); await m.wait(300)
+      m.say('Eking The God', '!goto 30 64 0'); await m.waitFor(() => m.botState().me.pos.x > 4, 5000)
+      const me0 = m.botState().me.pos; const n = m.chats().length; const c = addMob('creeper', me0.x + 7, me0.z, { hp: 3 }); let fled = false; const come = walkAtUs(c)
+      const watch = setInterval(() => { fled = fled || !!m.botState().flee }, 50)
+      if (armour) await m.waitFor(() => !mobs.has(c), 6000); else await m.waitFor(() => fled, 6000)
+      clearInterval(watch); clearInterval(come)
+      if (armour) {
+        check('walking in diamond armour, a creeper ahead: beaten first, no running', !mobs.has(c) && !fled, `hits ${hits.get(c)}, fled ${fled}`)
+        await m.waitFor(() => m.chats().slice(n).some(x => x.startsWith('도착했어요')), 15000)
+        check('… then on to where we were going', m.chats().slice(n).some(x => x.startsWith('도착했어요')), m.chats().slice(n).join(' | '))
+      } else check('… no armour on: away from it', fled && !hits.get(c), `fled ${fled}, hits ${hits.get(c)}`)
+      m.say('Eking The God', '!stop'); await m.wait(200)
+    }
+    removeAll(); await ask('!combat off'); await m.wait(300)
   }
   { // its first half and right by us, 9 off: away to 20 at a run (its skulls wither us ten times as often there as at 20+, live 2026-12-27)
     removeAll(); await m.sendTerrain(-4, -3, 4, 3, () => [{ y: 63, name: 'grass_block' }]); await m.wait(300)

@@ -515,6 +515,41 @@ module.exports = function install (bot) {
     bot.state.archerChase = { id: a.id, from: bot.toFeet(bot.state.me.pos), since: now }
     bot.log('info', `활을 쏘는 ${bot.mobLabel(bot.shortName(a.mob.type))}에게 가요 (${a.d.toFixed(1)}블록)`)
   }
+  // One creeper within 5 blocks and we're sure to beat it: that first, whatever we were at — no running from it (asked for
+  // 2026-12-29; at night one kept a bot running for 8 s at a time from a wither, no arrow, no milk: withered 16 → 9, then dead by
+  // it). Three hits and it's dead. Sure = a diamond weapon, 12
+  // health and diamond armour on (its blast takes up to ~11 through that, should a hit miss), only one of them. Else checkFlee
+  // runs as ever (duelAt tells it to leave this one to us).
+  function creeperDuel (meleeOk) {
+    const S = bot.state; const now = Date.now(); const hp = S.me.health ?? 20
+    if (!meleeOk || S.eat || S.dig || S.place || S.escape || S.boat || S.suicide || (S.windows?.armor || []).filter(it => /^(diamond|netherite)_/.test(it?.name || '')).length < 3) return false
+    const feet = bot.toFeet(S.me.pos); const list = []
+    for (const [id, mob] of S.mobs) {
+      if (bot.shortName(mob.type) !== 'creeper' || mob.named || mob.diedAt || Math.abs(mob.pos.y - feet.y) > 3) continue
+      const d = bot.dist3d(mob.pos, feet); if (d <= (mob.duelFrom ? 7 : 5.5) && bot.canSeeMob(mob)) list.push({ id, mob, d })
+    }
+    if (list.length !== 1) return false
+    const { id, mob, d } = list[0]
+    if (now < (mob.noDuel || 0) || hp < (mob.duelFrom ? 6 : 12)) return false
+    mob.duelAt = now
+    if (d > 3.6 && !mob.duelFrom) return false // (not here yet: on with the bow, or the way we were going)
+    mob.duelFrom = mob.duelFrom || now
+    // it lights up within ~3 of us and goes off 1.5 s later, wherever it's knocked to (up to 6 off). The hits still to come (three
+    // in all, 0.55 s apart, up to it again after each) don't fit in: away from it now, it goes out, and what we hit counts next time
+    // (live 2026-12-29: off at that moment cost 0.5 at most, 12 times; on over holes and steps till it blew up, up to 11)
+    const lit = mob.litAt = mob.litAt || (d <= 3.2 ? now : 0); const gap = Math.max(0, reachTo(mob) - bot.REACH)
+    const left = Math.max(gap && gap * 180 + 100, bot.HIT_EVERY_MS - (now - (mob.ourHitAt || 0))) + (Math.max(1, 3 - (mob.ourHits || 0)) - 1) * bot.HIT_EVERY_MS
+    if (lit ? now - lit < 1100 && now - lit + left > 1350 : now - mob.duelFrom > 1800) { mob.noDuel = now + 2000; mob.duelFrom = 0; mob.duelAt = 0; mob.litAt = 0; return false }
+    S.duelAt = now // (eat.js: the milk after it)
+    if (!mob.duelSaid) { mob.duelSaid = true; bot.log('info', `크리퍼가 ${d.toFixed(1)}블록 앞이에요: 도망가지 않고 칼로 잡아요`) }
+    if (bot.gotoTarget?.hunt) { bot.gotoTarget = null; S.nav = null } else S.holdUntil = now + 150 // (on our way somewhere: that goes on after it)
+    if (S.bow) cancelBow()
+    const at = [{ id, mob }, ...threatsNear(guardRange())].find(n => reachTo(n.mob) <= bot.REACH && now - (n.mob.ourHitAt || 0) >= bot.HIT_EVERY_MS) // (it first, then a zombie by it)
+    if (at && holdWeapon(bot.bestWeapon())) { at.mob.ourHitAt = now; at.mob.ourHits = (at.mob.ourHits || 0) + 1; hitEntity(at.id, mobCenter(at.mob)) }
+    else if (gap > 0 && lit && !S.stepIn) stepAround([{ mob, d }], 'at')
+    S.me.yaw = bot.yawTo(S.me.pos, (at || { mob }).mob.pos); S.faceUntil = now + 300
+    return true
+  }
   function guardTick () {
     if (!bot.state.spawned || bot.state.dead || !bot.state.me.pos) { bot.state.guard = null; bot.state.hop = null; return }
     // (running from a creeper, any fight: still hit what's in reach, no moves of our own — live 2026-12-24, a wither fight: three
@@ -525,6 +560,7 @@ module.exports = function install (bot) {
     noteAttacker()
     const ordered = !!bot.state.huntOrder
     if (!bot.combatOn() && !ordered) { bot.state.guard = null; return } // (combat mode off: no fighting — the shield only)
+    if (creeperDuel(meleeOk)) return
     const boss = running || witherTick(meleeOk, !bot.state.stepIn && !bot.state.dig && !bot.state.place && !bot.followTarget && (!bot.gotoTarget || bot.gotoTarget.hunt))
     const near = threatsNear(guardRange())
     // skeletons and creepers a few blocks off, any fight: arrows first, as in the wither fight (walking up to a skeleton
@@ -584,6 +620,7 @@ module.exports = function install (bot) {
   //  'away' – further from the closest mobs, but still within our reach of them (up to 2.7 across): they stay where we
   //           hit them and out of where they hit us
   //  'in'   – toward the closest one, to ~2.6 from it, never closer than KITE_NEAR to any of them
+  //  'at'   – right up to it (a creeper we're beating)
   // false when there's no better cell
   const STAND_AT = 2.75 // (stepping in: just outside KITE_NEAR)
   // the way out when the mobs come from one side: the middle of the widest gap between them (as seen from us), if it's
@@ -608,8 +645,8 @@ module.exports = function install (bot) {
     // (retreat: away from their middle, as far from the closest as we can; we walk faster than they do, so the first to
     //  catch up gets hit on its own)
     const mid = { x: few.reduce((a, n) => a + n.mob.pos.x, 0) / few.length, z: few.reduce((a, n) => a + n.mob.pos.z, 0) / few.length }
-    const score = p => (how === 'retreat' ? (dir ? (p.x - c.x) * dir.x + (p.z - c.z) * dir.z : 0) + 0.2 * dmin(p) + 0.1 * bot.dist2d({ x: p.x + 0.5, z: p.z + 0.5 }, mid) : how === 'away' ? Math.min(dmin(p), 2.8) : -Math.abs(dto(p) - STAND_AT)) // (2.8 across + the eye height: still within 3)
-    const ok = p => (how === 'retreat' ? true : how === 'away' ? dmin(p) >= 1.6 && dto(p) <= 2.85 : dmin(p) >= KITE_NEAR) // (away: the closest still in reach)
+    const score = p => (how === 'retreat' ? (dir ? (p.x - c.x) * dir.x + (p.z - c.z) * dir.z : 0) + 0.2 * dmin(p) + 0.1 * bot.dist2d({ x: p.x + 0.5, z: p.z + 0.5 }, mid) : how === 'away' ? Math.min(dmin(p), 2.8) : -Math.abs(dto(p) - (how === 'at' ? 1.8 : STAND_AT))) // (2.8 across + the eye height: still within 3)
+    const ok = p => (how === 'retreat' ? true : how === 'away' ? dmin(p) >= 1.6 && dto(p) <= 2.85 : dmin(p) >= (how === 'at' ? 1 : KITE_NEAR)) // (away: the closest still in reach)
     const here = score(c)
     let best = null
     for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
@@ -1364,7 +1401,8 @@ module.exports = function install (bot) {
       // (alone, below half: only right after a charge, with 9 s and more to the next — off as one was due, the way led past it: charged
       //  within 3 s, dead at 152 and at 155 of 600, live 2026-12-28)
       // (the milk gone and well off it: at once — off it for long, any moment counts as "a charge due", and we stood 50 off till dead)
-      if (few && !(B.alone && half && !blast && !(dry && W.d > 26) && clockAt(m, B, bot.state.me.health ?? 20).go) && goSupply(few)) return true
+      // (nor in the 4 s round its blow-up at half with it near: the way to the chest led past it, dead by the blast, live 2026-12-29)
+      if (few && !(half && blast && W.d < 26) && !(B.alone && half && !blast && !(dry && W.d > 26) && clockAt(m, B, bot.state.me.health ?? 20).go) && goSupply(few)) return true
     }
     // a walk of our own that isn't the fight's and gets nowhere: dropped after 5 s (live 2026-12-27: 53 s on one spot, no arrow, no step)
     const gt = bot.gotoTarget
@@ -1679,6 +1717,7 @@ module.exports = function install (bot) {
   // a mob we hit is gone: count it for the hunt order and remember where, for its drops
   function noteKill (mob) {
     if (!mob.ourHits || Date.now() - (mob.ourHitAt || 0) > 5000) return
+    if (bot.shortName(mob.type) === 'creeper' && !mob.diedAt) return bot.log('info', `크리퍼가 터졌어요 (${mob.ourHits}번 때린 뒤, 체력 ${bot.state.me.health?.toFixed(0) ?? '?'})`) // (gone without dying)
     bot.log('info', `${bot.withEul(bot.mobLabel(bot.shortName(mob.type)))} 잡았어요 (${mob.ourHits}번 때림${mob.ourCrits ? `, 치명타 ${mob.ourCrits}` : ''})`)
     const H = bot.state.huntOrder
     if (H) { H.kills++; H.loot.push({ pos: { ...mob.pos }, until: Date.now() + 60000 }); if (H.target && bot.state.mobs.get(H.target.id) === undefined) H.target = null }

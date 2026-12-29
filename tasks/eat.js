@@ -289,6 +289,7 @@ module.exports = function install (bot) {
         return
       }
       // (running from a creeper: away first — live 2026-12-27: stopped for milk, it caught up: 13 → 3 and off a cliff)
+      if (Date.now() - (bot.state.duelAt || 0) < 400 && (bot.state.me.health ?? 20) > 5) return // (one we stand and beat: 1–2 s)
       if (bot.state.flee && (bot.state.me.health ?? 20) > (bot.state.boss?.alone ? 8 : 5)) return
       if (healCheck() || braceCheck() || feedCheck()) return
       const ae = bot.data.settings.autoEat
