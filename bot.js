@@ -245,6 +245,7 @@ const MOB_KO = new Map(MOB_CATALOG.map(([id, ko]) => [id, ko]))
 const HOSTILE_IDS = MOB_CATALOG.filter(m => m[2]).map(m => m[0])
 // entities that aren't creatures (left off the web map's mob markers)
 const NOT_A_MOB = /arrow|trident|snowball|egg$|fireball|xp_orb|experience|potion|pearl|firework|wind_charge|^item|tnt|falling_block|boat|minecart|armor_stand|painting|lightning|area_effect|fishing_hook|leash_knot|shulker_bullet|dragon_fireball|eye_of_ender/
+const HORSE_TYPES = /^(horse|donkey|mule|skeleton_horse|zombie_horse)$/ // (they have a jump strength; the map shows their numbers)
 // animals and other mobs not in the alert list (for logs and chat)
 const OTHER_MOB_KO = { cow: '소', pig: '돼지', sheep: '양', chicken: '닭', rabbit: '토끼', mooshroom: '무시룸', horse: '말', donkey: '당나귀', mule: '노새',
   camel: '낙타', strider: '스트라이더', villager_v2: '주민', villager: '주민', cat: '고양이', parrot: '앵무새', fox: '여우', squid: '오징어', glow_squid: '발광 오징어',
@@ -1394,6 +1395,7 @@ async function start () {
       const mob = state.mobs.get(String(p.runtime_entity_id))
       const h = mob && (p.attributes || []).find(a => a.name === 'minecraft:health')
       if (h) { if (mob.health != null && h.current < mob.health) mob.hurtAt = Date.now(); mob.health = h.current; mob.maxHealth = h.max; if (/wither$/.test(mob.type) && Date.now() - (mob.hpLogAt || 0) > 1000) { mob.hpLogAt = Date.now(); log('boss', `위더 체력 ${h.current}/${h.max}`) } }
+      noteMobAttrs(mob, p.attributes)
       return
     }
     for (const a of p.attributes || []) {
@@ -1737,6 +1739,7 @@ async function start () {
     if (/wither_skull/.test(p.entity_type)) for (const w of state.mobs.values()) if (/wither$/.test(w.type || '') && w.pos && dist3d(w.pos, p.position) < 5) { if (Date.now() - (w.skullAt || 0) > 2000) { w.volley = (w.volley || 0) + 1; w.inVolley = 0 } w.inVolley = (w.inVolley || 0) + 1; w.volleyOut = /dangerous/.test(p.entity_type) && w.inVolley >= 3; /* (its first half: a blue one ends it — now and then one begins it too) */ w.skullAt = Date.now(); if (/dangerous/.test(p.entity_type)) { w.blueAt = w.skullAt; w.blacks = 0 } else w.blacks = (w.blacks || 0) + 1 } // (when it last fired one; the blue one ends a volley, after three black)
     if (/skull|fireball/.test(p.entity_type)) { const e = state.mobs.get(id); e.pos0 = { ...p.position }; e.at0 = Date.now(); const v = p.velocity; if (v && Math.hypot(v.x, v.y, v.z) > 0.05) e.vel = { x: v.x * 20, y: v.y * 20, z: v.z * 20 } }
     noteMobProps(state.mobs.get(id), p.properties)
+    noteMobAttrs(state.mobs.get(id), p.attributes)
     if (/wither(?!_skeleton)/.test(p.entity_type) && state.me.pos) log('boss', `나타남: ${p.entity_type} (${fmt(p.position)}, ${dist3d(p.position, state.me.pos).toFixed(1)}블록)`) // (the wither and its skulls)
     noteMobData(state.mobs.get(id), p.metadata)
     noteMobOrigin(state.mobs.get(id))
@@ -1984,6 +1987,16 @@ async function start () {
       const d = defs[e.index]; const name = d?.name || `#${e.index}`
       mob.props = mob.props || {}
       mob.props[name] = d?.enum && Number.isInteger(e.value) ? d.enum[e.value] ?? e.value : d?.type === 2 ? !!e.value : e.value
+    }
+  }
+  // a horse's (donkey's, mule's) speed and jump, as the server sends them: add_entity has `value`, update_attributes `current`
+  function noteMobAttrs (mob, attrs) {
+    if (!mob || !HORSE_TYPES.test(shortName(mob.type))) return
+    for (const a of attrs || []) {
+      const v = a.current ?? a.value
+      if (a.name === 'minecraft:movement') mob.moveSpeed = v
+      if (a.name === 'minecraft:horse.jump_strength') mob.jumpStrength = v
+      if (a.name === 'minecraft:health' && mob.health == null) { mob.health = v; mob.maxHealth = a.max }
     }
   }
   function noteMobVariantSeen (mob) { // (one log line per kind and variant combination: what the server really sends)
@@ -2685,7 +2698,13 @@ async function start () {
   }
   // ---- what the terminal, reminders and web page use ----
   // a mob / our own numbers as the page is told them (the map and the 3D view)
-  const mobView = m => { const t = shortName(m.type); const v = mobVariant(m); return { u: m.uid, type: t, ko: v?.ko || MOB_KO.get(t) || OTHER_MOB_KO[t] || t, ...(v?.key != null ? { variant: v.key } : {}), ...(v?.biome ? { biome: v.biome } : {}), kind: HOSTILE_IDS.includes(t) ? 'hostile' : MOB_KO.has(t) ? 'neutral' : 'animal', named: !!m.named, ...(t === 'wither' && m.health != null ? { hp: Math.round(m.health), maxHp: Math.round(m.maxHealth || 600) } : {}) } }
+  const mobView = m => { const t = shortName(m.type); const v = mobVariant(m); return { ...horseStats(m), u: m.uid, type: t, ko: v?.ko || MOB_KO.get(t) || OTHER_MOB_KO[t] || t, ...(v?.key != null ? { variant: v.key } : {}), ...(v?.biome ? { biome: v.biome } : {}), kind: HOSTILE_IDS.includes(t) ? 'hostile' : MOB_KO.has(t) ? 'neutral' : 'animal', named: !!m.named, ...(t === 'wither' && m.health != null ? { hp: Math.round(m.health), maxHp: Math.round(m.maxHealth || 600) } : {}) } }
+  // (the map's horse box) speed in blocks a second, jump height in blocks — the usual conversions (from Java's horse: Bedrock's may differ a little)
+  const horseStats = m => {
+    if (!HORSE_TYPES.test(shortName(m.type)) || (m.moveSpeed == null && m.jumpStrength == null)) return {}
+    const j = m.jumpStrength
+    return { horse: { ...(m.moveSpeed != null ? { speed: +(m.moveSpeed * 42.16).toFixed(2) } : {}), ...(j != null ? { jump: +(-0.1817584952 * j ** 3 + 3.689713992 * j ** 2 + 2.128599134 * j - 0.343930367).toFixed(2) } : {}), ...(m.health != null ? { hp: Math.round(m.health), maxHp: Math.round(m.maxHealth || m.health) } : {}) } }
+  }
   // the world's time and the sky where we stand (rain falls as snow in the cold, not at all in the dry): the maps' clock
   const skyNow = () => {
     if (state.time == null) return {}
