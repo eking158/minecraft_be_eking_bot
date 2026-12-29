@@ -22,10 +22,33 @@ $S restart bot_main                     # TERM → manager respawns it
 ## Loop
 
 1. `npm test` must pass first (offline mocks in `test/`, see `test/mock.js`). `node --check bot.js` for a quick syntax check.
-2. Restart only the bots that need the new code (or when the user asks). Manager itself: restart only if manager.js changed — TERM `node manager.js`, then start `npm run manager` in a terminal tab.
+2. Restart as little as possible: see "Restarting" below.
 3. After restart wait for the connect line in the log before sending commands. A bot with no saved target joins the first open world.
 4. Drive with `cmd`, observe with `wait`/`log`. Read logs yourself; don't ask the user to paste them.
 5. When the server behaves differently from what protocol docs suggest, fix the code AND record the verified behaviour in the `bedrock-server-quirks` memory (date, world, exact packet/status codes).
+
+## Restarting: only when the change needs it
+
+Look at which files changed since the running process started, and take the smallest row that covers them all:
+
+| Changed | What applies it |
+|---|---|
+| `status.html` | reload the page. No restart |
+| `README.md`, `docs/`, `test/`, `.claude/` | nothing |
+| `bot.js`, `core/`, `tasks/`, or a module only the bots load | `$S restart <bot>`, only the bots that need it |
+| `manager.js`, or a module it loads (`grep "require('./" manager.js`, and what those load) | restart the manager; a module both load needs only this, since it restarts the bots too |
+
+A manager restart is the expensive one. Every one of them:
+- gives the tunnel a new address, which Cloudflare may take 10 minutes or more to register, or never does (2026-12-30: the user's shortcut link was dead each time). `!tunnel off/on` does the same. While an address is still being registered, restarting again starts the wait over.
+- logs the user out of the web page, drops every bot and closes the hosted world.
+
+So:
+- Never restart the manager on your own initiative. If a change needs it, say so and let the user pick the moment; collect such changes into one restart.
+- The user asks to restart ("다시 켜줘", "커밋 후 재시작") and the change needs less than what they named: say in one line what is enough, do that, and offer the manager restart. They ask again, or name the manager knowing the cost: do it.
+- The user asks for a manager restart that is needed: say first that the link will be down for a while, then do it.
+- A bot restart leaves the tunnel and the login alone, but the bot leaves its world for 10 to 20 seconds. Check it is idle first; bot_1 and bot_main are in a world with real players, so restart those two only on the user's word.
+
+How: C-c in the tmux session `bots` (it saves the hosted world), then `tmux new-session -s bots "npm run manager"` in a terminal tab, then `!host start bot_test bot_2 bot_3 bot_4`.
 
 ## Cheats (bot_main only)
 
