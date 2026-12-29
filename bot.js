@@ -1868,9 +1868,11 @@ async function start () {
     state.moveDiag.lastServer = { pos: { ...pos }, at: Date.now(), off }
     if (kind === 'correction') state.moveDiag.corrections++; else state.moveDiag.serverMoves++
     // a big correction while walking: we weren't where we thought (that's how we slip off edges). Stand still a
-    // moment and plan again from where the server says we are
+    // moment and plan again from where the server says we are (back on our path in a straight line: keep walking it)
     if (kind === 'correction' && off >= 1.5 && (gotoTarget || followTarget) && !state.place) {
-      state.nav = null; state.holdUntil = Date.now() + (state.boss ? 100 : 500) // (a wither's blasts throw us about: on at once)
+      const kept = keepPath(toFeet(pos))
+      if (!kept) state.nav = null
+      state.holdUntil = Date.now() + (kept || state.boss ? 100 : 500) // (a wither's blasts throw us about: on at once)
     }
     // small corrections are normal while walking (server physics vs our estimate); only log big jumps
     if (off >= 2 && Date.now() - state.moveDiag.lastLogAt > 3000) {
@@ -2270,7 +2272,7 @@ async function start () {
 
   const { nextToWalkable, onBedMessage, onSleepingFlag, startSleep, wake, walkableArea } = require('./tasks/sleep')(bot)
 
-  const { aimAt, airBubbles, airText, biomeOf, checkBiomes, checkFlee, checkStuck, closeDoorsBehind, endGoto, handleDoor, navigate, noteDoorsWeAreIn, startGoto, underWaterByServer, watchAir, waterWayOut } = require('./core/movement')(bot)
+  const { aimAt, airBubbles, airText, biomeOf, checkBiomes, checkFlee, checkStuck, closeDoorsBehind, endGoto, handleDoor, keepPath, navigate, noteDoorsWeAreIn, startGoto, underWaterByServer, watchAir, waterWayOut } = require('./core/movement')(bot)
 
   const { DIRS4, FACE_DIRS, NATURAL, bestToolFor, blockInfo, canSeeBlock, canSeeMob, checkDig, checkPlace, clearLine, clearShot, clickBlock, digBlock, digFace, digSec, digTick, feetCell, findVisible, placeAt, placeTick, placeUnderFeet, placeableSlot, selectSlot, toolLeft } = require('./core/blocks')(bot)
 
@@ -2612,7 +2614,7 @@ async function start () {
         state.nav = null
       }
       // (pathEnd of a partial path / blocked: stand still this tick; the next tick plans again)
-    } else state.nav = null
+    } else if (!(state.holdUntil > Date.now())) state.nav = null // (held for a moment: the path is still good)
 
     if (climb) {
       // stay centred on the ladder column; up: push toward the ladder's wall + jump; down: no input, slide down
@@ -2639,7 +2641,7 @@ async function start () {
       // the server's word counts too — our head is under water (not breathing), or its last correction put us in water
       const inWater = !!navInfo?.swim || !!state.pf?.isWater(Math.floor(me.pos.x), Math.floor(feetY + 0.05), Math.floor(me.pos.z)) || underWaterByServer()
       const far = navInfo ? navInfo.left >= 2 : dist2d(me.pos, target.pos) > stopDistance + 2 // sprint until the last steps
-      const canSprint = data.settings.move.sprint && far && !navInfo?.door && (state.me.hunger == null || state.me.hunger > 3)
+      const canSprint = data.settings.move.sprint && far && !navInfo?.door && (state.me.hunger == null || state.me.hunger > 6) // (6 or less: the server doesn't let us sprint, we'd run ahead of it and be put back)
       // fast swimming (sprint in water) on long stretches of water; come up when we've been under for 5s
       const wpUp = inWater && navInfo?.point && navInfo.point.y - EYE_HEIGHT > feetY + 0.3
       const outOfAir = state.me.breathing === false && Date.now() - (state.me.airLostAt || 0) > 2000

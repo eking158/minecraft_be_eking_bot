@@ -24,9 +24,20 @@ module.exports = function install (bot) {
   // the furthest waypoint (up to 8 ahead) we can walk straight to: same floor all the way, nothing special (ladder,
   // door, water) in between, and every cell our body (0.3 each side) crosses is open with solid ground under it
   function straightAhead (nav, feet) {
-    const pf = bot.state.pf; let best = nav.i
+    let best = nav.i
     const F = nav.path[nav.i]?.F
-    if (F == null || Math.abs(F - feet.y) > 0.05 || !pf) return best
+    if (F == null || Math.abs(F - feet.y) > 0.05 || !bot.state.pf) return best
+    for (let k = nav.i + 1; k < Math.min(nav.path.length, nav.i + 9); k++) {
+      const w = nav.path[k]; const prev = nav.path[k - 1]
+      if (w.climb || w.door || w.swim || prev.door || Math.abs(w.F - F) > 0.05) break
+      if (!lineClear(feet, w, F)) break
+      best = k
+    }
+    return best
+  }
+  // can we walk straight from `feet` to the waypoint `w`, both on floor F?
+  function lineClear (feet, w, F) {
+    const pf = bot.state.pf
     const fy = Math.floor(F + 0.01)
     const walkable = (x, z) => {
       const bx = Math.floor(x); const bz = Math.floor(z)
@@ -35,21 +46,30 @@ module.exports = function install (bot) {
       return c && hd && g && !c.collide && !c.bad && !c.water && !c.climb && !c.door && !hd.collide && !hd.bad && g.collide && !g.bad && Math.abs((pf.floorAt(bx, fy, bz) ?? -999) - F) < 0.05 &&
         !pf.nearCliff(bx, F, bz) // never cut a corner along a drop (that's how we'd slip into a pit)
     }
-    for (let k = nav.i + 1; k < Math.min(nav.path.length, nav.i + 9); k++) {
-      const w = nav.path[k]; const prev = nav.path[k - 1]
-      if (w.climb || w.door || w.swim || prev.door || Math.abs(w.F - F) > 0.05) break
-      const tx = w.x + 0.5; const tz = w.z + 0.5
-      const len = Math.hypot(tx - feet.x, tz - feet.z)
-      const nx = -(tz - feet.z) / (len || 1) * 0.3; const nz = (tx - feet.x) / (len || 1) * 0.3
-      let ok = true
-      for (let t = 0; t <= len && ok; t += 0.25) {
-        const x = feet.x + (tx - feet.x) * t / (len || 1); const z = feet.z + (tz - feet.z) * t / (len || 1)
-        ok = walkable(x, z) && walkable(x + nx, z + nz) && walkable(x - nx, z - nz)
-      }
-      if (!ok) break
-      best = k
+    const tx = w.x + 0.5; const tz = w.z + 0.5
+    const len = Math.hypot(tx - feet.x, tz - feet.z)
+    const nx = -(tz - feet.z) / (len || 1) * 0.3; const nz = (tx - feet.x) / (len || 1) * 0.3
+    for (let t = 0; t <= len; t += 0.25) {
+      const x = feet.x + (tx - feet.x) * t / (len || 1); const z = feet.z + (tz - feet.z) * t / (len || 1)
+      if (!(walkable(x, z) && walkable(x + nx, z + nz) && walkable(x - nx, z - nz))) return false
     }
-    return best
+    return true
+  }
+  // the server put us back a bit: can we get straight back onto the path from there? Then keep it (true) and plan again
+  // while walking: a far goal's search takes seconds, and without a path we stand still for all of it
+  function keepPath (feet) {
+    const nav = bot.state.nav
+    if (!nav?.path.length || !bot.state.pf) return false
+    // (where we were heading, else the part of the path nearest to us)
+    const far = w => Math.hypot(w.x + 0.5 - feet.x, w.z + 0.5 - feet.z)
+    const near = nav.path.reduce((b, w, k) => (far(w) < far(nav.path[b]) ? k : b), 0)
+    for (const k of [Math.min(nav.i, nav.path.length - 1), near]) {
+      const w = nav.path[k]
+      if (w.climb || w.door || w.swim || Math.abs(w.F - feet.y) > 0.05 || !lineClear(feet, w, w.F)) continue
+      Object.assign(nav, { i: k, plannedAt: 0, bestDist: Infinity, progressAt: Date.now(), stuckSince: 0 })
+      return true
+    }
+    return false
   }
   const NAV_MAX_NODES = 80000 // ~0.8s of searching in all
   const NAV_SLICE = 2500 // nodes per tick (~25ms)
@@ -492,5 +512,5 @@ module.exports = function install (bot) {
     bot.state.faceUntil = Date.now() + ms
   }
 
-  return { aimAt, airBubbles, airText, biomeOf, checkBiomes, checkFlee, checkStuck, closeDoorsBehind, endGoto, handleDoor, navigate, noteDoorsWeAreIn, startGoto, underWaterByServer, watchAir, waterWayOut }
+  return { aimAt, airBubbles, airText, biomeOf, checkBiomes, checkFlee, checkStuck, closeDoorsBehind, endGoto, handleDoor, keepPath, navigate, noteDoorsWeAreIn, startGoto, underWaterByServer, watchAir, waterWayOut }
 }
