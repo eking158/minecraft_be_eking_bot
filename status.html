@@ -360,6 +360,8 @@
   #v3dBox canvas { display: block; width: 100%; height: 100%; }
   .maphead .mapMode { margin: 0; }
   #v3dBox #v3dHud { position: absolute; left: 0; top: 0; pointer-events: none; }
+  #v3dPick { position: absolute; left: 6px; right: 6px; bottom: 6px; margin: 0 auto; max-height: 70%; overflow: auto; touch-action: auto; }
+  #v3dPick .x { margin-left: auto; padding: 0 8px; } #v3dPick > .ok { color: #8fe07a; }
   #v3dNet { position: absolute; right: 6px; top: 6px; padding: 2px 6px; border-radius: 4px; background: rgba(0,0,0,.45); color: #fff; font-size: 11px; line-height: 1.4; text-align: right; white-space: pre; font-variant-numeric: tabular-nums; pointer-events: none; }
   #v3dNet:empty { display: none; }
   @media (max-width: 500px) { #v3dNet { font-size: 9px; right: 3px; top: 3px; } }
@@ -489,8 +491,8 @@
         <div id="mtBody"></div>
       </dialog>
       <div id="mapSpawn" class="mapspawn maponlyshow only2d" hidden title="고른 월드·보고 있는 차원에서 우리 봇들 주변에 보이는 몹을 한 마리씩 센 수예요. +@ 는 봇 주변이 아닌 곳의 몹: 봇이 못 봐서 셀 수 없어요. 200 은 Bedrock 전체 몹 한도: 돌아가는 청크(플레이어에게서 시뮬레이션 거리 6청크, 약 96블록 안)에 있는, 스폰 규칙이 있는 종류의 몹이 자연 스폰이든 아니든(번식·이름표·스폰 알) 다 들어가요. 주민·골렘·상인·벡스처럼 스폰 규칙이 없는 몹은 한도 밖. 안 사라짐: 플레이어가 멀어져도 남아서 한도를 계속 차지하는 몹. 서버가 알려 주지 않아서 이름표·길들임·목줄·번식, 원래 안 사라지는 종류, 봇이 보는 동안 아이템을 주웠는지, 플레이어 24블록 안에서 갑자기 나타났는지(스폰 알·명령어·번식)로 짐작해요. 번식해서 다 자란 동물은 구분 못 해요"><div id="mapSpawnTotal"></div><div id="mapSpawnSplit" class="sub"></div></div>
-      <div id="v3dBox" class="only3d" hidden><canvas id="v3dHud"></canvas><div id="v3dNet" title="최근 10초. 위치·블록: 요청하고 답을 받을 때까지(화면이 멈춰 있던 시간 포함). 그리기: 바뀐 블록을 화면에 새로 만드는 데 걸린 시간(그동안 화면이 멈춰요). 멈춤: 화면 한 장이 가장 오래 걸린 시간"></div></div>
-      <div class="sub only3d">끌어서 돌리고, 휠·두 손가락으로 크게·작게, 오른쪽 끌기·세 손가락으로 옮겨요. 먼 땅은 봇들이 본 청크의 지도 자료로 만든 지형이라 동굴·건물 안·나무 밑은 안 보이고, 봇이 다시 가 보기 전까지는 예전 모습이에요. 이 월드·차원에 있는 모든 봇의 주변(반경)은 봇이 받은 청크의 실제 블록·몹·플레이어를 게임의 모델과 텍스처로 그려요. 봇을 고르면 카메라가 그 봇을 따라가요.</div>
+      <div id="v3dBox" class="only3d" hidden><canvas id="v3dHud"></canvas><div id="v3dNet" title="최근 10초. 위치·블록: 요청하고 답을 받을 때까지(화면이 멈춰 있던 시간 포함). 그리기: 바뀐 블록을 화면에 새로 만드는 데 걸린 시간(그동안 화면이 멈춰요). 멈춤: 화면 한 장이 가장 오래 걸린 시간"></div><div id="v3dPick" class="mappick" hidden></div></div>
+      <div class="sub only3d">끌어서 돌리고, 휠·두 손가락으로 크게·작게, 오른쪽 끌기·세 손가락으로 옮겨요. 상자·통·셜커 상자를 누르면 그 자리를 상자로 저장할 수 있어요. 먼 땅은 봇들이 본 청크의 지도 자료로 만든 지형이라 동굴·건물 안·나무 밑은 안 보이고, 봇이 다시 가 보기 전까지는 예전 모습이에요. 이 월드·차원에 있는 모든 봇의 주변(반경)은 봇이 받은 청크의 실제 블록·몹·플레이어를 게임의 모델과 텍스처로 그려요. 봇을 고르면 카메라가 그 봇을 따라가요.</div>
       <canvas id="map" class="only2d" width="760" height="760" aria-label="지도: 봇들이 다녀간 곳과 이 봇 주변" style="display:block;width:100%;max-width:760px;aspect-ratio:1/1;height:auto;border:2px solid #000;background:#1d1d1d;image-rendering:pixelated;cursor:grab;touch-action:none"></canvas>
       <div id="mapPick" class="mappick only2d" hidden></div>
       <div class="mapbots maponlyshow" id="mapBots"></div>
@@ -3497,7 +3499,7 @@ async function v3dBuild (boxes, r, ry) {
   const group = new THREE.Group(); const m4 = new THREE.Matrix4(); let count = 0
   shapes.forEach((shape, k) => {
     const at = where.get(states[k]); const n = at.length / 3; count += n
-    const mesh = new THREE.InstancedMesh(shape.geometry, shape.materials, n)
+    const mesh = new THREE.InstancedMesh(shape.geometry, shape.materials, n); mesh.userData = { state: states[k], at } // (what a click hit: v3dChestAt)
     for (let i = 0; i < n; i++) { m4.makeTranslation(at[i * 3] - O.x, at[i * 3 + 1] - O.y, at[i * 3 + 2] - O.z); mesh.setMatrixAt(i, m4) }
     group.add(mesh)
   })
@@ -3633,7 +3635,7 @@ function v3dSpot () {
 // another world or dimension: everything of the old one away, the camera set over its first bot (or its middle)
 function v3dReset () {
   const { THREE, scene, camera, controls, leads, beams } = v3d.three
-  v3dDropBlocks(); v3dDrop(leads); v3dDrop(beams); v3d.beamSig = ''
+  v3dDropBlocks(); v3dDrop(leads); v3dDrop(beams); v3d.beamSig = ''; v3dChestClose()
   for (const e of v3d.ents.values()) scene.remove(e.g)
   v3d.ents.clear(); v3d.bots.clear(); v3d.sections.clear()
   scene.background = new THREE.Color(MV.dim === 'nether' ? 0x3a1010 : MV.dim === 'end' ? 0x15121f : 0x9cc8f0)
@@ -3867,13 +3869,61 @@ $('v3dRadius').addEventListener('change', () => { try { localStorage.setItem('v3
 try { $('v3dRate').value = localStorage.getItem('v3dRate') || (matchMedia('(pointer: coarse)').matches ? '1' : location.hostname.endsWith('trycloudflare.com') ? '0.5' : '0.25') } catch {}
 if (!$('v3dRate').value) $('v3dRate').value = '0.5'
 $('v3dRate').addEventListener('change', () => { try { localStorage.setItem('v3dRate', $('v3dRate').value) } catch {} })
+// a chest clicked in the 3D view: saved as one of the world's chests there and then, or its editor when it is one already
+// (seen through water and glass only) → { x, y, z, name, other: the other half of a double chest }
+function v3dChestAt (e) {
+  const T = v3d.three; if (!T || !v3d.blocks) return null
+  const r = T.renderer.domElement.getBoundingClientRect(); const ray = new T.THREE.Raycaster()
+  ray.setFromCamera(new T.THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), T.camera)
+  const hit = ray.intersectObject(v3d.blocks.group, true).find(h => !/^water\b|glass(_pane)?(\[|$)/.test(h.object.userData.state))
+  if (!hit) return null
+  const { state, at } = hit.object.userData; const name = state.split('[')[0]
+  if (!/chest$|^barrel$|shulker_box$/.test(name)) return null
+  const [x, y, z] = at.slice(hit.instanceId * 3, hit.instanceId * 3 + 3)
+  const pair = /pair=(left|right)/.exec(state)?.[1]; let other = null
+  if (pair) { // (voxels.js: 'left' has its other half to the right of the way it faces)
+    const [dx, dz] = { north: [1, 0], east: [0, 1], south: [-1, 0], west: [0, -1] }[/facing=(\w+)/.exec(state)[1]]; const s = pair === 'left' ? 1 : -1
+    other = { x: x + dx * s, y, z: z + dz * s }
+  }
+  return { x, y, z, name, other }
+}
+function v3dChestClose () { $('v3dPick').hidden = true; const m = v3d.three?.mark; if (m) m.visible = false }
+function v3dChestPick (c) {
+  const T = v3d.three; const O = v3d.origin
+  if (!T.mark) { T.mark = new T.THREE.LineSegments(new T.THREE.EdgesGeometry(T.cube), new T.THREE.LineBasicMaterial({ color: 0xffe27a, depthTest: false })); T.mark.renderOrder = 9; T.scene.add(T.mark) }
+  T.mark.position.set(c.x - O.x, c.y - O.y, c.z - O.z); T.mark.visible = true
+  const ko = { chest: '상자', trapped_chest: '덫 상자', barrel: '통', copper_chest: '구리 상자' }[c.name] || (/shulker_box$/.test(c.name) ? '셜커 상자' : null) // (what a bot can open: tasks/chest.js)
+  const box = $('v3dPick'); box.hidden = false
+  const x = el('button', 'x', '✕'); x.type = 'button'; x.title = '닫기'; x.setAttribute('aria-label', '닫기'); x.onclick = v3dChestClose
+  box.replaceChildren(el('span', 'xyz', `📍 ${c.x}, ${c.y}, ${c.z}`), el('span', '', ko || '봇이 쓸 수 없는 상자예요'), x)
+  if (!ko) return
+  const is = (s, p) => p && s.x === p.x && s.y === p.y && s.z === p.z && dimOf(s) === MV.dim
+  const saved = Object.entries(chestsData?.chests || {}).find(([, s]) => is(s, c) || is(s, c.other))?.[0]
+  if (saved) {
+    const b = el('button', 'pickopen', `상자 '${saved}' 열기`); b.type = 'button'; b.title = '넣을 것·꺼낼 것, 이동, 이름 바꾸기, 삭제'; b.onclick = () => openChest(saved)
+    x.before(el('span', 'ok', '저장된 상자예요'), b); return
+  }
+  const f = el('form', 'picksave'); f.autocomplete = 'off'
+  const nm = el('input'); nm.maxLength = 30; nm.required = true; nm.placeholder = '상자 이름'; nm.setAttribute('aria-label', '상자 이름')
+  const go = el('button', 'primary', '상자로 저장'); go.type = 'submit'; const msg = el('span', 'sub')
+  f.append(nm, go, msg); box.append(f)
+  f.onsubmit = async ev => {
+    ev.preventDefault(); const name = nm.value.trim(); if (!name) return
+    if (chestsData?.chests?.[name] && !confirm(`'${name}' 상자가 벌써 있어요. 이 자리로 옮길까요?`)) return
+    go.disabled = true
+    if (await chestApi({ action: 'save', name, pos: { x: c.x, y: c.y, z: c.z, dim: MV.dim } }, msg) && f.isConnected) v3dChestPick(c)
+    go.disabled = false
+  }
+}
 let v3dDown = null
 $('v3dBox').addEventListener('pointerdown', e => { v3dDown = { x: e.clientX, y: e.clientY } })
 $('v3dBox').addEventListener('pointerup', e => {
   const click = v3dDown && Math.hypot(e.clientX - v3dDown.x, e.clientY - v3dDown.y) <= 5; v3dDown = null
-  if (!click) return
+  if (!click || e.button > 0 || e.target.closest('#v3dPick')) return
   const bot = botHit($('v3dHud'), e); const u = bot ? null : bossHit($('v3dHud'), e)
-  if (bot) pickBot(bot); else if (u) pickBoss(u)
+  if (bot) return pickBot(bot)
+  if (u) return pickBoss(u)
+  const c = v3dChestAt(e); if (c) v3dChestPick(c); else v3dChestClose()
 })
 $('v3dBox').addEventListener('pointermove', e => { $('v3dBox').style.cursor = botHit($('v3dHud'), e) || bossHit($('v3dHud'), e) ? 'pointer' : '' })
 $('v3dFull').addEventListener('click', () => $('v3dBox').requestFullscreen?.().catch(() => {}))

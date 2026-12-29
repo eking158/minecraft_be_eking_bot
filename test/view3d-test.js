@@ -255,6 +255,19 @@ const blocks = d => {
     const gone = await after(2000, 'a')
     check('… missing for 10 s: its blocks are taken away', gone === '1 a', gone)
   }
+  { // a click on a chest, the ray's hits made up (nearest first): which block, and a double chest's other half
+    const html = fs.readFileSync(path.join(__dirname, '..', 'status.html'), 'utf8')
+    const from = html.indexOf('function v3dChestAt (e)'); const src = html.slice(from, html.indexOf('\n}\n', from) + 3)
+    let hits = []; const hit = (state, at, instanceId = 0) => ({ instanceId, object: { userData: { state, at } } })
+    const v3d = { blocks: { group: {} }, three: { renderer: { domElement: { getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }) } }, THREE: { Raycaster: class { setFromCamera () {} intersectObject () { return hits } }, Vector2: class {} } } }
+    const clicked = new Function('v3d', `${src}; return v3dChestAt`)(v3d); const on = (...h) => { hits = h; return JSON.stringify(clicked({ clientX: 5, clientY: 5 })) }
+    const barrel = on(hit('water', [0, 0, 0]), hit('red_stained_glass', [0, 0, 1]), hit('barrel[facing=up]', [1, 2, 3, 4, 5, 6], 1))
+    check('3D page: a click on a barrel, through water and glass: where it is', barrel === '{"x":4,"y":5,"z":6,"name":"barrel","other":null}', barrel)
+    check('… a block in front, or no chest there: nothing', on(hit('stone', [0, 0, 0]), hit('chest', [1, 1, 1])) === 'null' && on() === 'null')
+    // (the two halves as the bot really sends them: x 10 and 11, z 4)
+    const { state } = blocks((await get('?r=24')).d); const half = x => JSON.parse(on(hit(state.get(`${x},64,4`), [x, 64, 4]))).other
+    check('… a double chest: each half knows the other', half(10)?.x === 11 && half(10).z === 4 && half(11)?.x === 10 && half(11).z === 4, JSON.stringify([half(10), half(11)]))
+  }
 
   m.cleanup()
   process.exit(done() ? 1 : 0)
