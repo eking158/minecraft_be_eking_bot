@@ -2992,7 +2992,7 @@ function drawMap () {
   bossBars([...(m && sameWorld() ? m.mobs || [] : []), ...(others?.mobs || [])], ctx, dpr)
   horseBox([...(m && sameWorld() ? m.mobs || [] : []), ...(others?.mobs || [])], ctx, dpr, X, Z)
   drawClock(ctx, dpr)
-  if (MAP_ONLY) botBars((MV.botStats || []).filter(b => b.online && b.health != null), ctx, dpr)
+  if (MAP_ONLY) botBars((MV.botStats || []).filter(b => b.online && b.health != null && b.world === MV.world), ctx, dpr) // (the world shown, as in 3D)
   if (MAP_ONLY) return // (every bot is in others there)
   const steve = img('mc/tex/' + FACES.player[0])
   for (const b of MV.meta?.bots || []) {
