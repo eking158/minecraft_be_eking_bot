@@ -2616,6 +2616,11 @@ async function loadAll () {
       if (b.world && b.world !== MV.world) { MV.world = b.world; loadMeta() }
       if (b.dim && b.dim !== MV.dim && ['overworld', 'nether', 'end'].includes(b.dim)) { MV.dim = b.dim; $('wmDim').value = b.dim }
     }
+    else if (!MV.centered && MV.meta) { // (no bot in this world: what we know of it)
+      MV.centered = true; const dims = MV.meta.worlds.find(w => w.key === MV.world)?.dims || {}
+      const dim = dims[MV.dim] ? MV.dim : ['overworld', 'nether', 'end'].find(k => dims[k])
+      if (dim) seenSpot(dim, dim).then(at => { if (at) { MV.x = at.x; MV.z = at.z } MV.dim = $('wmDim').value = dim; showRoadBox(); saveView(); requestDraw() })
+    }
     const sp = d.spawn
     $('mapSpawn').hidden = !(sp && sp.bots)
     if (sp && sp.bots) {
@@ -2677,6 +2682,7 @@ function mapInfo () {
   const dimKo = { overworld: '지상', nether: '지옥', end: '엔드', the_end: '엔드' }[MV.dim] || MV.dim
   const parts = [dimKo]
   if (d && sameWorld()) parts.push(`봇 (${Math.round(d.me.x)}, ${Math.round(d.me.z)}) 높이 ${d.me.y}`, `플레이어 ${d.players.length}`, `몹 ${d.mobs.length}`)
+  if (w && !w.dims?.[MV.dim]) parts.push('아직 아무 봇도 가 보지 않은 차원이에요')
   if (w) parts.push(`전체 ${w.dims?.[MV.dim]?.chunks || 0}청크 · 파일 ${(w.fileBytes / 1024).toFixed(0)}KB`)
   if (d?.doing && d.doing !== '대기 중' && sameWorld()) parts.push('지금: ' + d.doing)
   $('mapInfo').textContent = parts.join(' · ')
@@ -3030,7 +3036,40 @@ $('wmIn').onclick = () => mapZoom(1); $('wmOut').onclick = () => mapZoom(-1)
 const tileDim = () => (MV.dim === 'nether' && MV.road ? 'nether_road' : MV.dim)
 function showRoadBox () { $('wmRoadBox').hidden = MV.dim !== 'nether'; $('wmRoad').checked = !!MV.road }
 $('wmRoad').onchange = () => { MV.road = $('wmRoad').checked; saveView(); requestDraw() }
-$('wmDim').onchange = () => { MV.boss = null; MV.dim = $('wmDim').value; showRoadBox(); MV.follow = false; $('mapFollow').checked = false; MV.centered = false; loadMeta() }
+// where to look in a dimension of the world shown: at a bot of ours there (the chosen one first), else the spot that
+// goes with where we were looking (the nether: an eighth) if it was ever seen, else the nearest saved place, else the
+// nearest ground seen. Null: nothing was ever seen there
+async function seenSpot (dim, from) {
+  const bots = MAP_ONLY ? (MV.others?.bots || []).filter(b => b.online && b.x != null && b.world === MV.world && b.dim === dim) : MV.live?.dimension === dim && MV.live.me && (!MV.meta?.current || MV.world === MV.meta.current) ? [MV.live.me] : []
+  const bot = bots.find(b => b.name === $('mapFollowBot').value) || bots[0]
+  if (bot) return { x: bot.x, z: bot.z }
+  if (!MV.meta?.worlds.find(w => w.key === MV.world)?.dims?.[dim]) return null
+  const k = from === dim ? 1 : dim === 'nether' ? 1 / 8 : from === 'nether' ? 8 : 1
+  let p = { x: MV.x * k, z: MV.z * k }
+  const ask = async (what, more) => (await fetch(`api/worldmap/${what}?${new URLSearchParams({ world: MV.world, dim, x: Math.round(p.x), z: Math.round(p.z), ...more })}`, { cache: 'no-store' })).json()
+  try {
+    if ((await ask('block')).block) return p
+    const far = o => Math.hypot(o.x - p.x, o.z - p.z)
+    const saved = !MAP_ONLY || last?.world === MV.world ? [...Object.values(placesData?.places || {}), ...Object.values(chestsData?.chests || {})].filter(o => dimOf(o) === dim).sort((a, b) => far(a) - far(b))[0] : null
+    if (saved) return { x: saved.x, z: saved.z }
+    for (let i = 0; i < 7; i++) { // (the terrain's tiles get finer near where we ask: nearer each time, down to a 256-block one)
+      const to = (v, t0, size) => Math.max(t0 * size, Math.min((t0 + 1) * size - 1, v))
+      const near = (await ask('terrain')).tiles.map(([size, tx, tz]) => ({ size, tx, tz, x: to(p.x, tx, size * 256), z: to(p.z, tz, size * 256) })).sort((a, b) => far(a) - far(b))[0]
+      if (!near) break
+      p = near.size === 1 ? { x: near.tx * 256 + 128, z: near.tz * 256 + 128 } : { x: near.x, z: near.z }
+      if (near.size === 1) break
+    }
+  } catch {}
+  return p
+}
+$('wmDim').onchange = async () => {
+  const dim = $('wmDim').value; const from = MV.dim
+  MV.boss = null; MV.follow = false; $('mapFollow').checked = false; MV.centered = true // (stay in the dimension chosen, whether or not a bot is there)
+  const at = await seenSpot(dim, from)
+  if ($('wmDim').value !== dim) return // (another one chosen meanwhile)
+  if (at) { MV.x = at.x; MV.z = at.z }
+  MV.dim = dim; showRoadBox(); if (MAP_ONLY) saveView(); requestDraw(); loadMeta(); loadMap()
+}
 $('wmWorld').onchange = () => { MV.boss = null; MV.world = $('wmWorld').value; MV.follow = false; $('mapFollow').checked = false; MV.centered = false; placesShown = null; chestsShown = null; loadMeta(); loadLists(); if (MAP_ONLY) saveView() }
 $('mapFollow').onchange = () => { MV.boss = null; MV.follow = $('mapFollow').checked; saveView(); if (MV.follow) { if (!MAP_ONLY) MV.world = MV.meta?.current || MV.world; loadMap(); loadMeta() } }
 $('mapFollowBot').onchange = () => { MV.boss = null; MV.follow = true; $('mapFollow').checked = true; saveView(); loadMap(); loadSky() }
@@ -3852,7 +3891,7 @@ async function v3dAsk () {
     v3dShow(d, Math.max(50, Math.min(3000, v3d.liveAt - before)))
     v3dHud(d); v3dMarks()
     if (anew) v3dLoad()
-    $('v3dInfo').textContent = d.bots.length ? `블록 ${(v3d.blocks?.count || 0).toLocaleString()}개 · 봇 ${d.bots.length} · 몹 ${d.mobs.length} · 플레이어 ${d.players.length} · 아이템 ${d.items.length}` : '지형만 보여요 (이 월드·차원에 접속한 봇이 없어요)'
+    $('v3dInfo').textContent = d.bots.length ? `블록 ${(v3d.blocks?.count || 0).toLocaleString()}개 · 봇 ${d.bots.length} · 몹 ${d.mobs.length} · 플레이어 ${d.players.length} · 아이템 ${d.items.length}` : MV.meta?.worlds.find(w => w.key === MV.world)?.dims?.[MV.dim] ? '지형만 보여요 (이 월드·차원에 접속한 봇이 없어요)' : '아직 아무 봇도 가 보지 않은 차원이에요'
   } catch (err) { $('v3dInfo').textContent = `받지 못했어요: ${err.message}` }
 }
 // … again and again, at the chosen pace: never more than one request out (a slow link just slows down)
