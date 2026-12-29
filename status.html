@@ -3376,10 +3376,10 @@ function v3dLabel (text, frac = null, color = '#dc2626', sub = '') {
   if (!sp) {
     const c = document.createElement('canvas'); const g = c.getContext('2d'); g.font = 'bold 28px system-ui, sans-serif'
     const bar = frac == null ? 0 : 16; g.font = '22px system-ui, sans-serif'; const sw = sub ? Math.ceil(g.measureText(sub).width) + 16 : 0; g.font = 'bold 28px system-ui, sans-serif'
-    c.width = Math.max(frac == null ? 0 : 120, Math.ceil(g.measureText(text).width) + 16, sw); c.height = 40 + bar + (sub ? 30 : 0)
+    c.width = Math.max(frac == null ? 0 : 120, Math.ceil(g.measureText(text).width) + 16, sw); const top = text ? 40 : bar ? 6 : 0; c.height = top + bar + (sub ? 30 : 0) // (no name: straight to the bar and the line under it)
     g.font = 'bold 28px system-ui, sans-serif'; g.fillStyle = 'rgba(0,0,0,.55)'; g.fillRect(0, 0, c.width, c.height); g.fillStyle = '#fff'; g.textBaseline = 'middle'; g.textAlign = 'center'; g.fillText(text, c.width / 2, 21)
-    if (frac != null) { g.fillStyle = '#222'; g.fillRect(8, 40, c.width - 16, 10); g.fillStyle = color; g.fillRect(8, 40, (c.width - 16) * Math.max(0, Math.min(1, frac)), 10) }
-    if (sub) { g.fillStyle = 'rgba(96,96,96,.8)'; g.fillRect(0, 40 + bar, c.width, 30); g.fillStyle = '#fff'; g.font = '22px system-ui, sans-serif'; g.fillText(sub, c.width / 2, 40 + bar + 15) }
+    if (frac != null) { g.fillStyle = '#222'; g.fillRect(8, top, c.width - 16, 10); g.fillStyle = color; g.fillRect(8, top, (c.width - 16) * Math.max(0, Math.min(1, frac)), 10) }
+    if (sub) { g.fillStyle = 'rgba(96,96,96,.8)'; g.fillRect(0, top + bar, c.width, 30); g.fillStyle = '#fff'; g.font = '22px system-ui, sans-serif'; g.fillText(sub, c.width / 2, top + bar + 15) }
     sp = { mat: new T.THREE.SpriteMaterial({ map: new T.THREE.CanvasTexture(c), depthTest: false }), w: c.width / 80, h: c.height / 80 }; T.labels.set(key, sp)
   }
   const s = new T.THREE.Sprite(sp.mat); s.scale.set(sp.w, sp.h, 1); s.center.set(0.5, 0); s.renderOrder = 10; return s
@@ -3751,7 +3751,7 @@ function v3dShow (d, dur) {
     const variant = m.biome ? `${m.variant || 'unskilled'}.${m.biome}` : m.variant
     // (a name only when it wears a name tag, and that name; the wither's health and a tamed horse's numbers show without one)
     const nm = m.nametag || ''; const hl = m.horse && horseLines(m.horse).join(' · ')
-    const tag = m.hp != null ? [`${nm} ${m.hp}/${m.maxHp}`.trim(), m.hp / m.maxHp, m.hp <= m.maxHp / 2 ? '#c026d3' : '#a855f7'] : hl ? [nm || hl, m.horse.hp != null ? m.horse.hp / m.horse.maxHp : null, '#dc2626', nm && hl] : nm ? [nm] : null
+    const tag = m.hp != null ? [`${nm} ${m.hp}/${m.maxHp}`.trim(), m.hp / m.maxHp, m.hp <= m.maxHp / 2 ? '#c026d3' : '#a855f7'] : hl ? [nm, m.horse.hp != null ? m.horse.hp / m.horse.maxHp : null, '#dc2626', hl] : nm ? [nm] : null
     put(`m:${m.u}`, m, `${m.type} ${variant} ${m.baby ? 1 : 0} ${m.size || ''}`, () => v3dEntity(m, { type: m.type, variant, baby: m.baby, color: m.kind === 'hostile' ? 0xd23c3c : 0xeeeeee, query: /^(cat|wolf|ocelot|fox|polar_bear|llama|trader_llama)$/.test(m.type) ? '?2' : '' }), tag)
   }
   for (const t of d.things) put(`t:${t.u}`, t, t.type, () => t.type === 'arrow' ? v3dArrow(t) : v3dEntity(t, { type: t.type, color: 0xc9a24a }))
