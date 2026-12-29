@@ -94,6 +94,15 @@ m.hooks.push((name, p) => {
     check('… walked to the shop', Math.hypot(m.botState().me.pos.x - 12, m.botState().me.pos.z - 0) < 7, `at ${m.botState().me.pos.x.toFixed(1)}`)
     void cleric
   }
+  { // two emerald chests, the first one gone from its spot: on to the second (the 4 emeralds of the round before in hand)
+    m.client.opts.world.pickSession([{ customProperties: { hostName: 'Host', worldName: 'World' } }]) // (a world, so chests can be saved)
+    await ask('!chest add 함1 6 64 0'); await ask('!chest add 함2 6 64 4')
+    const r = await ask('!trade to 함1 함2'); check('!trade to: several', r.includes("'함1', '함2'"), r)
+    const went = []; const eye = setInterval(() => { const n = m.botState().chestTask?.name; if (n && went.at(-1) !== n) went.push(n) }, 10)
+    const n0 = m.chats().length; m.say('Eking The God', '!trade now')
+    await m.waitFor(() => m.chats().slice(n0).some(c => c.includes('주민 거래 끝') || c.includes('실패')), 50000); clearInterval(eye)
+    check('emeralds: each chest in turn while some are left', went.join() === '함1,함2', went.join())
+  }
   { // the settings
     const r = await ask('!trade times 2000 8000')
     check('!trade times', r.includes('2000, 8000'), r)

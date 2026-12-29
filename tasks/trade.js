@@ -5,10 +5,10 @@ const { Job, Phases } = require('../brain')
 
 module.exports = function install (bot) {
   // ---- settings (per bot: !trade …) ----
-  // source / dest: chest names (!chest add); area: a saved place (!save) the clerics are round, radius / height: how far
+  // (the chests: bot.jobChests('tradeFrom' / 'tradeTo'), the world's) area: a saved place (!save) the clerics are round, radius / height: how far
   // round it (the shop is 10+ floors); times: game times of day (0–24000) to go at — villagers restock up to twice a
   // day while they work (~2000–9000); flesh / goldBlocks: how many to carry each round
-  const DEFAULTS = { enabled: false, source: '', dest: '', area: 'shop', radius: 24, height: 48, times: [2500, 8500], flesh: 320, goldBlocks: 32 }
+  const DEFAULTS = { enabled: false, area: 'shop', radius: 24, height: 48, times: [2500, 8500], flesh: 320, goldBlocks: 32 }
   function tradeSettings () { const s = bot.data.settings.trade = { ...DEFAULTS, ...(bot.data.settings.trade || {}) }; return s }
   const S = tradeSettings
   const BUYS = new Set(['rotten_flesh', 'gold_ingot']) // (a cleric's: 32 rotten flesh → 1 emerald, 3 gold ingots → 1 emerald)
@@ -304,7 +304,7 @@ module.exports = function install (bot) {
     status () { return `주민 거래: ${PHASE_KO[this.ph.name] || this.ph.name} (${this.O.profKo} ${this.R.done.size}명, ${bot.itemLabel(this.O.sell)} ${this.R.emeralds}개)` }
 
     // a chest job on top of us; when it ends we hear it here
-    resume (child) { if (this.ph.name === 'fetch') this.fetchNext(); else if (this.ph.name === 'deposit') this.ph.go('done') }
+    resume (child) { if (this.ph.name === 'fetch') this.fetchNext(); else if (this.ph.name === 'deposit') this.depositNext() }
 
     // each source chest in turn (live: the flesh and the gold blocks were in different chests), taking what's still
     // short of the carry amounts (the chest job counts what we already hold)
@@ -400,15 +400,18 @@ module.exports = function install (bot) {
     }
 
     deposit () {
-      const O = this.O; const name = O.dest && bot.findChestName(O.dest)
-      closeTrade()
-      if (!name) { if (O.dest) bot.log('trade', `에메랄드 상자 '${O.dest}'가 없어요: 에메랄드는 가지고 있어요`); return setTimeout(() => this.ph.name === 'deposit' && this.ph.go('done'), 0) }
-      if (!count(O.sell)) return setTimeout(() => this.ph.name === 'deposit' && this.ph.go('done'), 0)
-      const c = bot.data.chests[name]
-      bot.startChestJob({ name, pos: { x: c.x, y: c.y, z: c.z }, c: { ...c, put: [O.sell], take: {} }, reply: msg => bot.log('trade', `[에메랄드 상자] ${msg}`) }, { parent: this })
+      this.R.dests = this.O.dests.filter(n => bot.findChestName(n)); this.R.dstI = 0
+      closeTrade(); setTimeout(() => this.ph.name === 'deposit' && this.depositNext(), 0)
+    }
+
+    // each emerald chest in turn, while we still hold some (the one before full, or out of reach)
+    depositNext () {
+      const O = this.O; const R = this.R
+      if (R.dstI >= R.dests.length || !count(O.sell)) return this.ph.go('done')
+      const name = bot.findChestName(R.dests[R.dstI++]); const c = bot.data.chests[name]
+      bot.startChestJob({ name, pos: { x: c.x, y: c.y, z: c.z }, c: { ...c, put: [O.sell], take: {} }, reply: msg => bot.log('trade', `[에메랄드 상자 ${name}] ${msg}`) }, { parent: this })
     }
   }
-  const sourceList = () => String(S().source || '').split(',').map(x => x.trim()).filter(Boolean)
   function areaCenter (area) {
     const key = bot.findPlaceName(area) || area
     const p = bot.data.bookmarks?.[key]
@@ -419,10 +422,10 @@ module.exports = function install (bot) {
   const PROFS = { cleric: '성직자', librarian: '사서', farmer: '농부', fisherman: '어부', fletcher: '화살 제작자', shepherd: '양치기', butcher: '도살업자', cartographer: '지도 제작자', armorer: '갑옷 제작자', toolsmith: '도구 대장장이', weaponsmith: '무기 대장장이', leatherworker: '가죽 세공인', mason: '석공', any: '주민' }
   function tradeOpts (o = null) {
     const s = S()
-    if (!o) return { sources: sourceList(), dest: s.dest, area: s.area, radius: s.radius, height: s.height, flesh: s.flesh, goldBlocks: s.goldBlocks, buys: BUYS, sell: 'emerald', craft: true, cleric: true, isProf: isCleric, profKo: '성직자' }
+    if (!o) return { sources: bot.jobChests('tradeFrom'), dests: bot.jobChests('tradeTo'), area: s.area, radius: s.radius, height: s.height, flesh: s.flesh, goldBlocks: s.goldBlocks, buys: BUYS, sell: 'emerald', craft: true, cleric: true, isProf: isCleric, profKo: '성직자' }
     const prof = PROFS[o.prof] ? o.prof : 'cleric'
     const re = new RegExp(`${prof}|${PROFS[prof]}`, 'i')
-    return { sources: [], dest: '', area: o.area, radius: o.radius || 24, height: o.height || 8, flesh: 0, goldBlocks: 0, buys: o.give ? new Set([o.give]) : null, sell: o.get || 'emerald', craft: o.give === 'gold_ingot', cleric: prof === 'cleric', isProf: prof === 'any' ? () => true : T => re.test(T?.displayName || ''), profKo: PROFS[prof] }
+    return { sources: [], dests: [], area: o.area, radius: o.radius || 24, height: o.height || 8, flesh: 0, goldBlocks: 0, buys: o.give ? new Set([o.give]) : null, sell: o.get || 'emerald', craft: o.give === 'gold_ingot', cleric: prof === 'cleric', isProf: prof === 'any' ? () => true : T => re.test(T?.displayName || ''), profKo: PROFS[prof] }
   }
   // onDone(result, why, message): for a plan's trade step
   function startTradeRun (reply, { auto = false, opts = null, onDone = null } = {}) {
@@ -441,7 +444,7 @@ module.exports = function install (bot) {
       }
     })
     if (opts) reply(`주민 거래 시작: '${O.area}' 의 ${O.profKo}에게 ${bot.withEul(O.buys ? bot.itemLabel([...O.buys][0]) : '가진 것')} 주고 ${bot.withEul(bot.itemLabel(O.sell))} 받을게요`)
-    else reply(`주민 거래 시작: '${S().source || '(재료 상자 없음)'}' 상자에서 재료를 꺼내 '${S().area}' 의 성직자와 거래하고 '${S().dest || '(상자 없음)'}' 상자에 에메랄드를 넣을게요`)
+    else reply(`주민 거래 시작: '${O.sources.join(', ') || '(재료 상자 없음)'}' 상자에서 재료를 꺼내 '${S().area}' 의 성직자와 거래하고 '${O.dests.join(', ') || '(상자 없음)'}' 상자에 에메랄드를 넣을게요`)
   }
 
   // ---- twice a day ----

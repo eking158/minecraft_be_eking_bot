@@ -53,7 +53,7 @@ module.exports = function install (bot) {
   const oreKo = () => bot.kindOf(workData())?.ko || '고대의 잔해'
   const floorAt = (D, s) => (D.kind ? bot.floorAt(D, s) : D.y) // (the diamond mine's stairs go down as they go)
   const workCmd = () => `${bot.PREFIX}${workData()?.kind ? 'mine' : 'road'}`
-  const workChests = () => (workData()?.kind ? bot.mineChests() : (bot.data.roadChests || []).filter(n => bot.data.chests[n]))
+  const workChests = () => (workData()?.kind ? bot.mineChests() : bot.jobChests('road'))
   // standing inside this world's road tunnel (finished or not): its 5 wide × 4 high inside, one below for the ground of a
   // slice still only dug out. (A finished road is a closed tube between two portals — the walkable-area check calls
   // that a pit: live, chasing a zombified piglin it pillared 4 cobblestones up inside the finished road.)
@@ -1128,7 +1128,7 @@ module.exports = function install (bot) {
     bot.saveData()
     const end = roadCell(bot.data.road, len - 1, 0, y)
     reply(`지옥 도로를 팔게요: (${x1}, ${y}, ${z1}) → (${end.x}, ${y}, ${end.z}), ${len}블록, ${axis === 'x' ? 'x' : 'z'}축 일직선${off ? ` (끝점이 일직선에서 ${Math.abs(off)}블록 벗어나서 시작점에 맞췄어요)` : ''}. 안쪽 5×4, 벽은 모두 조약돌이에요`)
-    if (!(bot.data.roadChests || []).length) reply(`보급 상자가 아직 없어요: ${bot.PREFIX}road chest <상자 이름> [이름...] (조약돌·곡괭이·음식을 꺼내 와요)`)
+    if (!bot.jobChests('road').length) reply(`보급 상자가 아직 없어요: ${bot.PREFIX}road chest <상자 이름> [이름...] (조약돌·곡괭이·음식을 꺼내 와요)`)
   }
   function roadStatus () {
     const D = bot.data.road

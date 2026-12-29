@@ -278,13 +278,13 @@ module.exports = function install (bot) {
         if (['cancel', '취소', '삭제'].includes(sub)) { if (bot.state.road && bot.data.road?.active) bot.stopRoad(true); bot.data.road = null; bot.saveData(); reply('지옥 도로 작업을 지웠어요'); break }
         if (['chest', '상자'].includes(sub)) {
           const list = words.slice(1).join(' ').split(/\s*,\s*|\s+/).filter(Boolean)
-          if (!list.length) { reply(`지옥 도로 보급 상자: ${(bot.data.roadChests || []).join(', ') || '없음'} (바꾸기: ${bot.PREFIX}road chest <상자 이름> [이름...], 지우기: ${bot.PREFIX}road chest none)`); break }
-          if (/^(none|없음)$/i.test(list[0])) { bot.data.roadChests = []; bot.saveData(); reply('지옥 도로 보급 상자를 지웠어요'); break }
+          if (!list.length) { reply(`지옥 도로 보급 상자: ${bot.jobChests('road').join(', ') || '없음'} (바꾸기: ${bot.PREFIX}road chest <상자 이름> [이름...], 지우기: ${bot.PREFIX}road chest none)`); break }
+          if (/^(none|없음)$/i.test(list[0])) { bot.setJobChests('road', [], from || '터미널'); reply('지옥 도로 보급 상자를 지웠어요'); break }
           const real = list.map(n => bot.findChestName(n))
           const bad = list.filter((n, i) => !real[i])
           if (bad.length) { reply(`없는 상자예요: ${bad.join(', ')} (${bot.PREFIX}chest add <이름> 으로 먼저 정해요)`); break }
-          bot.data.roadChests = [...new Set(real)]; bot.saveData()
-          reply(`지옥 도로 보급 상자: ${bot.data.roadChests.map(n => `${n}(${bot.DIM_KO[bot.data.chests[n].dim || 'overworld']})`).join(', ')}. 조약돌·다이아몬드 곡괭이·음식(·무기·방어구)을 여기서 꺼내 와요`)
+          bot.setJobChests('road', real, from || '터미널')
+          reply(`지옥 도로 보급 상자: ${bot.jobChests('road').map(n => `${n}(${bot.DIM_KO[bot.data.chests[n].dim || 'overworld']})`).join(', ')}. 조약돌·다이아몬드 곡괭이·음식(·무기·방어구)을 여기서 꺼내 와요`)
           break
         }
         bot.setupRoad(words, reply)
@@ -600,7 +600,7 @@ module.exports = function install (bot) {
       case 'trade': case '거래': { // !trade: villager trading (twice a day: rotten flesh/gold → clerics → emeralds)
         const a = (args[0] || '').toLowerCase(); const t = bot.tradeSettings()
         const chestOk = n => !!bot.findChestName(n)
-        const show = () => `주민 거래 ${t.enabled ? '켜짐' : '꺼짐'} · 재료 상자 '${t.source || '-'}' · 에메랄드 상자 '${t.dest || '-'}' · 상점 '${t.area}' (반경 ${t.radius}, 높이 ±${t.height}) · 시간 ${t.times.join(', ')} · 한 번에 썩은 살점 ${t.flesh}개, 금 블록 ${t.goldBlocks}개`
+        const show = () => `주민 거래 ${t.enabled ? '켜짐' : '꺼짐'} · 재료 상자 '${bot.jobChests('tradeFrom').join(', ') || '-'}' · 에메랄드 상자 '${bot.jobChests('tradeTo').join(', ') || '-'}' · 상점 '${t.area}' (반경 ${t.radius}, 높이 ±${t.height}) · 시간 ${t.times.join(', ')} · 한 번에 썩은 살점 ${t.flesh}개, 금 블록 ${t.goldBlocks}개`
         if (a === 'look' || a === '보기') { bot.tradeLook(reply); break }
         if (a === 'villagers' || a === '주민') { bot.listVillagers(reply); break }
         if (a === 'now' || a === '지금') { bot.startTradeRun(reply); break }
@@ -608,9 +608,13 @@ module.exports = function install (bot) {
         if (a === 'from' || a === '재료') { // !trade from <상자> [상자…]: one or more (flesh and gold may be in different ones)
           const names = args.slice(1); const bad = names.filter(n => !chestOk(n))
           if (!names.length || bad.length) { reply(`${bad.length ? `'${bad.join("', '")}' 상자가 없어요. 상자 앞에서 ${bot.PREFIX}chest add <이름> 으로 먼저 저장해 주세요` : `사용법: ${bot.PREFIX}trade from <상자> [상자…]`}`); break }
-          t.source = names.map(n => bot.findChestName(n)).join(','); bot.saveData(); reply(`재료(썩은 살점, 금 블록)는 '${t.source.split(',').join("', '")}' 상자에서 꺼낼게요`); break
+          bot.setJobChests('tradeFrom', names.map(n => bot.findChestName(n)), from || '터미널'); reply(`재료(썩은 살점, 금 블록)는 '${bot.jobChests('tradeFrom').join("', '")}' 상자에서 꺼낼게요`); break
         }
-        if (a === 'to' || a === '에메랄드') { const n = args.slice(1).join(' '); if (!chestOk(n)) { reply(`'${n}' 상자가 없어요. 상자 앞에서 ${bot.PREFIX}chest add <이름> 으로 먼저 저장해 주세요`); break } t.dest = bot.findChestName(n); bot.saveData(); reply(`에메랄드는 '${t.dest}' 상자에 넣을게요`); break }
+        if (a === 'to' || a === '에메랄드') { // !trade to <상자> [상자…]: the next one when one is full (a single name may have spaces)
+          const whole = args.slice(1).join(' '); const names = chestOk(whole) ? [whole] : args.slice(1); const bad = names.filter(n => !chestOk(n))
+          if (!names.length || bad.length) { reply(`${bad.length ? `'${bad.join("', '")}' 상자가 없어요. 상자 앞에서 ${bot.PREFIX}chest add <이름> 으로 먼저 저장해 주세요` : `사용법: ${bot.PREFIX}trade to <상자> [상자…]`}`); break }
+          bot.setJobChests('tradeTo', names.map(n => bot.findChestName(n)), from || '터미널'); reply(`에메랄드는 '${bot.jobChests('tradeTo').join("', '")}' 상자에 넣을게요`); break
+        }
         if (a === 'area' || a === '상점') {
           const n = args[1] || ''; const r = Number(args[2]); const h = Number(args[3])
           if (!n || !bot.findPlaceName(n)) { reply(`'${n}' 장소가 없어요 (${bot.PREFIX}places). 사용법: ${bot.PREFIX}trade area <장소> [반경] [높이]`); break }
@@ -629,7 +633,7 @@ module.exports = function install (bot) {
         }
         if (['on', '켬', '켜기'].includes(a)) { t.enabled = true; bot.saveData(); reply(`주민 거래를 켰어요. ${show()}`); break }
         if (['off', '끔', '끄기'].includes(a)) { t.enabled = false; bot.saveData(); reply('주민 거래를 껐어요'); break }
-        reply(`${show()}\n명령: ${bot.PREFIX}trade on|off|now|look · from <상자> · to <상자> · area <장소> [반경] [높이] · times <시간…> · carry <살점> <금 블록>`); break
+        reply(`${show()}\n명령: ${bot.PREFIX}trade on|off|now|look · from <상자> · to <상자…> · area <장소> [반경] [높이] · times <시간…> · carry <살점> <금 블록>`); break
       }
       case 'suicide': case '자살': {
         if (!/^(yes|네|응|확인)$/i.test(args[0] || '')) {

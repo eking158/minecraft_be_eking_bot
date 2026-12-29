@@ -165,6 +165,30 @@ const api = (port, p, { body, key = process.env.BOT_WEB_KEY } = {}) => fetch(`ht
   await api(web.port, '/api/settings', { body: { combat: { witherChestDel: '보급2' } } }); r = await api(web.port, '/api/settings', { body: { combat: { witherChestDel: '보급2' } } }); cs = await combat()
   check('… the gone one taken off (once), the other kept', r.status === 400 && cs.witherChests.join() === '창고', JSON.stringify(cs))
 
+  // the other jobs' supply chests: on the chest itself, so the world's bots share them
+  const chestsNow = async () => (await (await api(web.port, '/api/status')).json()).chests
+  const jobs = async j => Object.entries(await chestsNow()).filter(([, c]) => c.jobs?.[j]).sort((a, b) => a[1].jobs[j] - b[1].jobs[j]).map(([n]) => n).join()
+  const all = async () => Promise.all(['road', 'mine', 'tradeFrom', 'tradeTo'].map(jobs))
+  const job = (j, name, on = true) => api(web.port, '/api/chests', { body: { action: 'job', job: j, name, on } })
+  await api(web.port, '/api/chests', { body: { action: 'save', name: '가 창고', pos: { x: 5, y: 64, z: 5 } } })
+  n = ipcOut.length
+  for (const j of ['road', 'mine', 'tradeFrom', 'tradeTo']) for (const c of ['창고', '가 창고']) await job(j, c)
+  let js = await all()
+  check('job chests: set per job, several each, in the order picked', js.join('|') === '창고,가 창고|창고,가 창고|창고,가 창고|창고,가 창고', js.join('|'))
+  check('… the manager gets them, for the other bots', sentOf('chestsSet', n).at(-1)?.set['가 창고']?.jobs?.tradeTo === 2, JSON.stringify(sentOf('chestsSet', n).at(-1)?.set))
+  const bad = [await job('road', '없는 상자'), await job('nope', '창고'), await job('toString', '창고')]
+  check('… an unknown chest or job: refused, nothing changed', bad.every(x => x.status === 400) && (await all()).join('|') === js.join('|'), bad.map(x => x.status).join())
+  await api(web.port, '/api/chests', { body: { action: 'rename', name: '가 창고', newName: '새 창고' } }); await api(web.port, '/api/chests', { body: { action: 'save', name: '새 창고', pos: { x: 6, y: 64, z: 5 } } })
+  check('… renamed and moved: still theirs', (await jobs('mine')) === '창고,새 창고', await jobs('mine'))
+  await job('mine', '창고', false); js = await all()
+  check('… taken off one job: the others keep it', js[1] === '새 창고' && js[0] === '창고,새 창고', js.join('|'))
+  const here = await chestsNow(); fromManager({ t: 'chests', worldKey: 'host friend|my world', chests: { ...here, 창고: { ...here.창고, jobs: { mine: 1 } } } })
+  check('… changed by another bot: this one follows', (await all()).join('|') === '새 창고|창고,새 창고|새 창고|새 창고', (await all()).join('|'))
+  // the lists a bot kept for itself before: moved to the world's chests, a name this world hasn't got waits for its own world
+  global.__botData.roadChests = ['다른 월드 상자', '창고']; global.__botData.settings.trade = { source: '창고', dest: '창고' }
+  n = ipcOut.length; fromManager({ t: 'chests', worldKey: 'host friend|my world', chests: here }); js = await all()
+  check("job chests: a bot's old own lists become the world's", js[0] === '창고,새 창고' && js[3] === '창고,새 창고' && global.__botData.roadChests.join() === '다른 월드 상자' && global.__botData.settings.trade.source === '' && global.__botData.settings.trade.dest === '', JSON.stringify([js, global.__botData.roadChests, global.__botData.settings.trade]))
+
   // shared alerts / chat (the map tab): followed until this bot changes one itself; back to the shared ones on asking
   fromManager({ t: 'common', settings: { alertRadius: 20, chat: 'all' } }); await m.wait(50)
   d = await (await api(web.port, '/api/status')).json()

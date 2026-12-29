@@ -52,7 +52,7 @@ module.exports = function install (bot) {
   const keyOf = c => `${c.x},${c.y},${c.z}`
   const mineHere = () => !!bot.data.mine && bot.data.mine.worldKey === bot.shared.worldKey
   const mineGot = D => Math.max(0, bot.state.inventory.reduce((n, it) => n + (it && kindOf(D).item.test(it.name) ? it.count : 0), 0) - D.base)
-  const mineChests = () => (bot.data.mineChests?.length ? bot.data.mineChests : bot.data.roadChests || []).filter(n => bot.data.chests[n])
+  const mineChests = () => { const own = bot.jobChests('mine'); return own.length ? own : bot.jobChests('road') }
 
   // ---- what may be broken ----
   // the blocks we put down ourselves (kept over a restart; live: a seal of dirt, taken for someone's), and after the job: a
@@ -397,11 +397,11 @@ module.exports = function install (bot) {
     if (['chest', '상자'].includes(sub)) {
       const list = words.slice(1).join(' ').split(/\s*,\s*|\s+/).filter(Boolean)
       if (!list.length) return reply(`광물 모으기 보급 상자: ${mineChests().join(', ') || '없음'} (바꾸기: ${bot.PREFIX}mine chest <상자 이름> [이름...], 지우기: ${bot.PREFIX}mine chest none. 안 정하면 지옥 도로 보급 상자를 써요)`)
-      if (/^(none|없음)$/i.test(list[0])) { bot.data.mineChests = []; bot.saveData(); return reply('광물 모으기 보급 상자를 지웠어요') }
+      if (/^(none|없음)$/i.test(list[0])) { bot.setJobChests('mine', [], '!mine'); return reply('광물 모으기 보급 상자를 지웠어요') }
       const real = list.map(n => bot.findChestName(n)); const bad = list.filter((n, i) => !real[i])
       if (bad.length) return reply(`없는 상자예요: ${bad.join(', ')} (${bot.PREFIX}chest add <이름> 으로 먼저 정해요)`)
-      bot.data.mineChests = [...new Set(real)]; bot.saveData()
-      return reply(`광물 모으기 보급 상자: ${bot.data.mineChests.map(n => `${n}(${bot.DIM_KO[bot.data.chests[n].dim || 'overworld']})`).join(', ')}. 조약돌·다이아몬드 곡괭이·음식·무기·방어구를 여기서 꺼내 오고, 다 모으면 여기로 돌아와요`)
+      bot.setJobChests('mine', real, '!mine')
+      return reply(`광물 모으기 보급 상자: ${mineChests().map(n => `${n}(${bot.DIM_KO[bot.data.chests[n].dim || 'overworld']})`).join(', ')}. 조약돌·다이아몬드 곡괭이·음식·무기·방어구를 여기서 꺼내 오고, 다 모으면 여기로 돌아와요`)
     }
     setupMine(words, reply)
   }

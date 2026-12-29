@@ -253,6 +253,12 @@
   .wfRow > :first-child { flex: 1; min-width: 0; }
   .wfRow > span:first-child > * { display: block; overflow-wrap: anywhere; }
   .wfRow button { flex: none; min-width: 34px; }
+  #jobTabs { margin: 0 0 10px; }
+  @media (max-width: 520px) { #jobTabs button { flex: 1; padding: 6px 2px; } #jobTabs .tabIco { display: block; margin: 0 auto 3px; } }
+  .jobTiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; margin: 6px 0 16px; }
+  .jobTiles .chestTile { gap: 7px; padding: 8px 7px; } .jobTiles .chestTile span { white-space: normal; overflow-wrap: anywhere; }
+  .jobTiles .chestTile[aria-pressed=false] { opacity: .7; }
+  .jobTiles .chestTile[aria-pressed=true] { outline: 3px solid #3c8527; outline-offset: -1px; }
   .chestIco { flex: none; width: 28px; height: 30px; display: grid; grid-template-rows: 10px 20px; }
   .chestIco i { display: block; background: #8b5a2b url('mc/tex/entity/chest/normal.png') no-repeat; background-size: 128px 128px; image-rendering: pixelated; }
   .chestIco i:first-child { background-position: -28px -28px; } .chestIco i:last-child { background-position: -28px -66px; }
@@ -300,7 +306,7 @@
   @media (max-width: 560px) { .kv { grid-template-columns: 1fr; } .kv .ownrow { justify-content: flex-start; } }
 
   /* the map tab: nothing but the map, as big as the window allows (square) */
-  body.maponly .grid > section:not(#mapCard):not(#placesCard):not(#portalsCard):not(#chestsCard):not(#commonCard), body.maponly #botTools, body.maponly #stay { display: none !important; }
+  body.maponly .grid > section:not(#mapCard):not(#placesCard):not(#portalsCard):not(#chestsCard):not(#jobChestCard):not(#commonCard), body.maponly #botTools, body.maponly #stay { display: none !important; }
   body.managed:not(.maponly) #listTabs, body.managed:not(.maponly) #placesCard, body.managed:not(.maponly) #portalsCard, body.managed:not(.maponly) #chestsCard { display: none !important; } /* (under the manager: on the map tab, per world) */
   body.maponly main { max-width: none; }
   #wsFields { border: 0; margin: 0; padding: 0; min-width: 0; } #wsMax { width: 70px; }
@@ -637,6 +643,14 @@
       </dialog>
     </section>
 
+    <section class="card wide" id="jobChestCard">
+      <h2>작업 보급 상자 <span class="sub">(월드마다 따로 · 같은 월드의 봇이 모두 같이 써요)</span></h2>
+      <div class="sub" style="margin-bottom:8px">상자를 누르면 그 작업에 쓰고, 다시 누르면 빠져요. 여러 개를 고르면 번호 순서대로 들러요.</div>
+      <div class="cdtabs" id="jobTabs"></div>
+      <div id="jobChests"></div>
+      <div class="sub" id="jobChestMsg" role="status"></div>
+    </section>
+
     <section class="card wide" id="planCard">
       <h2>블록 계획 <span class="sub">(이 봇이 차례로 할 일 · 정한 간격마다 또는 지금 · 월드마다 따로 · 게임에서 !plan, !every)</span></h2>
       <div class="sub" id="planRun"></div>
@@ -940,7 +954,7 @@ async function refresh () {
   $('fishState').textContent = !f ? '–' : f.on ? `낚시 중 · 던진 횟수 ${f.casts}` : f.why ? `멈춤: ${f.why}` : '안 하는 중'
   $('fishCaught').textContent = !f ? '' : `${f.total ? `낚은 것 ${f.total}개: ${f.caught.map(c => `${c.name}${c.count > 1 ? ` x${c.count}` : ''}`).join(', ')}` : '낚은 것 없음'} · 낚싯대 ${f.rod == null ? '없음' : `내구도 ${f.rod}%`}`
   $('fishStart').disabled = !d.connected || !!f?.on; $('fishStop').disabled = !f?.on
-  renderWither(d)
+  renderWither(d); renderJobChests(d)
   $('combatLine').textContent = !b ? '' : `전투 ${st.combat?.enabled ? '켜짐' : '꺼짐'} (${st.combat?.style === 'ranged' ? '원거리' : '근접'}) · 무기 ${cb?.weapon || '없음'}${st.combat?.enabled && cb && !cb.canFight ? ' (다이아몬드 이상 검·도끼나 활 필요)' : ''} · 활 ${cb?.bow ? `화살 ${cb.arrows}개` : '없음'} · 방패 ${cb?.shield === 'offhand' ? (cb.shieldUp ? '막는 중' : '왼손') : cb?.shield ? '가방에 있음' : '없음'}${cb?.drawing ? ' · 활 당기는 중' : ''}${cb?.target ? ` · 지금 ${cb.target.kind === 'food' ? '사냥' : '싸우는'} 상대: ${cb.target.mob} (${cb.target.hits}번 때림)` : ''} · 음식 ${cb?.food ?? '?'}개`
   list($('mobs'), (b?.alertMobs || []).sort((x, y) => x.distance - y.distance).map(m => [m.type, `${m.distance}m`, m.distance < 12 ? 'alert' : '']), '없어요')
   $('mobCount').textContent = b ? `보이는 엔티티 ${b.mobCount}개` : ''
@@ -1324,6 +1338,43 @@ function renderChests (d, force) {
     t.onclick = () => openChest(name)
     box.append(t)
   }
+}
+
+// 작업 보급 상자 (each bot's tab, and the map tab for the world chosen there): which of the world's chests each job uses, for
+// all its bots (the lists of !road chest, !mine chest, !trade from / to). A tile per chest: a click puts it in or takes it out
+const JOBS = [ // (the jobs of one tab at a time: tab, job, what it is, what it does there)
+  ['지옥 도로', 'road', '보급 상자', '조약돌·곡괭이·음식·무기·방어구를 꺼내 와요 (!road chest)'],
+  ['광물 모으기', 'mine', '보급 상자 (잔해·다이아)', '곡괭이·음식·무기·방어구를 꺼내 오고, 다 모으면 첫 상자로 돌아와요. 안 고르면 지옥 도로 상자를 써요 (!mine chest)'],
+  ['주민 거래', 'tradeFrom', '재료 상자', '썩은 살점·금 블록을 꺼내요 (!trade from)'],
+  ['주민 거래', 'tradeTo', '에메랄드 상자', '받은 에메랄드를 넣어요. 상자가 가득 차면 다음 상자로 가요 (!trade to)']
+]
+const JOB_TAB_ICONS = { '지옥 도로': 'mc/item/netherrack.png', '광물 모으기': 'mc/item/diamond_pickaxe.png', '주민 거래': 'mc/item/emerald.png' }
+let jobChestsShown = null; let jobTab = '지옥 도로'
+function renderJobChests (d) {
+  const all = Object.entries(d.chests || {}).sort((a, b) => a[0].localeCompare(b[0], 'ko'))
+  const sig = JSON.stringify([jobTab, all]); if (sig === jobChestsShown) return // (a tile under the finger stays put)
+  jobChestsShown = sig
+  $('jobTabs').replaceChildren(...Object.entries(JOB_TAB_ICONS).map(([tab, src]) => {
+    const n = all.filter(([, c]) => JOBS.some(([t, job]) => t === tab && c.jobs?.[job])).length
+    const b = el('button', tab === jobTab ? 'on' : ''); b.type = 'button'; b.setAttribute('aria-pressed', String(tab === jobTab))
+    const i = el('img', 'tabIco'); i.src = src; i.alt = ''; b.append(i, `${tab} (${n})`)
+    b.onclick = () => { jobTab = tab; $('jobChestMsg').textContent = ''; renderJobChests(d) }
+    return b
+  }))
+  if (!all.length) return $('jobChests').replaceChildren(el('div', 'empty', `이 월드에 등록된 상자가 없어요. ${d.managed ? '지도 탭의 상자 목록' : '이 페이지의 상자 칸'}이나 게임에서 !chest add 로 등록해요.`))
+  $('jobChests').replaceChildren(...JOBS.filter(([tab]) => tab === jobTab).flatMap(([, job, ko, how]) => {
+    const nth = c => c.jobs?.[job] || Infinity
+    const picked = all.filter(([, c]) => c.jobs?.[job]).sort((a, b) => nth(a[1]) - nth(b[1])); const rest = all.filter(([, c]) => !c.jobs?.[job])
+    const tiles = el('div', 'jobTiles'); tiles.setAttribute('role', 'group'); tiles.setAttribute('aria-label', `${jobTab}: ${ko}`)
+    tiles.append(...[...picked, ...rest].map(([name, c], i) => {
+      const on = i < picked.length
+      const t = el('button', 'chestTile'); t.type = 'button'; t.setAttribute('aria-pressed', String(on)); t.title = `${name}: ${on ? '누르면 이 작업에서 빼요 (상자는 그대로 있어요)' : '누르면 이 작업에 써요'}`
+      const txt = el('span'); txt.append(el('span', 'cn', on ? `${i + 1}. ${name}` : name), el('span', 'cc', `${c.x}, ${c.y}, ${c.z}${dimOf(c) === 'overworld' ? '' : dimOf(c) === 'nether' ? ' · 지옥' : ' · 엔드'}`))
+      t.append(chestIcon(), txt); t.onclick = () => chestApi({ action: 'job', job, name, on: !on }, $('jobChestMsg'))
+      return t
+    }))
+    return [el('div', null, ko), el('div', 'sub', how), tiles]
+  }))
 }
 
 // each bot's tab, 위더 전투: how it fights one, and which of this world's chests it fetches its supplies from
@@ -2280,7 +2331,7 @@ async function loadLists () {
     const d = await (await fetch(`api/worldmap/lists?world=${encodeURIComponent(MV.world)}`, { cache: 'no-store' })).json()
     if (d.world !== MV.world) return
     last = d // (the cards' edit/cancel redraw from it)
-    renderPlaces(d); renderChests(d)
+    renderPlaces(d); renderChests(d); renderJobChests(d)
   } catch {}
 }
 if (MAP_ONLY) { setInterval(() => { if (Date.now() >= selectHold) loadLists() }, 3000); setTimeout(loadLists, 800) }

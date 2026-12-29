@@ -221,7 +221,7 @@ function cleanPlaces (places) {
   return out
 }
 
-// a world's chests: { name: { x, y, z, dim?, put: [item], take: { item: count } } }
+// a world's chests: { name: { x, y, z, dim?, put: [item], take: { item: count }, jobs?: { road|mine|tradeFrom|tradeTo: order } } }
 function cleanChests (chests) {
   const out = {}
   if (!chests || typeof chests !== 'object') return out
@@ -232,7 +232,8 @@ function cleanChests (chests) {
     const take = {}
     for (const [k, v] of Object.entries(c.take || {}).slice(0, 50)) if (k && k.length <= 40 && Number.isFinite(v) && v > 0) take[k] = Math.min(2304, Math.round(v))
     const dim = ['overworld', 'nether', 'end'].includes(c.dim) ? c.dim : undefined // which dimension it's in
-    out[name] = { x: Math.floor(c.x), y: Math.floor(c.y), z: Math.floor(c.z), ...(dim ? { dim } : {}), put, take }
+    const jobs = Object.fromEntries(['road', 'mine', 'tradeFrom', 'tradeTo'].filter(k => Number.isInteger(c.jobs?.[k]) && c.jobs[k] > 0).map(k => [k, c.jobs[k]])) // whose supply chest it is
+    out[name] = { x: Math.floor(c.x), y: Math.floor(c.y), z: Math.floor(c.z), ...(dim ? { dim } : {}), put, take, ...(Object.keys(jobs).length ? { jobs } : {}) }
   }
   return out
 }

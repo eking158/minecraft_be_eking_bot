@@ -656,6 +656,35 @@ function findChestName (text) {
   const t = String(text || '').trim().replace(/\s+/g, ' ').toLowerCase()
   return Object.keys(data.chests).find(n => n.toLowerCase() === t) || null
 }
+// each job's supply chests, the same for every bot of the world: kept on the chest itself (jobs: { mine: 1 }, the number
+// is the order they're gone to), so they're shared, renamed and deleted with it
+const JOB_CHESTS = ['road', 'mine', 'tradeFrom', 'tradeTo']
+const jobChests = job => Object.entries(data.chests).filter(([, c]) => c.jobs?.[job]).sort((a, b) => a[1].jobs[job] - b[1].jobs[job]).map(([n]) => n)
+function setJobChests (job, names, by) {
+  chestsReady()
+  if (!JOB_CHESTS.includes(job)) throw new Error('보급 상자를 정할 수 없는 작업이에요')
+  for (const [n, c] of Object.entries(data.chests)) {
+    const { [job]: _, ...jobs } = c.jobs || {}; const i = names.indexOf(n)
+    if (i >= 0) jobs[job] = i + 1
+    if (Object.keys(jobs).length) c.jobs = jobs; else delete c.jobs
+  }
+  chestsChanged()
+  log('info', `작업 보급 상자 (${by}): ${job} [${jobChests(job).join(', ')}]`)
+}
+// the lists each bot kept for itself until 2026-12-29: the names this world has become the world's (the rest wait for theirs)
+function moveOldJobChests () {
+  const t = data.settings.trade || {}
+  const old = { road: data.roadChests, mine: data.mineChests, tradeFrom: String(t.source || '').split(','), tradeTo: [t.dest] }
+  const left = {}
+  for (const job of JOB_CHESTS) {
+    const names = (old[job] || []).filter(Boolean); const here = names.map(findChestName).filter(Boolean)
+    left[job] = names.filter(n => !findChestName(n)); if (!here.length) continue
+    setJobChests(job, [...new Set([...jobChests(job), ...here])], '예전 설정')
+  }
+  data.roadChests = left.road; data.mineChests = left.mine
+  if (data.settings.trade) { t.source = left.tradeFrom.join(','); t.dest = left.tradeTo[0] || '' }
+  saveData()
+}
 // a wither supply chest was given another name (here, or by another bot): ours still, by where it is
 function followWitherChests (before) {
   data.settings.combat.witherChests = [...new Set(data.settings.combat.witherChests.map(name => {
@@ -675,7 +704,7 @@ const chests = {
     const old = existing ? data.chests[existing] : null
     if (existing && existing !== name) delete data.chests[existing]
     const dim = ['overworld', 'nether', 'end'].includes(pos?.dim) ? pos.dim : old?.dim
-    data.chests[name] = { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z), ...(dim ? { dim } : {}), put: old?.put || [], take: old?.take || {} }
+    data.chests[name] = { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z), ...(dim ? { dim } : {}), put: old?.put || [], take: old?.take || {}, ...(old?.jobs ? { jobs: old.jobs } : {}) }
     chestsChanged()
     log('info', `상자 ${old ? '위치 바꿈' : '저장'} (${by}): ${name} = ${data.chests[name].x}, ${data.chests[name].y}, ${data.chests[name].z}`)
     return { name, chest: data.chests[name], overwritten: !!old }
@@ -947,6 +976,8 @@ async function start () {
     get faceSpeaker () { return faceSpeaker },
     get feetCell () { return feetCell },
     get findChestName () { return findChestName },
+    get jobChests () { return jobChests },
+    get setJobChests () { return setJobChests },
     get findPlaceName () { return findPlaceName },
     get findPlayer () { return findPlayer },
     get findVisible () { return findVisible },
@@ -3188,7 +3219,7 @@ function joinedWorld () {
   // this world's chests (the manager sends its list in a moment when managed)
   data.chests = data.chestWorlds[shared.worldKey] || {}; data.chestsVersion++
   delete synced.places; delete synced.chests // (another world's)
-  if (!MANAGED) return
+  if (!MANAGED) return moveOldJobChests()
   // the first time, the places this bot saved before (one bot, one data.json) become the world's places
   const seed = !data.placesSeeded && Object.keys(data.bookmarks || {}).length ? data.bookmarks : null
   ipcSend({ t: 'join', worldKey: shared.worldKey, world: shared.world, host: shared.host, seed, chestSeed: Object.keys(data.chests).length ? data.chests : null })
@@ -3202,7 +3233,7 @@ if (MANAGED) {
         data.bookmarks = msg.places || {}; noteSynced('places', data.bookmarks); data.placesVersion++; saveData()
       } else if (msg?.t === 'chests' && msg.worldKey === shared.worldKey) {
         const before = data.chests; data.chests = msg.chests || {}; noteSynced('chests', data.chests); followWitherChests(before)
-        data.chestWorlds[shared.worldKey] = data.chests; data.chestsVersion++; saveData()
+        data.chestWorlds[shared.worldKey] = data.chests; data.chestsVersion++; moveOldJobChests()
       } else if (msg?.t === 'discordIn') onDiscordMessage({ author: String(msg.author || '?'), content: String(msg.content || '') })
       else if (msg?.t === 'console') terminalLine(String(msg.line || ''), text => ipcSend({ t: 'console', id: msg.id, text: String(text) }))
       else if (msg?.t === 'common') { commonSettings = msg.settings || null; applyCommon() }
@@ -3397,6 +3428,12 @@ if (config.webPort !== 0 || MANAGED) {
           }
           case 'remove': return { ok: true, message: `'${chests.remove(name, '웹')}' 상자를 지웠어요` }
           case 'rename': { const r = chests.rename(name, body.newName, '웹'); return { ok: true, message: `상자 이름: '${r.from}' → '${r.to}'` } }
+          case 'job': { // { job, name, on }: a job's supply chest, or no longer
+            const real = findChestName(name); if (!real) throw new Error(`'${name}' 상자가 이 월드에 없어요`)
+            const rest = jobChests(body.job).filter(n => n !== real)
+            setJobChests(body.job, body.on ? [...rest, real] : rest, '웹')
+            return { ok: true, message: body.on ? `${withEul(`'${real}' 상자`)} 추가했어요` : `${withEul(`'${real}' 상자`)} 뺐어요` }
+          }
           case 'rules': { const r = chests.rules(name, { put, take }, '웹'); return { ok: true, message: `'${r.name}' 규칙을 저장했어요` } }
           case 'go': {
             if (!current) throw new Error('봇이 월드에 없어요')
