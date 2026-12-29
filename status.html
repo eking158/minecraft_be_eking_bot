@@ -3785,8 +3785,8 @@ async function v3dItem (id) { // (a dropped item: its icon, floating)
 }
 // the fast answer: who and what is there now
 // a name on a coloured strip, with its picture: { mat, w: how wide for its height }. A chest's is a thing in the world,
-// the others are the same size however far (v3dTagSize: 20 px high; the camera sees 1.155 blocks at one block's distance)
-const v3dTagSize = () => 20 * 1.155 / Math.max(200, $('v3dBox').clientHeight)
+// the others are the same size however far (v3dTagSize: so many px high; the camera sees 1.155 blocks at one block's distance)
+const v3dTagSize = px => px * 1.155 / Math.max(200, $('v3dBox').clientHeight)
 function v3dTag (kind, name) {
   const T = v3d.three; const src = { portal: PORTAL_ICON, chest: 'mc/item/chest.png', place: 'mc/item/filled_map.png' }[kind]; const x = src ? 44 : 10
   const font = 'bold 26px system-ui, sans-serif'
@@ -3813,7 +3813,7 @@ function v3dMarks () {
   v3d.markSig = sig; v3dDrop(T.saved)
   for (const [kind, name, x, y, z] of all) {
     const key = `${kind}|${name}`; let m = T.savedMats.get(key); if (!m) T.savedMats.set(key, m = v3dTag(kind, name))
-    const sp = new T.THREE.Sprite(m.mat); const size = kind === 'chest' ? 0.45 : v3dTagSize()
+    const sp = new T.THREE.Sprite(m.mat); const size = kind === 'chest' ? 0.45 : v3dTagSize(12)
     sp.scale.set(size * m.w, size, 1); sp.center.set(0.5, 0); sp.position.set(x - O.x, y - O.y, z - O.z); sp.renderOrder = 8; sp.userData = { kind, name }
     T.saved.add(sp)
   }
@@ -4026,7 +4026,7 @@ function v3dPickTag (c) {
   const T = v3d.three; if (!T) return
   if (T.pickTag) { T.scene.remove(T.pickTag); T.pickTag.material.map.dispose(); T.pickTag.material.dispose(); T.pickTag = null }
   if (!c) return
-  const { mat, w } = v3dTag('pick', `${c.x}, ${c.y}, ${c.z}`); const O = v3d.origin; const size = v3dTagSize()
+  const { mat, w } = v3dTag('pick', `${c.x}, ${c.y}, ${c.z}`); const O = v3d.origin; const size = v3dTagSize(20)
   const sp = T.pickTag = new T.THREE.Sprite(mat); sp.scale.set(size * w, size, 1); sp.center.set(0.5, 0); sp.position.set(c.x + 0.5 - O.x, c.y + 1.15 - O.y, c.z + 0.5 - O.z); sp.renderOrder = 11; T.scene.add(sp)
 }
 async function v3dPick (c) {
