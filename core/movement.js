@@ -142,11 +142,13 @@ module.exports = function install (bot) {
     const feet = bot.toFeet(bot.state.me.pos)
     const out = []
     for (const [id, mob] of bot.state.mobs) {
+      if (mob.diedAt) continue // (falling over: nothing to run from any more)
       const t = bot.shortName(mob.type)
       // "only creepers" = the ones we run from / always keep away from: creepers. (Named hostile mobs are only kept
       // away from in paths: running from them made the bot stop dead whenever its way passed one.)
       if (onlyCreepers ? !(t === 'creeper' || (mob.named && bot.HOSTILE_IDS.includes(t) && !runOnly) || (anyHostile && RUN_FROM.has(t))) : !bot.HOSTILE_IDS.includes(t)) continue
-      if (Math.abs(mob.pos.y - feet.y) > 4 || bot.dist2d(mob.pos, feet) > radius) continue
+      // (already running from one: 2 more up or down, or on a slope at just 4 we start and stop ten times a second — live 2026-12-29)
+      if (Math.abs(mob.pos.y - feet.y) > (bot.state.flee ? 6 : 4) || bot.dist2d(mob.pos, feet) > radius) continue
       if (!bot.canSeeMob(mob)) continue // behind a wall / under the ground: we don't know it's there
       out.push({ id, type: t, pos: mob.pos, d: bot.dist2d(mob.pos, feet), named: !!mob.named })
     }
@@ -159,13 +161,6 @@ module.exports = function install (bot) {
   // creeper within 5 blocks → pick a spot ~10 blocks away from it and go there; done once it's 9+ blocks away
   bot.state.flee = null
   function checkFlee () {
-    // in a wither shelter (the deep tunnel, the obsidian room — or making one): we stay — running from a creeper took
-    // the bot out of its obsidian room into the wither's skulls (live); in there the walls take the blast, and one
-    // that comes to the opening gets hit (guardTick)
-    if (['digging', 'building', 'in', 'shooting'].includes(bot.state.boss?.shelter)) {
-      if (bot.state.flee) { bot.state.flee = null; bot.state.nav = null }
-      return null
-    }
     // named hostile mobs (never hit back): stepped away from only while standing about — on the way somewhere we
     // just pass them (running made the bot stop dead), but standing still next to one it would kill us
     const idle = !(bot.gotoTarget && !bot.gotoTarget.hunt) && !bot.followTarget && !bot.state.route && !bot.state.explore // (wandering about in combat mode counts as idle)
@@ -174,7 +169,7 @@ module.exports = function install (bot) {
     const weak = idle && !canFightBack()
     // archers shoot from ~15 blocks: from them, unarmed, we keep going until 20 away (live: shot dead by a skeleton)
     const archer = weak ? dangerMobs(bot.state.flee ? 20 : 14, true, !idle, true).find(o => SHOOTERS.has(o.type)) : null
-    const c = dangerMobs(bot.state.flee ? 9 : 5, true, !idle, weak)[0] || archer
+    const c = dangerMobs(bot.state.flee ? 9 : 5, true, !idle, weak).find(o => Date.now() - (bot.state.mobs.get(o.id)?.duelAt || 0) > 400) || archer // (one we stand and fight: combat.js creeperDuel)
     if (!c) {
       if (bot.state.flee) { bot.log('move', `${bot.state.flee.what || '크리퍼'}에게서 멀어졌어요`); bot.state.flee = null; bot.state.nav = null }
       return null
@@ -227,6 +222,25 @@ module.exports = function install (bot) {
     if (!ls || Date.now() - ls.at > 2000 || !bot.state.pf) return false
     const f = bot.toFeet(ls.pos)
     return bot.state.pf.isWater(Math.floor(f.x), Math.floor(f.y + 0.05), Math.floor(f.z))
+  }
+  // under water with rock over our head: the first block of the shortest swim to where it's open straight above, or null
+  // (rising alone pressed a bot against the rock for 60 s, live 2026-12-27: drowned)
+  function waterWayOut () {
+    const pf = bot.state.pf; const f = bot.toFeet(bot.state.me.pos)
+    if (!pf) return null
+    const wet = (x, y, z) => pf.isWater(x, y, z)
+    const body = (x, y, z) => wet(x, y, z) && (c => !!c && !c.collide)(pf.cell(x, y + 1, z))
+    const start = { x: Math.floor(f.x), y: Math.floor(f.y + 0.05), z: Math.floor(f.z), from: null }
+    const seen = new Set([`${start.x},${start.y},${start.z}`]); const q = [start]
+    for (let i = 0; i < q.length && i < 1500; i++) {
+      const c = q[i]
+      if (c.from && !wet(c.x, c.y + 1, c.z)) { let n = c; while (n.from !== start) n = n.from; return n } // (head out here)
+      for (const [dx, dy, dz] of [[0, 1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, -1, 0]]) {
+        const n = { x: c.x + dx, y: c.y + dy, z: c.z + dz, from: c }; const k = `${n.x},${n.y},${n.z}`
+        if (!seen.has(k) && body(n.x, n.y, n.z)) { seen.add(k); q.push(n) }
+      }
+    }
+    return null
   }
   // head under water for a while: say so in the log (once per dive), with our air, so a drowning can be traced
   function watchAir () {
@@ -478,5 +492,5 @@ module.exports = function install (bot) {
     bot.state.faceUntil = Date.now() + ms
   }
 
-  return { aimAt, airBubbles, airText, biomeOf, checkBiomes, checkFlee, checkStuck, closeDoorsBehind, endGoto, handleDoor, navigate, noteDoorsWeAreIn, startGoto, underWaterByServer, watchAir }
+  return { aimAt, airBubbles, airText, biomeOf, checkBiomes, checkFlee, checkStuck, closeDoorsBehind, endGoto, handleDoor, navigate, noteDoorsWeAreIn, startGoto, underWaterByServer, watchAir, waterWayOut }
 }

@@ -31,7 +31,7 @@ function loadBot ({ port = 18090, config = {}, data = null } = {}) { // data: a 
         const c = new EventEmitter()
         c.opts = opts
         c.profile = { name: 'Yee 158' }; c.options = { version: '1.26.60' }; c.close = () => {}; c.disconnect = () => c.emit('close')
-        c.queue = (name, params) => { ser.createPacketBuffer({ name, params }); m.sent.push({ name, params }); for (const h of m.hooks) h(name, params) }
+        c.queue = (name, params) => { ser.createPacketBuffer({ name, params }); if (name === 'player_auth_input' && new Set(params.input_data).size !== params.input_data.length) throw new Error(`input twice in one tick (BDS kicks for it): ${params.input_data}`); m.sent.push({ name, params }); for (const h of m.hooks) h(name, params) }
         m.client = c
         return c
       }

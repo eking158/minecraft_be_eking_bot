@@ -78,6 +78,18 @@ const hills = (x, z) => [(x + z) % 7 === 0 ? 1 : 0, 64 + 63 + ((x * 3 + z) % 5)]
     check('… nowhere any bot has been: nothing', JSON.parse(r5.body).block === null)
     const r3 = res(); handleRequest(new URL('http://x/api/worldmap/tile?dim=overworld&s=1&x=99&z=99'), r3, { maps, current: back.key })
     check('… nothing there: 204', r3.code === 204)
+    // the 3D terrain: which tiles round a point, and the heights under one
+    const q = `world=${encodeURIComponent(back.key)}&dim=overworld`
+    const t1 = res(); handleRequest(new URL(`http://x/api/worldmap/terrain?${q}&x=0&z=0`), t1, { maps, current: back.key })
+    const near = JSON.parse(t1.body).tiles
+    const t2 = res(); handleRequest(new URL(`http://x/api/worldmap/terrain?${q}&x=90000&z=90000`), t2, { maps, current: back.key })
+    const far = JSON.parse(t2.body).tiles
+    check('…/api/worldmap/terrain: fine tiles near the point, one coarse tile per area far off, only where something was seen', near.some(t => t[0] === 1 && t[1] === -1 && t[2] === -1) && near.some(t => t[0] === 2 && t[1] === 1 && t[2] === 1) && far.length > 0 && far.every(t => t[0] === 32), `${t1.body} ${t2.body}`)
+    const h1 = res(); handleRequest(new URL(`http://x/api/worldmap/height?${q}&s=1&x=-1&z=-1`), h1, { maps, current: back.key })
+    const h = require('zlib').gunzipSync(h1.body)
+    check('…/api/worldmap/height: the top block\'s y + 64 per column, 0 where nothing was seen', h1.headers['content-encoding'] === 'gzip' && h.length === 65536 && h[65535] === 64 + back.blockAt('overworld', -1, -1).y && h[0] === 0, `${h.length} ${h[65535]} ${h[0]}`)
+    const h2 = res(); handleRequest(new URL(`http://x/api/worldmap/height?${q}&s=1&x=99&z=99`), h2, { maps, current: back.key })
+    check('… nothing there: 204', h2.code === 204)
   }
   { // a bot's chunk column → its record: the top block of each column (air skipped), the nether from under its roof
     const blocks = { 1: 'air', 2: 'grass_block', 3: 'water', 4: 'bedrock', 5: 'netherrack' }
@@ -181,6 +193,33 @@ const hills = (x, z) => [(x + z) % 7 === 0 ? 1 : 0, 64 + 63 + ((x * 3 + z) % 5)]
     fs.writeFileSync(path.join(dir, 'old.wmap'), zlib.gzipSync(Buffer.concat([Buffer.from('WMAP1'), len, head, hdr, chunk])))
     const old = WorldMap.load('old', dir)
     check('an old (1-byte) file: read, blocks and unseen columns kept', old.blockAt('overworld', 32, -16)?.name === 'water' && old.blockAt('overworld', 33, -16) === null && old.blockAt('overworld', 32, -16).y === 6)
+  }
+  { // packing a big map takes seconds (live, 2026-12-29: 4 s for one, 49 s for another, every minute, and the manager
+    // stood still meanwhile): the periodic save packs it while everything else goes on
+    const m = WorldMap.load('big', dir)
+    const noise = require('crypto').randomBytes(20000 * 768) // (doesn't pack: slow enough to see)
+    for (let k = 0; k < 20000; k++) m.setChunk(0, k % 200, Math.floor(k / 200), noise.subarray(k * 768, (k + 1) * 768))
+    const read = () => WorldMap.load('big', dir).chunks
+    m.merge(rec(0, 300, 300, hills))
+    let gap = 0; let last = performance.now()
+    const tick = () => { const t = performance.now(); gap = Math.max(gap, t - last); last = t }
+    const timer = setInterval(tick, 5)
+    const saving = m.saveLater()
+    m.merge(rec(0, 500, 500, hills)) // (a chunk arrives while it is being packed)
+    const wrote = await saving
+    tick(); clearInterval(timer)
+    check('saved while the rest goes on: the program never stands still for long', wrote === true && gap < 250, `${Math.round(gap)} ms`)
+    check('… what there was when it began is in the file, what came meanwhile goes with the next one', read().size === 20001 && !read().has('0:500,500') && await m.saveLater() === true && read().has('0:500,500'))
+    m.merge(rec(0, 600, 600, hills))
+    const late = m.saveLater()
+    check('… a save at exit, while one is being packed: writes at once', m.save() === true && read().has('0:600,600'))
+    m.merge(rec(0, 601, 601, hills)); m.save()
+    await late
+    check('… and the older one does not land on top of it', read().has('0:601,601'))
+    const file = m.file; m.file = path.join(file, 'under-a-file'); m.merge(rec(0, 700, 700, hills))
+    const failed = await m.saveLater().then(() => false, () => true)
+    check('… a save that fails: said, and tried again the next time', failed && m.dirty === true)
+    m.file = file
   }
   fs.rmSync(dir, { recursive: true, force: true })
   process.exit(done() ? 1 : 0)

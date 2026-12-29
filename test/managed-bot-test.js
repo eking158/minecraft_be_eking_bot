@@ -142,6 +142,29 @@ const api = (port, p, { body, key = process.env.BOT_WEB_KEY } = {}) => fetch(`ht
   r = await api(web.port, '/api/chests', { body: { action: 'rename', name: '곡식 창고', newName: '창고' } })
   check('… to a name in use: refused', r.status !== 200 && (await (await api(web.port, '/api/status')).json()).chests['곡식 창고'])
 
+  // only what changed goes along (two bots at the same moment: the later whole list wiped out the other's, live 2026-12-29)
+  n = ipcOut.length; await api(web.port, '/api/chests', { body: { action: 'save', name: '새 상자', pos: { x: 40, y: 64, z: 2 } } }); const one = sentOf('chestsSet', n)[0]
+  check('chests: one added → only that one named as set', Object.keys(one?.set || {}).join() === '새 상자' && one.del.length === 0, JSON.stringify([Object.keys(one?.set || {}), one?.del]))
+  n = ipcOut.length; await api(web.port, '/api/chests', { body: { action: 'remove', name: '새 상자' } }); const gone = sentOf('chestsSet', n)[0]
+  check('… removed → only that one named as taken out', !Object.keys(gone?.set || {}).length && gone.del.join() === '새 상자', JSON.stringify([gone?.set, gone?.del]))
+  // the wither supply chest, picked on the bot's tab from the world's chests
+  const combat = async () => (await (await api(web.port, '/api/status')).json()).settings.combat
+  const enabled0 = (await combat()).enabled
+  r = await api(web.port, '/api/settings', { body: { combat: { witherChestAdd: '곡식 창고' } } }); let cs = await combat()
+  check('wither: supply chest set from the page, the rest untouched', r.status === 200 && cs.witherChests.join() === '곡식 창고' && cs.enabled === enabled0, JSON.stringify(cs))
+  r = await api(web.port, '/api/settings', { body: { combat: { witherChestAdd: '없는 상자' } } }); cs = await combat()
+  check('… a chest this world does not have: refused', r.status === 400 && cs.witherChests.join() === '곡식 창고', `${r.status} ${JSON.stringify(cs)}`)
+  await api(web.port, '/api/chests', { body: { action: 'rename', name: '곡식 창고', newName: '보급' } }); cs = await combat()
+  check('… renamed here: still ours', cs.witherChests.join() === '보급', cs.witherChests.join())
+  fromManager({ t: 'chests', worldKey: 'host friend|my world', chests: { 보급2: { x: 3, y: 64, z: 2, put: [], take: {} }, 창고: { x: 1, y: 64, z: 2, put: [], take: {} } } }); cs = await combat()
+  check('… renamed by another bot: still ours', cs.witherChests.join() === '보급2', cs.witherChests.join())
+  fromManager({ t: 'chests', worldKey: 'host friend|my world', chests: { 창고: { x: 1, y: 64, z: 2, put: [], take: {} } } }); cs = await combat()
+  check('… deleted: not swapped for another chest', cs.witherChests.join() === '보급2', cs.witherChests.join())
+  for (const n of ['창고', '창고']) await api(web.port, '/api/settings', { body: { combat: { witherChestAdd: n } } }); cs = await combat()
+  check('… a second one added, once', cs.witherChests.join() === '보급2,창고', cs.witherChests.join())
+  await api(web.port, '/api/settings', { body: { combat: { witherChestDel: '보급2' } } }); r = await api(web.port, '/api/settings', { body: { combat: { witherChestDel: '보급2' } } }); cs = await combat()
+  check('… the gone one taken off (once), the other kept', r.status === 400 && cs.witherChests.join() === '창고', JSON.stringify(cs))
+
   // shared alerts / chat (the map tab): followed until this bot changes one itself; back to the shared ones on asking
   fromManager({ t: 'common', settings: { alertRadius: 20, chat: 'all' } }); await m.wait(50)
   d = await (await api(web.port, '/api/status')).json()

@@ -25,6 +25,8 @@
 const fs = require('fs')
 const path = require('path')
 const zlib = require('zlib')
+const { Readable } = require('stream')
+const { pipeline } = require('stream/promises')
 const { encodePng } = require('./webassets')
 
 const DIMS = ['overworld', 'nether', 'end', 'nether_road']
@@ -137,11 +139,13 @@ class WorldMap {
     this.palette = []; this.byName = new Map()
     this.chunks = new Map() // "d:cx,cz" → Buffer(512)
     this.bounds = {} // dim → { minX, maxX, minZ, maxZ } in chunks
+    this.saving = false; this.saves = 0 // (saveLater() under way; how often save() has written)
     this.dirty = false; this.rev = 0 // (rev: goes up with every change — the page fetches tiles again only then)
     // which tiles changed at which rev (the page asks "what changed since rev N" and fetches only those again, not every
     // tile in view whenever any chunk anywhere changed); epoch: this map's start — revs restart with the program
     this.changeLog = []; this.epoch = Date.now()
     this.tiles = new Map() // "d:s:tx,tz" → PNG (cache)
+    this.covered = new Set() // "d:s:tx,tz": the tiles with a chunk under them (for the 3D terrain's tile list)
     this.colors = [] // palette index → [r, g, b]
     this.road = [] // palette index → true for a road block (as of roadAt: the road list's version)
     this.roadAt = roadVersion
@@ -193,6 +197,7 @@ class WorldMap {
 
   setChunk (d, cx, cz, buf) {
     this.chunks.set(`${d}:${cx},${cz}`, buf)
+    for (const s of SCALES) this.covered.add(`${d}:${s}:${Math.floor(cx * 16 / (TILE * s))},${Math.floor(cz * 16 / (TILE * s))}`)
     const b = this.bounds[d] = this.bounds[d] || { minX: cx, maxX: cx, minZ: cz, maxZ: cz }
     b.minX = Math.min(b.minX, cx); b.maxX = Math.max(b.maxX, cx); b.minZ = Math.min(b.minZ, cz); b.maxZ = Math.max(b.maxZ, cz)
   }
@@ -233,20 +238,51 @@ class WorldMap {
     return Object.keys(out).length > 3000 ? null : out
   }
 
-  save () {
-    if (!this.dirty) return false
+  // the file's bytes, a few thousand chunks a piece — of the map as it is when this is called (merge() puts a new buffer
+  // in an old one's place, never writes into it)
+  pieces () {
     const head = Buffer.from(JSON.stringify({ key: this.key, name: this.name, palette: this.palette, savedAt: Date.now() }), 'utf8')
-    const parts = [Buffer.from('WMAP2'), Buffer.alloc(4)]; parts[1].writeUInt32LE(head.length); parts.push(head)
-    for (const [k, buf] of this.chunks) {
-      const [d, rest] = k.split(':'); const [cx, cz] = rest.split(',').map(Number)
-      const h = Buffer.alloc(9); h[0] = Number(d); h.writeInt32LE(cx, 1); h.writeInt32LE(cz, 5)
-      parts.push(h, buf)
-    }
+    const keys = [...this.chunks.keys()]; const bufs = [...this.chunks.values()]
+    return (function * () {
+      const len = Buffer.alloc(4); len.writeUInt32LE(head.length); yield Buffer.concat([Buffer.from('WMAP2'), len, head])
+      for (let i = 0; i < keys.length; i += 4000) {
+        const parts = []
+        for (let j = i; j < keys.length && j < i + 4000; j++) {
+          const [d, rest] = keys[j].split(':'); const [cx, cz] = rest.split(',').map(Number)
+          const h = Buffer.alloc(9); h[0] = Number(d); h.writeInt32LE(cx, 1); h.writeInt32LE(cz, 5)
+          parts.push(h, bufs[j])
+        }
+        yield Buffer.concat(parts)
+      }
+    })()
+  }
+
+  // written here and now (at exit); packed at gzip's usual level (9 took 8× as long for a file 3% smaller)
+  save () {
+    if (!this.dirty && !this.saving) return false
     fs.mkdirSync(path.dirname(this.file), { recursive: true })
     const tmp = `${this.file}.tmp`
-    fs.writeFileSync(tmp, zlib.gzipSync(Buffer.concat(parts), { level: 9 }))
+    fs.writeFileSync(tmp, zlib.gzipSync(Buffer.concat([...this.pieces()])))
     fs.renameSync(tmp, this.file) // (never a half-written file)
-    this.dirty = false
+    this.dirty = false; this.saves++
+    return true
+  }
+
+  // the periodic save: packed while everything else goes on — a big map in one go stops the program for seconds
+  async saveLater () {
+    if (!this.dirty || this.saving) return false
+    const pieces = this.pieces(); const saves = this.saves; const tmp = `${this.file}.later.tmp`
+    this.dirty = false; this.saving = true
+    try {
+      await fs.promises.mkdir(path.dirname(this.file), { recursive: true })
+      await pipeline(Readable.from(pieces), zlib.createGzip(), fs.createWriteStream(tmp))
+      if (saves === this.saves) fs.renameSync(tmp, this.file)
+      else fs.rmSync(tmp, { force: true }) // (save() ran meanwhile: its file is the newer one)
+    } catch (err) {
+      this.dirty = true
+      await fs.promises.rm(tmp, { force: true }).catch(() => {})
+      throw err
+    } finally { this.saving = false }
     return true
   }
 
@@ -271,6 +307,40 @@ class WorldMap {
     if (pi === NONE) return null
     if (h === SOLID && dimIndex(dimName) === ROAD) return { name: this.palette[pi] || '?', y: ROAD_Y, solid: true }
     return { name: this.palette[pi] || '?', y: h - 64 }
+  }
+
+  // the map's 3D terrain: which tiles to draw round (fx, fz) → [[s, tx, tz], …], fine near it and coarser further off
+  // (a tile is split in four while the point is within half its width), only where something was seen
+  terrainTiles (dimName, fx, fz) {
+    const d = dimIndex(dimName); const out = []
+    const walk = (s, tx, tz) => {
+      const size = TILE * s; const x0 = tx * size; const z0 = tz * size
+      if (!this.covered.has(`${d}:${s}:${tx},${tz}`)) return
+      const far = Math.hypot(Math.max(x0 - fx, 0, fx - x0 - size), Math.max(z0 - fz, 0, fz - z0 - size))
+      if (s === 1 || far >= size / 2) { out.push([s, tx, tz]); return }
+      for (const dx of [0, 1]) for (const dz of [0, 1]) walk(s / 2, tx * 2 + dx, tz * 2 + dz)
+    }
+    const top = SCALES[SCALES.length - 1]
+    for (const k of this.covered) { const [kd, ks, at] = k.split(':'); if (Number(kd) === d && Number(ks) === top) walk(top, ...at.split(',').map(Number)) }
+    return out
+  }
+
+  // the heights under one tile, for the 3D terrain: n×n bytes (n 256 at one block a pixel, else 128 — every other
+  // pixel), each the top block's y + 64 (1…255), 0 where nothing was seen; null when we know nothing there
+  heightTile (dimName, s, tx, tz) {
+    const d = dimIndex(dimName); s = SCALES.includes(s) ? s : 1
+    const n = s === 1 ? TILE : TILE / 2; const step = TILE * s / n
+    const out = Buffer.alloc(n * n); let any = false
+    for (let j = 0; j < n; j++) {
+      for (let i = 0; i < n; i++) {
+        const x = tx * TILE * s + i * step; const z = tz * TILE * s + j * step
+        const c = this.chunks.get(`${d}:${x >> 4},${z >> 4}`); if (!c) continue
+        const k = ((z & 15) << 4) | (x & 15)
+        if (colIndex(c, k) === NONE) continue
+        out[j * n + i] = Math.max(1, colHeight(c, k)); any = true
+      }
+    }
+    return any ? out : null
   }
 
   // a 256×256 PNG of the area x = tx·256·s …, z = tz·256·s … (s blocks per pixel); null when we know nothing there.
@@ -374,7 +444,7 @@ function summarizeSlice (world, cx, cz, isAir) {
   return any ? { d: ROAD, x: cx, z: cz, p: names, b: out.toString('base64') } : null
 }
 
-// GET …/api/worldmap/meta and …/api/worldmap/tile?world=&dim=&s=&x=&z= — maps: key → WorldMap; current: the asking
+// GET …/api/worldmap/meta, …/tile and …/height?world=&dim=&s=&x=&z=, …/terrain?world=&dim=&x=&z= — maps: key → WorldMap; current: the asking
 // bot's world key (the page's default); extra: more for meta (the bots' positions)
 function handleRequest (url, res, { maps, current, extra = {} }) {
   const send = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(obj)) }
@@ -393,6 +463,20 @@ function handleRequest (url, res, { maps, current, extra = {} }) {
     const x = Number(url.searchParams.get('x')); const z = Number(url.searchParams.get('z'))
     if (!m || !Number.isFinite(x) || !Number.isFinite(z)) return send(404, { error: '그 자리를 몰라요' })
     return send(200, { x: Math.floor(x), z: Math.floor(z), block: m.blockAt(url.searchParams.get('dim') || 'overworld', x, z) })
+  }
+  if (url.pathname.endsWith('/worldmap/terrain')) {
+    const m = maps.get(url.searchParams.get('world') || current)
+    const x = Number(url.searchParams.get('x')); const z = Number(url.searchParams.get('z'))
+    if (!m || !Number.isFinite(x) || !Number.isFinite(z)) return send(200, { tiles: [] })
+    return send(200, { tiles: m.terrainTiles(url.searchParams.get('dim') || 'overworld', x, z) })
+  }
+  if (url.pathname.endsWith('/worldmap/height')) {
+    const m = maps.get(url.searchParams.get('world') || current)
+    const s = Number(url.searchParams.get('s')) || 1; const tx = Math.floor(Number(url.searchParams.get('x'))); const tz = Math.floor(Number(url.searchParams.get('z')))
+    if (!m || !Number.isFinite(tx) || !Number.isFinite(tz)) { res.writeHead(404); return res.end() }
+    const h = m.heightTile(url.searchParams.get('dim') || 'overworld', s, tx, tz)
+    if (!h) { res.writeHead(204, { 'cache-control': 'no-store' }); return res.end() }
+    res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-encoding': 'gzip', 'cache-control': url.searchParams.get('e') ? 'private, max-age=86400' : 'no-store' }); return res.end(zlib.gzipSync(h))
   }
   if (url.pathname.endsWith('/worldmap/tile')) {
     const m = maps.get(url.searchParams.get('world') || current)

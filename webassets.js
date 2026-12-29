@@ -204,6 +204,7 @@ function serveAsset (rest, res) {
   if (!root) { res.writeHead(404); res.end('minecraft-assets is not installed'); return true }
   let m = /^\/item\/([a-z0-9_:.-]+)\.png$/i.exec(rest)
   if (m) return send(itemTexture(m[1]))
+  if (/^\/(model|bedrock)\//.test(rest)) { require('./models').serve(rest, res); return true } // (the 3D view's shapes)
   // …/mc/tex/v1.21.4/<path>: from that version only (a mob's classic texture, whose face we know where to find —
   // the newest ones remodelled some animals)
   m = /^\/tex\/(?:v(\d+(?:\.\d+)*)\/)?(.+)$/.exec(rest)

@@ -64,7 +64,7 @@ module.exports = function install (bot) {
   // container_open event moves us here — waiting for its slots) → moving (one stack at a time) → finishChest().
   // state.chestTask stays the job's data (T): the task table, the web page and the road read it.
   function startChestJob (t, { parent = null } = {}) {
-    const T = { ...t, phase: 'walk', startedAt: Date.now(), at: Date.now(), walks: 0, opens: 0, fails: 0, put: {}, took: {}, skip: new Set() }
+    const T = { ...t, phase: 'walk', startedAt: Date.now(), at: Date.now(), walks: 0, opens: 0, fails: 0, put: {}, took: {}, skip: new Set(), putSlots: new Map((t.c.putSlots || []).map(i => [i, bot.state.inventory[i]?.name])) }
     bot.state.chestTask = T
     bot.brain.start(new ChestJob(T), { parent: bot.brain.canParent(parent) ? parent : null })
     return T
@@ -150,7 +150,7 @@ module.exports = function install (bot) {
     // put in
     for (let i = 0; i < 36; i++) {
       const it = inv[i]
-      if (!it || T.skip.has(`inv:${i}`) || !(T.c.put.some(k => itemMatches(it.name, k)) || T.c.putSlots?.includes(i))) continue
+      if (!it || T.skip.has(`inv:${i}`) || !(T.c.put.some(k => itemMatches(it.name, k)) || T.putSlots.get(i) === it.name)) continue // (still what it was when we set off: a milk had moved into a bucket's slot, live 2026-12-28)
       const r = room(box, it, boxRange)
       if (!r) { T.full = true; break }
       return { from: 'inv', slot: i, to: r.i, n: Math.min(it.count, r.space), name: it.name }
@@ -167,7 +167,10 @@ module.exports = function install (bot) {
         if (!it || T.skip.has(`chest:${j}`) || !itemMatches(it.name, k) || tired(it)) continue
         if (k.startsWith('_') && !goodEnough(k, it.name)) continue // '_helmet': iron or better; '_sword'/'_pickaxe': diamond or better
         const r = room(inv, it, invRange)
-        if (!r) { T.invFull = true; break }
+        if (!r) { // (the bag full and the chest too: straight for something we're leaving here — live 2026-12-28, ten empty buckets, no milk)
+          const i = [...T.putSlots.keys()].find(q => inv[q] && inv[q].name === T.putSlots.get(q)); if (i != null && it.count <= want - have) return { from: 'chest', slot: j, to: i, n: it.count, name: it.name, swap: true }
+          T.invFull = true; break
+        }
         return { from: 'chest', slot: j, to: r.i, n: Math.min(want - have, it.count, r.space), name: it.name }
       }
     }
@@ -183,7 +186,7 @@ module.exports = function install (bot) {
     const id = bot.state.nextRequestId; bot.state.nextRequestId -= 2
     const source = { slot_type: mv.from === 'inv' ? invSide(mv.slot) : boxSide, slot: mv.slot, stack_id: srcArr[mv.slot]?.raw?.stack_id ?? 0 }
     const destination = { slot_type: mv.from === 'inv' ? boxSide : invSide(mv.to), slot: mv.to, stack_id: dstArr[mv.to]?.raw?.stack_id ?? 0 }
-    const request = { request_id: id, actions: [{ type_id: 'place', legacy_type_id: 1, count: mv.n, source, destination }], custom_names: [], cause: 'chat_public' }
+    const request = { request_id: id, actions: [mv.swap ? { type_id: 'swap', legacy_type_id: 2, source, destination } : { type_id: 'place', legacy_type_id: 1, count: mv.n, source, destination }], custom_names: [], cause: 'chat_public' }
     mv.item = srcArr[mv.slot] ? { ...srcArr[mv.slot] } : null // (the server may empty the source slot before it answers)
     const entry = { chest: true, mv, method: bot.data.dropMethod === 'auth' ? 'auth' : 'packet', request }
     T.pending = { id, at: Date.now(), mv }
@@ -204,12 +207,16 @@ module.exports = function install (bot) {
       return
     }
     T.fails = 0
+    if (mv.from === 'inv') T.putSlots.delete(mv.slot) // (that slot's done: what we take out next may land in it)
     const srcArr = mv.from === 'inv' ? bot.state.inventory : box; const dstArr = mv.from === 'inv' ? box : bot.state.inventory
     // live: the chest's slot update ("now empty") came before this answer, so the item is taken from what we sent
     const src = srcArr[mv.slot] || mv.item
-    if (dstArr[mv.to]) dstArr[mv.to] = { ...dstArr[mv.to], count: dstArr[mv.to].count + mv.n }
+    if (mv.swap) {
+      const back = dstArr[mv.to]; dstArr[mv.to] = src; srcArr[mv.slot] = back || null; T.putSlots.delete(mv.to)
+      if (back) T.put[back.name] = (T.put[back.name] || 0) + back.count
+    } else if (dstArr[mv.to]) dstArr[mv.to] = { ...dstArr[mv.to], count: dstArr[mv.to].count + mv.n }
     else if (src) dstArr[mv.to] = { ...src, count: mv.n, raw: { ...src.raw, count: mv.n } }
-    if (srcArr[mv.slot]) srcArr[mv.slot] = src.count - mv.n > 0 ? { ...src, count: src.count - mv.n, raw: { ...src.raw, count: src.count - mv.n } } : null
+    if (!mv.swap && srcArr[mv.slot]) srcArr[mv.slot] = src.count - mv.n > 0 ? { ...src, count: src.count - mv.n, raw: { ...src.raw, count: src.count - mv.n } } : null
     // the stack ids the server gave the changed slots (needed for the next request on them)
     for (const c of r.containers || []) {
       const arr = ['container', 'barrel', 'shulker'].includes(c.slot_type?.container_id) ? box : bot.state.inventory

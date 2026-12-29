@@ -13,12 +13,16 @@ const bedrockAuth = require('bedrock-protocol/src/client/auth')
 const { title: xboxTitle } = require('bedrock-protocol/src/client/xboxSession')
 const { XboxClient } = require('prismarine-xbox-services')
 const { World, isAirLike } = require('./world')
+const zlib = require('zlib')
+const { voxelSections, beacons } = require('./voxels') // (the web page's 3D view)
 const RoadMap = require('./worldmap') // (the nether road's blocks: a setting; the page's live map shows the road too)
 const { ROAD_Y } = RoadMap
 const { Brain, Tracked, Job, Phases } = require('./brain')
 const { Pathfinder } = require('./pathfinder')
 const { WebGuard, Tunnel, sendJson: sendJsonTo, readJson, guardRequest, webSetup } = require('./webguard')
 const Skin = require('./skin')
+const BdsSignal = require('./bdssignal')
+BdsSignal.install()
 const { CONFIG_KEYS, cleanConfig } = require('./configkeys')
 const WebAssets = require('./webassets')
 const { XboxAccount } = require('./xboxaccount')
@@ -68,6 +72,11 @@ async function waitForNonce (authflow, sessionName, client, timeoutMs = 15000) {
   }
   return null
 }
+
+// The NetherNet client broadcasts a LAN discovery request every 2 s for its whole life, even when it connects through
+// online/HTTP signalling and never uses LAN. A BDS 1.26.71 with a nethernet-id set crashed on them (its "NetherNet LAN"
+// thread, live 2026-12-24). The bot never joins by LAN discovery, so it sends none.
+require('nethernet').Client.prototype.sendDiscoveryRequest = function () {}
 
 const ROOT = __dirname
 // Several bots (manager.js): each bot runs as its own process with its own folder (BOT_HOME = bots/<name>/) for
@@ -236,6 +245,7 @@ const MOB_KO = new Map(MOB_CATALOG.map(([id, ko]) => [id, ko]))
 const HOSTILE_IDS = MOB_CATALOG.filter(m => m[2]).map(m => m[0])
 // entities that aren't creatures (left off the web map's mob markers)
 const NOT_A_MOB = /arrow|trident|snowball|egg$|fireball|xp_orb|experience|potion|pearl|firework|wind_charge|^item|tnt|falling_block|boat|minecart|armor_stand|painting|lightning|area_effect|fishing_hook|leash_knot|shulker_bullet|dragon_fireball|eye_of_ender/
+const HORSE_TYPES = /^(horse|donkey|mule|skeleton_horse|zombie_horse)$/ // (they have a jump strength; the map shows their numbers)
 // animals and other mobs not in the alert list (for logs and chat)
 const OTHER_MOB_KO = { cow: '소', pig: '돼지', sheep: '양', chicken: '닭', rabbit: '토끼', mooshroom: '무시룸', horse: '말', donkey: '당나귀', mule: '노새',
   camel: '낙타', strider: '스트라이더', villager_v2: '주민', villager: '주민', cat: '고양이', parrot: '앵무새', fox: '여우', squid: '오징어', glow_squid: '발광 오징어',
@@ -356,7 +366,9 @@ if (!Number.isFinite(data.settings.combat.huntBelow)) data.settings.combat.huntB
 if (!['melee', 'ranged'].includes(data.settings.combat.style)) data.settings.combat.style = 'melee' // preferred fighting style
 if (!Number.isFinite(data.settings.combat.range)) data.settings.combat.range = 4 // only mobs this close are dealt with (asked for: never gone after)
 if (!Number.isFinite(data.settings.combat.huntRadius)) data.settings.combat.huntRadius = 32 // !hunt: round the spot it was given
-if (!['tunnel', 'bunker'].includes(data.settings.combat.witherTactic)) data.settings.combat.witherTactic = 'tunnel' // !combat wither: how we shelter from a wither
+delete data.settings.combat.witherTactic; delete data.settings.combat.witherOpen // (how to fight a wither, until 2026-12-28: always in the open now)
+if (!Array.isArray(data.settings.combat.witherChests)) data.settings.combat.witherChests = data.settings.combat.witherChest ? [data.settings.combat.witherChest] : [] // (one name until 2026-12-28)
+delete data.settings.combat.witherChest
 if (data.settings.combat.shieldHit === undefined) data.settings.combat.shieldHit = true // keep the shield up while hitting (live: 3 hits instead of 5 against 12 mobs, the hits still land)
 if (data.settings.combat.shield === undefined) data.settings.combat.shield = true // hold a shield in the left hand and block // hunt animals only with this much food or less
 // going back for our things after dying: on/off and which items count as worth it (parts of item ids; '인챈트' = anything enchanted)
@@ -405,6 +417,16 @@ function updateSettings ({ alertMobs, alertRadius, weatherAlerts, autoEat, biome
       s.combat.style = combat.style
     }
     if (combat.shield !== undefined) s.combat.shield = !!combat.shield
+    if (combat.witherChestAdd !== undefined) { // (one of this world's chests)
+      const real = findChestName(combat.witherChestAdd)
+      if (!real) throw new Error(`'${combat.witherChestAdd}' 상자가 이 월드에 없어요`)
+      if (!s.combat.witherChests.includes(real)) s.combat.witherChests.push(real)
+    }
+    if (combat.witherChestDel !== undefined) { // (gone from this world, or another world's: can go too)
+      const t = String(combat.witherChestDel).toLowerCase(); const left = s.combat.witherChests.filter(n => n.toLowerCase() !== t)
+      if (left.length === s.combat.witherChests.length) throw new Error(`'${combat.witherChestDel}' 상자는 위더 보급 상자가 아니에요`)
+      s.combat.witherChests = left
+    }
     if (combat.huntBelow !== undefined) {
       const n = Number(combat.huntBelow)
       if (!Number.isFinite(n) || n < 0 || n > 256) throw new Error('사냥 기준 음식 개수는 0~256 이어야 해요')
@@ -525,7 +547,7 @@ function armorLabel (id) {
   const m = /^([a-z]+)_(helmet|chestplate|leggings|boots|sword|axe|pickaxe|shovel|hoe)$/.exec(id || '')
   return m && ARMOR_KO_MAT[m[1]] ? `${ARMOR_KO_MAT[m[1]]} ${ARMOR_KO_PIECE[m[2]]}` : null
 }
-const ITEM_KO = { shears: '가위', bow: '활', arrow: '화살', shield: '방패', crossbow: '쇠뇌', carrot_on_a_stick: '당근 낚싯대', warped_fungus_on_a_stick: '뒤틀린 균 낚싯대', saddle: '안장', leather: '가죽', feather: '깃털', wool: '양털', white_wool: '흰색 양털', rabbit_hide: '토끼 가죽', rotten_flesh: '썩은 살점', bone: '뼈', arrow: '화살', gunpowder: '화약', string: '실', spider_eye: '거미 눈', diamond: '다이아몬드', emerald: '에메랄드', iron_ingot: '철 주괴', gold_ingot: '금 주괴', dirt: '흙', cobblestone: '조약돌', egg: '달걀', wheat_seeds: '밀 씨앗', torch: '횃불', stick: '막대기', coal: '석탄', oak_planks: '참나무 판자', oak_log: '참나무 원목' }
+const ITEM_KO = { fishing_rod: '낚싯대', waterlily: '수련잎', name_tag: '이름표', nautilus_shell: '앵무조개 껍데기', tripwire_hook: '철사 덫 갈고리', lily_pad: '수련잎', enchanted_book: '마법이 부여된 책', glass_bottle: '유리병', ink_sac: '먹물 주머니', leather_boots: '가죽 부츠', potion: '물약', bowl: '그릇', shears: '가위', bow: '활', arrow: '화살', shield: '방패', crossbow: '쇠뇌', carrot_on_a_stick: '당근 낚싯대', warped_fungus_on_a_stick: '뒤틀린 균 낚싯대', saddle: '안장', leather: '가죽', feather: '깃털', wool: '양털', white_wool: '흰색 양털', rabbit_hide: '토끼 가죽', rotten_flesh: '썩은 살점', bone: '뼈', arrow: '화살', gunpowder: '화약', string: '실', spider_eye: '거미 눈', diamond: '다이아몬드', emerald: '에메랄드', iron_ingot: '철 주괴', gold_ingot: '금 주괴', dirt: '흙', cobblestone: '조약돌', egg: '달걀', wheat_seeds: '밀 씨앗', torch: '횃불', stick: '막대기', coal: '석탄', oak_planks: '참나무 판자', oak_log: '참나무 원목' }
 const itemLabel = id => FOOD.get(id)?.ko || armorLabel(id) || ITEM_KO[id] || (/(^|_)bed$/.test(id || '') ? '침대' : id)
 // Korean words for common blocks → search term for World.matchNames (which matches every id containing it)
 const BLOCK_ALIASES = {
@@ -558,8 +580,16 @@ function cleanPos (pos) {
 }
 // Managed: places belong to the world and are shared by every bot in it (the manager keeps them).
 const worldKeyOf = (host, world) => `${String(host || '?').toLowerCase()}|${String(world || '?').toLowerCase()}`
+// What we changed in a list all the world's bots share, against what the manager last had from us or gave us: only that
+// goes to it (the whole list from two bots at the same moment, and the later one wiped out what the other had just added)
+const synced = {} // { places | chests: { name: json } }
+const noteSynced = (what, list) => { synced[what] = Object.fromEntries(Object.entries(list).map(([n, v]) => [n, JSON.stringify(v)])) }
+function sharedDiff (what, list) {
+  const was = synced[what] || {}; const set = Object.fromEntries(Object.entries(list).filter(([n, v]) => was[n] !== JSON.stringify(v))); const del = Object.keys(was).filter(n => !(n in list))
+  noteSynced(what, list); return { set, del }
+}
 function placesChanged () {
-  if (MANAGED && shared.worldKey) ipcSend({ t: 'placesSet', worldKey: shared.worldKey, places: data.bookmarks })
+  if (MANAGED && shared.worldKey) ipcSend({ t: 'placesSet', worldKey: shared.worldKey, places: data.bookmarks, ...sharedDiff('places', data.bookmarks) })
 }
 // Find a saved place by name, ignoring case and extra spaces.
 function findPlaceName (text) {
@@ -620,11 +650,18 @@ function chestsChanged () {
   data.chestsVersion++
   if (shared.worldKey) data.chestWorlds[shared.worldKey] = data.chests
   saveData()
-  if (MANAGED && shared.worldKey) ipcSend({ t: 'chestsSet', worldKey: shared.worldKey, chests: data.chests })
+  if (MANAGED && shared.worldKey) ipcSend({ t: 'chestsSet', worldKey: shared.worldKey, chests: data.chests, ...sharedDiff('chests', data.chests) })
 }
 function findChestName (text) {
   const t = String(text || '').trim().replace(/\s+/g, ' ').toLowerCase()
   return Object.keys(data.chests).find(n => n.toLowerCase() === t) || null
+}
+// a wither supply chest was given another name (here, or by another bot): ours still, by where it is
+function followWitherChests (before) {
+  data.settings.combat.witherChests = [...new Set(data.settings.combat.witherChests.map(name => {
+    const c = before[name]; if (!c || data.chests[name]) return name
+    return Object.keys(data.chests).find(n => { const o = data.chests[n]; return o.x === c.x && o.y === c.y && o.z === c.z && (o.dim || 'overworld') === (c.dim || 'overworld') }) || name
+  }))]
 }
 const chestsReady = () => { if (!shared.worldKey) throw new Error('월드에 들어간 뒤에 상자를 정할 수 있어요 (상자는 월드마다 따로예요)') }
 const chests = {
@@ -660,8 +697,8 @@ const chests = {
     if (newName.length > 30) throw new Error('상자 이름은 30자까지 돼요')
     const clash = findChestName(newName)
     if (clash && clash !== real) throw new Error(`'${clash}' 이름의 상자가 벌써 있어요`)
-    const c = data.chests[real]; delete data.chests[real]; data.chests[newName] = c
-    chestsChanged()
+    const before = { ...data.chests }; const c = data.chests[real]; delete data.chests[real]; data.chests[newName] = c
+    followWitherChests(before); chestsChanged()
     log('info', `상자 이름 변경 (${by}): ${real} → ${newName}`)
     return { from: real, to: newName }
   },
@@ -782,8 +819,8 @@ function connectBot (host, by) {
   const wasOffline = shared.offline
   shared.offline = false
   if (data.offline) { delete data.offline; saveData() }
-  const sameWorld = shared.connected && (!target || (shared.host || '').toLowerCase() === target.toLowerCase())
-  if (sameWorld) return `이미 ${shared.host} 님의 월드에 있어요`
+  const sameWorld = shared.connected && (BdsSignal.isServerAddress(target) ? shared.address === target : !shared.address && (!target || (shared.host || '').toLowerCase() === target.toLowerCase()))
+  if (sameWorld) return shared.address ? `이미 ${shared.address} 서버에 있어요` : `이미 ${shared.host} 님의 월드에 있어요`
   if (current || shared.client) { // in (or joining) another world: leave it, then join the chosen one
     shared.switchNow = true
     if (current) current.leave('다른 월드로 옮겨요'); else { try { shared.client.close() } catch {} }
@@ -848,6 +885,8 @@ async function start () {
     get cancelTasks () { return cancelTasks },
     get canSeeBlock () { return canSeeBlock },
     get canSeeMob () { return canSeeMob },
+    get clearLine () { return clearLine },
+    get clearShot () { return clearShot },
     get checkArmor () { return checkArmor },
     get ChestJob () { return ChestJob },
     get chests () { return chests },
@@ -922,6 +961,10 @@ async function start () {
     get MANAGED () { return MANAGED },
     get MELEE_TARGETS () { return MELEE_TARGETS },
     get mobLabel () { return mobLabel },
+    get lull () { return lull },
+    get resupplyAfterDeath () { return resupplyAfterDeath }, // (test/chest-test.js)
+    get mobOnUs () { return mobOnUs },
+    get skullComing () { return skullComing },
     get moveSummary () { return moveSummary },
     get multiBotHelp () { return multiBotHelp },
     get myName () { return myName },
@@ -985,6 +1028,7 @@ async function start () {
     get startRide () { return startRide },
     get startRoute () { return startRoute },
     get startSleep () { return startSleep },
+    get fishCommand () { return fishCommand },
     get startSuicide () { return startSuicide },
     get startTradeRun () { return startTradeRun },
     get state () { return state },
@@ -993,15 +1037,18 @@ async function start () {
     get stopRoad () { return stopRoad },
     get suicidePlan () { return suicidePlan },
     get takeBoat () { return takeBoat },
+    get surfaceFeet () { return surfaceFeet },
     get teleportTo () { return teleportTo },
     get toFeet () { return toFeet },
     get toolLeft () { return toolLeft },
     get tradeLook () { return tradeLook },
     get tradeSettings () { return tradeSettings },
     get trappedHere () { return trappedHere },
+    get startEscape () { return startEscape },
     get travelDim () { return travelDim },
     get TravelJob () { return TravelJob },
     get updateSettings () { return updateSettings },
+    get witherReady () { return witherReady },
     get useItemData () { return useItemData },
     get wake () { return wake },
     get walkableArea () { return walkableArea },
@@ -1017,7 +1064,7 @@ async function start () {
   reconnectTimer = null
   if (shared.offline || shuttingDown) return
   shared.status = 'connecting'
-  log('info', '친구 월드에 접속 시도 중...')
+  log('info', BdsSignal.isServerAddress(targetHost()) ? `서버 ${targetHost()} 에 접속 시도 중...` : '친구 월드에 접속 시도 중...')
 
   // Log in first (no deadline), so the Xbox lookups' 15s timeout never includes typing the code.
   // Tokens are cached in auth-cache/, so this only asks once.
@@ -1063,8 +1110,29 @@ async function start () {
     },
     skipPing: true
   }
+  const serverAddress = BdsSignal.isServerAddress(targetHost()) ? targetHost() : null
+  shared.address = serverAddress
+  if (serverAddress) { // a server's address (a Bedrock Dedicated Server, e.g. the world the manager hosts): straight there
+    delete clientOptions.world
+    let info
+    try { info = await BdsSignal.probe(serverAddress) } catch (err) {
+      log('error', `${serverAddress} 서버에 닿지 않아요: ${err.message}`)
+      if (!shared.offline) { shared.status = 'waiting'; reconnectTimer = setTimeout(start, (config.reconnectDelaySec || 15) * 1000) }
+      return
+    }
+    if (shared.offline || shuttingDown) { shared.status = 'offline'; return }
+    shared.world = info.level || null
+    shared.host = info.name || serverAddress
+    const version = proto12670.pickVersion(info.version)
+    if (version) clientOptions.version = version
+    log('info', `서버 ${serverAddress} (${shared.host} / ${shared.world || '?'} / ${info.version || '?'}, ${info.players ?? '?'}/${info.maxPlayers ?? '?'}명), 프로토콜 버전: ${version || '기본값'}`)
+    clientOptions.transport = 'nethernet'
+    clientOptions.nethernet = { networkId: '1', signalling: 'services', _signallingProtocol: 'http', _signallingHost: serverAddress }
+    joinedWorld()
+  }
   if (data.skin) clientOptions.skinData = { ...(clientOptions.skinData || {}), ...Skin.loginSkin(data.skin) } // (our own skin, set on the web page)
   const client = bedrock.createClient(clientOptions)
+  client.on('packet_violation_warning', p => log('warn', `서버가 잘못된 패킷이래요: ${JSON.stringify(p, (k, v) => typeof v === 'bigint' ? String(v) : v).slice(0, 300)}`))
   shared.client = client
 
   const state = {
@@ -1149,7 +1217,9 @@ async function start () {
     // how fast it's going (blocks per second; for dodging wither skulls): from the last two positions
     const now = Date.now()
     const last = e.posAt || e.seenAddAt // (the first move: from where it appeared)
-    if (last && now - last > 20 && now - last < 1000) { const dt = (now - last) / 1000; e.vel = { x: ((x ?? e.pos.x) - e.pos.x) / dt, y: ((y ?? e.pos.y) - e.pos.y) / dt, z: ((z ?? e.pos.z) - e.pos.z) / dt } }
+    if (e.pos0 && now - e.at0 > 120) { const dt = (now - e.at0) / 1000; e.vel = { x: ((x ?? e.pos.x) - e.pos0.x) / dt, y: ((y ?? e.pos.y) - e.pos0.y) / dt, z: ((z ?? e.pos.z) - e.pos0.z) / dt } } else if (e.pos0 && e.vel) { /* (the server's own, until we've seen it fly a while) */ } else if (last && now - last > 20 && now - last < 1000) { const dt = (now - last) / 1000; e.vel = { x: ((x ?? e.pos.x) - e.pos.x) / dt, y: ((y ?? e.pos.y) - e.pos.y) / dt, z: ((z ?? e.pos.z) - e.pos.z) / dt } }
+    // a wither charging (below half it does so by the clock: tasks/combat.js clockMove)
+    if (/wither$/.test(e.type || '') && e.vel && now - (e.dashAt || 0) > 2000 && Math.hypot(e.vel.x, e.vel.y, e.vel.z) > 27) { e.dashAt = now; e.volley = 0; if (state.boss?.half) log('boss', `위더 돌진 (${dist3d(e.pos, state.me.pos).toFixed(0)}블록)`) }
     e.posAt = now
     if (x !== undefined) e.pos.x = x
     if (y !== undefined) e.pos.y = y
@@ -1324,7 +1394,8 @@ async function start () {
     if (String(p.runtime_entity_id) !== state.me.runtimeId) { // a mob's health (the wither's: which phase it's in)
       const mob = state.mobs.get(String(p.runtime_entity_id))
       const h = mob && (p.attributes || []).find(a => a.name === 'minecraft:health')
-      if (h) { mob.health = h.current; mob.maxHealth = h.max; if (/wither$/.test(mob.type) && Date.now() - (mob.hpLogAt || 0) > 1000) { mob.hpLogAt = Date.now(); log('boss', `위더 체력 ${h.current}/${h.max}`) } }
+      if (h) { if (mob.health != null && h.current < mob.health) mob.hurtAt = Date.now(); mob.health = h.current; mob.maxHealth = h.max; if (/wither$/.test(mob.type) && Date.now() - (mob.hpLogAt || 0) > 1000) { mob.hpLogAt = Date.now(); log('boss', `위더 체력 ${h.current}/${h.max}`) } }
+      noteMobAttrs(mob, p.attributes)
       return
     }
     for (const a of p.attributes || []) {
@@ -1333,6 +1404,7 @@ async function start () {
         state.me.health = a.current; state.me.maxHealth = a.max
         if (a.current <= 0) onDeath(); else if (state.dead && state.respawnRequestedAt) onAlive()
       }
+      if (a.name === 'minecraft:absorption') { state.me.absorption = a.current }
       if (a.name === 'minecraft:player.hunger') { state.me.hunger = a.current; onHungerChanged() }
     }
   })
@@ -1520,7 +1592,14 @@ async function start () {
     if (state.recover && state.deathLoot) state.deathLoot.onRecover = true // (died going back for our things: see startRecover)
     state.dead = true
     state.deadSince = Date.now()
-    state.witherFight = null // (a wither shelter back where we died is no use)
+    const wh = state.witherHunt || (Date.now() - (state.witherLeft?.lastSeen || 0) < 1500 ? state.witherLeft : null) // (left a moment ago: the bag emptied as we died)
+    state.witherDied = wh && Date.now() - wh.lastSeen < 15000 && state.me.pos ? { pos: wh.lastPos, dim: state.world?.dimension, at: Date.now() } : state.witherDied
+    // a wither right where we respawn: 44 deaths in 8 minutes, each within seconds of the last (live 2026-12-28). Dead we're
+    // no target and lose nothing more: back a minute later, one more minute each time (5 at most)
+    state.campedDeaths = Date.now() - (state.aliveAt || 0) < 45000 && state.me.pos && [...state.mobs.values()].some(m => shortName(m.type) === 'wither' && dist3d(m.pos, state.me.pos) < 64) ? (state.campedDeaths || 0) + 1 : 0
+    state.respawnHold = state.campedDeaths ? Date.now() + Math.min(5, state.campedDeaths) * 60000 : 0
+    if (state.respawnHold) notify(`살아나자마자 근처의 위더에게 또 죽었어요. ${Math.min(5, state.campedDeaths)}분 뒤에 살아날게요`)
+    state.witherFight = null
     state.respawnTries = 0
     state.eat = null
     gotoTarget = null // follow and stay continue after respawn
@@ -1542,7 +1621,7 @@ async function start () {
     log('info', `봇이 죽었어요${cause ? ` (${cause})` : ''}. 리스폰을 기다려요`)
   }
   function requestRespawn () {
-    if (!state.me.runtimeId) return
+    if (!state.me.runtimeId || Date.now() < (state.respawnHold || 0)) return
     const rid = BigInt(state.me.runtimeId)
     const zero = { x: 0, y: 0, z: 0 }
     client.queue('player_action', { runtime_entity_id: rid, action: 'respawn', position: zero, result_position: zero, face: -1 })
@@ -1560,6 +1639,8 @@ async function start () {
     notify('다시 살아났어요!')
     setTimeout(() => { // give the spawn area's chunks a moment to arrive
       if (state.dead || !state.me.pos) return
+      state.respawnAt = { ...toFeet(state.me.pos), dim: state.world.dimension }
+      if (resupplyAfterDeath()) return // (in a wither fight, with a supply chest: a new kit first — bare-handed to our things, it's waiting there)
       const ej = state.explore?.dead ? state.explore.job : null // (exploring, waiting for us to come back)
       // died working on the nether road with nothing left to work or fight with: the supply chests first, then back
       // for our things (asked for) — the road's own loop does the supplying and starts the recovery after it
@@ -1583,6 +1664,12 @@ async function start () {
     log('death', text)
     discordOut('alert', escapeMd(text))
   }
+  // where we come back after dying (our bed, else the world's spawn): the server says so on joining and when a bed is used
+  client.on('set_spawn_position', p => {
+    const q = p.player_position; if (p.spawn_type !== 'player' || !q || Math.abs(q.x) > 3e7 || Math.abs(q.z) > 3e7) return // (none: the lowest number there is)
+    state.respawnAt = { x: q.x, y: q.y, z: q.z, dim: DIMS[Number(p.dimension)] || 'overworld' }
+    log('info', `리스폰 위치: ${q.x}, ${q.y}, ${q.z} (${state.respawnAt.dim})`)
+  })
   client.on('respawn', p => {
     if (p.state === 0) { // searching for a spawn point: we're dead (or logged in while dead)
       onDeath()
@@ -1621,13 +1708,14 @@ async function start () {
     if ((p.layer || 0) === 0 && state.me.pos) blockPlacedNear(p.position) // (someone walling us in: step away)
   })
   client.on('update_subchunk_blocks', p => world.handleUpdateSubchunkBlocks(p))
+  client.on('block_entity_data', p => world.handleBlockEntity(p))
   client.on('network_chunk_publisher_update', p => world.handlePublisherUpdate(p))
   client.on('biome_definition_list', p => { try { world.handleBiomeDefinitions(p) } catch (err) { log('warn', `바이옴 목록 해석 실패: ${err.message}`) } })
 
   // ---- packets: players & mobs ----
   client.on('add_player', p => {
     const id = String(p.runtime_id)
-    state.entities.set(id, { name: p.username, pos: { ...p.position } })
+    state.entities.set(id, { name: p.username, pos: { ...p.position }, yaw: p.yaw || 0 })
     state.names.set(p.username.toLowerCase(), id)
     if (p.unique_id !== undefined) state.uniqueToRuntime.set(String(p.unique_id), id)
   })
@@ -1644,8 +1732,14 @@ async function start () {
   })
   client.on('add_entity', p => {
     const id = String(p.runtime_id)
-    state.mobs.set(id, { type: p.entity_type, pos: { ...p.position }, uid: String(p.unique_id), seenAddAt: Date.now() })
+    state.mobs.set(id, { type: p.entity_type, pos: { ...p.position }, uid: String(p.unique_id), seenAddAt: Date.now(), yaw: p.yaw })
+    fishHookAdded(id, p)
+    // things that fly straight (wither skulls, fireballs): where it set off, for its speed over the whole way — from one
+    // packet to the next the timing jitters (skulls coming at us were taken for misses, and not stepped from)
+    if (/wither_skull/.test(p.entity_type)) for (const w of state.mobs.values()) if (/wither$/.test(w.type || '') && w.pos && dist3d(w.pos, p.position) < 5) { if (Date.now() - (w.skullAt || 0) > 2000) { w.volley = (w.volley || 0) + 1; w.inVolley = 0 } w.inVolley = (w.inVolley || 0) + 1; w.volleyOut = /dangerous/.test(p.entity_type) && w.inVolley >= 3; /* (its first half: a blue one ends it — now and then one begins it too) */ w.skullAt = Date.now(); if (/dangerous/.test(p.entity_type)) { w.blueAt = w.skullAt; w.blacks = 0 } else w.blacks = (w.blacks || 0) + 1 } // (when it last fired one; the blue one ends a volley, after three black)
+    if (/skull|fireball/.test(p.entity_type)) { const e = state.mobs.get(id); e.pos0 = { ...p.position }; e.at0 = Date.now(); const v = p.velocity; if (v && Math.hypot(v.x, v.y, v.z) > 0.05) e.vel = { x: v.x * 20, y: v.y * 20, z: v.z * 20 } }
     noteMobProps(state.mobs.get(id), p.properties)
+    noteMobAttrs(state.mobs.get(id), p.attributes)
     if (/wither(?!_skeleton)/.test(p.entity_type) && state.me.pos) log('boss', `나타남: ${p.entity_type} (${fmt(p.position)}, ${dist3d(p.position, state.me.pos).toFixed(1)}블록)`) // (the wither and its skulls)
     noteMobData(state.mobs.get(id), p.metadata)
     noteMobOrigin(state.mobs.get(id))
@@ -1659,6 +1753,7 @@ async function start () {
   client.on('entity_event', p => { // e.g. hurt_animation when our hit on a boat counted
     const id = String(p.runtime_entity_id)
     if (p.event_id === 'arm_swing') noteSwing(id)
+    if (p.event_id.startsWith('fish_hook')) fishEvent(id, p.event_id)
     if (p.event_id === 'hurt_animation' && state.mobs.has(id)) onMobHurt(id)
     if (p.event_id === 'death_animation' && state.mobs.has(id)) state.mobs.get(id).diedAt = Date.now() // (a watched mob gone: it died)
     if (isBoatType(state.mobs.get(id)?.type) && state.me.pos && dist3d(state.mobs.get(id).pos, state.me.pos) < 8) log('boat', `보트 반응: ${p.event_id}`)
@@ -1668,6 +1763,7 @@ async function start () {
     const id = String(p.runtime_id)
     if (id === state.me.runtimeId) { serverSetPos(p.position, 'move'); return } // server teleported / corrected us
     setPos(id, p.position.x, p.position.y, p.position.z)
+    const e = state.entities.get(id); if (e && Number.isFinite(p.yaw)) e.yaw = p.yaw
   })
   client.on('move_entity', p => {
     const id = String(p.runtime_entity_id)
@@ -1698,7 +1794,7 @@ async function start () {
     // a big correction while walking: we weren't where we thought (that's how we slip off edges). Stand still a
     // moment and plan again from where the server says we are
     if (kind === 'correction' && off >= 1.5 && (gotoTarget || followTarget) && !state.place) {
-      state.nav = null; state.holdUntil = Date.now() + 500
+      state.nav = null; state.holdUntil = Date.now() + (state.boss ? 100 : 500) // (a wither's blasts throw us about: on at once)
     }
     // small corrections are normal while walking (server physics vs our estimate); only log big jumps
     if (off >= 2 && Date.now() - state.moveDiag.lastLogAt > 3000) {
@@ -1736,7 +1832,15 @@ async function start () {
     for (const r of records) {
       if (r.type === 'add' && r.username) {
         // their face for the web map (8×8 PNG out of the skin; only the face is kept)
-        try { const f = WebAssets.faceFromSkin(r.skin_data?.skin_data || r.skin_data); if (f) { state.skins = state.skins || new Map(); state.skins.set(r.username.toLowerCase(), f) } } catch {}
+        try {
+          const sk = r.skin_data?.skin_data || r.skin_data
+          const f = WebAssets.faceFromSkin(sk)
+          if (f) {
+            state.skins = state.skins || new Map(); state.skins.set(r.username.toLowerCase(), f)
+            // (the whole skin, for the 3D view's players — only the standard layouts)
+            if ([64, 128].includes(sk.width) && [32, 64, 128].includes(sk.height)) { state.skinsFull = state.skinsFull || new Map(); state.skinsFull.set(r.username.toLowerCase(), WebAssets.encodePng(sk.width, sk.height, sk.data)) }
+          }
+        } catch {}
         const isNew = !state.online.has(r.uuid)
         state.online.set(r.uuid, r.username)
         if (isNew && r.username !== myName()) {
@@ -1885,6 +1989,16 @@ async function start () {
       mob.props[name] = d?.enum && Number.isInteger(e.value) ? d.enum[e.value] ?? e.value : d?.type === 2 ? !!e.value : e.value
     }
   }
+  // a horse's (donkey's, mule's) speed and jump, as the server sends them: add_entity has `value`, update_attributes `current`
+  function noteMobAttrs (mob, attrs) {
+    if (!mob || !HORSE_TYPES.test(shortName(mob.type))) return
+    for (const a of attrs || []) {
+      const v = a.current ?? a.value
+      if (a.name === 'minecraft:movement') mob.moveSpeed = v
+      if (a.name === 'minecraft:horse.jump_strength') mob.jumpStrength = v
+      if (a.name === 'minecraft:health' && mob.health == null) { mob.health = v; mob.maxHealth = a.max }
+    }
+  }
   function noteMobVariantSeen (mob) { // (one log line per kind and variant combination: what the server really sends)
     const k = `${shortName(mob.type)} v=${mob.variant ?? '-'} m=${mob.markVariant ?? '-'}${mob.color != null ? ` c=${mob.color}` : ''} ${JSON.stringify(mob.props || {})} → ${mobVariant(mob)?.ko || '-'}`
     state.variantsSeen = state.variantsSeen || new Set()
@@ -1900,6 +2014,7 @@ async function start () {
       if (m.key === 'variant') mob.variant = Number(m.value) // (a villager's profession)
       if (m.key === 'mark_variant') mob.markVariant = Number(m.value)
       if (m.key === 'color') mob.color = Number(m.value) // (a sheep's wool)
+      if (m.key === 'lead_holder_eid') mob.leadHolder = String(m.value) // (the unique id of who holds its lead; -1: nobody)
       if (m.key === 'boundingbox_width' && Number(m.value) > 0) mob.width = Number(m.value) // (slimes, magma cubes: their size)
       if (m.key === 'boundingbox_height' && Number(m.value) > 0) mob.height = Number(m.value)
       if (m.key === 'owner_eid') mob.owned = m.value !== undefined && String(m.value) !== '-1' && String(m.value) !== '0'
@@ -2041,7 +2156,7 @@ async function start () {
   state.roam = null // { anchor, nextAt }
   function combatOn () { return !!data.settings.combat?.enabled }
 
-  const { arrowCount, bowSlot, closeInvScreen, finishOffhand, finishWeaponMove, fireballTick, guardRange, guardTick, hasBow, hasShieldOff, hitEntity, holdWeapon, hopTick, huntOrderText, huntRadius, onMobGone, onMobHurt, shieldTick, startHuntOrder } = require('./tasks/combat')(bot)
+  const { arrowCount, bowSlot, closeInvScreen, finishOffhand, finishWeaponMove, fireballTick, guardRange, guardTick, hasBow, hasShieldOff, hitEntity, holdWeapon, hopTick, huntOrderText, huntRadius, lull, mobOnUs, onMobGone, onMobHurt, resupplyAfterDeath, shieldTick, skullComing, startHuntOrder, strafeTick, witherReady } = require('./tasks/combat')(bot)
 
   const { RecoverJob, lootText, noteDeathLoot, noteValuables, recoverDied, startRecover } = require('./tasks/recover')(bot)
 
@@ -2079,13 +2194,13 @@ async function start () {
 
   const { nextToWalkable, onBedMessage, onSleepingFlag, startSleep, wake, walkableArea } = require('./tasks/sleep')(bot)
 
-  const { aimAt, airBubbles, airText, biomeOf, checkBiomes, checkFlee, checkStuck, closeDoorsBehind, endGoto, handleDoor, navigate, noteDoorsWeAreIn, startGoto, underWaterByServer, watchAir } = require('./core/movement')(bot)
+  const { aimAt, airBubbles, airText, biomeOf, checkBiomes, checkFlee, checkStuck, closeDoorsBehind, endGoto, handleDoor, navigate, noteDoorsWeAreIn, startGoto, underWaterByServer, watchAir, waterWayOut } = require('./core/movement')(bot)
 
-  const { DIRS4, FACE_DIRS, NATURAL, bestToolFor, blockInfo, canSeeBlock, canSeeMob, checkDig, checkPlace, clickBlock, digBlock, digFace, digSec, digTick, feetCell, findVisible, placeAt, placeTick, placeUnderFeet, placeableSlot, selectSlot, toolLeft } = require('./core/blocks')(bot)
+  const { DIRS4, FACE_DIRS, NATURAL, bestToolFor, blockInfo, canSeeBlock, canSeeMob, checkDig, checkPlace, clearLine, clearShot, clickBlock, digBlock, digFace, digSec, digTick, feetCell, findVisible, placeAt, placeTick, placeUnderFeet, placeableSlot, selectSlot, toolLeft } = require('./core/blocks')(bot)
 
   const { boatSlot, boatTick, cantSteer, checkBoatTrip, isBoatType, leaveBoat, maybeBoatTrip, mountTick, onBoatAdded, onEntityLink, rideLabel, rideTick, startBoatRide, startRide, takeBoat } = require('./tasks/boat')(bot)
 
-  const { escapeMoveTick, escapeThenResume, trappedHere, idleTrapCheck, blockPlacedNear } = require('./tasks/escape')(bot)
+  const { escapeMoveTick, escapeThenResume, trappedHere, startEscape, idleTrapCheck, blockPlacedNear } = require('./tasks/escape')(bot)
 
   const { TravelJob, nearestPortal, onDimensionArrived, otherDim, sendStillInput, stepInTick, travelDim, walkOnto } = require('./tasks/portal')(bot)
 
@@ -2094,15 +2209,16 @@ async function start () {
   const { deadlyDrop, startSuicide, suicidePlan, suicideTick } = require('./tasks/suicide')(bot)
   const { PROFS, craftCommand, finishTradeRequest, listVillagers, startTradeRun, tradeLook, tradeSchedule, tradeSettings } = require('./tasks/trade')(bot)
   const { mapTick, worldMapRequest } = require('./tasks/mapper')(bot)
+  const { fishCommand, fishStatus, fishHookAdded, fishEvent } = require('./tasks/fish')(bot)
 
   // a new order / !stop: what each task does is in its row of the task table (brain.track, near busyOtherwise)
   function cancelTasks () {
     brain.cancelAll()
     state.lowHpExplore = null
-    state.witherHunt = null; state.witherFight = null // (no more looking for a wither that flew off; our shelter's forgotten)
+    state.witherHunt = null; state.witherFight = null // (no more looking for a wither that flew off)
   }
 
-  const { ExploreJob, parseStops, startExplore, startRoute, teleportTo } = require('./tasks/explore')(bot)
+  const { ExploreJob, parseStops, startExplore, startRoute, surfaceFeet, teleportTo } = require('./tasks/explore')(bot)
 
   const { handleCommand } = require('./core/commands')(bot)
   const { everyCmd, planCmd, planStatus, planText, planTick, planWeb, stopPlan } = require('./tasks/plan')(bot)
@@ -2333,6 +2449,10 @@ async function start () {
       if (state.eat.authUse) { useTx = state.eat.authUse; state.eat.authUse = null; inputs.push('item_interact') }
     }
     if (state.dead) { state.dig = null; state.place = null }
+    // a creeper close by: run away from it first (whatever we were doing carries on afterwards) — a step aside under way
+    // stops: both at once walked twice in one tick
+    const flee = !state.dead && !state.sleeping ? checkFlee() : null
+    if (flee) state.stepIn = null
     // the body: the first BODY row that wants it (digging, getting out of a pit, …) — walking waits
     const out = { forward: false, blockActions: undefined, placeJump: false }
     const owner = BODY.find(b => b.wants())
@@ -2352,10 +2472,12 @@ async function start () {
     }
     if (blockActions && nowDig) state.minedAt = { pos: { ...nowDig.pos }, face: nowDig.face }
     if (state.dead) state.minedAt = null
+    // head stuck in a block over the water (no air by the server, our own eyes out above it): out from under it first, whatever
+    // else we're after — walking, every path fails from there (live 2026-12-27: 95 s in a village's path, drowned)
+    const clipped = me.breathing === false && Date.now() - (me.airLostAt || 0) > 3000 && state.suicide?.phase !== 'drown' && (f => state.pf?.isWater(f.x, f.y, f.z) && !state.pf.isWater(f.x, Math.floor(me.pos.y), f.z) && [f.y + 1, Math.floor(me.pos.y)].some(y => blockInfo(f.x, y, f.z)?.solid))({ x: Math.floor(me.pos.x), y: Math.floor(toFeet(me.pos).y + 0.05), z: Math.floor(me.pos.z) })
+    if (clipped) target = null
     if (state.holdUntil > Date.now()) target = null // just corrected by the server: re-plan before walking on
-    // a creeper close by: run away from it first (whatever we were doing carries on afterwards)
-    const flee = !state.dead && !state.sleeping ? checkFlee() : null
-    if (flee) { target = { pos: { x: flee.x, y: me.pos.y, z: flee.z } }; stopDistance = 1 }
+    if (flee && !forward) { target = { pos: { x: flee.x, y: me.pos.y, z: flee.z } }; stopDistance = 1 }
 
     if (target && dist2d(me.pos, target.pos) > stopDistance && state.tick % 200n === 0n) {
       const d = state.moveDiag
@@ -2489,23 +2611,45 @@ async function start () {
     runEvery(TASK_TICKS)
     if (state.tick % 20n === 5n) checkStuck(!!(target && (aim || climb || navInfo)) && !state.eat, !!(gotoTarget || followTarget) && !state.dead) // (not target: it's null for a moment after a pull-back)
     if (!aim) {
-      if (state.sprinting && !(state.stepIn?.quick && forward)) { inputs.push('stop_sprinting'); state.sprinting = false }
+      if (state.sprinting && !(state.stepIn?.quick && forward) && !state.strafing?.run) { inputs.push('stop_sprinting'); state.sprinting = false }
       if (state.swimming) { inputs.push('stop_swimming'); state.swimming = false }
       // standing still in deep water, or on the bottom with our head under: keep paddling up so we don't drown
       const fy = Math.floor(toFeet(me.pos).y + 0.05); const bx = Math.floor(me.pos.x); const bz = Math.floor(me.pos.z)
       const deep = state.pf?.isWater(bx, fy, bz) && state.pf.isWater(bx, fy - 1, bz)
       const headUnder = state.pf?.isWater(bx, Math.floor(me.pos.y), bz)
-      if (!climb && state.suicide?.phase !== 'drown' && (deep || headUnder || underWaterByServer())) inputs.push('jump_down', 'jumping', 'want_up')
+      if (!climb && state.suicide?.phase !== 'drown' && (deep || headUnder || underWaterByServer())) {
+        inputs.push('jump_down', 'jumping', 'want_up')
+        // and up we go: the server takes the position we send — paddling without rising kept us on the bottom (live
+        // 2026-12-25: a pond in a wither crater, 100 s at the same spot, drowned)
+        const above = state.pf?.isWater(bx, Math.floor(me.pos.y), bz) && !blockInfo(bx, Math.floor(me.pos.y) + 1, bz)?.solid
+        if (above) me.pos = { ...me.pos, y: me.pos.y + 0.1 }
+        else if ((headUnder || clipped) && !forward) { // rock over us: along the water to where it's open, one block at a time
+          const out = waterWayOut()
+          if (out) {
+            const to = (a, b) => a + Math.max(-0.1, Math.min(0.1, b - a))
+            const c = out.x === bx && out.z === bz ? { x: bx + 0.5, z: bz + 0.5 } : { x: out.x + 0.5, z: out.z + 0.5 }
+            const y = out.y + EYE_HEIGHT; const level = Math.abs(me.pos.y - y) < 0.25 // (level with the opening first, or our head is in the rock)
+            if (!level && Math.hypot(c.x - me.pos.x, c.z - me.pos.z) > 0.05 && out.x === bx && out.z === bz) me.pos = { x: to(me.pos.x, c.x), y: me.pos.y, z: to(me.pos.z, c.z) }
+            else me.pos = level ? { x: to(me.pos.x, c.x), y: me.pos.y, z: to(me.pos.z, c.z) } : { ...me.pos, y: to(me.pos.y, y) }
+            me.yaw = yawTo(me.pos, c); move = { x: 0, z: 1 }; inputs.push('up')
+          }
+        }
+      }
     }
     if (placeJump) inputs.push('jump_down', 'jumping', 'want_up', ...(placeJump === 'start' ? ['start_jumping'] : []))
     if (forward) { move = { x: 0, z: 1 }; inputs.push('up') }
+    // (drawing the bow or drinking with a wither after us: sideways meanwhile)
+    const slide = !owner && !flee && !clipped && !state.dead && !target && !aim && !(state.holdUntil > Date.now()) ? strafeTick(inputs) : (state.strafing = null)
+    if (slide?.side) { move = { x: slide.side, z: 0 }; inputs.push(slide.side > 0 ? 'left' : 'right') }
+    if (slide?.run) { move = { x: 0, z: 1 }; if (!state.sprinting) inputs.push('start_sprinting'); inputs.push('up', 'sprint_down', 'sprinting'); state.sprinting = true }
+    state.sentRot = { yaw: me.yaw, pitch: me.pitch } // (which way the server has us facing: bowStep lets go only once the aim is there)
     client.queue('player_auth_input', {
       pitch: me.pitch,
       yaw: me.yaw,
       position: me.pos,
       move_vector: move,
       head_yaw: me.yaw,
-      input_data: inputs,
+      input_data: [...new Set(inputs)], // (each once: BDS answers a doubled one with packet_violation_warning and drops us 0.5 s later, live 2026-12-24)
       input_mode: 'mouse',
       play_mode: 'normal',
       interaction_model: 'crosshair',
@@ -2553,6 +2697,26 @@ async function start () {
     return { gone, kept, outside }
   }
   // ---- what the terminal, reminders and web page use ----
+  // a mob / our own numbers as the page is told them (the map and the 3D view)
+  const mobView = m => { const t = shortName(m.type); const v = mobVariant(m); return { ...horseStats(m), u: m.uid, type: t, ko: v?.ko || MOB_KO.get(t) || OTHER_MOB_KO[t] || t, ...(v?.key != null ? { variant: v.key } : {}), ...(v?.biome ? { biome: v.biome } : {}), kind: HOSTILE_IDS.includes(t) ? 'hostile' : MOB_KO.has(t) ? 'neutral' : 'animal', named: !!m.named, ...(t === 'wither' && m.health != null ? { hp: Math.round(m.health), maxHp: Math.round(m.maxHealth || 600) } : {}) } }
+  // (the map's horse box) speed in blocks a second, jump height in blocks — the usual conversions (from Java's horse: Bedrock's may differ a little)
+  const horseStats = m => {
+    if (!HORSE_TYPES.test(shortName(m.type)) || (m.moveSpeed == null && m.jumpStrength == null)) return {}
+    const j = m.jumpStrength
+    return { horse: { ...(m.moveSpeed != null ? { speed: +(m.moveSpeed * 42.16).toFixed(2) } : {}), ...(j != null ? { jump: +(-0.1817584952 * j ** 3 + 3.689713992 * j ** 2 + 2.128599134 * j - 0.343930367).toFixed(2) } : {}), ...(m.health != null ? { hp: Math.round(m.health), maxHp: Math.round(m.maxHealth || m.health) } : {}) } }
+  }
+  // the world's time and the sky where we stand (rain falls as snow in the cold, not at all in the dry): the maps' clock
+  const skyNow = () => {
+    if (state.time == null) return {}
+    let sky = state.weather.thunder ? 'thunder' : state.weather.rain ? 'rain' : 'clear'
+    if (sky !== 'clear') {
+      const b = state.world?.registry?.biomesByName?.[biomeOf(state.me.pos)?.name]
+      if (b?.has_precipitation === false) sky = 'cloudy'
+      else if (b && b.temperature < 0.15) sky = 'snow'
+    }
+    return { time: Math.floor(state.time), sky }
+  }
+  const myNumbers = () => ({ ...skyNow(), yaw: state.me.yaw || 0, health: state.me.health ?? null, maxHealth: state.me.maxHealth ?? 20, hunger: state.me.hunger ?? null, air: airBubbles(), effects: [...(state.me.effects || new Map())].filter(([, e]) => e.until > Date.now()).map(([id]) => id), name: myName() })
   const api = {
     nearestChest: () => (state.me.pos ? nearestChest(6) : null),
     nearestPortal: () => nearestPortal(8),
@@ -2562,7 +2726,7 @@ async function start () {
     watchSay,
     runCommand,
     handleCommand,
-    planStatus,
+    planStatus, witherReady,
     planWeb,
     name: () => myName(),
     blockAt: (x, y, z) => state.world.blockAt(x, y, z),
@@ -2571,6 +2735,7 @@ async function start () {
     // feet; -1 = terrain we don't have. Plus who and what is around, the way we're walking, places, chests, the road.
     worldMapRequest: (url, res) => worldMapRequest(url, res), // (tasks/mapper.js)
     faceOf: name => state.skins?.get(String(name || '').toLowerCase()) || null, // (a player's face from their skin)
+    skinOf: name => state.skinsFull?.get(String(name || '').toLowerCase()) || null,
     // terrain false: who and what is around only (the page's map zoomed out — the ground comes from the world map)
     mapView: (radius = 32, terrain = true) => {
       const me = state.me.pos; const w = state.world
@@ -2624,11 +2789,11 @@ async function start () {
       const D = data.road
       return {
         r, center: { x: bx, z: bz }, dimension: dim, palette, cells: terrain ? cells : [], heights: terrain ? heights : [], roadCells: road,
-        me: { ...at(me), y: fy, yaw: state.me.yaw || 0, health: state.me.health ?? null, maxHealth: state.me.maxHealth ?? 20, hunger: state.me.hunger ?? null, air: airBubbles(), name: myName() }, // (the map tab's table: every bot's numbers)
-        players: [...state.entities.values()].filter(e => near(e.pos)).map(e => ({ name: e.name, ...at(e.pos) })),
-        mobs: [...state.mobs.values()].filter(m => near(m.pos) && !NOT_A_MOB.test(shortName(m.type))).map(m => { const t = shortName(m.type); const v = mobVariant(m); return { u: m.uid, type: t, ko: v?.ko || MOB_KO.get(t) || OTHER_MOB_KO[t] || t, ...(v?.key != null ? { variant: v.key } : {}), ...(v?.biome ? { biome: v.biome } : {}), kind: HOSTILE_IDS.includes(t) ? 'hostile' : MOB_KO.has(t) ? 'neutral' : 'animal', named: !!m.named, ...at(m.pos), y: Math.floor(m.pos.y + 1e-6), ...spawnOf(m) } }),
+        me: { ...at(me), y: fy, ...myNumbers() }, // (the map tab's table: every bot's numbers)
+        players: [...state.entities.values()].filter(e => near(e.pos)).map(e => ({ name: e.name, ...at(e.pos), y: Math.floor(e.pos.y - EYE_HEIGHT + 0.05), ...(e.yaw ? { yaw: e.yaw } : {}) })),
+        mobs: [...state.mobs.values()].filter(m => near(m.pos) && !NOT_A_MOB.test(shortName(m.type))).map(m => ({ ...mobView(m), ...at(m.pos), y: Math.floor(m.pos.y + 1e-6), ...spawnOf(m) })),
         spawn: spawnCount(), // (몹 한도 세기: every mob we see, each by its unique id — the manager adds the bots up)
-        items: [...state.droppedItems.values()].filter(it => near(it.pos)).slice(0, 100).map(it => ({ u: it.uid, id: it.name, name: itemLabel(it.name), count: it.count, ...at(it.pos) })),
+        items: [...state.droppedItems.values()].filter(it => near(it.pos)).slice(0, 100).map(it => ({ u: it.uid, id: it.name, name: itemLabel(it.name), count: it.count, ...at(it.pos), y: +it.pos.y.toFixed(2) })),
         path: state.nav?.path ? state.nav.path.slice(state.nav.i || 0, (state.nav.i || 0) + 300).map(p => ({ x: p.x + 0.5, z: p.z + 0.5 })) : [],
         goto: gotoTarget ? { x: gotoTarget.x, z: gotoTarget.z } : null,
         stay: sameDim(stayHere()) ? stayHere() : null,
@@ -2638,6 +2803,51 @@ async function start () {
         places: Object.entries(data.bookmarks || {}).filter(([, p]) => p && Number.isFinite(p.x) && sameDim(p) && near(p)).map(([name, p]) => ({ name, ...at(p), ...(p.portal ? { portal: true } : {}) })),
         road: D && roadHere() && dim === 'nether' ? { axis: D.axis, dir: D.dir, sx: D.sx, sz: D.sz, lat: D.lat, len: D.len, done: D.done, dug: D.dug ?? D.done } : null,
         doing: idleText(brain.describe())
+      }
+    },
+    // the 3D view (status.html, the map's 3D side), its slow half: the blocks you could see round us (r ≤ 128 across; up
+    // and down half that, 16…48; voxels.js — only the sections the page doesn't have) and the beacons' beams
+    voxels: async (radius, have) => {
+      const r = Math.max(8, Math.min(128, Math.round(Number(radius)) || 24))
+      const me = state.me.pos
+      if (!me || !state.world || !state.spawned) return null
+      const fy = Math.floor(toFeet(me).y + 0.05)
+      const head = { dimension: state.world.dimension || 'overworld', me: { x: +me.x.toFixed(2), y: fy, z: +me.z.toFixed(2) } }
+      const blocks = await voxelSections(state.world, Math.floor(me.x), fy, Math.floor(me.z), r, Math.max(16, Math.min(48, Math.round(r / 2))), have)
+      if (!state.world || !state.spawned) return null // (that took a while, in slices)
+      return `${JSON.stringify({ ...head, beacons: beacons(state.world) }).slice(0, -1)},${blocks}}`
+    },
+    // … its fast half (asked up to ten times a second): who and what is round us, where exactly, and our numbers
+    entities3d: radius => {
+      const me = state.me.pos
+      if (!me || !state.world || !state.spawned) return null
+      const r = Math.max(8, Math.min(160, Math.round(Number(radius)) || 24))
+      const near = p => p && Math.abs(p.x - me.x) <= r + 1 && Math.abs(p.z - me.z) <= r + 1
+      const at = (p, down = 0) => ({ x: +p.x.toFixed(2), y: +(p.y - down).toFixed(2), z: +p.z.toFixed(2) })
+      const all = new Map([...state.mobs.values()].map(m => [m.uid, m]))
+      // (a zombie villager's clothes too: the map names only villagers by theirs; a slime's size)
+      const extra = m => shortName(m.type) === 'zombie_villager_v2' ? { variant: VARIANT_OF.villager_v2[m.variant], biome: VILLAGER_BIOMES[m.markVariant] } : /slime|magma_cube/.test(m.type) && m.width ? { size: m.width } : {}
+      const near3 = [...state.mobs.values()].filter(m => near(m.pos))
+      const mobs = near3.filter(m => !NOT_A_MOB.test(shortName(m.type))).map(m => ({ ...mobView(m), ...extra(m), ...at(m.pos), yaw: m.yaw || 0, ...(m.baby ? { baby: true } : {}) }))
+      const things = near3.filter(m => NOT_A_MOB.test(shortName(m.type))).slice(0, 200).map(m => ({ u: m.uid, type: shortName(m.type), ...at(m.pos), yaw: m.yaw || 0 }))
+      // what we wear and hold (item names), how we hold our head and arms
+      const armor = state.windows?.armor || []
+      const gear = Object.fromEntries(Object.entries({ head: armor[0], chest: armor[1], legs: armor[2], feet: armor[3], hand: state.inventory[state.selectedSlot ?? 0], off: state.windows?.offhand?.[0] }).filter(([, it]) => it).map(([k, it]) => [k, it.name]))
+      const act = Object.entries({ swing: Date.now() - (state.swungAt || 0) < 600, bow: !!state.bow, shield: !!state.shieldUp, eat: !!state.eat }).filter(([, on]) => on).map(([k]) => k)
+      const self = { ...at(toFeet(me)), ...myNumbers(), pitch: Math.round(state.me.pitch || 0), gear, act }
+      // leads: from the led mob's neck to whoever holds it (a knot on a fence, a player, us, another mob)
+      const neck = m => [m.pos.x, m.pos.y + (m.height || 1) * 0.7, m.pos.z]
+      const holder = uid => {
+        const m = all.get(uid); if (m) return /leash_knot/.test(m.type) ? [m.pos.x, m.pos.y + 0.4, m.pos.z] : neck(m)
+        if (uid === String(state.me.uniqueId)) return [self.x, self.y + 1, self.z]
+        const e = state.entities.get(state.uniqueToRuntime.get(uid)); return e ? [e.pos.x, e.pos.y - EYE_HEIGHT + 1, e.pos.z] : null
+      }
+      const leads = [...state.mobs.values()].filter(m => m.leadHolder && m.leadHolder !== '-1' && m.leashed !== false && near(m.pos))
+        .map(m => { const h = holder(m.leadHolder); return h && { u: m.uid, p: [...neck(m), ...h].map(n => +n.toFixed(2)) } }).filter(Boolean)
+      return {
+        dimension: state.world.dimension || 'overworld', me: self, mobs, things, leads,
+        players: [...state.entities.values()].filter(e => near(e.pos)).map(e => ({ name: e.name, ...at(e.pos, EYE_HEIGHT), yaw: e.yaw || 0 })),
+        items: [...state.droppedItems.values()].filter(it => near(it.pos)).slice(0, 100).map(it => ({ u: it.uid, id: it.name, ...at(it.pos) }))
       }
     },
     dimension: () => state.world.dimension,
@@ -2694,7 +2904,8 @@ async function start () {
       dead: !!state.dead,
       biome: biomeOf(state.me.pos),
       sleeping: !!state.sleeping,
-      combat: (() => { const w = bestWeapon(); const h = state.hunt && state.mobs.get(state.hunt.id); return { weapon: w ? itemLabel(w.it.name) : null, canFight: !!(w && w.tier >= 4) || hasBow(), bow: bowSlot() >= 0, arrows: arrowCount(), shield: hasShieldOff() ? 'offhand' : state.inventory.some(it => it?.name === 'shield') ? 'inventory' : null, shieldUp: !!state.shieldUp, drawing: !!state.bow, target: h ? { kind: state.hunt.kind, mob: mobLabel(shortName(h.type)), hits: state.hunt.hits } : null, food: foodCount() } })(),
+      fish: fishStatus(),
+      combat: (() => { const w = bestWeapon(); const h = state.hunt && state.mobs.get(state.hunt.id); const n = id => state.inventory.reduce((a, it) => a + (it?.name === id ? it.count : 0), 0); const B = state.boss; const wm = B && state.mobs.get(B.id); return { milk: n('milk_bucket'), apples: n('golden_apple'), wither: wm ? { health: wm.health ?? null, max: wm.maxHealth ?? null, distance: Math.round(B.d), alone: !!B.alone, supply: !!state.chestTask?.wither } : null, weapon: w ? itemLabel(w.it.name) : null, canFight: !!(w && w.tier >= 4) || hasBow(), bow: bowSlot() >= 0, arrows: arrowCount(), shield: hasShieldOff() ? 'offhand' : state.inventory.some(it => it?.name === 'shield') ? 'inventory' : null, shieldUp: !!state.shieldUp, drawing: !!state.bow, target: h ? { kind: state.hunt.kind, mob: mobLabel(shortName(h.type)), hits: state.hunt.hits } : null, food: foodCount() } })(),
       recovering: state.recover ? { pos: state.recover.pos, items: lootText(state.recover.items), phase: state.recover.phase } : null,
       riding: state.boat?.riding && state.boat.kind ? rideLabel(state.boat) : null,
       bedTask: state.bedTask ? state.bedTask.phase : null,
@@ -2796,7 +3007,7 @@ function terminalLine (line, reply) {
 }
 
 // ---------- terminal-only commands (also while not in a world) ----------
-// !worlds, !connect [번호|친구 이름|auto], !disconnect, !webpass <비밀번호>|off, !tunnel on|off
+// !worlds, !connect [번호|친구 이름|auto], !disconnect, !webpass <비밀번호>|off, !tunnel on|off, !webapp <GitHub 저장소>|off
 function globalCommand (line, reply) {
   const [cmd, ...args] = line.split(/\s+/)
   const arg = args.join(' ')
@@ -2828,8 +3039,9 @@ function globalCommand (line, reply) {
       return true
     case 'webpass':
     case 'tunnel':
+    case 'webapp':
       if (!guard) { reply('웹 페이지가 꺼져 있어요 (config webPort)'); return true }
-      try { reply(cmd === 'webpass' ? webpassCommand(arg) : tunnelCommand(args)) } catch (err) { reply(err.message) }
+      try { reply(cmd === 'webpass' ? webpassCommand(arg) : cmd === 'webapp' ? webappCommand(arg) : tunnelCommand(args)) } catch (err) { reply(err.message) }
       return true
   }
   return false
@@ -2862,7 +3074,7 @@ function onDiscordMessage ({ author, content }) {
       if (t?.state === 'on' && t.url) return discordOut('reply', `🌐 웹 페이지 주소: ${t.url} (비밀번호로 로그인)`) // unescaped: keep the link clickable
       return reply(`지금은 외부 접속 주소가 없어요 (터널 ${t?.state === 'starting' ? '켜는 중' : '꺼짐'})`)
     }
-    if (['webpass', 'tunnel', 'discord'].includes(cmd)) return reply('이 명령어는 봇을 켠 PC 의 터미널에서만 돼요')
+    if (['webpass', 'tunnel', 'webapp', 'discord'].includes(cmd)) return reply('이 명령어는 봇을 켠 PC 의 터미널에서만 돼요')
     if (!current) {
       const st = { connecting: '접속하는 중', waiting: '재접속 기다리는 중', offline: '접속 끊음' }[shared.status] || shared.status
       return reply(`봇이 지금 월드에 없어요 (${st}). ${PREFIX}worlds 로 목록을 보고 ${PREFIX}connect 로 접속할 수 있어요`)
@@ -2929,6 +3141,7 @@ function joinedWorld () {
   }
   // this world's chests (the manager sends its list in a moment when managed)
   data.chests = data.chestWorlds[shared.worldKey] || {}; data.chestsVersion++
+  delete synced.places; delete synced.chests // (another world's)
   if (!MANAGED) return
   // the first time, the places this bot saved before (one bot, one data.json) become the world's places
   const seed = !data.placesSeeded && Object.keys(data.bookmarks || {}).length ? data.bookmarks : null
@@ -2940,9 +3153,10 @@ if (MANAGED) {
     try {
       if (msg?.t === 'siblings') siblings = Array.isArray(msg.list) ? msg.list : []
       else if (msg?.t === 'places' && msg.worldKey === shared.worldKey) {
-        data.bookmarks = msg.places || {}; data.placesVersion++; saveData()
+        data.bookmarks = msg.places || {}; noteSynced('places', data.bookmarks); data.placesVersion++; saveData()
       } else if (msg?.t === 'chests' && msg.worldKey === shared.worldKey) {
-        data.chests = msg.chests || {}; data.chestWorlds[shared.worldKey] = data.chests; data.chestsVersion++; saveData()
+        const before = data.chests; data.chests = msg.chests || {}; noteSynced('chests', data.chests); followWitherChests(before)
+        data.chestWorlds[shared.worldKey] = data.chests; data.chestsVersion++; saveData()
       } else if (msg?.t === 'discordIn') onDiscordMessage({ author: String(msg.author || '?'), content: String(msg.content || '') })
       else if (msg?.t === 'console') terminalLine(String(msg.line || ''), text => ipcSend({ t: 'console', id: msg.id, text: String(text) }))
       else if (msg?.t === 'common') { commonSettings = msg.settings || null; applyCommon() }
@@ -2972,13 +3186,13 @@ if (process.env.BOT_TEST) global.__botGlobal = { globalCommand, connectBot, disc
 
 // ---------- web status page ----------
 let guard = null; let tunnel = null
-let tunnelPost, webpassCommand, tunnelCommand // (webSetup in webguard.js)
+let tunnelPost, webpassCommand, tunnelCommand, webappCommand, appLink // (webSetup in webguard.js)
 if (config.webPort !== 0 || MANAGED) {
   // managed: an internal port on this PC only; the manager checks the password and forwards with BOT_WEB_KEY
   const port = MANAGED ? Number(process.env.BOT_WEB_PORT || 0) : config.webPort || 8080
   const host = MANAGED ? '127.0.0.1' : config.webHost || '127.0.0.1'
   const web = webSetup({ port, root: ROOT, cloudflaredPath: config.cloudflaredPath, prefix: PREFIX, log, web: () => data.web, setWeb: v => { data.web = v; saveData() }, announce: t => discordOut('web', t) })
-  ;({ guard, tunnel, tunnelPost, webpassCommand, tunnelCommand } = web)
+  ;({ guard, tunnel, tunnelPost, webpassCommand, tunnelCommand, webappCommand, appLink } = web)
   if (!MANAGED) web.autoStart() // (under the manager this tunnel is never used: the manager has the one tunnel)
   const page = fs.readFileSync(path.join(ROOT, 'status.html'))
   const handler = (req, res) => {
@@ -2995,9 +3209,9 @@ if (config.webPort !== 0 || MANAGED) {
     // the game's textures (item icons, mob textures for their faces): webassets.js
     if (req.url.startsWith('/mc/')) { WebAssets.serveAsset(req.url.split('?')[0].slice(3), res); return }
     // a player's face, cut out of the skin the server sent us for them (player_list)
-    if (req.url.startsWith('/api/face?')) {
+    if (req.url.startsWith('/api/face?') || req.url.startsWith('/api/skin?')) {
       const name = new URL(req.url, 'http://x').searchParams.get('name') || ''
-      const sk = current?.faceOf(name)
+      const sk = req.url.startsWith('/api/face?') ? current?.faceOf(name) : current?.skinOf(name)
       if (!sk) { res.writeHead(404, { 'cache-control': 'no-store' }); return res.end() }
       res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'max-age=300' }); return res.end(sk)
     }
@@ -3010,6 +3224,7 @@ if (config.webPort !== 0 || MANAGED) {
         return { ok: true, replies }
       })
     }
+    if (req.url === '/api/wither-ready' && req.method === 'POST') return readJson(req, res, () => { if (!current?.witherReady) throw new Error('봇이 월드에 없어요'); return { ok: true, list: current.witherReady() } })
     if (req.url === '/api/worlds') {
       return listWorlds(false).then(list => sendJson(200, { worlds: list, target: targetHost() })).catch(err => sendJson(502, { error: `월드 목록을 못 가져왔어요: ${err.message}` }))
     }
@@ -3040,7 +3255,7 @@ if (config.webPort !== 0 || MANAGED) {
         conn: { status: shared.status, offline: shared.offline, target: targetHost() },
         discord: discord.info(),
         account: account.info(),
-        web: { password: guard.hasPassword(), tunnel: tunnel.info(), tunnelAvailable: !!(tunnel.bin || Tunnel.findBin(ROOT, config.cloudflaredPath)), viaTunnel: WebGuard.viaTunnel(req) },
+        web: { password: guard.hasPassword(), tunnel: tunnel.info(), tunnelAvailable: !!(tunnel.bin || Tunnel.findBin(ROOT, config.cloudflaredPath)), viaTunnel: WebGuard.viaTunnel(req), app: appLink?.() },
         world: shared.world,
         host: shared.host,
         since: shared.since,
@@ -3068,6 +3283,19 @@ if (config.webPort !== 0 || MANAGED) {
       const m = current ? current.mapView(Number(q.get('r')) || 32, q.get('t') !== '0') : null
       res.writeHead(m ? 200 : 503, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
       res.end(JSON.stringify(m || { error: '봇이 월드에 없어요' }))
+    } else if (req.url.startsWith('/api/entities3d')) {
+      const d = current?.entities3d(new URL(req.url, 'http://x').searchParams.get('r'))
+      res.writeHead(d ? 200 : 503, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+      res.end(JSON.stringify(d || { error: '봇이 월드에 없어요' }))
+    } else if (req.url.startsWith('/api/voxels')) {
+      const q = new URL(req.url, 'http://x').searchParams
+      const send = (code, body) => {
+        const headers = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }
+        if (body.length < 2000 || !/gzip/.test(req.headers['accept-encoding'] || '')) { res.writeHead(code, headers); return res.end(body) }
+        zlib.gzip(body, (err, packed) => { res.writeHead(code, err ? headers : { ...headers, 'content-encoding': 'gzip' }); res.end(err ? body : packed) })
+      }
+      Promise.resolve(current?.voxels(q.get('r'), q.get('have'))).then(body => body ? send(200, body) : send(503, JSON.stringify({ error: '봇이 월드에 없어요' })))
+        .catch(err => { log('warn', `3D 보기 실패: ${err.message}`); send(500, JSON.stringify({ error: '3D 보기를 만들지 못했어요' })) })
     } else if (req.url.startsWith('/api/block?') || req.url.startsWith('/api/find?')) {
       const q = new URL(req.url, 'http://x').searchParams
       const json = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(obj)) }

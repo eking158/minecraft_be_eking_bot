@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Minecraft 봇</title>
+<link rel="icon" href="icon.png?v=2">
+<link rel="apple-touch-icon" href="icon.png?v=2">
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; min-height: 100vh; display: grid; place-content: center; justify-items: center; gap: 12px; padding: 16px; box-sizing: border-box; text-align: center; font: 16px/1.5 system-ui, sans-serif; }
+  img { width: 96px; height: 96px; image-rendering: pixelated; }
+  p { margin: 0; max-width: 320px; }
+  a, button { font: inherit; }
+</style>
+</head>
+<body>
+<img src="icon.png?v=2" alt="">
+<p id="msg" role="status">주소를 찾는 중…</p>
+<p id="how" hidden>브라우저 메뉴에서 <b>홈 화면에 추가</b>를 누르세요.<br><small>Chrome ⋮ · 삼성 인터넷 ≡ → 현재 페이지 추가 · iPhone 공유 버튼</small></p>
+<button id="now" hidden>지금 열기</button>
+<a id="anyway" hidden>그래도 열어 보기</a>
+<script>
+const msg = document.getElementById('msg'); const how = document.getElementById('how'); const now = document.getElementById('now')
+const bytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))
+// The key is in the link (after #); kept too, in case a home-screen icon drops it. The link as handed out stays on this
+// page, so it can be put on the home screen (moving on at once, the browser would save the tunnel's address of the
+// moment). The address bar then says go.<key>: that is what the icon opens, and it moves on.
+const hash = location.hash.slice(1)
+const setup = hash !== '' && !hash.startsWith('go.')
+let key = hash.replace(/^go\./, '')
+try { if (key) localStorage.setItem('botKey', key); else key = localStorage.getItem('botKey') || '' } catch {}
+
+async function find () {
+  const sealed = await (await fetch('address.json?t=' + Date.now(), { cache: 'no-store' })).json()
+  if (sealed.off) return null
+  const k = await crypto.subtle.importKey('raw', bytes(key), 'AES-GCM', false, ['decrypt'])
+  return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(sealed.iv) }, k, bytes(sealed.data)))
+}
+
+async function go () {
+  if (!key) { msg.textContent = '링크가 잘렸어요. 받은 링크 전체(# 뒤까지)를 열어주세요.'; return }
+  let url
+  try { url = await find() } catch (err) {
+    if (err.name === 'OperationError') { msg.textContent = '예전 링크예요. 새 링크를 받아주세요.'; return }
+    msg.textContent = '주소를 못 읽었어요. 다시 해 볼게요…'; return setTimeout(go, 5000)
+  }
+  if (!url) { msg.textContent = '지금은 외부 접속이 꺼져 있어요.'; return setTimeout(go, 15000) }
+  if (!/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(url)) { msg.textContent = '주소가 이상해요.'; return }
+  const anyway = document.getElementById('anyway'); anyway.href = url; anyway.hidden = false
+  try { await fetch(url + '/', { mode: 'no-cors', cache: 'no-store' }) } catch {
+    msg.textContent = '봇 PC에 연결하는 중… (꺼져 있거나, 새 주소가 퍼지는 중이에요)'; return setTimeout(go, 5000)
+  }
+  location.replace(url + '/')
+}
+if (!setup) go()
+else {
+  history.replaceState(null, '', '#go.' + key)
+  msg.textContent = '먼저 홈 화면에 추가해 주세요.'; how.hidden = now.hidden = false
+  now.onclick = () => { how.hidden = now.hidden = true; msg.textContent = '주소를 찾는 중…'; go() }
+}
+</script>
+</body>
+</html>

@@ -249,6 +249,10 @@
   .chestTile > span:last-child { min-width: 0; display: grid; gap: 2px; }
   .chestTile .cn { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chestTile .cc { font-size: 12px; color: #4f4f4f; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .wfRow { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+  .wfRow > :first-child { flex: 1; min-width: 0; }
+  .wfRow > span:first-child > * { display: block; overflow-wrap: anywhere; }
+  .wfRow button { flex: none; min-width: 34px; }
   .chestIco { flex: none; width: 28px; height: 30px; display: grid; grid-template-rows: 10px 20px; }
   .chestIco i { display: block; background: #8b5a2b url('mc/tex/entity/chest/normal.png') no-repeat; background-size: 128px 128px; image-rendering: pixelated; }
   .chestIco i:first-child { background-position: -28px -28px; } .chestIco i:last-child { background-position: -28px -66px; }
@@ -299,6 +303,9 @@
   body.maponly .grid > section:not(#mapCard):not(#placesCard):not(#portalsCard):not(#chestsCard):not(#commonCard), body.maponly #botTools, body.maponly #stay { display: none !important; }
   body.managed:not(.maponly) #listTabs, body.managed:not(.maponly) #placesCard, body.managed:not(.maponly) #portalsCard, body.managed:not(.maponly) #chestsCard { display: none !important; } /* (under the manager: on the map tab, per world) */
   body.maponly main { max-width: none; }
+  #wsFields { border: 0; margin: 0; padding: 0; min-width: 0; } #wsMax { width: 70px; }
+  #hostFile { max-width: 100%; box-sizing: border-box; } #hostCard label { min-width: 0; max-width: 100%; }
+  body.hostonly .grid > :not(#hostCard), body.hostonly #botTools, body:not(.hostonly) #hostCard { display: none !important; } /* (opening a world: its own tab, /host/) */
   body.maponly #mapCard { grid-column: 1 / -1; }
   body.maponly #map { max-width: min(100%, calc(100vh - 230px)) !important; margin: 0 auto; }
   body.maponly #mapCard .legend { justify-content: center; }
@@ -329,6 +336,18 @@
   .mappick .picksave .sub { color: #d0d0d0; }
   .mappick .pickopens { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; }
   .mappick .pickopen { padding: 3px 8px; }
+</style>
+<script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/" } }</script>
+<style>
+  #v3dBox { position: relative; width: 100%; aspect-ratio: 4 / 3; max-height: 70vh; background: #9cc8f0; border-radius: 8px; overflow: hidden; touch-action: none; }
+  #v3dBox:fullscreen { max-height: none; border-radius: 0; }
+  #v3dBox canvas { display: block; width: 100%; height: 100%; }
+  .maphead .mapMode { margin: 0; }
+  #v3dBox #v3dHud { position: absolute; left: 0; top: 0; pointer-events: none; }
+  #v3dNet { position: absolute; right: 6px; top: 6px; padding: 2px 6px; border-radius: 4px; background: rgba(0,0,0,.45); color: #fff; font-size: 11px; line-height: 1.4; text-align: right; white-space: pre; font-variant-numeric: tabular-nums; pointer-events: none; }
+  #v3dNet:empty { display: none; }
+  @media (max-width: 500px) { #v3dNet { font-size: 9px; right: 3px; top: 3px; } }
+  #mapCard.mode3d .only2d, #mapCard:not(.mode3d) .only3d { display: none !important; }
 </style>
 </head>
 <body>
@@ -366,30 +385,64 @@
       <div class="sub" id="combatLine"></div>
     </section>
 
+    <section class="card" id="fishCard">
+      <h2>낚시</h2>
+      <div id="fishState">–</div>
+      <div class="sub" id="fishCaught"></div>
+      <div style="margin-top:8px">
+        <button type="button" id="fishStart" title="근처 물에 낚싯대를 던지고, 물면 당기고, 다시 던져요 (!fish)">낚시 시작</button>
+        <button type="button" id="fishStop" title="!fish stop">그만</button>
+        <span class="sub" id="fishMsg"></span>
+      </div>
+      <div class="sub">낚싯대를 가진 봇을 물가(8블록 안)에 두고 시작해요. 낚싯대 내구도 5% 이하, 인벤토리 가득, 새 명령이면 멈춰요.</div>
+    </section>
+
+    <section class="card" id="witherCard">
+      <h2>위더 전투</h2>
+      <div id="wfState">–</div>
+      <div class="sub" id="wfKit"></div>
+      <button type="button" id="wfOn" hidden title="전투 모드가 켜져 있어야 위더와 싸워요 (!combat on)" style="margin-top:8px">전투 모드 켜기</button>
+      <div style="margin-top:8px" title="혼자 싸우다 우유·황금 사과·화살이 모자라거나 죽으면 이 상자들에서 챙겨요 (!combat wither chest)">보급 상자</div>
+      <div id="wfChests"></div>
+      <div class="wfRow"><select id="wfChest" aria-label="추가할 보급 상자"></select><button type="button" id="wfAdd" title="고른 상자를 위더 보급 상자로 추가" aria-label="고른 상자를 위더 보급 상자로 추가">+</button></div>
+      <div class="sub" id="wfChestNote"></div>
+      <button type="button" id="wfCheck" style="margin-top:8px" title="장비·우유·상자·시간·장소를 봐요. 위더를 만들기 전에 싸울 곳에 봇을 세워 두고 눌러요 (!combat wither check)">싸울 준비 확인</button>
+      <div id="wfReady" class="sub"></div>
+      <div class="sub" id="wfMsg" role="status"></div>
+    </section>
+
     <section class="card wide" id="mapCard">
       <div class="maphead">
         <h2>지도</h2>
+        <span class="cdtabs mapMode"><button type="button" data-mode="2d" class="on">2D</button><button type="button" data-mode="3d" title="입체 지도: 본 땅 전체는 지형으로, 고른 봇 주변은 실제 블록으로. 3D 그리는 프로그램(three.js)을 인터넷에서 받고, 3초마다 주변 블록을 새로 받아요">3D</button></span>
+        <label class="only3d" title="봇 주변 몇 블록까지 실제 블록·몹으로 볼지 (그 밖은 지형). 넓을수록 처음 받는 데 오래 걸리고 무거워요 (휴대폰은 32 이하 권장). 위아래는 32까지 16블록, 48은 24, 64는 32, 96부터 48블록">반경 <select id="v3dRadius"><option>16</option><option selected>24</option><option>32</option><option>48</option><option>64</option><option>96</option><option>128</option></select> 블록</label>
+        <label class="only3d" title="봇·몹·플레이어의 위치·방향·체력을 새로 받는 간격 (블록은 옆의 블록 간격). 앞의 답이 와야 다시 물어서, 느린 연결에서는 그만큼 천천히 받아요">갱신 <select id="v3dRate"><option value="0.1">0.1초</option><option value="0.25">0.25초</option><option value="0.5">0.5초</option><option value="1">1초</option><option value="3">3초</option></select></label>
+        <label class="only3d" title="봇 주변의 블록을 새로 받는 간격 (바뀐 것만 받아요). 짧을수록 블록이 바뀌는 게 빨리 보이지만, 바뀔 때마다 다시 그려서 무거워요. 지형은 3초마다">블록 <select id="v3dBlockRate"><option value="0.1">0.1초</option><option value="0.25">0.25초</option><option value="0.5">0.5초</option><option value="1">1초</option><option value="3" selected>3초</option><option value="10">10초</option></select></label>
+        <button type="button" id="v3dFull" class="only3d">전체 화면</button>
+        <span class="sub only3d" id="v3dInfo"></span>
         <select id="wmWorld" title="서버 월드"></select>
         <select id="wmDim" title="차원"><option value="overworld">지상</option><option value="nether">지옥</option><option value="end">엔드</option></select>
-        <label id="wmRoadBox" title="지옥 땅을 높이 15에서 잘라 본 지도: 뚫린 굴(도로)은 바닥이, 막힌 돌은 어둡게 보여요. 조약돌·심층암 조약돌·심층암은 노란색" hidden><input type="checkbox" id="wmRoad"> 높이 15 도로</label>
-        <button type="button" id="wmOut" title="멀리 보기">－</button><button type="button" id="wmIn" title="가까이 보기">＋</button>
-        <label title="봇이 움직이면 지도도 따라가요"><input type="checkbox" id="mapFollow" checked> 봇 따라가기</label>
+        <label id="wmRoadBox" class="only2d" title="지옥 땅을 높이 15에서 잘라 본 지도: 뚫린 굴(도로)은 바닥이, 막힌 돌은 어둡게 보여요. 조약돌·심층암 조약돌·심층암은 노란색" hidden><input type="checkbox" id="wmRoad"> 높이 15 도로</label>
+        <button type="button" id="wmOut" class="only2d" title="멀리 보기">－</button><button type="button" id="wmIn" class="only2d" title="가까이 보기">＋</button>
+        <label class="only2d" title="봇이 움직이면 지도도 따라가요"><input type="checkbox" id="mapFollow" checked> 봇 따라가기</label>
         <select id="mapFollowBot" class="maponlyshow" title="봇: 지도가 이 봇을 따라가고, 장소·지옥문·상자의 저장·이동·지나가기도 이 봇이 해요"></select>
-        <label title="봇 주변의 몹·플레이어·아이템·경로를 2초마다 새로 받아요"><input type="checkbox" id="mapOn" checked> 실시간</label>
-        <label title="봇 주변 몇 블록까지 볼지 (지도에 점선 네모로 표시). 서버가 봇에게 약 160블록(10청크)까지 알려 줘요. 봇 페이지의 최신 블록은 64블록까지">반경 <select id="mapRadius"><option>16</option><option>32</option><option>48</option><option selected>64</option><option>96</option><option>128</option><option>160</option></select> 블록</label>
-        <button type="button" id="mobTotalBtn" title="봇마다 주변(고른 반경) 몹 수와 종류별 마릿수">현재 몹 토탈</button>
-        <span id="mapInfo"></span>
+        <label class="only2d" title="봇 주변의 몹·플레이어·아이템·경로를 2초마다 새로 받아요"><input type="checkbox" id="mapOn" checked> 실시간</label>
+        <label class="only2d" title="봇 주변 몇 블록까지 볼지 (지도에 점선 네모로 표시). 서버가 봇에게 약 160블록(10청크)까지 알려 줘요. 봇 페이지의 최신 블록은 64블록까지">반경 <select id="mapRadius"><option>16</option><option>32</option><option>48</option><option selected>64</option><option>96</option><option>128</option><option>160</option></select> 블록</label>
+        <button type="button" id="mobTotalBtn" class="only2d" title="봇마다 주변(고른 반경) 몹 수와 종류별 마릿수">현재 몹 토탈</button>
+        <span id="mapInfo" class="only2d"></span>
       </div>
       <dialog id="mobTotalDlg" class="mcdlg" aria-labelledby="mtTitle">
         <div class="dlghead"><div><b id="mtTitle">현재 몹 토탈</b><div class="sub" id="mtSum"></div></div><button type="button" id="mtClose" title="닫기">✕</button></div>
         <div id="mtBody"></div>
       </dialog>
-      <div id="mapSpawn" class="mapspawn maponlyshow" hidden title="고른 월드·보고 있는 차원에서 우리 봇들 주변에 보이는 몹을 한 마리씩 센 수예요. +@ 는 봇 주변이 아닌 곳의 몹: 봇이 못 봐서 셀 수 없어요. 200 은 Bedrock 전체 몹 한도: 돌아가는 청크(플레이어에게서 시뮬레이션 거리 6청크, 약 96블록 안)에 있는, 스폰 규칙이 있는 종류의 몹이 자연 스폰이든 아니든(번식·이름표·스폰 알) 다 들어가요. 주민·골렘·상인·벡스처럼 스폰 규칙이 없는 몹은 한도 밖. 안 사라짐: 플레이어가 멀어져도 남아서 한도를 계속 차지하는 몹. 서버가 알려 주지 않아서 이름표·길들임·목줄·번식, 원래 안 사라지는 종류, 봇이 보는 동안 아이템을 주웠는지, 플레이어 24블록 안에서 갑자기 나타났는지(스폰 알·명령어·번식)로 짐작해요. 번식해서 다 자란 동물은 구분 못 해요"><div id="mapSpawnTotal"></div><div id="mapSpawnSplit" class="sub"></div></div>
-      <canvas id="map" width="760" height="760" aria-label="지도: 봇들이 다녀간 곳과 이 봇 주변" style="display:block;width:100%;max-width:760px;aspect-ratio:1/1;height:auto;border:2px solid #000;background:#1d1d1d;image-rendering:pixelated;cursor:grab;touch-action:none"></canvas>
-      <div id="mapPick" class="mappick" hidden></div>
+      <div id="mapSpawn" class="mapspawn maponlyshow only2d" hidden title="고른 월드·보고 있는 차원에서 우리 봇들 주변에 보이는 몹을 한 마리씩 센 수예요. +@ 는 봇 주변이 아닌 곳의 몹: 봇이 못 봐서 셀 수 없어요. 200 은 Bedrock 전체 몹 한도: 돌아가는 청크(플레이어에게서 시뮬레이션 거리 6청크, 약 96블록 안)에 있는, 스폰 규칙이 있는 종류의 몹이 자연 스폰이든 아니든(번식·이름표·스폰 알) 다 들어가요. 주민·골렘·상인·벡스처럼 스폰 규칙이 없는 몹은 한도 밖. 안 사라짐: 플레이어가 멀어져도 남아서 한도를 계속 차지하는 몹. 서버가 알려 주지 않아서 이름표·길들임·목줄·번식, 원래 안 사라지는 종류, 봇이 보는 동안 아이템을 주웠는지, 플레이어 24블록 안에서 갑자기 나타났는지(스폰 알·명령어·번식)로 짐작해요. 번식해서 다 자란 동물은 구분 못 해요"><div id="mapSpawnTotal"></div><div id="mapSpawnSplit" class="sub"></div></div>
+      <div id="v3dBox" class="only3d" hidden><canvas id="v3dHud"></canvas><div id="v3dNet" title="최근 10초. 위치·블록: 요청하고 답을 받을 때까지(화면이 멈춰 있던 시간 포함). 그리기: 바뀐 블록을 화면에 새로 만드는 데 걸린 시간(그동안 화면이 멈춰요). 멈춤: 화면 한 장이 가장 오래 걸린 시간"></div></div>
+      <div class="sub only3d">끌어서 돌리고, 휠·두 손가락으로 크게·작게, 오른쪽 끌기·세 손가락으로 옮겨요. 먼 땅은 봇들이 본 청크의 지도 자료로 만든 지형이라 동굴·건물 안·나무 밑은 안 보이고, 봇이 다시 가 보기 전까지는 예전 모습이에요. 이 월드·차원에 있는 모든 봇의 주변(반경)은 봇이 받은 청크의 실제 블록·몹·플레이어를 게임의 모델과 텍스처로 그려요. 봇을 고르면 카메라가 그 봇을 따라가요.</div>
+      <canvas id="map" class="only2d" width="760" height="760" aria-label="지도: 봇들이 다녀간 곳과 이 봇 주변" style="display:block;width:100%;max-width:760px;aspect-ratio:1/1;height:auto;border:2px solid #000;background:#1d1d1d;image-rendering:pixelated;cursor:grab;touch-action:none"></canvas>
+      <div id="mapPick" class="mappick only2d" hidden></div>
       <div class="mapbots maponlyshow" id="mapBots"></div>
-      <div id="mapTip" class="sub"><span class="maponlyshow">끌어서 옮기고, 휠·두 손가락·－/＋로 크게·작게 봐요 (위가 북쪽). 땅은 봇들이 다녀가며 본 청크를 모은 전체 지도라서, 봇이 다시 가 보기 전까지는 예전 모습이에요. 봇·몹·플레이어·아이템·경로는 2초마다 새로 받아요. 지도를 클릭하면 그 자리의 정보, 장소로 저장, 봇 이동이 나와요</span><span class="maponlyhide">끌어서 옮기고, 휠·두 손가락·－/＋로 크게·작게 봐요 (위가 북쪽). 땅은 봇들이 본 청크를 모은 전체 지도, 이 봇 주변(점선 네모 안)은 지금 이 순간이에요. 지도를 클릭하면 그 자리의 정보가 나와요</span></div>
-      <div class="legend">
+      <div id="mapTip" class="sub only2d"><span class="maponlyshow">끌어서 옮기고, 휠·두 손가락·－/＋로 크게·작게 봐요 (위가 북쪽). 땅은 봇들이 다녀가며 본 청크를 모은 전체 지도라서, 봇이 다시 가 보기 전까지는 예전 모습이에요. 봇·몹·플레이어·아이템·경로는 2초마다 새로 받아요. 지도를 클릭하면 그 자리의 정보, 장소로 저장, 봇 이동이 나와요</span><span class="maponlyhide">끌어서 옮기고, 휠·두 손가락·－/＋로 크게·작게 봐요 (위가 북쪽). 땅은 봇들이 본 청크를 모은 전체 지도, 이 봇 주변(점선 네모 안)은 지금 이 순간이에요. 지도를 클릭하면 그 자리의 정보가 나와요</span></div>
+      <div class="legend only2d">
         <span><svg width="12" height="12" viewBox="0 0 12 12" style="vertical-align:-1px;margin-right:4px"><path d="M6 1 L11 11 L6 8 L1 11 Z" fill="#ffffff" stroke="#111" stroke-width="1.5"/></svg><span class="maponlyshow">봇 (화살표가 보는 방향, 옆에 이름)</span><span class="maponlyhide">이 봇 (화살표가 보는 방향)</span></span>
         <span class="maponlyhide"><svg width="12" height="12" viewBox="0 0 12 12" style="vertical-align:-1px;margin-right:4px"><path d="M6 1 L11 11 L6 8 L1 11 Z" fill="#facc15" stroke="#111" stroke-width="1.5"/></svg>다른 봇 (멀면 얼굴)</span>
         <span><img src="mc/tex/entity/player/wide/steve.png" alt="" style="object-fit:none;object-position:-8px -8px;width:8px;height:8px;transform:scale(1.75);margin:0 8px 0 3px">플레이어 (스킨 얼굴)</span>
@@ -663,6 +716,59 @@
       <div class="sub" id="cmLearned" style="margin-top:8px"></div>
     </section>
 
+    <section class="card wide" id="hostCard">
+      <h2>월드 열기 <span class="sub">(이 PC에서 월드 파일로 서버를 열어요)</span></h2>
+      <div id="hostState">…</div>
+      <div class="sub" id="hostFriends"></div>
+      <div class="cmsec">
+        <h3>월드 고르고 열기</h3>
+        <div class="row">
+          <label>월드 <select id="hostWorld"></select></label>
+          <label>월드 주인 <select id="hostAccount"></select></label>
+        </div>
+        <div class="sub" id="hostAccountNote"></div>
+        <div class="row"><span id="hostBots" class="ownrow" title="월드를 열면 고른 봇들이 바로 들어가요"></span></div>
+        <div class="savebar"><button type="button" class="primary" id="hostStart">열기</button><button type="button" class="danger" id="hostStop">닫기</button><span id="hostMsg"></span></div>
+      </div>
+      <div class="cmsec" id="wsBox" hidden>
+        <h3>월드 설정 <span class="sub" id="wsNote"></span></h3>
+        <fieldset id="wsFields">
+          <div class="row">
+            <label>이름 <input type="text" id="wsName" maxlength="64"></label>
+            <label>게임 모드 <select id="wsGamemode"><option value="survival">서바이벌</option><option value="creative">크리에이티브</option><option value="adventure">모험</option></select></label>
+            <label>난이도 <select id="wsDifficulty"><option value="peaceful">평화로움</option><option value="easy">쉬움</option><option value="normal">보통</option><option value="hard">어려움</option></select></label>
+            <label>최대 인원 <input type="number" id="wsMax" min="1" max="30" step="1"></label>
+          </div>
+          <div class="row"><label><input type="checkbox" data-ws="forceGamemode"> 전에 들어왔던 사람도 이 게임 모드로 바꾸기</label></div>
+          <div class="row">
+            <label><input type="checkbox" data-ws="cheats"> 치트(명령어) 허용</label>
+            <label>들어온 사람 권한 <select id="wsPermission"><option value="visitor">방문자 (구경만)</option><option value="member">멤버 (보통)</option><option value="operator">관리자 (명령어 가능)</option></select></label>
+          </div>
+          <div class="row">
+            <label><input type="checkbox" data-ws="coordinates"> 좌표 보이기</label>
+            <label><input type="checkbox" data-ws="keepInventory"> 죽어도 아이템 유지</label>
+            <label><input type="checkbox" data-ws="immediateRespawn"> 바로 리스폰</label>
+            <label><input type="checkbox" data-ws="pvp"> 플레이어끼리 공격</label>
+            <label><input type="checkbox" data-ws="daylightCycle"> 낮밤 바뀜</label>
+            <label><input type="checkbox" data-ws="weatherCycle"> 날씨 바뀜</label>
+            <label><input type="checkbox" data-ws="mobSpawning"> 몹 생성</label>
+            <label><input type="checkbox" data-ws="mobGriefing"> 몹이 블록 부숨</label>
+            <label><input type="checkbox" data-ws="fireSpread"> 불 번짐</label>
+          </div>
+        </fieldset>
+        <div class="savebar"><button type="button" class="primary" id="wsSave">설정 저장</button><button type="button" id="wsUndo">되돌리기</button><span id="wsMsg"></span></div>
+      </div>
+      <div class="cmsec">
+        <h3>월드 파일 올리기 <span class="sub">(게임의 월드 설정 → 월드 내보내기로 만든 .mcworld)</span></h3>
+        <div class="row">
+          <label style="flex-wrap:wrap">파일 <input type="file" id="hostFile"></label>
+          <label>이름 <input type="text" id="hostName" maxlength="64" placeholder="파일 이름"></label>
+          <button type="button" id="hostUpload">올리기</button>
+          <span id="hostUpMsg"></span>
+        </div>
+      </div>
+    </section>
+
     <section class="card">
       <h2>예약된 알림</h2>
       <ul id="reminders"></ul>
@@ -829,6 +935,11 @@ async function refresh () {
   list($('nearby'), (b?.nearby || []).sort((x, y) => x.distance - y.distance).map(p => [p.name, `${p.biome ? p.biome + ' · ' : ''}${p.distance}m`]), '근처에 아무도 없어요')
   $('biome').textContent = b?.biome ? `바이옴: ${b.biome.ko}` : ''
   const cb = b?.combat, st = d.settings || {}
+  const f = b?.fish
+  $('fishState').textContent = !f ? '–' : f.on ? `낚시 중 · 던진 횟수 ${f.casts}` : f.why ? `멈춤: ${f.why}` : '안 하는 중'
+  $('fishCaught').textContent = !f ? '' : `${f.total ? `낚은 것 ${f.total}개: ${f.caught.map(c => `${c.name}${c.count > 1 ? ` x${c.count}` : ''}`).join(', ')}` : '낚은 것 없음'} · 낚싯대 ${f.rod == null ? '없음' : `내구도 ${f.rod}%`}`
+  $('fishStart').disabled = !d.connected || !!f?.on; $('fishStop').disabled = !f?.on
+  renderWither(d)
   $('combatLine').textContent = !b ? '' : `전투 ${st.combat?.enabled ? '켜짐' : '꺼짐'} (${st.combat?.style === 'ranged' ? '원거리' : '근접'}) · 무기 ${cb?.weapon || '없음'}${st.combat?.enabled && cb && !cb.canFight ? ' (다이아몬드 이상 검·도끼나 활 필요)' : ''} · 활 ${cb?.bow ? `화살 ${cb.arrows}개` : '없음'} · 방패 ${cb?.shield === 'offhand' ? (cb.shieldUp ? '막는 중' : '왼손') : cb?.shield ? '가방에 있음' : '없음'}${cb?.drawing ? ' · 활 당기는 중' : ''}${cb?.target ? ` · 지금 ${cb.target.kind === 'food' ? '사냥' : '싸우는'} 상대: ${cb.target.mob} (${cb.target.hits}번 때림)` : ''} · 음식 ${cb?.food ?? '?'}개`
   list($('mobs'), (b?.alertMobs || []).sort((x, y) => x.distance - y.distance).map(m => [m.type, `${m.distance}m`, m.distance < 12 ? 'alert' : '']), '없어요')
   $('mobCount').textContent = b ? `보이는 엔티티 ${b.mobCount}개` : ''
@@ -1214,6 +1325,53 @@ function renderChests (d, force) {
   }
 }
 
+// each bot's tab, 위더 전투: how it fights one, and which of this world's chests it fetches its supplies from
+let wfShown = null
+function renderWither (d) {
+  const st = d.settings?.combat || {}; const b = d.bot; const cb = b?.combat; const w = cb?.wither
+  $('wfState').textContent = w ? `싸우는 중 · 위더 체력 ${w.health == null ? '?' : Math.round(w.health)}${w.max ? `/${Math.round(w.max)}` : ''} · ${w.distance}블록${w.alone ? ' · 혼자' : ''}${w.supply ? ' · 보급하러 가는 중' : ''}` : !st.enabled ? '전투 모드가 꺼져 있어서 위더와 싸우지 않아요' : '지금은 위더와 싸우고 있지 않아요'
+  $('wfOn').hidden = !!st.enabled
+  $('wfKit').textContent = cb ? `가진 것: 우유 ${cb.milk}개 · 황금 사과 ${cb.apples}개 · 화살 ${cb.arrows}개` : ''
+  const mine = st.witherChests || []
+  const at = o => `${o.x}, ${o.y}, ${o.z}${dimOf(o) === 'overworld' ? '' : dimOf(o) === 'nether' ? ' · 지옥' : ' · 엔드'}`
+  const left = Object.entries(d.chests || {}).filter(([n]) => !mine.includes(n)).sort((x, y) => x[0].localeCompare(y[0], 'ko'))
+  const rows = mine.map(n => {
+    const c = d.chests?.[n]; if (!c) return [n, '이 월드에 없음']
+    const here = dimOf(c) === (b?.world?.dimension || 'overworld'); const far = b?.pos && here ? Math.round(Math.hypot(b.pos.x - c.x - 0.5, b.pos.z - c.z - 0.5)) : null
+    const take = Object.entries(c.take || {})
+    return [n, `${at(c)}${b && !here ? ' · 다른 차원이라 지금은 못 가요' : far == null ? '' : ` · ${far}블록${far > 200 ? ' (200블록 밖이라 안 가요)' : ''}`} · 꺼낼 것: ${take.length ? take.map(([k, q]) => `${itemOpts.find(o => o.id === k)?.ko || k} ${q}개`).join(', ') : '기본'}`]
+  })
+  const sig = JSON.stringify([rows.map(r => r[0]), left])
+  if (sig !== wfShown) { // (the rows and the list only when they change: a button under the finger stays put)
+    wfShown = sig; const was = $('wfChest').value
+    $('wfChests').replaceChildren(...rows.map(([n]) => {
+      const r = el('div', 'wfRow'); const t = el('span'); t.append(el('b', null, n), el('span', 'sub'))
+      const x = el('button', null, '−'); x.type = 'button'; x.title = `'${n}' 상자를 위더 보급 상자에서 빼기 (상자는 그대로 있어요)`; x.setAttribute('aria-label', x.title)
+      x.onclick = () => wfSave({ witherChestDel: n }, `'${n}' 상자를 뺐어요.`)
+      r.append(t, x); return r
+    }))
+    $('wfChest').replaceChildren(...(left.length ? left.map(([n, c]) => { const o = el('option', null, `${n} (${at(c)})`); o.value = n; return o }) : [Object.assign(el('option', null, mine.length ? '더 추가할 상자가 없어요' : '이 월드에 등록된 상자가 없어요'), { value: '' })]))
+    if (left.some(([n]) => n === was)) $('wfChest').value = was
+    $('wfChest').disabled = $('wfAdd').disabled = !left.length
+  }
+  rows.forEach(([, text], i) => { $('wfChests').children[i].querySelector('.sub').textContent = text })
+  const plain = mine.some(n => d.chests?.[n] && !Object.keys(d.chests[n].take || {}).length)
+  $('wfChestNote').textContent = mine.length ? [mine.length > 1 && '가까운 상자부터 가고, 모자란 것이 있으면 다음 상자로 가요.', plain && '기본: 황금 사과 64, 우유 24, 화살 192, 익힌 음식 16, 없는 장비'].filter(Boolean).join(' · ') : left.length ? '상자를 고르고 +를 누르면 싸우다 모자란 것을 챙겨 와요.' : `상자는 ${d.managed ? '지도 탭의 상자 목록' : '아래 상자 칸'}이나 게임에서 !chest add 로 등록해요.`
+}
+const wfSave = async (combat, done) => {
+  const msg = $('wfMsg'); document.activeElement?.blur(); msg.textContent = '저장 중…'
+  try { await post('api/settings', { combat }); msg.textContent = done } catch (err) { msg.textContent = err.message }
+  refresh()
+}
+$('wfOn').addEventListener('click', () => wfSave({ enabled: true }, '전투 모드를 켰어요.'))
+$('wfCheck').addEventListener('click', async () => {
+  const box = $('wfReady'); box.replaceChildren('확인하는 중…')
+  try {
+    const L = (await post('api/wither-ready')).list
+    box.replaceChildren(...[...L].sort((a, b) => a.ok - b.ok).map(x => el('div', x.ok ? '' : 'err', `${x.ok ? '✓' : '✗'} ${x.text}`)))
+  } catch (err) { box.replaceChildren(err.message) }
+})
+$('wfAdd').addEventListener('click', () => { const n = $('wfChest').value; if (n) wfSave({ witherChestAdd: n }, `'${n}' 상자를 추가했어요.`) })
 // the editor: the rules of one chest. put: [id], take: [[id, count]]; tab 'put' | 'take'; the item grid below adds to
 // the tab shown (a click on a chosen one: put → out of the list, take → its count)
 const CD = { name: null, chest: null, put: [], take: [], tab: 'put', cat: 'all', sel: null, dirty: false }
@@ -1489,6 +1647,12 @@ async function loadCommon () {
     CM = await r.json(); renderCommon()
   } catch {}
 }
+// the phone shortcut's link (!webapp), under the tunnel's address
+function appLine (box, w) {
+  if (!w.app) return
+  const a = el('a', null, '휴대폰 바로가기 링크'); a.href = w.app; a.target = '_blank'; a.rel = 'noopener'; a.title = '휴대폰에서 열고 "홈 화면에 추가". 주소가 바뀌어도 이 링크는 그대로예요 (길게 눌러 복사해서 나눠 주세요)'
+  box.append(el('br'), a)
+}
 function renderCommon (only) {
   const c = CM; if (!c) return
   if (!only || only === 'settings') {
@@ -1517,6 +1681,7 @@ function renderCommon (only) {
   if (!only || only === 'web') {
     const w = c.web || {}; const t = w.tunnel || {}; const box = $('cmTunnelState'); box.replaceChildren()
     if (t.state === 'on' && t.url) { const a = el('a', null, t.url); a.href = t.url; a.target = '_blank'; a.rel = 'noopener'; box.append('켜짐: ', a) } else box.textContent = t.state === 'starting' ? '켜는 중…' : !w.password ? '꺼짐 · 먼저 비밀번호를 정해야 켤 수 있어요' : !w.tunnelAvailable ? '꺼짐 · cloudflared 프로그램이 없어요' : `꺼짐${t.error ? ' · ' + t.error : ''}`
+    appLine(box, w)
     $('cmTunnelOn').disabled = !w.password || !w.tunnelAvailable || t.state !== 'off'; $('cmTunnelOff').disabled = t.state === 'off'
   }
   if (!only || only === 'web' || only === 'discord') { // (password, Discord token / channel: not through the tunnel, and with the current password)
@@ -1639,6 +1804,136 @@ $('cmSaveDiscord').onclick = async () => {
 }
 $('cmDcTest').onclick = () => cmPost({ discord: { test: true } }, 'cmDiscordMsg')
 $('cmSavePass').onclick = async () => { if (await cmPost({ webpass: $('cmPass').value, ...($('cmPassCur').value ? { currentPassword: $('cmPassCur').value } : {}) }, 'cmWebMsg')) { $('cmPass').value = ''; $('cmPassCur').value = '' } }
+// ---- the world this PC hosts (manager: bds.js) ----
+let HOST = null
+async function loadHost () {
+  if (!HOST_ONLY) return
+  try { const r = await fetch('/api/host', { cache: 'no-store' }); if (!r.ok) return; HOST = await r.json(); renderHost() } catch {}
+}
+function renderHost () {
+  const h = HOST?.host; if (!h) return
+  $('hostState').textContent = !h.installed ? '월드 서버 프로그램이 없어요 (bin/bds, README 참고)'
+    : h.state === 'running' ? `열림: ${h.world} (${h.address}) · 들어온 사람 ${h.players.length}명${h.players.length ? ': ' + h.players.map(p => p.name).join(', ') : ''}`
+      : h.state === 'starting' ? `여는 중: ${h.world}…` : h.state === 'stopping' ? '닫는 중 (저장하고 있어요)…' : `닫혀 있어요${h.error ? ' · ' + h.error : ''}`
+  const sel = $('hostWorld')
+  if (document.activeElement !== sel) {
+    const cur = sel.value
+    sel.replaceChildren(...h.worlds.map(w => { const o = el('option', null, w.folder === w.title ? w.folder : `${w.title} (${w.folder})`); o.value = w.folder; return o }))
+    if (h.worlds.some(w => w.folder === cur)) sel.value = cur; else if (h.world) sel.value = h.world
+  }
+  const box = $('hostBots'); const have = [...box.querySelectorAll('input')].map(i => i.value).join()
+  if (have !== (HOST.bots || []).join()) {
+    const was = new Set([...box.querySelectorAll('input:checked')].map(i => i.value))
+    box.replaceChildren(el('span', 'sub', '같이 들어갈 봇:'), ...(HOST.bots || []).map(b => { const l = el('label'); const i = el('input'); i.type = 'checkbox'; i.value = b; i.checked = was.has(b); l.append(i, ' ' + b); return l }))
+  }
+  const acc = $('hostAccount')
+  if (document.activeElement !== acc) {
+    acc.replaceChildren(el('option', null, '없음 (봇만 들어가요)'), ...(h.accounts || []).map(a => { const o = el('option', null, `${a.gamertag} (${a.alias} 봇)`); o.value = a.alias; return o }))
+    acc.firstChild.value = ''; acc.value = h.hostAccount || ''
+  }
+  acc.disabled = h.state !== 'stopped'
+  const owner = (h.accounts || []).find(a => a.alias === acc.value)
+  $('hostAccountNote').textContent = owner ? `게임 친구 탭에 "${owner.gamertag}" 님의 월드로 떠서, 그 계정의 Xbox 친구들이 들어올 수 있어요. 이 계정으로는 직접 들어갈 수 없고, ${owner.alias} 봇은 월드가 열려 있는 동안 다른 월드에 들어가지 않아요`
+    : '게임 친구 탭에 뜨지 않아요. 친구들이 들어오게 하려면 월드 주인이 될 계정을 고르세요 (Xbox 로그인한 봇만 나와요)'
+  const f = h.friends
+  $('hostFriends').textContent = f ? (f.state === 'running' ? `친구 탭에 떠 있어요: ${f.host} 님의 친구들에게 보여요${f.joins ? ` · 이어 준 연결 ${f.joins}번` : ''}` : f.state === 'starting' ? '친구 탭에 띄우는 중…' : `친구 탭: 꺼짐${f.error ? ' · ' + f.error : ''}`) : (h.state === 'running' && h.hostAccount ? '친구 탭에 띄우지 못했어요 (아래 알림 참고)' : '')
+  $('hostStart').disabled = !h.installed || h.state !== 'stopped' || !h.worlds.length
+  $('hostStop').disabled = h.state !== 'running'
+  loadWorldSettings(hostWas !== 'stopped' && h.state === 'stopped') // (just closed: rules may have been changed in the game)
+  hostWas = h.state
+}
+// the chosen world's own settings (worldsettings.js): read when it's chosen; only what was changed is sent
+let hostWas = 'stopped'
+let WS = null // { world, settings: as in the file }
+const WS_SELECT = { gamemode: 'wsGamemode', difficulty: 'wsDifficulty', permission: 'wsPermission' }
+function wsForm () {
+  const s = { name: $('wsName').value.trim(), maxPlayers: Number($('wsMax').value) }
+  for (const [k, id] of Object.entries(WS_SELECT)) s[k] = $(id).value || null
+  for (const c of document.querySelectorAll('#wsFields [data-ws]')) s[c.dataset.ws] = c.checked
+  return s
+}
+const wsChanges = () => { if (!WS?.settings) return {}; const f = wsForm(); return Object.fromEntries(Object.entries(f).filter(([k, v]) => v !== WS.settings[k])) }
+function wsFill () {
+  const s = WS.settings
+  $('wsName').value = s.name; $('wsMax').value = s.maxPlayers
+  for (const [k, id] of Object.entries(WS_SELECT)) $(id).value = s[k] || ''
+  for (const c of document.querySelectorAll('#wsFields [data-ws]')) c.checked = s[c.dataset.ws]
+  wsButtons()
+}
+function wsButtons () {
+  const h = HOST?.host; const open = !!h && h.state !== 'stopped' && h.world === WS?.world
+  const dirty = Object.keys(wsChanges()).length > 0
+  $('wsFields').disabled = open || !WS?.settings
+  $('wsSave').disabled = $('wsUndo').disabled = open || !dirty
+  $('wsNote').textContent = open ? '(열려 있는 동안은 바꿀 수 없어요. 닫은 뒤에 바꾸세요)' : '(다음에 열 때부터 적용돼요)'
+}
+async function loadWorldSettings (again) {
+  const world = $('hostWorld').value; $('wsBox').hidden = !world
+  if (!world || (WS?.world === world && !again)) return wsButtons()
+  WS = { world, settings: null }; $('wsMsg').textContent = ''; wsButtons()
+  try {
+    const r = await fetch('/api/host/settings?world=' + encodeURIComponent(world), { cache: 'no-store' }); const d = await r.json()
+    if (WS.world !== world) return // (another world was chosen meanwhile)
+    if (!r.ok) throw new Error(d.error || '설정을 읽지 못했어요')
+    WS.settings = d.settings; wsFill()
+  } catch (err) { $('wsMsg').textContent = err.message }
+}
+$('hostWorld').onchange = () => loadWorldSettings()
+$('wsFields').addEventListener('input', () => { $('wsMsg').textContent = ''; wsButtons() })
+$('wsUndo').onclick = () => { wsFill(); $('wsMsg').textContent = '' }
+$('wsSave').onclick = async () => {
+  const settings = wsChanges()
+  if ((settings.cheats || settings.gamemode === 'creative') && !confirm('치트나 크리에이티브로 한 번이라도 열면 이 월드에서는 도전 과제를 더 받을 수 없어요. 나중에 꺼도 되돌아오지 않아요. 저장할까요?')) return
+  $('wsSave').disabled = true
+  try { const r = await post('/api/host/settings', { world: WS.world, settings }); WS.settings = r.settings; HOST.host = r.host; wsFill(); renderHost(); $('wsMsg').textContent = r.message } catch (err) { $('wsMsg').textContent = err.message; wsButtons() }
+}
+$('hostStart').onclick = async () => {
+  if (Object.keys(wsChanges()).length && !confirm('저장하지 않은 월드 설정이 있어요. 저장하지 않고 열까요?')) return
+  const bots = [...$('hostBots').querySelectorAll('input:checked')].map(i => i.value)
+  $('hostMsg').textContent = '여는 중… (처음엔 1분쯤 걸릴 수 있어요)'; $('hostStart').disabled = true
+  try { const r = await post('/api/host', { action: 'start', world: $('hostWorld').value, bots }); $('hostMsg').textContent = r.message; HOST.host = r.host; renderHost() } catch (err) { $('hostMsg').textContent = err.message; loadHost() }
+}
+$('hostStop').onclick = async () => {
+  if (!confirm(`'${HOST?.host?.world}' 월드를 닫을까요? 들어와 있는 사람들은 나가게 돼요 (월드는 저장해요)`)) return
+  $('hostMsg').textContent = '닫는 중… (저장하고 있어요)'
+  try { const r = await post('/api/host', { action: 'stop' }); $('hostMsg').textContent = r.message; HOST.host = r.host; renderHost() } catch (err) { $('hostMsg').textContent = err.message; loadHost() }
+}
+$('hostAccount').onchange = async () => {
+  try { const r = await post('/api/host', { action: 'account', alias: $('hostAccount').value || 'none' }); $('hostMsg').textContent = r.message; HOST.host = r.host; renderHost() } catch (err) { $('hostMsg').textContent = err.message; loadHost() }
+}
+$('hostFile').onchange = () => { const f = $('hostFile').files[0]; if (f && !$('hostName').value) $('hostName').value = f.name.replace(/\.(mcworld|zip)$/i, '') }
+$('hostUpload').onclick = async () => {
+  const f = $('hostFile').files[0]; if (!f) { $('hostUpMsg').textContent = '먼저 월드 파일(.mcworld)을 골라 주세요'; return }
+  const name = $('hostName').value.trim() || f.name.replace(/\.(mcworld|zip)$/i, '')
+  if (HOST?.host?.worlds?.some(w => w.folder === name) && !confirm(`'${name}' 월드가 이미 있어요. 새 파일로 바꿀까요?`)) return
+  $('hostUpload').disabled = true
+  // in pieces (the tunnel refuses one very big request); a lost one is sent again, and choosing the same file again
+  // goes on where it stopped
+  let h = 0; for (const c of name + '/' + f.name) h = (h * 31 + c.codePointAt(0)) >>> 0
+  const at = '/api/host/upload?id=' + [f.size, f.lastModified, h].map(n => Math.floor(n).toString(36)).join('-')
+  const PIECE = 8 * 1024 * 1024; const mb = n => (n / 1048576).toFixed(n < 10485760 ? 1 : 0)
+  const show = (n, extra) => { $('hostUpMsg').textContent = `올리는 중… ${Math.floor(n / f.size * 100)}% (${mb(n)} / ${mb(f.size)}MB)${extra || ' · 이 화면을 켜 두세요'}` }
+  try {
+    let pos = 0, res = null, fails = 0
+    try { pos = (await (await fetch(at, { cache: 'no-store' })).json()).received || 0; if (pos >= f.size) pos = 0 } catch {}
+    while (!res?.folder) {
+      if (pos + PIECE < f.size) show(pos)
+      let r, d
+      try {
+        r = await fetch(`${at}&name=${encodeURIComponent(name)}&size=${f.size}&offset=${pos}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: f.slice(pos, pos + PIECE) })
+        d = await r.json()
+      } catch (err) {
+        if (++fails > 20) throw new Error('연결이 자꾸 끊겨요. 같은 파일로 다시 올리기를 누르면 이어서 올려요')
+        show(pos, ` · 연결이 끊겨서 다시 해 보는 중 (${fails})`); await new Promise(resolve => setTimeout(resolve, Math.min(1000 * fails, 5000))); continue
+      }
+      if (!r.ok) throw new Error(d.error || '실패')
+      fails = 0; res = d; pos = d.received
+      if (pos + PIECE >= f.size) $('hostUpMsg').textContent = '거의 다 됐어요. 마지막 조각을 보내고 월드를 푸는 중…'
+    }
+    $('hostUpMsg').textContent = res.message; HOST.host = res.host; renderHost(); $('hostWorld').value = res.folder; loadWorldSettings(true); $('hostFile').value = ''; $('hostName').value = ''
+  } catch (err) { $('hostUpMsg').textContent = err.message } finally { $('hostUpload').disabled = false }
+}
+setTimeout(() => { if (!HOST_ONLY) return; loadHost(); setInterval(() => { if (!document.hidden && document.activeElement?.tagName !== 'SELECT') loadHost() }, 3000) }, 0) // (HOST_ONLY is declared further down)
 $('cmTunnelOn').onclick = async () => { try { $('cmWebMsg').textContent = (await post('api/tunnel', { on: true })).message; loadCommon() } catch (err) { $('cmWebMsg').textContent = err.message } }
 $('cmTunnelOff').onclick = async () => { if (!confirm('외부 접속(터널)을 끌까요? 지금 바깥 주소로 보고 있다면 이 페이지도 끊겨요')) return; try { $('cmWebMsg').textContent = (await post('api/tunnel', { on: false })).message; loadCommon() } catch (err) { $('cmWebMsg').textContent = err.message } }
 setTimeout(() => { if (!MAP_ONLY) return; loadCommon(); setInterval(() => { if (!document.hidden && !$('commonCard').contains(document.activeElement)) { fetch('api/common', { cache: 'no-store' }).then(r => r.ok && r.json()).then(d => { if (!d) return; CM = { ...d }; renderCommon('discord'); renderCommon('web') }).catch(() => {}) } }, 15000) }, 600) // (MAP_ONLY is declared further down: after the whole script has run)
@@ -1751,7 +2046,7 @@ function drawSkin (sk) {
   face.drawImage(c, 8 * k, 8 * k, 8 * k, 8 * k, 0, 0, 64, 64); face.drawImage(c, 40 * k, 8 * k, 8 * k, 8 * k, 0, 0, 64, 64)
 }
 async function loadSkin () {
-  if (MAP_ONLY) return
+  if (MAP_ONLY || HOST_ONLY) return
   try {
     const d = await (await fetch('api/skin', { cache: 'no-store' })).json()
     drawSkin(d.skin)
@@ -1810,6 +2105,7 @@ function renderConn (d) {
   } else {
     $('tunnelState').textContent = t.state === 'starting' ? '켜는 중…' : !w.password ? '꺼짐 · 먼저 터미널에서 !webpass <비밀번호> 로 비밀번호를 정해야 켤 수 있어요' : !w.tunnelAvailable ? '꺼짐 · cloudflared 프로그램이 없어요 (README 참고)' : `꺼짐${t.error ? ' · ' + t.error : ''}`
   }
+  appLine($('tunnelState'), w)
   $('tunnelOn').disabled = !w.password || !w.tunnelAvailable || t.state !== 'off'
   $('tunnelOff').disabled = t.state === 'off'
 }
@@ -1907,6 +2203,9 @@ const currentBot = botMatch ? decodeURIComponent(botMatch[1]) : null
 // the map tab (asked for 2026-12-16): the same page with nothing but the map, filling the window (…/?map=1)
 const MAP_ONLY = location.pathname.startsWith('/map/') || new URLSearchParams(location.search).has('map')
 if (MAP_ONLY) { document.body.classList.add('maponly'); document.title = '지도'; $('title').textContent = '지도 · 모든 봇'; $('conn').textContent = ''; $('since').textContent = '' }
+// opening a world on this PC (asked for 2026-12-24: its own tab, like the map)
+const HOST_ONLY = location.pathname.startsWith('/host/')
+if (HOST_ONLY) { document.body.classList.add('hostonly', 'managed'); document.title = '월드 열기'; $('title').textContent = '월드 열기 · 이 PC'; $('conn').textContent = ''; $('since').textContent = '' }
 const BOT_STATUS = { connected: ['ok', '접속 중'], connecting: ['mid', '접속하는 중'], waiting: ['mid', '재접속 대기'], offline: ['bad', '끊음'], stopped: ['bad', '꺼짐'], starting: ['mid', '켜는 중'] }
 async function loadBots () {
   let d
@@ -1935,9 +2234,14 @@ async function loadBots () {
   mapTab.href = '/map/'
   if (MAP_ONLY) mapTab.setAttribute('aria-current', 'page')
   const mn = el('span', 'nm'); mn.append('🗺 지도'); mapTab.append(mn, el('span', 'gt', `봇 ${d.bots.length}개 · 전체 지도`))
-  bar.replaceChildren(mapTab, ...tabs, add)
+  const hostTab = el('a', 'bot-tab maptab' + (HOST_ONLY ? ' on' : ''))
+  hostTab.href = '/host/'
+  if (HOST_ONLY) hostTab.setAttribute('aria-current', 'page')
+  const hs = d.host || {}; const hn = el('span', 'nm'); hn.append('🌍 월드 열기')
+  hostTab.append(hn, el('span', 'gt', hs.state === 'running' ? `열림 · ${hs.world} · ${hs.players}명` : hs.state === 'starting' ? '여는 중…' : hs.state === 'stopping' ? '닫는 중…' : '닫혀 있음'))
+  bar.replaceChildren(mapTab, hostTab, ...tabs, add)
   if (MAP_ONLY) $('botTools').hidden = true
-  if (!currentBot && !MAP_ONLY) { $('conn').textContent = d.bots.length ? '위에서 봇을 고르세요' : '봇이 없어요. + 봇 추가 를 눌러 만드세요'; $('conn').className = 'status off' }
+  if (!currentBot && !MAP_ONLY && !HOST_ONLY) { $('conn').textContent = d.bots.length ? '위에서 봇을 고르세요' : '봇이 없어요. + 봇 추가 를 눌러 만드세요'; $('conn').className = 'status off' }
 }
 $('botRestart').addEventListener('click', async () => {
   try { $('botToolsMsg').textContent = (await post('/api/bots', { action: 'restart', alias: currentBot })).message; loadBots() } catch (err) { $('botToolsMsg').textContent = err.message }
@@ -1954,7 +2258,7 @@ $('botRemove').addEventListener('click', async () => {
 loadBots()
 setInterval(() => { if (Date.now() >= selectHold) loadBots() }, 3000)
 const noBotPage = () => !currentBot && !$('botbar').hidden // several bots but none chosen: no bot to ask
-if (!MAP_ONLY) refresh()
+if (!MAP_ONLY && !HOST_ONLY) refresh()
 // a drop-down open: no redrawing anywhere meanwhile (status, the bot tabs, the map) — the page changes and the browser
 // closes the list before a choice is made (live: the plan blocks' selects; on a phone too). Until it's chosen / left, at
 // most 60s. (pointerdown too: a phone's picker may open before focus moves)
@@ -1964,7 +2268,7 @@ document.addEventListener('focusin', holdSelect); document.addEventListener('poi
 document.addEventListener('change', e => { if (e.target.tagName === 'SELECT') selectHold = 0 }, true)
 // (left without choosing; not right after opening — a phone may move focus away as its picker opens)
 document.addEventListener('focusout', e => { if (e.target.tagName === 'SELECT' && Date.now() - selectHeldAt > 1500) selectHold = 0 })
-setInterval(() => { if (!noBotPage() && !MAP_ONLY && Date.now() >= selectHold) refresh() }, 2000)
+setInterval(() => { if (!noBotPage() && !MAP_ONLY && !HOST_ONLY && Date.now() >= selectHold) refresh() }, 2000)
 
 // ---- the map tab: the chosen world's places and chests (the manager keeps them per world; changes go through a bot
 // of ours in that world — the map's one bot (the one it follows), which is also the one that walks / teleports there) ----
@@ -1981,6 +2285,9 @@ async function loadLists () {
 if (MAP_ONLY) { setInterval(() => { if (Date.now() >= selectHold) loadLists() }, 3000); setTimeout(loadLists, 800) }
 // each bot's tab: stay / unstay
 const stayCmd = async line => { try { const r = await post('api/console', { line }); $('botToolsMsg').textContent = (r.replies || []).join(' ') || '보냈어요'; refresh() } catch (err) { $('botToolsMsg').textContent = err.message } }
+const fishCmd = async line => { try { const r = await post('api/console', { line }); $('fishMsg').textContent = (r.replies || []).join(' ') || '보냈어요'; refresh() } catch (err) { $('fishMsg').textContent = err.message } }
+$('fishStart').addEventListener('click', () => fishCmd('!fish'))
+$('fishStop').addEventListener('click', () => fishCmd('!fish stop'))
 $('botStay').addEventListener('click', () => stayCmd('!stay'))
 $('botUnstay').addEventListener('click', () => stayCmd('!unstay'))
 
@@ -2116,11 +2423,11 @@ async function loadMeta () {
   } catch {}
 }
 async function loadMap () {
-  if (!$('mapOn').checked || document.hidden || !mapShown() || (!MAP_ONLY && noBotPage())) return
+  if ((!$('mapOn').checked && !v3d.on) || document.hidden || !mapShown() || (!MAP_ONLY && noBotPage())) return
   if (MAP_ONLY) return loadAll()
   // in view? (following: always) — else only where it is (a few blocks round it, nothing else)
   const v = viewBlocks(); const L = MV.live?.me
-  const inView = MV.follow || !L || (Math.abs(L.x - MV.x) < v.w / 2 + 64 && Math.abs(L.z - MV.z) < v.h / 2 + 64)
+  const inView = (MV.follow && !MV.boss) || !L || (Math.abs(L.x - MV.x) < v.w / 2 + 64 && Math.abs(L.z - MV.z) < v.h / 2 + 64)
   const r = inView ? mapRadius() : 8
   const terrain = inView && MV.ppb >= 1 ? 1 : 0
   try {
@@ -2128,7 +2435,7 @@ async function loadMap () {
     const d = await res.json()
     if (!res.ok) { MV.live = null; $('mapInfo').textContent = d.error || '지도를 못 가져왔어요'; requestDraw(); return }
     MV.live = d
-    if (MV.follow || !MV.centered) {
+    if ((MV.follow && !MV.boss) || !MV.centered) {
       MV.x = d.me.x; MV.z = d.me.z; MV.centered = true
       if (MV.dim !== d.dimension && ['overworld', 'nether', 'end'].includes(d.dimension)) { MV.dim = d.dimension; $('wmDim').value = d.dimension }
     }
@@ -2145,7 +2452,7 @@ async function loadAll () {
     const d = await r.json()
     MV.others = { ...d, world: MV.world, dim: MV.dim }
     const fb = $('mapFollowBot').value
-    const follow = MV.follow && d.bots.find(b => b.name === fb && b.online && b.x != null)
+    const follow = MV.follow && !MV.boss && d.bots.find(b => b.name === fb && b.online && b.x != null)
     const first = d.bots.find(b => b.online && b.x != null && (!MV.world || b.world === MV.world))
     if (follow || (!MV.centered && first)) {
       const b = follow || first; MV.x = b.x; MV.z = b.z; MV.centered = true
@@ -2165,6 +2472,7 @@ async function loadAll () {
 // every bot's numbers under the map; a row: the map goes to that bot
 let botTableSig = ''
 function botTable (bots) {
+  MV.botStats = bots // (for the health bars on the map, bottom right)
   // (every 2 seconds: rebuilt only when something in it changed)
   const sig = JSON.stringify([MV.world, bots.map(b => [b.name, b.online, b.health, b.maxHealth, b.hunger, b.air, b.dim, b.world, Math.round(b.x), Math.round(b.y), Math.round(b.z)])])
   if (sig === botTableSig) return
@@ -2188,7 +2496,7 @@ function botTable (bots) {
     w.title = `${b.worldName || b.world || ''} · ${dimKo[b.dim] || b.dim || ''}`
     w.append(di, `${b.world && b.world !== MV.world ? (b.worldName || b.world) + ' · ' : ''}${Math.round(b.x)}, ${Math.round(b.y)}, ${Math.round(b.z)}`)
     row.append(w)
-    if (b.x != null) { row.style.cursor = 'pointer'; row.title = '눌러서 지도에서 이 봇 보기'; row.onclick = () => { if (b.world) MV.world = b.world; if (b.dim) { MV.dim = b.dim; $('wmDim').value = b.dim } MV.x = b.x; MV.z = b.z; $('mapFollowBot').value = b.name; loadMeta(); requestDraw() } }
+    if (b.x != null) { row.style.cursor = 'pointer'; row.title = '눌러서 지도에서 이 봇 보기'; row.onclick = () => { MV.boss = null; if (b.world) MV.world = b.world; if (b.dim) { MV.dim = b.dim; $('wmDim').value = b.dim } MV.x = b.x; MV.z = b.z; $('mapFollowBot').value = b.name; loadMeta(); requestDraw() } }
     return row
   })
   $('mapBots').replaceChildren(...rows)
@@ -2225,6 +2533,156 @@ function goneMarks () {
   return Array.isArray(list) ? list : []
 }
 const goneAgo = g => { const m = Math.round((Date.now() - g.at) / 60000); return m < 1 ? '방금' : `${m}분 전` }
+// withers in sight (any bot's): the head and a health bar each, top left of the map, nearest refresh every 2 s
+function bossBars (mobs, ctx, dpr) {
+  const seen = new Set(); const ws = mobs.filter(w => w.type === 'wither' && w.hp != null && !seen.has(w.u) && seen.add(w.u)).slice(0, 3)
+  const f = FACES.wither; const im = img('mc/tex/' + f[0]); const s = 13 * dpr; const bw = 75 * dpr; const bh = 5 * dpr; const pad = 6 * dpr
+  ws.forEach((w, i) => {
+    const x = pad; const y = pad + i * (s + 10 * dpr); const frac = Math.max(0, Math.min(1, w.hp / (w.maxHp || 600)))
+    const text = `위더 ${w.hp}/${w.maxHp || 600}${frac <= 0.5 ? ' (방어막)' : ''}`; ctx.font = `${8 * dpr}px Galmuri11, sans-serif`
+    const box = { x: x - 2 * dpr, y: y - 2 * dpr, w: s + 6 * dpr + Math.max(bw, ctx.measureText(text).width) + 3 * dpr, h: s + 4 * dpr, u: w.u }
+    ctx.fillStyle = 'rgba(0,0,0,.65)'; ctx.fillRect(box.x, box.y, box.w, box.h); (ctx.canvas.bossHits ||= []).push(box)
+    if (MV.boss?.u === w.u) { ctx.strokeStyle = '#ffe27a'; ctx.lineWidth = 2 * dpr; ctx.strokeRect(box.x, box.y, box.w, box.h) } // (the one followed)
+    if (im) ctx.drawImage(im, f[1], f[2], f[3], f[4], x, y, s, s); else { ctx.fillStyle = '#333'; ctx.fillRect(x, y, s, s) }
+    const bx = x + s + 4 * dpr; const by = y + s - bh
+    ctx.fillStyle = '#3b0d4a'; ctx.fillRect(bx, by, bw, bh)
+    ctx.fillStyle = frac <= 0.5 ? '#c026d3' : '#a855f7'; ctx.fillRect(bx, by, bw * frac, bh) // (half or less: it has its armour, arrows bounce)
+    ctx.strokeStyle = '#000'; ctx.lineWidth = dpr; ctx.strokeRect(bx, by, bw, bh)
+    ctx.fillStyle = '#fff'; ctx.fillText(text, bx, by - 1.5 * dpr)
+  })
+}
+// the bots online (map tab): a face and a health bar each, bottom right, the same look as the wither's
+// each bot's own skin face (from its api/skin, asked once a minute): an 8×8 canvas with the hat layer, null = default skin
+const skinFaces = new Map() // name → { at, face }
+function skinFace (name) {
+  let e = skinFaces.get(name)
+  if (!e || Date.now() - e.at > 60000) {
+    e = { at: Date.now(), face: e?.face ?? null }; skinFaces.set(name, e)
+    fetch(`/b/${encodeURIComponent(name)}/api/skin`, { cache: 'no-store' }).then(r => r.json()).then(d => {
+      const sk = d.skin; if (!sk) { e.face = null; return }
+      const raw = Uint8ClampedArray.from(atob(sk.data), ch => ch.charCodeAt(0))
+      const c = document.createElement('canvas'); c.width = sk.width; c.height = sk.height; c.getContext('2d').putImageData(new ImageData(raw, sk.width, sk.height), 0, 0)
+      const k = sk.width / 64; const f = document.createElement('canvas'); f.width = 8; f.height = 8; const g = f.getContext('2d'); g.imageSmoothingEnabled = false
+      g.drawImage(c, 8 * k, 8 * k, 8 * k, 8 * k, 0, 0, 8, 8); g.drawImage(c, 40 * k, 8 * k, 8 * k, 8 * k, 0, 0, 8, 8)
+      e.face = f; requestDraw()
+    }).catch(() => {})
+  }
+  return e.face
+}
+// Bedrock effect numbers → the game's effect icon (mc/tex/mob_effect/<name>.png)
+const EFFECT_ICON = { 1: 'speed', 2: 'slowness', 3: 'haste', 4: 'mining_fatigue', 5: 'strength', 6: 'instant_health', 7: 'instant_damage', 8: 'jump_boost', 9: 'nausea', 10: 'regeneration', 11: 'resistance', 12: 'fire_resistance', 13: 'water_breathing', 14: 'invisibility', 15: 'blindness', 16: 'night_vision', 17: 'hunger', 18: 'weakness', 19: 'poison', 20: 'wither', 21: 'health_boost', 22: 'absorption', 23: 'saturation', 24: 'levitation', 25: 'poison', 26: 'conduit_power', 27: 'slow_falling', 28: 'bad_omen', 29: 'hero_of_the_village', 30: 'darkness' }
+// the game's clock at the top middle of the map, with the day, the time and the sky where the focused bot stands
+const SKY_KO = { clear: '맑음', cloudy: '흐림', rain: '비', snow: '눈', thunder: '뇌우' }
+// 8×8 pictures of the sky: y sun, m moon, c cloud, d dark cloud, b drop, w flake, z bolt
+const SKY_ART = {
+  sun: ['...y....', '.y...y..', '..yyy...', 'y.yyy.y.', '..yyy...', '.y...y..', '...y....', '........'],
+  moon: ['..mmm...', '.mm.....', 'mm......', 'mm......', 'mm......', '.mm...m.', '..mmmm..', '........'],
+  cloudy: ['........', '..ccc...', '.ccccc..', '.cccccc.', 'cccccccc', 'cccccccc', '........', '........'],
+  rain: ['..ccc...', '.cccccc.', 'cccccccc', 'cccccccc', '........', '.b..b..b', 'b..b..b.', '........'],
+  snow: ['..ccc...', '.cccccc.', 'cccccccc', 'cccccccc', '........', 'w..w..w.', '.w..w..w', '........'],
+  thunder: ['..ddd...', '.dddddd.', 'dddddddd', 'dddddddd', '...zz...', '..zz....', '...z....', '..z.....']
+}
+const SKY_RGB = { y: '#ffd83d', m: '#e8edf7', c: '#d8dde6', d: '#8b93a3', b: '#4da3ff', w: '#ffffff', z: '#ffe45e' }
+function drawClock (ctx, dpr) {
+  const s = MV.sky; if (s?.time == null) return
+  const t = s.time % 24000; const day = Math.floor(s.time / 24000) + 1
+  const hh = String(Math.floor((t / 1000 + 6) % 24)).padStart(2, '0'); const mm = String(Math.floor(t % 1000 * 60 / 1000)).padStart(2, '0')
+  // the clock item's 64 pictures: the first has the sun at the top (noon, 6000)
+  const frame = Math.round(((t - 6000 + 24000) % 24000) / 24000 * 64) % 64
+  const night = t >= 13000 && t < 23000
+  const sky = s.sky === 'clear' ? (night ? 'moon' : 'sun') : s.sky
+  const size = 40 * dpr; const px = dpr * 1.5; const icon = 8 * px
+  ctx.save(); ctx.imageSmoothingEnabled = false; ctx.font = `${9 * dpr}px Galmuri11, sans-serif`; ctx.textBaseline = 'alphabetic'
+  const when = `${day}일째 ${hh}:${mm}`; const name = SKY_KO[s.sky] || ''
+  const w = Math.max(size, ctx.measureText(when).width, icon + 3 * dpr + ctx.measureText(name).width) + 10 * dpr
+  const h = size + 13 * dpr + icon + 9 * dpr; const cx = Math.round(ctx.canvas.width / 2); const top = 6 * dpr
+  ctx.fillStyle = 'rgba(0,0,0,.65)'; ctx.fillRect(cx - w / 2, top, w, h)
+  const im = img(`mc/item/clock_${String(frame).padStart(2, '0')}.png`)
+  if (im) ctx.drawImage(im, cx - size / 2, top + 2 * dpr, size, size)
+  ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.fillText(when, cx, top + size + 12 * dpr)
+  // the sky: its picture and name, centred under the time
+  const lw = icon + 3 * dpr + ctx.measureText(name).width; const x0 = Math.round(cx - lw / 2); const y0 = Math.round(top + size + 16 * dpr)
+  ;(SKY_ART[sky] || []).forEach((row, j) => [...row].forEach((c, i) => { if (SKY_RGB[c]) { ctx.fillStyle = SKY_RGB[c]; ctx.fillRect(x0 + i * px, y0 + j * px, Math.ceil(px), Math.ceil(px)) } }))
+  ctx.fillStyle = '#fff'; ctx.textAlign = 'left'; ctx.fillText(name, x0 + icon + 3 * dpr, y0 + icon - 2 * dpr)
+  ctx.restore()
+}
+// the focused bot's time and sky (its own fast answer, a few blocks round is enough): every 2 s while a map shows
+async function loadSky () {
+  if (document.hidden || !mapShown() || (!MAP_ONLY && noBotPage())) return
+  const managed = location.pathname.startsWith('/map/'); const bot = managed ? $('mapFollowBot').value : ''
+  if (managed && !bot) return
+  let sky = null
+  try { const r = await fetch(`${bot ? `/b/${encodeURIComponent(bot)}/` : ''}api/entities3d?r=8`, { cache: 'no-store' }); if (r.ok) sky = (await r.json()).me || null } catch {}
+  MV.sky = sky
+  requestDraw(); if (v3d.on) v3dHud(v3d.live)
+}
+// a click on a bot's box there picks that bot (2D: the map goes to it and follows; 3D: the camera does)
+const hitAt = (cv, e, hits) => {
+  const r = cv.getBoundingClientRect(); const k = cv.width / r.width; const x = (e.clientX - r.left) * k; const y = (e.clientY - r.top) * k
+  return hits?.findLast(h => x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h) // (the last drawn is on top)
+}
+const botHit = (cv, e) => hitAt(cv, e, cv.botHits)?.name
+const bossHit = (cv, e) => hitAt(cv, e, cv.bossHits)?.u
+// a click on a wither's box (or its face on the 2D map): the map and the 3D camera go with that wither; again, or a bot
+// picked, or the map dragged: back to as it was. Gone for 5 s (dead, out of sight): back too.
+function pickBoss (u) {
+  MV.boss = MV.boss?.u === u ? null : { u, at: Date.now() }
+  requestDraw(); if (v3d.on) v3dHud(v3d.live)
+  if (!MV.boss) loadMap()
+}
+function bossSeen (mobs) { // → the followed wither, if it is in this list
+  if (!MV.boss) return null
+  const w = mobs.find(m => m.u === MV.boss.u)
+  if (w) MV.boss.at = Date.now(); else if (Date.now() - MV.boss.at > 5000) MV.boss = null
+  return w || null
+}
+// a click on a horse (donkey, mule): its numbers in a grey box beside it, until a click anywhere else
+const horseHit = (cv, e) => hitAt(cv, e, cv.horseHits)?.u
+const horseLines = h => [h.speed != null && `속도 ${h.speed}블록/초`, h.jump != null && `점프 ${h.jump}블록`, h.hp != null && `체력 ${h.hp}/${h.maxHp}`].filter(Boolean)
+function horseBox (mobs, ctx, dpr, X, Z) {
+  if (!MV.horse) return
+  const h = mobs.find(m => m.u === MV.horse.u && m.horse)
+  if (h) MV.horse.at = Date.now(); else { if (Date.now() - MV.horse.at > 5000) MV.horse = null; return } // (out of sight a while: gone)
+  const lines = [h.ko, ...horseLines(h.horse)]
+  ctx.save(); ctx.font = `${12 * dpr}px Galmuri11, system-ui, sans-serif`
+  const lh = 16 * dpr; const pad = 6 * dpr; const w = Math.max(...lines.map(t => ctx.measureText(t).width)) + 2 * pad; const hh = lines.length * lh + 2 * pad
+  let x = X(h.x) + 14 * dpr; let y = Z(h.z) - hh / 2
+  if (x + w > ctx.canvas.width) x = X(h.x) - 14 * dpr - w // (no room on the right: on its left)
+  y = Math.max(2 * dpr, Math.min(ctx.canvas.height - hh - 2 * dpr, y))
+  ctx.fillStyle = 'rgba(64,64,64,.72)'; ctx.beginPath(); ctx.roundRect(x, y, w, hh, 4 * dpr); ctx.fill()
+  ctx.fillStyle = '#fff'; ctx.textAlign = 'left'; ctx.textBaseline = 'top'
+  lines.forEach((t, i) => ctx.fillText(t, x + pad, y + pad + i * lh + 2 * dpr))
+  ctx.restore()
+}
+function pickBot (name) {
+  const sel = $('mapFollowBot'); if (![...sel.options].some(o => o.value === name)) return
+  sel.value = name; v3d.follow = null; sel.dispatchEvent(new Event('change', { bubbles: true }))
+}
+function botBars (bots, ctx, dpr) {
+  const hits = ctx.canvas.botHits = []
+  const f = FACES.player; const im = img('mc/tex/' + f[0]); const s = 13 * dpr; const bw = 75 * dpr; const bh = 5 * dpr; const pad = 6 * dpr
+  ctx.font = `${8 * dpr}px Galmuri11, sans-serif`
+  bots.slice(0, 12).reverse().forEach((b, i) => {
+    const max = Math.round(b.maxHealth || 20); const hp = Math.max(0, Math.round(b.health)); const frac = Math.max(0, Math.min(1, b.health / max))
+    const text = `${b.name} ${hp}/${max}`; const w = s + 6 * dpr + Math.max(bw, ctx.measureText(text).width) + 3 * dpr
+    const fx = (b.effects || []).map(id => EFFECT_ICON[id]).filter(Boolean); const ei = 8 * dpr; const top = ei + 2 * dpr // (the effects row is always there: the boxes don't jump)
+    const x = ctx.canvas.width - pad - w + 2 * dpr; const y = ctx.canvas.height - pad - s - 4 * dpr - i * (s + 8 * dpr + top + 3 * dpr) // (3 between boxes)
+    ctx.fillStyle = 'rgba(0,0,0,.65)'; ctx.fillRect(x - 2 * dpr, y - 2 * dpr - top, w, s + 8 * dpr + top)
+    hits.push({ x: x - 2 * dpr, y: y - 2 * dpr - top, w, h: s + 8 * dpr + top, name: b.name })
+    // the effects it has now: their icons in a row over the bar
+    fx.slice(0, 8).forEach((n, k) => { const e = img(`mc/tex/mob_effect/${n}.png`); if (e) ctx.drawImage(e, x + s + 4 * dpr + k * (ei + dpr), y - top, ei, ei) })
+    const sf = skinFace(b.name)
+    const fy = y - 2 * dpr - top + (s + 8 * dpr + top - s) / 2 // (the face in the middle of its box, effects row and hunger bar included)
+    if (sf) ctx.drawImage(sf, 0, 0, 8, 8, x, fy, s, s); else if (im) ctx.drawImage(im, f[1], f[2], f[3], f[4], x, fy, s, s); else { ctx.fillStyle = '#333'; ctx.fillRect(x, fy, s, s) }
+    const bx = x + s + 4 * dpr; const by = y + s - bh
+    ctx.fillStyle = '#4a0d0d'; ctx.fillRect(bx, by, bw, bh)
+    ctx.fillStyle = hp <= 6 ? '#ef4444' : '#dc2626'; ctx.fillRect(bx, by, bw * frac, bh)
+    ctx.strokeStyle = '#000'; ctx.lineWidth = dpr; ctx.strokeRect(bx, by, bw, bh)
+    ctx.fillStyle = hp <= 6 ? '#fca5a5' : '#fff'; ctx.fillText(text, bx, by - 1.5 * dpr)
+    // hunger: a thin orange bar under it
+    if (b.hunger != null) { const hy = by + bh + 2 * dpr; const hh = 2.5 * dpr; ctx.fillStyle = '#3d2304'; ctx.fillRect(bx, hy, bw, hh); ctx.fillStyle = '#f59e0b'; ctx.fillRect(bx, hy, bw * Math.max(0, Math.min(1, b.hunger / 20)), hh) }
+  })
+}
 function drawMap () {
   const cv = cvMap; const ctx = cv.getContext('2d')
   if ($('wmRoadBox').hidden !== (MV.dim !== 'nether')) showRoadBox() // (the dimension also changes by itself: following a bot)
@@ -2234,6 +2692,9 @@ function drawMap () {
   if (cv.width !== Math.round(cssW * dpr) || cv.height !== Math.round(cssH * dpr)) { cv.width = Math.round(cssW * dpr); cv.height = Math.round(cssH * dpr) }
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#1d1d1d'; ctx.fillRect(0, 0, cv.width, cv.height)
   ctx.imageSmoothingEnabled = false
+  cv.bossHits = []; cv.horseHits = []
+  const boss = bossSeen([...(MV.live && sameWorld() ? MV.live.mobs || [] : []), ...(MV.others && MV.others.world === MV.world && MV.others.dim === MV.dim ? MV.others.mobs || [] : [])])
+  if (boss) { MV.x = boss.x; MV.z = boss.z }
   const ppb = MV.ppb * dpr
   const x0 = MV.x - cv.width / 2 / ppb; const z0 = MV.z - cv.height / 2 / ppb
   const X = x => (x - x0) * ppb; const Z = z => (z - z0) * ppb
@@ -2274,7 +2735,9 @@ function drawMap () {
       for (const it of e.items || []) { if (!on(it.x, it.z) || (it.u && drawn.has('i' + it.u))) continue; drawn.add('i' + it.u); const im = img(`mc/item/${encodeURIComponent(it.id || '')}.png`); if (im) ctx.drawImage(im, X(it.x) - face * 0.35, Z(it.z) - face * 0.35, face * 0.7, face * 0.7); else box(it.x, it.z, Math.max(3 * dpr, cell * 0.5), '#e5e7eb', '#111') }
       for (const mob of e.mobs || []) {
         if (!on(mob.x, mob.z) || (mob.u && drawn.has('m' + mob.u))) continue; drawn.add('m' + mob.u)
-        const ring = mob.named ? '#ffffff' : { hostile: '#c0261b', neutral: '#d08a10' }[mob.kind] || '#202020'
+        if (mob.type === 'wither' && mob.u) { const h = Math.max(face / 2, 12 * dpr); cv.bossHits.push({ x: X(mob.x) - h, y: Z(mob.z) - h, w: 2 * h, h: 2 * h, u: mob.u }) } // (a finger's size at least)
+        if (mob.horse && mob.u) { const h = Math.max(face / 2, 12 * dpr); cv.horseHits.push({ x: X(mob.x) - h, y: Z(mob.z) - h, w: 2 * h, h: 2 * h, u: mob.u }) }
+        const ring = mob.u && MV.boss?.u === mob.u ? '#ffe27a' : mob.named ? '#ffffff' : { hostile: '#c0261b', neutral: '#d08a10' }[mob.kind] || '#202020'
         if (moving) { ctx.fillStyle = ring; ctx.fillRect(X(mob.x) - face / 2, Z(mob.z) - face / 2, face, face); continue }
         let f = faceOf(mob); let im = f && img('mc/tex/' + f[0])
         if (!im && f && f !== FACES[mob.type] && FACES[mob.type]) { f = FACES[mob.type]; im = img('mc/tex/' + f[0]) } // (that kind's picture not there yet / missing: the plain one)
@@ -2377,6 +2840,10 @@ function drawMap () {
   // 4. the other bots: what's round them (the manager asked them — only those in view), and where they are
   const others = MV.others && MV.others.world === MV.world && MV.others.dim === MV.dim ? MV.others : null
   if (others) { entities(others); for (const b of others.bots) if (!MAP_ONLY || (b.online && b.x != null && b.world === MV.world && b.dim === MV.dim)) arrow(b.x, b.z, b.yaw, MAP_ONLY ? '#ffffff' : '#facc15', b.name) }
+  bossBars([...(m && sameWorld() ? m.mobs || [] : []), ...(others?.mobs || [])], ctx, dpr)
+  horseBox([...(m && sameWorld() ? m.mobs || [] : []), ...(others?.mobs || [])], ctx, dpr, X, Z)
+  drawClock(ctx, dpr)
+  if (MAP_ONLY) botBars((MV.botStats || []).filter(b => b.online && b.health != null), ctx, dpr)
   if (MAP_ONLY) return // (every bot is in others there)
   const steve = img('mc/tex/' + FACES.player[0])
   for (const b of MV.meta?.bots || []) {
@@ -2406,10 +2873,10 @@ $('wmIn').onclick = () => mapZoom(1); $('wmOut').onclick = () => mapZoom(-1)
 const tileDim = () => (MV.dim === 'nether' && MV.road ? 'nether_road' : MV.dim)
 function showRoadBox () { $('wmRoadBox').hidden = MV.dim !== 'nether'; $('wmRoad').checked = !!MV.road }
 $('wmRoad').onchange = () => { MV.road = $('wmRoad').checked; saveView(); requestDraw() }
-$('wmDim').onchange = () => { MV.dim = $('wmDim').value; showRoadBox(); MV.follow = false; $('mapFollow').checked = false; MV.centered = false; loadMeta() }
-$('wmWorld').onchange = () => { MV.world = $('wmWorld').value; MV.follow = false; $('mapFollow').checked = false; MV.centered = false; placesShown = null; chestsShown = null; loadMeta(); loadLists(); if (MAP_ONLY) saveView() }
-$('mapFollow').onchange = () => { MV.follow = $('mapFollow').checked; saveView(); if (MV.follow) { if (!MAP_ONLY) MV.world = MV.meta?.current || MV.world; loadMap(); loadMeta() } }
-$('mapFollowBot').onchange = () => { MV.follow = true; $('mapFollow').checked = true; saveView(); loadMap() }
+$('wmDim').onchange = () => { MV.boss = null; MV.dim = $('wmDim').value; showRoadBox(); MV.follow = false; $('mapFollow').checked = false; MV.centered = false; loadMeta() }
+$('wmWorld').onchange = () => { MV.boss = null; MV.world = $('wmWorld').value; MV.follow = false; $('mapFollow').checked = false; MV.centered = false; placesShown = null; chestsShown = null; loadMeta(); loadLists(); if (MAP_ONLY) saveView() }
+$('mapFollow').onchange = () => { MV.boss = null; MV.follow = $('mapFollow').checked; saveView(); if (MV.follow) { if (!MAP_ONLY) MV.world = MV.meta?.current || MV.world; loadMap(); loadMeta() } }
+$('mapFollowBot').onchange = () => { MV.boss = null; MV.follow = true; $('mapFollow').checked = true; saveView(); loadMap(); loadSky() }
 $('mapOn').addEventListener('change', loadMap)
 $('mapRadius').addEventListener('change', () => { try { localStorage.setItem('mapRadius', $('mapRadius').value) } catch {} requestDraw(); loadMap() })
 try { const v = localStorage.getItem('mapRadius'); if (v && [...$('mapRadius').options].some(o => o.value === v)) $('mapRadius').value = v } catch {}
@@ -2583,7 +3050,7 @@ cvMap.addEventListener('pointerdown', e => {
   if (touches.size === 2) { // a second finger: from dragging to pinching
     const p = pinchState(); const r = cvMap.getBoundingClientRect()
     pinch = { d0: p.d, ppb0: MV.ppb, wx: MV.x + (p.mx - r.left - r.width / 2) / MV.ppb, wz: MV.z + (p.my - r.top - r.height / 2) / MV.ppb }
-    MV.drag = null; MV.follow = false; $('mapFollow').checked = false
+    MV.drag = null; MV.boss = null; MV.follow = false; $('mapFollow').checked = false
     return
   }
   if (touches.size > 2) return
@@ -2600,10 +3067,11 @@ cvMap.addEventListener('pointermove', e => {
   const r = cvMap.getBoundingClientRect()
   const bx = Math.floor(MV.x + (e.clientX - r.left - r.width / 2) / MV.ppb); const bz = Math.floor(MV.z + (e.clientY - r.top - r.height / 2) / MV.ppb)
   if (MV.drag) {
-    if (Math.hypot(e.clientX - MV.drag.x, e.clientY - MV.drag.z) > 3 && !MV.drag.moved) { MV.drag.moved = true; MV.follow = false; $('mapFollow').checked = false }
+    if (Math.hypot(e.clientX - MV.drag.x, e.clientY - MV.drag.z) > 3 && !MV.drag.moved) { MV.drag.moved = true; MV.boss = null; MV.follow = false; $('mapFollow').checked = false }
     if (MV.drag.moved) { MV.x = MV.drag.cx - (e.clientX - MV.drag.x) / MV.ppb; MV.z = MV.drag.cz - (e.clientY - MV.drag.z) / MV.ppb; requestDraw() }
     return
   }
+  cvMap.style.cursor = botHit(cvMap, e) || bossHit(cvMap, e) || horseHit(cvMap, e) ? 'pointer' : 'grab'
   const m = MV.live; const extra = []; let block = ''
   if (m && sameWorld()) {
     const size = 2 * m.r + 1; const cx = bx - (m.center.x - m.r); const cz = bz - (m.center.z - m.r)
@@ -2625,7 +3093,11 @@ const mapDragEnd = e => {
     return
   }
   const click = MV.drag && !MV.drag.moved; MV.drag = null; cvMap.style.cursor = 'grab'
-  if (click && e?.type === 'pointerup') { mapClick(e); return }
+  if (click && e?.type === 'pointerup') {
+    const hu = horseHit(cvMap, e); if (hu) { MV.horse = { u: hu, at: Date.now() }; requestDraw(); return }
+    if (MV.horse) { MV.horse = null; requestDraw(); return } // (a click off the horse only closes its box)
+    const bot = botHit(cvMap, e); const u = bot ? null : bossHit(cvMap, e); if (bot) pickBot(bot); else if (u) pickBoss(u); else mapClick(e); return
+  }
   if (MAP_ONLY) saveView(); loadMap()
 }
 cvMap.addEventListener('pointerup', mapDragEnd); cvMap.addEventListener('pointercancel', mapDragEnd)
@@ -2676,7 +3148,560 @@ $('mobTotalBtn').onclick = showMobTotal
 $('mtClose').onclick = () => $('mobTotalDlg').close()
 
 loadMeta(); loadMap()
+setInterval(() => { if (Date.now() >= selectHold) loadSky() }, 2000); setTimeout(loadSky, 900)
 setInterval(() => { if (Date.now() >= selectHold) loadMap() }, 2000); setInterval(() => { if (Date.now() >= selectHold) loadMeta() }, 3000)
+
+// ---- 3D view: the blocks round this bot that show a face (api/voxels), three.js from the CDN when switched on ----
+// the map's 3D side: real blocks round every bot of ours in the world shown (slow: each bot asked for the sections it
+// hasn't sent yet) and, over them, who and what is there (fast: one answer for all of them), round the terrain
+const v3d = { on: false, three: null, busy: false, bots: new Map(), sections: new Map(), r: 0, view: '', origin: null, blocks: null, beamSig: '', ents: new Map(), live: null, liveAt: 0, follow: null, followAt: null, land: new Map(), landBusy: false }
+async function v3dStart () {
+  if (!v3d.three) {
+    $('v3dInfo').textContent = '3D 프로그램 받는 중…'
+    try {
+      const [THREE, { OrbitControls }] = await Promise.all([import('three'), import('three/addons/controls/OrbitControls.js')])
+      const box = $('v3dBox'); box.hidden = false
+      const renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true }); renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1))
+      box.append(renderer.domElement)
+      const scene = new THREE.Scene()
+      const camera = new THREE.PerspectiveCamera(60, 4 / 3, 0.5, 30000); camera.position.set(-18, 22, 18)
+      const controls = new OrbitControls(camera, renderer.domElement); controls.enableDamping = true; controls.screenSpacePanning = false; controls.maxDistance = 12000
+      scene.add(new THREE.AmbientLight(0xffffff, 1.4)); const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(0.4, 1, 0.25); scene.add(sun)
+      const resize = () => { const w = box.clientWidth, h = box.clientHeight; if (!w || !h) return; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix() }
+      new ResizeObserver(resize).observe(box)
+      renderer.setAnimationLoop(() => { if (!v3d.on || document.hidden) return; const t = performance.now(); if (v3dFrame) v3dNote('frame', t - v3dFrame); v3dFrame = t; v3dMove(); controls.update(); renderer.render(scene, camera) })
+      // (the terrain gives way to the real blocks: up to 12 boxes, one a bot, cut out of its materials)
+      const cut = { min: { value: Array.from({ length: 12 }, () => new THREE.Vector3(1, 1, 1)) }, max: { value: Array.from({ length: 12 }, () => new THREE.Vector3()) } }
+      v3d.three = { THREE, renderer, scene, camera, controls, cube: new THREE.BoxGeometry(1, 1, 1).translate(0.5, 0.5, 0.5), mats: new Map(), textures: new Map(), shapes: new Map(), plain: new Map(), boxMats: new Map(), icons: new Map(), labels: new Map(), ground: new THREE.Group(), leads: new THREE.Group(), beams: new THREE.Group(), cut }
+      scene.add(v3d.three.ground, v3d.three.leads, v3d.three.beams)
+      resize()
+    } catch (err) { $('v3dInfo').textContent = `3D 프로그램을 받지 못했어요: ${err.message}`; return }
+  }
+  $('v3dBox').hidden = false
+  await v3dAsk()
+  v3dLoad()
+}
+const cssHex = (() => { const c = document.createElement('canvas').getContext('2d'); return css => { c.fillStyle = '#000'; c.fillStyle = css; return c.fillStyle } })() // (hsl(…) etc. → #rrggbb for three.js)
+// a name over a head, with a health bar under it when frac is given
+// (sub: a smaller second line under it — a horse's numbers)
+function v3dLabel (text, frac = null, color = '#dc2626', sub = '') {
+  const T = v3d.three; const key = `${text}|${frac == null ? '' : Math.round(frac * 40)}|${color}|${sub}`
+  let sp = T.labels.get(key)
+  if (!sp) {
+    const c = document.createElement('canvas'); const g = c.getContext('2d'); g.font = 'bold 28px system-ui, sans-serif'
+    const bar = frac == null ? 0 : 16; g.font = '22px system-ui, sans-serif'; const sw = sub ? Math.ceil(g.measureText(sub).width) + 16 : 0; g.font = 'bold 28px system-ui, sans-serif'
+    c.width = Math.max(frac == null ? 0 : 120, Math.ceil(g.measureText(text).width) + 16, sw); c.height = 40 + bar + (sub ? 30 : 0)
+    g.font = 'bold 28px system-ui, sans-serif'; g.fillStyle = 'rgba(0,0,0,.55)'; g.fillRect(0, 0, c.width, c.height); g.fillStyle = '#fff'; g.textBaseline = 'middle'; g.textAlign = 'center'; g.fillText(text, c.width / 2, 21)
+    if (frac != null) { g.fillStyle = '#222'; g.fillRect(8, 40, c.width - 16, 10); g.fillStyle = color; g.fillRect(8, 40, (c.width - 16) * Math.max(0, Math.min(1, frac)), 10) }
+    if (sub) { g.fillStyle = 'rgba(96,96,96,.8)'; g.fillRect(0, 40 + bar, c.width, 30); g.fillStyle = '#fff'; g.font = '22px system-ui, sans-serif'; g.fillText(sub, c.width / 2, 40 + bar + 15) }
+    sp = { mat: new T.THREE.SpriteMaterial({ map: new T.THREE.CanvasTexture(c), depthTest: false }), w: c.width / 80, h: c.height / 80 }; T.labels.set(key, sp)
+  }
+  const s = new T.THREE.Sprite(sp.mat); s.scale.set(sp.w, sp.h, 1); s.center.set(0.5, 0); s.renderOrder = 10; return s
+}
+function v3dTexture (url) { // (null: it didn't load)
+  const T = v3d.three; let p = T.textures.get(url)
+  if (!p) {
+    p = new T.THREE.TextureLoader().loadAsync(url).then(t => {
+      t.colorSpace = T.THREE.SRGBColorSpace; t.flipY = false; t.magFilter = T.THREE.NearestFilter; t.minFilter = T.THREE.NearestFilter
+      t.wrapS = t.wrapT = T.THREE.RepeatWrapping
+      if (url.startsWith('mc/tex/blocks/') && t.image.height > t.image.width) t.repeat.y = t.image.width / t.image.height // (an animated strip: its first picture)
+      return t
+    }).catch(() => null)
+    T.textures.set(url, p)
+  }
+  return p
+}
+async function v3dMat (url, tint, clear) {
+  const T = v3d.three; const key = `${url} ${tint} ${clear}`; let m = T.mats.get(key)
+  if (!m) {
+    const tex = await v3dTexture(url)
+    m = T.mats.get(key) || new T.THREE.MeshLambertMaterial({ visible: !!tex || !url.startsWith('mc/item/'), map: tex, color: tint || (tex ? 0xffffff : 0x999999), transparent: clear, depthWrite: !clear, alphaTest: clear ? 0 : 0.1 })
+    T.mats.set(key, m)
+  }
+  return m
+}
+// a shape from the bot (mc/model/…: textured quads) → { geometry, materials }, or null (none: the caller draws a box).
+// Each is asked once; skin: a player's own picture instead of the model's
+function v3dShape (path, { clear = false, skin = null, limbs = false } = {}) {
+  const T = v3d.three; const key = path + (skin || '') + (limbs ? ' limbs' : '')
+  let p = T.shapes.get(key)
+  if (!p) {
+    p = (async () => {
+      const r = await fetch(path); if (!r.ok) return null
+      const quads = await r.json()
+      const build = async all => {
+        const groups = new Map()
+        for (const q of all) { const k = `${q.t} ${q.c} ${q.a || 0}`; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(q) }
+        const pos = []; const uv = []; const materials = []; const geometry = new T.THREE.BufferGeometry()
+        for (const list of groups.values()) {
+          const url = skin && await v3dTexture(skin) ? skin : list[0].t
+          const start = pos.length / 3
+          for (const q of list) for (const i of [0, 1, 2, 0, 2, 3]) { pos.push(q.p[i * 3], q.p[i * 3 + 1], q.p[i * 3 + 2]); uv.push(q.u[i * 2], q.u[i * 2 + 1]) }
+          geometry.addGroup(start, pos.length / 3 - start, materials.length)
+          materials.push(await v3dMat(url, list[0].c, clear || !!list[0].a))
+        }
+        geometry.setAttribute('position', new T.THREE.Float32BufferAttribute(pos, 3)); geometry.setAttribute('uv', new T.THREE.Float32BufferAttribute(uv, 2))
+        geometry.computeVertexNormals()
+        return { geometry, materials }
+      }
+      if (!limbs) return build(quads)
+      return Promise.all([...new Set(quads.map(q => q.b))].map(async limb => ({ limb, ...await build(quads.filter(q => q.b === limb)) })))
+    })().catch(() => { T.shapes.delete(key); return null })
+    T.shapes.set(key, p)
+  }
+  return p
+}
+// a block's shape, or a cube of its map colour when we have none
+async function v3dBlock (state) {
+  const name = state.replace(/\[.*/, '')
+  const shape = await v3dShape(`mc/model/block/${encodeURIComponent(state)}.json`, { clear: /water|^ice$|frosted_ice|stained_glass|slime|honey_block|nether_portal/.test(name) })
+  if (shape) return shape
+  const T = v3d.three; let c = T.plain.get(name)
+  if (!c) { c = { geometry: T.cube, materials: new T.THREE.MeshLambertMaterial({ color: cssHex(blockColor(name)) }) }; T.plain.set(name, c) }
+  return c
+}
+// a mob / player / thing where it stands, turned the way it faces (yaw 0 = south), with a name over it
+async function v3dEntity (o, { type, variant = '', baby = false, skin = null, color, query = '' }) {
+  const T = v3d.three
+  // (query: past a copy of the model a browser kept from before it was put right)
+  const shape = await v3dShape(`mc/model/entity/${encodeURIComponent(`${type}~${variant}~${baby ? 1 : 0}`)}.json${query}`, { skin })
+  const turned = new T.THREE.Group()
+  let top = 1.8
+  if (shape) {
+    turned.add(new T.THREE.Mesh(shape.geometry, shape.materials))
+    shape.geometry.computeBoundingBox(); const b = shape.geometry.boundingBox; top = Math.max(0.5, b.max.y)
+    if (o.size) { const k = o.size / (b.max.x - b.min.x); turned.scale.setScalar(k); top *= k } // (slimes: the model at their own size)
+  } else {
+    const k = /arrow|orb|fireball|egg|snowball|pearl|potion|bottle/.test(type) ? 0.2 : baby ? 0.5 : 1
+    const b = new T.THREE.Mesh(T.cube, T.boxMats.get(color) || T.boxMats.set(color, new T.THREE.MeshLambertMaterial({ color })).get(color))
+    b.scale.set(0.6 * k, 1.8 * k, 0.6 * k); b.position.set(-0.3 * k, 0, -0.3 * k); turned.add(b); top = 1.8 * k // (the cube's corner is its origin)
+  }
+  turned.userData.top = top
+  return turned
+}
+// where a player's limbs turn (16ths: the model's joints; the right hand is at +x, it faces -z)
+const V3D_JOINTS = { body: [0, 0], head: [0, 24], rightArm: [5, 22], leftArm: [-5, 22], rightLeg: [1.9, 12], leftLeg: [-1.9, 12] }
+// a player with its skin and gear ({ head, chest, legs, feet, hand, off: item names }), limbs that can be moved
+async function v3dPlayer (skin, gear = {}) {
+  const T = v3d.three; const root = new T.THREE.Group(); const limbs = {}
+  for (const [name, [x, y]] of Object.entries(V3D_JOINTS)) { limbs[name] = new T.THREE.Group(); limbs[name].position.set(x / 16, y / 16, 0); limbs[name].rotation.order = 'YXZ'; root.add(limbs[name]) } // (YXZ: raised first, then turned inward)
+  const shapes = await Promise.all([
+    v3dShape('mc/model/entity/player~~0.json?limbs', { skin, limbs: true }), // (?limbs: not the copy a browser kept from before the limbs were told)
+    ...Object.entries(gear).map(([slot, item]) => v3dShape(`mc/model/entity/${encodeURIComponent(`gear~${slot}.${item}~0`)}.json`, { limbs: true }))
+  ])
+  for (const part of shapes.flatMap(s => s || [])) {
+    const joint = limbs[part.limb] || limbs.body; const mesh = new T.THREE.Mesh(part.geometry, part.materials) // (a manager not yet restarted names no limbs: it stands still)
+    mesh.position.copy(joint.position).negate(); joint.add(mesh)
+  }
+  root.userData.top = 2; root.userData.limbs = limbs
+  return root
+}
+// the blocks come 16×16×16 section by section, from each bot the ones we don't have of it; where bots' boxes overlap
+// a section is kept (and drawn) once. boxes: [{ x, y, z }] the bots' places; a block is drawn if it is in one of them
+async function v3dBuild (boxes, r, ry) {
+  const { THREE, scene } = v3d.three; const O = v3d.origin
+  const where = new Map() // state → [x, y, z, …] (world, inside some box)
+  for (const [key, s] of v3d.sections) {
+    const [cx, sy, cz] = key.split(',').map(Number)
+    let cell = 0
+    for (let i = 0; i < s.c.length; i += 2) {
+      cell += s.c[i]
+      const x = cx * 16 + (cell & 15), y = sy * 16 + (cell >> 8), z = cz * 16 + ((cell >> 4) & 15)
+      if (!boxes.some(b => Math.abs(x + 0.5 - b.x) <= r + 0.5 && Math.abs(z + 0.5 - b.z) <= r + 0.5 && Math.abs(y - b.y) <= ry)) continue
+      const state = s.p[s.c[i + 1]]; let list = where.get(state); if (!list) where.set(state, list = [])
+      list.push(x, y, z)
+    }
+  }
+  const states = [...where.keys()]
+  const shapes = await Promise.all(states.map(v3dBlock)) // (only the kinds in view, each fetched once)
+  const group = new THREE.Group(); const m4 = new THREE.Matrix4(); let count = 0
+  shapes.forEach((shape, k) => {
+    const at = where.get(states[k]); const n = at.length / 3; count += n
+    const mesh = new THREE.InstancedMesh(shape.geometry, shape.materials, n)
+    for (let i = 0; i < n; i++) { m4.makeTranslation(at[i * 3] - O.x, at[i * 3 + 1] - O.y, at[i * 3 + 2] - O.z); mesh.setMatrixAt(i, m4) }
+    group.add(mesh)
+  })
+  v3dDropBlocks()
+  scene.add(group); v3d.blocks = { group, boxes, r, count }
+}
+function v3dDropBlocks () { // (shapes and materials are kept for next time)
+  if (!v3d.blocks) return
+  v3d.three.scene.remove(v3d.blocks.group); v3d.blocks.group.traverse(o => { if (o.isInstancedMesh) o.dispose() }); v3d.blocks = null
+}
+// a lead: a rope sagging from the led one's neck to the knot or the hand
+function v3dLead ([x1, y1, z1, x2, y2, z2], o) {
+  const T = v3d.three; const { THREE } = T
+  const a = new THREE.Vector3(x1 - o.x, y1 - o.y, z1 - o.z), b = new THREE.Vector3(x2 - o.x, y2 - o.y, z2 - o.z)
+  const mid = a.clone().add(b).multiplyScalar(0.5); mid.y -= Math.min(2, 0.2 + a.distanceTo(b) * 0.15)
+  T.rope ||= new THREE.MeshLambertMaterial({ color: 0x6b4a2b })
+  return new THREE.Mesh(new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(a, mid, b), 16, 0.035, 5), T.rope)
+}
+// a beacon's beam, up to the top of the world: the game's picture, a solid core in a faint glow, tinted by the glass
+async function v3dBeam (b, o) {
+  const T = v3d.three; const { THREE } = T
+  const tex = await v3dTexture('mc/tex/entity/beacon/beacon_beam.png')
+  const g = new THREE.Group()
+  b.parts.forEach(([from, color], i) => {
+    const h = (b.parts[i + 1]?.[0] ?? b.top) - from
+    for (const [w, opacity] of [[0.3, 1], [0.6, 0.3]]) {
+      const map = tex?.clone() || null; if (map) { map.repeat.set(1, h); map.needsUpdate = true }
+      const mat = new THREE.MeshBasicMaterial({ map, color: color || 0xffffff, transparent: opacity < 1, opacity, depthWrite: opacity === 1 })
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, w), mat); mesh.position.set(b.x + 0.5 - o.x, from + h / 2 - o.y, b.z + 0.5 - o.z); g.add(mesh)
+    }
+  })
+  return g
+}
+const v3dDrop = group => { // (leads and beams: made anew each time)
+  group.traverse(c => { if (c.isMesh) { c.geometry.dispose(); if (c.material !== v3d.three.rope) { c.material.map?.dispose(); c.material.dispose() } } }); group.clear()
+}
+// the whole seen world as stepped ground (the 3D map's far side): the 2D map's tile pictures draped over its heights.
+// h: the tile's n×n column heights (y + 64, 0: nothing seen), size: the blocks across it
+function v3dGround (h, size) {
+  const { THREE } = v3d.three; const n = Math.sqrt(h.length), c = size / n
+  const pos = [], nor = [], uv = [], index = []
+  const quad = (p, t, normal) => { const k = pos.length / 3; for (const v of p) { pos.push(...v); nor.push(...normal) } uv.push(...t); index.push(k, k + 1, k + 2, k, k + 2, k + 3) }
+  // tops: neighbours of one height joined into rectangles (the colours come from the picture, so nothing is lost)
+  const done = new Uint8Array(n * n)
+  for (let z = 0; z < n; z++) for (let x = 0; x < n; x++) {
+    const i = z * n + x, v = h[i]; if (!v || done[i]) continue
+    let w = 1; while (x + w < n && h[i + w] === v && !done[i + w]) w++
+    let d = 1; grow: while (z + d < n) { for (let k = 0; k < w; k++) if (h[i + d * n + k] !== v || done[i + d * n + k]) break grow; d++ }
+    for (let a = 0; a < d; a++) done.fill(1, i + a * n, i + a * n + w)
+    const y = v - 63, x0 = x * c, x1 = (x + w) * c, z0 = z * c, z1 = (z + d) * c
+    quad([[x0, y, z0], [x0, y, z1], [x1, y, z1], [x1, y, z0]], [x / n, z / n, x / n, (z + d) / n, (x + w) / n, (z + d) / n, (x + w) / n, z / n], [0, 1, 0])
+  }
+  // sides: where a column stands above the one beside it (beside nothing, or at the tile's edge: a short skirt)
+  for (const [dx, dz] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
+    for (let line = 0; line < n; line++) {
+      const top = k => h[dz ? line * n + k : k * n + line]
+      const low = k => { const x = (dz ? k : line) + dx, z = (dz ? line : k) + dz; return (x >= 0 && x < n && z >= 0 && z < n && h[z * n + x]) || Math.max(1, top(k) - 8) }
+      for (let a = 0, b = 1; a < n; a = b, b = a + 1) {
+        const v = top(a), l = v && low(a); if (!v || l >= v) continue
+        while (b < n && top(b) === v && low(b) === l) b++
+        const [s0, s1] = dz > 0 || dx < 0 ? [a, b] : [b, a] // (seen from outside: counter-clockwise)
+        const at = (line + (dx > 0 || dz > 0 ? 1 : 0)) * c, mid = (line + 0.5) / n, yt = v - 63, yb = l - 63
+        const P = (s, y) => dz ? [s * c, y, at] : [at, y, s * c]
+        const U = s => dz ? [s / n, mid] : [mid, s / n]
+        quad([P(s0, yt), P(s0, yb), P(s1, yb), P(s1, yt)], [...U(s0), ...U(s0), ...U(s1), ...U(s1)], [dx, 0, dz])
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry()
+  for (const [name, a, size] of [['position', pos, 3], ['normal', nor, 3], ['uv', uv, 2]]) g.setAttribute(name, new THREE.Float32BufferAttribute(a, size))
+  g.setIndex(index)
+  return g
+}
+async function v3dTile ([s, tx, tz], q) {
+  const T = v3d.three; const { THREE } = T
+  const res = await fetch(`api/worldmap/height?${q}`); if (res.status !== 200) return null
+  const h = new Uint8Array(await res.arrayBuffer())
+  const map = await new THREE.TextureLoader().loadAsync(`api/worldmap/tile?${q}`)
+  map.flipY = false; map.colorSpace = THREE.SRGBColorSpace; map.magFilter = THREE.NearestFilter
+  const material = new THREE.MeshLambertMaterial({ map, alphaTest: 0.5 })
+  material.onBeforeCompile = shader => { // (nothing inside the bots' boxes)
+    shader.uniforms.cutMin = T.cut.min; shader.uniforms.cutMax = T.cut.max
+    shader.vertexShader = 'varying vec3 vCut;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvCut = (modelMatrix * vec4(transformed, 1.0)).xyz;')
+    shader.fragmentShader = 'varying vec3 vCut;\nuniform vec3 cutMin[12];\nuniform vec3 cutMax[12];\n' + shader.fragmentShader.replace('void main() {', 'void main() {\nfor (int i = 0; i < 12; i++) if (all(greaterThan(vCut, cutMin[i])) && all(lessThan(vCut, cutMax[i]))) discard;')
+  }
+  const mesh = new THREE.Mesh(v3dGround(h, 256 * s), material)
+  mesh.position.set(tx * 256 * s, 0, tz * 256 * s)
+  return mesh
+}
+// which tiles (fine round where the camera looks, coarse far off), each fetched again only when its picture changed
+async function v3dTerrain () {
+  const T = v3d.three; const o = v3d.origin
+  T.ground.position.set(-o.x, -o.y, -o.z)
+  if (v3d.landBusy || !MV.world || MV.tiles.world !== MV.world) return // (the tiles' versions come with the map's meta)
+  v3d.landBusy = true
+  try {
+    const { world, dim } = MV; const { epoch, base, ver } = MV.tiles
+    const at = `world=${encodeURIComponent(world)}&dim=${dim}`
+    const res = await fetch(`api/worldmap/terrain?${at}&x=${Math.round(o.x + T.controls.target.x)}&z=${Math.round(o.z + T.controls.target.z)}`, { cache: 'no-store' })
+    if (!res.ok) return
+    const want = new Map((await res.json()).tiles.map(t => [`${at}&s=${t[0]}&x=${t[1]}&z=${t[2]}&v=${ver.get(`${dim}:${t[0]}:${t[1]},${t[2]}`) ?? base}&e=${epoch || 0}`, t]))
+    const drop = key => { const m = v3d.land.get(key); v3d.land.delete(key); if (m) { T.ground.remove(m); m.geometry.dispose(); m.material.map.dispose(); m.material.dispose() } }
+    for (const key of v3d.land.keys()) if (!key.startsWith(`${at}&`)) drop(key) // (another world or dimension: at once)
+    // nearest detail first; the old tiles stay until the new ones are in (no holes meanwhile)
+    const missing = [...want].filter(([key]) => !v3d.land.has(key)).sort((a, b) => a[1][0] - b[1][0])
+    for (let i = 0; i < missing.length; i += 4) {
+      await Promise.all(missing.slice(i, i + 4).map(async ([key, t]) => { const m = await v3dTile(t, key).catch(() => undefined); if (m === undefined) return; v3d.land.set(key, m); if (m) T.ground.add(m) }))
+    }
+    if ([...want.keys()].every(key => v3d.land.has(key))) for (const key of v3d.land.keys()) if (!want.has(key)) drop(key)
+  } catch {} finally { v3d.landBusy = false }
+}
+// the boxes cut out of the terrain: the drawn blocks' own (scene coordinates)
+function v3dCut () {
+  const { cut } = v3d.three; const O = v3d.origin; const B = v3d.blocks
+  const ry = B && v3dRy(B.r)
+  for (let i = 0; i < 12; i++) {
+    const b = B?.boxes[i]
+    if (!b) { cut.min.value[i].set(1, 1, 1); cut.max.value[i].set(0, 0, 0); continue } // (nothing is inside)
+    cut.min.value[i].set(b.x - B.r - O.x, b.y - ry + 0.5 - O.y, b.z - B.r - O.z)
+    cut.max.value[i].set(b.x + B.r - O.x, b.y + ry + 1.1 - O.y, b.z + B.r - O.z)
+  }
+}
+const v3dRy = r => Math.max(16, Math.min(48, Math.round(r / 2))) // (as the bot works it out)
+const v3dDim = d => d === 'the_end' ? 'end' : d
+const v3dManaged = () => location.pathname.startsWith('/map/') // (?map=1 on a lone bot is that bot's own page)
+const v3dFollowed = () => v3d.live?.bots.find(b => b.name === (v3dManaged() ? $('mapFollowBot').value : ''))
+// where the view's 0,0,0 is without a bot: the 2D map's middle, or the world's own when that is nowhere near it
+function v3dSpot () {
+  const b = MV.meta?.worlds.find(w => w.key === MV.world)?.dims?.[MV.dim]
+  if (b && (MV.x < b.minX || MV.x > b.maxX || MV.z < b.minZ || MV.z > b.maxZ)) return { x: (b.minX + b.maxX) / 2, y: 70, z: (b.minZ + b.maxZ) / 2 }
+  return { x: MV.x, y: 70, z: MV.z }
+}
+// another world or dimension: everything of the old one away, the camera set over its first bot (or its middle)
+function v3dReset () {
+  const { THREE, scene, camera, controls, leads, beams } = v3d.three
+  v3dDropBlocks(); v3dDrop(leads); v3dDrop(beams); v3d.beamSig = ''
+  for (const e of v3d.ents.values()) scene.remove(e.g)
+  v3d.ents.clear(); v3d.bots.clear(); v3d.sections.clear()
+  scene.background = new THREE.Color(MV.dim === 'nether' ? 0x3a1010 : MV.dim === 'end' ? 0x15121f : 0x9cc8f0)
+  const b = (v3dFollowed() || v3d.live?.bots[0])?.me
+  const o = b || v3dSpot(); v3d.origin = { x: Math.round(o.x), y: Math.round(o.y), z: Math.round(o.z) }
+  v3d.follow = null; v3d.followAt = null
+  controls.target.set(o.x - v3d.origin.x, o.y - v3d.origin.y + 1, o.z - v3d.origin.z)
+  camera.position.copy(controls.target).add(new THREE.Vector3(...(b ? [-18, 21, 18] : [-60, 89, 60])))
+  v3dCut(); v3dTerrain()
+}
+// a player's limbs: walking by how fast it goes, the head up or down, and what a bot is doing with its arms
+// (act, from the bot: swing = hitting or mining, bow drawn, shield up, eat). Forward is +x turn; inward is +y for the right arm
+function v3dPose (e, now, dt) {
+  const { head, rightArm, leftArm, rightLeg, leftLeg } = e.model.userData.limbs
+  const speed = now - e.t0 < e.dur * 1.25 ? Math.hypot(e.to.x - e.from.x, e.to.z - e.from.z) / (e.dur / 1000) : 0
+  e.stride += (Math.min(1, speed / 4.3) - e.stride) * Math.min(1, dt / 150) // (a walk is 4.3 blocks a second)
+  if (e.stride > 0.02) e.phase += dt / 1000 * 10
+  const step = Math.sin(e.phase) * e.stride
+  rightLeg.rotation.x = step; leftLeg.rotation.x = -step
+  let right = [-step * 0.8, 0]; let left = [step * 0.8, 0]
+  const does = a => e.act.includes(a)
+  if (does('shield')) left = [0.9, -0.5]
+  if (does('swing')) right = [1 + 0.7 * Math.sin(now / 50), 0.2]
+  if (does('eat')) right = [1.6 + 0.12 * Math.sin(now / 35), 0.6]
+  if (does('bow')) { right = [1.57, 0.1]; left = [1.57, -0.5] }
+  rightArm.rotation.set(right[0], right[1], 0); leftArm.rotation.set(left[0], left[1], 0)
+  head.rotation.x = -e.pitch * Math.PI / 180
+}
+// each frame: the figures glide to where the last answer put them, and the camera goes with the followed bot or wither
+// (what you turned or moved it by stays)
+function v3dMove () {
+  const now = performance.now(); const dt = Math.min(100, now - (v3d.movedAt || now)); v3d.movedAt = now
+  for (const e of v3d.ents.values()) {
+    e.g.position.lerpVectors(e.from, e.to, Math.min(1, (now - e.t0) / e.dur))
+    if (e.model?.userData.limbs) v3dPose(e, now, dt)
+  }
+  const name = v3dFollowed()?.name ?? null
+  const key = MV.boss ? `m:${MV.boss.u}` : name != null ? `b:${name}` : null; const e = key && v3d.ents.get(key)
+  if (!e) return
+  const { camera, controls } = v3d.three
+  const delta = v3d.follow === key && v3d.followAt ? e.g.position.clone().sub(v3d.followAt)
+    : e.g.position.clone().add({ x: 0, y: 1, z: 0 }).sub(controls.target) // (another one picked: over to it, same angle)
+  camera.position.add(delta); controls.target.add(delta)
+  v3d.follow = key; v3d.followAt = e.g.position.clone()
+}
+// one figure (bot, player, mob, thing, item): kept from answer to answer; model: made again only when its look changes
+function v3dFigure (key, p, look, make, tag, dur) {
+  const { THREE, scene } = v3d.three; const O = v3d.origin
+  const to = new THREE.Vector3(p.x - O.x, p.y - O.y, p.z - O.z)
+  let e = v3d.ents.get(key)
+  const went = e && to.clone().sub(e.to) // (an arrow lies the way it last moved; stuck, it stays so)
+  if (!e) { e = { g: new THREE.Group(), from: to.clone(), to, t0: 0, dur, look: null, model: null, tag: null, tagKey: '', stride: 0, phase: 0 }; e.g.position.copy(to); scene.add(e.g); v3d.ents.set(key, e) }
+  if (went?.lengthSq() > 0.01) e.way = went.normalize()
+  e.from.copy(e.g.position.distanceTo(to) > (look === 'arrow' ? 120 : 16) ? to : e.g.position) // (further is a teleport — but an arrow is that fast)
+  e.to = to; e.t0 = performance.now(); e.dur = dur; e.yaw = p.yaw || 0; e.act = p.act || []; e.pitch = p.pitch || 0
+  const place = () => {
+    if (e.model?.userData.flies && e.way) e.model.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), e.way)
+    else if (e.model && !e.model.isSprite) e.model.rotation.y = Math.PI - e.yaw * Math.PI / 180
+    if (e.tag) e.tag.position.y = (e.model?.userData.top ?? 1.8) + 0.2
+  }
+  if (e.look !== look) {
+    e.look = look
+    make().then(o => { if (v3d.ents.get(key) !== e || e.look !== look) return; if (e.model) e.g.remove(e.model); e.model = o; e.g.add(o); place() })
+  }
+  const tagKey = tag ? tag.join('|') : ''
+  if (e.tagKey !== tagKey) { e.tagKey = tagKey; if (e.tag) e.g.remove(e.tag); e.tag = tag ? v3dLabel(...tag) : null; if (e.tag) e.g.add(e.tag) }
+  place()
+  return e
+}
+// an arrow: the game's model, turned about its own middle (its point is at -z)
+async function v3dArrow (t) {
+  const T = v3d.three; const g = new T.THREE.Group(); const m = await v3dEntity(t, { type: 'arrow', color: 0xc9a24a, query: '?2' })
+  m.position.set(0, -0.22, -0.31); g.add(m); g.userData = { flies: true, top: 0.3 }
+  return g
+}
+async function v3dItem (id) { // (a dropped item: its icon, floating)
+  const T = v3d.three; const tex = await v3dTexture(`mc/item/${encodeURIComponent(id)}.png`)
+  let mat = T.icons.get(id)
+  if (!mat) { const t = tex?.clone(); if (t) { t.flipY = true; t.needsUpdate = true } mat = new T.THREE.SpriteMaterial(t ? { map: t, alphaTest: 0.1 } : { color: 0xc9a24a }); T.icons.set(id, mat) }
+  const s = new T.THREE.Sprite(mat); s.scale.set(0.45, 0.45, 1); s.center.set(0.5, -0.1); s.userData.top = 0.6
+  return s
+}
+// the fast answer: who and what is there now
+function v3dShow (d, dur) {
+  const seen = new Set()
+  const put = (key, p, look, make, tag) => { seen.add(key); v3dFigure(key, p, look, make, tag, dur) }
+  const skinBase = d.bots[0]?.name ? `/b/${encodeURIComponent(d.bots[0].name)}/` : ''
+  const person = (key, p, base, name, tag) => put(key, p, `player ${name} ${JSON.stringify(p.gear || {})}`, () => v3dPlayer(`${base}api/skin?name=${encodeURIComponent(name)}`, p.gear), tag)
+  for (const b of d.bots) {
+    const m = b.me; const name = b.name || m.name || '봇'; const max = Math.round(m.maxHealth || 20)
+    person(`b:${b.name}`, m, b.name ? `/b/${encodeURIComponent(b.name)}/` : '', m.name, m.health == null ? [name] : [`${name} ${Math.round(m.health)}/${max}`, m.health / max, '#dc2626'])
+  }
+  for (const p of d.players) person(`p:${p.name}`, p, skinBase, p.name, [p.name])
+  for (const m of d.mobs) {
+    const variant = m.biome ? `${m.variant || 'unskilled'}.${m.biome}` : m.variant
+    const tag = m.hp != null ? [`${m.ko} ${m.hp}/${m.maxHp}`, m.hp / m.maxHp, m.hp <= m.maxHp / 2 ? '#c026d3' : '#a855f7'] : m.horse ? [m.ko, m.horse.hp != null ? m.horse.hp / m.horse.maxHp : null, '#dc2626', horseLines(m.horse).join(' · ')] : m.kind === 'hostile' || m.named ? [m.ko] : null
+    put(`m:${m.u}`, m, `${m.type} ${variant} ${m.baby ? 1 : 0} ${m.size || ''}`, () => v3dEntity(m, { type: m.type, variant, baby: m.baby, color: m.kind === 'hostile' ? 0xd23c3c : 0xeeeeee, query: /^(cat|wolf|ocelot|fox|polar_bear|llama|trader_llama)$/.test(m.type) ? '?2' : '' }), tag)
+  }
+  for (const t of d.things) put(`t:${t.u}`, t, t.type, () => t.type === 'arrow' ? v3dArrow(t) : v3dEntity(t, { type: t.type, color: 0xc9a24a }))
+  for (const it of d.items) put(`i:${it.u}`, it, it.id, () => v3dItem(it.id))
+  for (const [key, e] of v3d.ents) if (!seen.has(key)) { v3d.three.scene.remove(e.g); v3d.ents.delete(key) }
+  v3dDrop(v3d.three.leads)
+  for (const l of d.leads) v3d.three.leads.add(v3dLead(l.p, v3d.origin))
+}
+// the health panels of the 2D map (withers top left, bots bottom right), over the 3D picture
+function v3dHud (d) {
+  const cv = $('v3dHud'); const box = $('v3dBox'); const dpr = Math.min(2, devicePixelRatio || 1)
+  const w = Math.round(box.clientWidth * dpr); const h = Math.round(box.clientHeight * dpr)
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h } // (shown at the box's size: the stylesheet)
+  const ctx = cv.getContext('2d'); ctx.clearRect(0, 0, w, h); ctx.imageSmoothingEnabled = false
+  if (!d) return
+  cv.bossHits = []; bossSeen(d.mobs)
+  bossBars(d.mobs, ctx, dpr)
+  drawClock(ctx, dpr)
+  botBars(d.bots.filter(b => b.me.health != null).map(b => ({ ...b.me, name: b.name || b.me.name })), ctx, dpr)
+}
+// the readout at the top right: what the last 10 s cost (is a stutter the link, the bot or this device's drawing?)
+const v3dSamples = [] // [time, kind, value]
+let v3dFrame = 0
+const v3dNote = (kind, value) => v3dSamples.push([performance.now(), kind, value])
+new PerformanceObserver(list => { for (const e of list.getEntries()) if (/api\/(entities3d|voxels|worldmap)/.test(e.name)) v3dNote('bytes', e.encodedBodySize) }).observe({ type: 'resource' })
+document.addEventListener('visibilitychange', () => { v3dFrame = 0 }) // (no frames while hidden: not a stall)
+setInterval(() => {
+  const now = performance.now()
+  while (v3dSamples.length && now - v3dSamples[0][0] > 10000) v3dSamples.shift()
+  if (!v3d.on) { v3dSamples.length = 0; v3dFrame = 0; $('v3dNet').textContent = ''; return }
+  if (document.hidden || !v3dSamples.length) return
+  const span = Math.max(1, (now - v3dSamples[0][0]) / 1000)
+  const of = kind => v3dSamples.filter(s => s[1] === kind).map(s => s[2])
+  const mean = a => a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length) : '-'
+  const max = a => a.length ? Math.round(Math.max(...a)) : '-'
+  const pos = of('pos'), blocks = of('blocks'), build = of('build'), frames = of('frame')
+  $('v3dNet').textContent = [
+    `위치 ${mean(pos)}ms (최대 ${max(pos)}) · ${(pos.length / span).toFixed(1)}/초`,
+    `블록 ${mean(blocks)}ms (최대 ${max(blocks)})`,
+    `받기 ${Math.round(of('bytes').reduce((x, y) => x + y, 0) / span / 1024)}KB/s`,
+    `그리기 ${build.length}번 (최대 ${max(build)}ms)`,
+    `${Math.round(frames.length / span)}fps · 멈춤 ${max(frames)}ms`
+  ].join('\n')
+}, 1000)
+// one fast answer: ask, then draw it (the view set anew when the world or dimension shown has changed)
+async function v3dAsk () {
+  if (!v3d.on || !v3d.three || document.hidden || Date.now() < selectHold || (v3dManaged() && !MV.world)) return
+  const r = Number($('v3dRadius').value); const world = MV.world; const dim = MV.dim
+  try {
+    const asked = performance.now()
+    const res = await fetch(v3dManaged() ? `api/entities3d?world=${encodeURIComponent(world)}&dim=${dim}&r=${r}` : `api/entities3d?r=${r}`, { cache: 'no-store' })
+    let d = await res.json()
+    v3dNote('pos', performance.now() - asked)
+    if (!res.ok) d = { bots: [], players: [], mobs: [], things: [], items: [], leads: [] }
+    else if (!v3dManaged()) d = (MV.meta?.current && world !== MV.meta.current) || v3dDim(d.dimension) !== dim ? { bots: [], players: [], mobs: [], things: [], items: [], leads: [] } : { ...d, bots: [{ name: '', me: d.me }] }
+    if (!v3d.on || world !== MV.world || dim !== MV.dim) return
+    const before = v3d.liveAt; v3d.liveAt = performance.now(); v3d.live = d
+    const anew = v3d.view !== `${world}|${dim}`
+    if (anew) { v3d.view = `${world}|${dim}`; v3dReset() }
+    v3dShow(d, Math.max(50, Math.min(3000, v3d.liveAt - before)))
+    v3dHud(d)
+    if (anew) v3dLoad()
+    $('v3dInfo').textContent = d.bots.length ? `블록 ${(v3d.blocks?.count || 0).toLocaleString()}개 · 봇 ${d.bots.length} · 몹 ${d.mobs.length} · 플레이어 ${d.players.length} · 아이템 ${d.items.length}` : '지형만 보여요 (이 월드·차원에 접속한 봇이 없어요)'
+  } catch (err) { $('v3dInfo').textContent = `받지 못했어요: ${err.message}` }
+}
+// … again and again, at the chosen pace: never more than one request out (a slow link just slows down)
+async function v3dPace () {
+  const start = performance.now()
+  await v3dAsk()
+  setTimeout(v3dPace, Math.max(10, Number($('v3dRate').value) * 1000 - (performance.now() - start)))
+}
+// the slow half, at its own chosen pace: each bot's new or changed blocks
+async function v3dLoad () {
+  if (!v3d.on || !v3d.three || v3d.busy || document.hidden || !v3d.live || !v3d.origin) return
+  v3d.busy = true
+  try {
+    const r = Number($('v3dRadius').value); const view = v3d.view; const names = v3d.live.bots.map(b => b.name)
+    if (v3d.r !== r) { v3d.r = r; v3d.bots.clear(); v3d.sections.clear() }
+    let changed = false
+    const asked = performance.now()
+    // (one answer without a bot — the manager busy, the bot slow to reply — is not the bot gone: only 10 s without it)
+    for (const [name, b] of v3d.bots) {
+      if (names.includes(name)) delete b.missing
+      else if (asked - (b.missing ||= asked) >= 10000) { v3d.bots.delete(name); changed = true } // (left)
+    }
+    await Promise.all(names.map(async name => {
+      const have = v3d.bots.get(name)?.have || ''
+      const res = await fetch(`${name ? `/b/${encodeURIComponent(name)}/` : ''}api/voxels?r=${r}&have=${have}`, { cache: 'no-store' })
+      if (!res.ok) return
+      const d = await res.json()
+      if (view !== v3d.view || v3d.r !== r || v3dDim(d.dimension) !== MV.dim) return
+      if (!v3d.bots.has(name)) changed = true
+      for (const [k, s] of Object.entries(d.data)) { v3d.sections.set(k, s); changed = true }
+      v3d.bots.set(name, { have: d.have, keys: new Set(d.keys), me: d.me, beacons: d.beacons })
+    }))
+    if (names.length) v3dNote('blocks', performance.now() - asked)
+    if (view !== v3d.view) return
+    const bots = [...v3d.bots.values()]
+    for (const k of v3d.sections.keys()) if (!bots.some(b => b.keys.has(k))) { v3d.sections.delete(k); changed = true }
+    const was = v3d.blocks; const boxes = bots.map(b => b.me)
+    const moved = !was || was.r !== r || was.boxes.length !== boxes.length || boxes.some((b, i) => Math.abs(was.boxes[i].x - b.x) + Math.abs(was.boxes[i].y - b.y) + Math.abs(was.boxes[i].z - b.z) > 8)
+    if (changed || moved) { const from = performance.now(); await v3dBuild(boxes, r, v3dRy(r)); v3dNote('build', performance.now() - from) }
+    v3dCut()
+    const beacons = [...new Map(bots.flatMap(b => b.beacons).map(b => [`${b.x},${b.y},${b.z}`, b])).values()]
+    const sig = JSON.stringify(beacons)
+    if (sig !== v3d.beamSig) {
+      const made = await Promise.all(beacons.map(b => v3dBeam(b, v3d.origin)))
+      if (view !== v3d.view) return
+      v3d.beamSig = sig; v3dDrop(v3d.three.beams); if (made.length) v3d.three.beams.add(...made)
+    }
+  } catch (err) { $('v3dInfo').textContent = `받지 못했어요: ${err.message}` } finally { v3d.busy = false }
+}
+// … again and again like the fast half (one round of requests at a time)
+async function v3dBlockPace () {
+  const start = performance.now()
+  if (Date.now() >= selectHold) await v3dLoad()
+  setTimeout(v3dBlockPace, Math.max(10, Number($('v3dBlockRate').value) * 1000 - (performance.now() - start)))
+}
+
+// 2D / 3D (remembered; 3D loads and asks for blocks only while it is chosen)
+function setMapMode (mode) {
+  v3d.on = mode === '3d'
+  $('mapCard').classList.toggle('mode3d', v3d.on)
+  for (const b of $('mapCard').querySelectorAll('.mapMode button')) b.className = b.dataset.mode === mode ? 'on' : ''
+  if (v3d.on) { v3dStart(); loadMap() } else { $('v3dBox').hidden = true; $('v3dInfo').textContent = ''; v3d.view = ''; requestDraw() }
+}
+for (const b of $('mapCard').querySelectorAll('.mapMode button')) b.onclick = () => { try { localStorage.setItem('mapMode', b.dataset.mode) } catch {} setMapMode(b.dataset.mode) }
+// the range is remembered; a phone (a touch screen) starts small
+try { $('v3dRadius').value = localStorage.getItem('v3dR') || (matchMedia('(pointer: coarse)').matches ? '16' : '24') } catch {}
+if (!$('v3dRadius').value) $('v3dRadius').value = '24'
+$('v3dRadius').addEventListener('change', () => { try { localStorage.setItem('v3dR', $('v3dRadius').value) } catch {} v3dLoad() })
+// how often who and what is where is asked again: slower by default on a phone and through the tunnel
+try { $('v3dRate').value = localStorage.getItem('v3dRate') || (matchMedia('(pointer: coarse)').matches ? '1' : location.hostname.endsWith('trycloudflare.com') ? '0.5' : '0.25') } catch {}
+if (!$('v3dRate').value) $('v3dRate').value = '0.5'
+$('v3dRate').addEventListener('change', () => { try { localStorage.setItem('v3dRate', $('v3dRate').value) } catch {} })
+let v3dDown = null
+$('v3dBox').addEventListener('pointerdown', e => { v3dDown = { x: e.clientX, y: e.clientY } })
+$('v3dBox').addEventListener('pointerup', e => {
+  const click = v3dDown && Math.hypot(e.clientX - v3dDown.x, e.clientY - v3dDown.y) <= 5; v3dDown = null
+  if (!click) return
+  const bot = botHit($('v3dHud'), e); const u = bot ? null : bossHit($('v3dHud'), e)
+  if (bot) pickBot(bot); else if (u) pickBoss(u)
+})
+$('v3dBox').addEventListener('pointermove', e => { $('v3dBox').style.cursor = botHit($('v3dHud'), e) || bossHit($('v3dHud'), e) ? 'pointer' : '' })
+$('v3dFull').addEventListener('click', () => $('v3dBox').requestFullscreen?.().catch(() => {}))
+// (where the map is: the map tab, or a bot's own page without a manager)
+try { if (localStorage.getItem('mapMode') === '3d' && (MAP_ONLY || (!currentBot && !HOST_ONLY))) setMapMode('3d') } catch {}
+try { $('v3dBlockRate').value = localStorage.getItem('v3dBlockRate') || '3' } catch {}
+if (!$('v3dBlockRate').value) $('v3dBlockRate').value = '3'
+$('v3dBlockRate').addEventListener('change', () => { try { localStorage.setItem('v3dBlockRate', $('v3dBlockRate').value) } catch {} })
+v3dPace(); v3dBlockPace()
+setInterval(() => { if (v3d.on && v3d.three && v3d.origin && !document.hidden && Date.now() >= selectHold) v3dTerrain() }, 3000) // (the terrain: every 3 s whatever the blocks' pace)
 </script>
 </body>
 </html>

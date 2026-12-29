@@ -48,7 +48,7 @@ module.exports = function install (bot) {
     }
     const now = Date.now()
     if (pending.length || now - lastFlush > 30000) flush()
-    if (!bot.MANAGED && now - lastSave > 60000) { lastSave = now; for (const m of stores.values()) try { m.save() } catch (err) { bot.log('warn', `전체 지도 저장 실패: ${err.message}`) } }
+    if (!bot.MANAGED && now - lastSave > 60000) { lastSave = now; for (const m of stores.values()) m.saveLater().catch(err => bot.log('warn', `전체 지도 저장 실패: ${err.message}`)) } // (the 50ms tick mustn't stop)
   }
   function flush () {
     lastFlush = Date.now()

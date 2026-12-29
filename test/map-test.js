@@ -71,6 +71,13 @@ const cellAt = (d, x, z) => { const size = 2 * d.r + 1; const i = (z - d.center.
   const t0 = Date.now(); await map(64); const ms = Date.now() - t0
   check('… and quick enough to ask every 2s', ms < 500, `${ms}ms`)
 
+  // a wither: its health goes with it (the page's bar, top left); other mobs carry none
+  m.client.emit('add_entity', { runtime_id: 990n, unique_id: -990n, entity_type: 'minecraft:wither', position: { x: 10.5, y: 70, z: 10.5 }, metadata: [] })
+  m.client.emit('update_attributes', { runtime_entity_id: 990n, attributes: [{ name: 'minecraft:health', min: 0, max: 600, current: 412.6, default: 600, modifiers: [] }], tick: 0n })
+  await m.wait(200); ;({ d } = await map(32))
+  const w = d.mobs.find(x => x.type === 'wither')
+  check('a wither: its health in the map data', w?.hp === 413 && w.maxHp === 600 && !('hp' in (d.mobs.find(x => x.type === 'cow') || {})), JSON.stringify(w))
+
   m.cleanup()
   process.exit(done() ? 1 : 0)
 })().catch(e => { m.print(e); process.exit(1) })

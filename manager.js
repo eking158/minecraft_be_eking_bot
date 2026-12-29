@@ -16,6 +16,7 @@ const path = require('path')
 const http = require('http')
 const crypto = require('crypto')
 const readline = require('readline')
+const zlib = require('zlib')
 const { fork } = require('child_process')
 const { WebGuard, Tunnel, sendJson: sendJsonTo, readJson: readJsonFrom, guardRequest, webSetup } = require('./webguard')
 const { CONFIG_KEYS, cleanConfig } = require('./configkeys')
@@ -32,11 +33,15 @@ function worldMapFor (key, name) {
 }
 // (the files already there: listed on the page even before a bot of ours is in that world again)
 try { for (const f of require('fs').readdirSync(MAP_DIR)) if (f.endsWith('.wmap')) { const m = WorldMaps.WorldMap.loadFile(require('path').join(MAP_DIR, f)); if (m && !worldMaps.has(m.key)) worldMaps.set(m.key, m) } } catch {}
-const saveWorldMaps = () => { for (const m of worldMaps.values()) { try { m.save() } catch (err) { console.log(`전체 지도 저장 실패: ${err.message}`) } } }
-setInterval(saveWorldMaps, 60000).unref()
+const mapFailed = err => console.log(`전체 지도 저장 실패: ${err.message}`)
+const saveWorldMaps = () => { for (const m of worldMaps.values()) { try { m.save() } catch (err) { mapFailed(err) } } } // (at exit)
+setInterval(() => { for (const m of worldMaps.values()) m.saveLater().catch(mapFailed) }, 60000).unref() // (the manager mustn't stand still)
 const { DiscordLink, escapeMd, discordSettingsCommand } = require('./discordlink')
 const MobWatch = require('./mobwatch')
 const SpawnCap = require('./spawncap')
+const { BdsHost, cleanName } = require('./bds')
+const { HostLink } = require('./hostlink')
+const BdsSignal = require('./bdssignal')
 
 const ROOT = __dirname
 const STATE_FILE = path.resolve(ROOT, process.env.MANAGER_FILE || 'manager.json')
@@ -48,7 +53,7 @@ const PREFIX = config.commandPrefix || '!'
 const LEGACY_DIR = path.resolve(process.env.MANAGER_LEGACY_DIR || ROOT) // where the single bot kept its files
 
 // names a bot can't have: they'd clash with commands ("!follow" must not mean a bot called follow)
-const RESERVED = new Set(('all 모두 bots 봇 use web 웹 webpass tunnel discord worlds connect disconnect help 상태 내리기 add air autoeat chat 채팅 ' +
+const RESERVED = new Set(('all 모두 bots 봇 host 월드 use web 웹 webpass tunnel webapp discord worlds connect disconnect help 상태 내리기 add air autoeat chat 채팅 ' +
   'biome block boat del delplace drop eat explore find follow go goto health inv leave list mobs move none off on place places players ' +
   'pos range remind reminders remove rename ride route save sleep status stay stop take time timeout tp unstay wake weather where world say ' +
   'chest 상자 combat armor recover suicide road 도로 지옥도로 portal 지옥문 포탈').split(' '))
@@ -232,6 +237,13 @@ function cleanChests (chests) {
   return out
 }
 
+// a bot's change to a list its world's bots share: what it set and took out, on top of what's here (an older bot: its whole list)
+const merged = (now, msg, whole) => { if (!msg.set) return whole; const out = { ...now, ...msg.set }; for (const n of msg.del || []) delete out[n]; return out }
+// … and to every bot of the world that hasn't got it like that (the one it came from too, when another's was there)
+function shareList (bot, t, key, list, had) {
+  const same = JSON.stringify(Object.entries(list).sort()) === JSON.stringify(Object.entries(had || {}).sort())
+  for (const b of botList()) if (b.joinedKey === key && (b !== bot || !same)) b.send({ t, worldKey: key, [t]: list })
+}
 function onBotMessage (bot, msg) {
   switch (msg?.t) {
     case 'web': // (started: what every bot shares)
@@ -306,15 +318,15 @@ function onBotMessage (bot, msg) {
     case 'chestsSet': {
       const key = String(msg.worldKey || '')
       if (!key) break
-      mgr.chests[key] = cleanChests(msg.chests); save()
-      for (const b of botList()) if (b !== bot && b.joinedKey === key) b.send({ t: 'chests', worldKey: key, chests: mgr.chests[key] })
+      mgr.chests[key] = cleanChests(merged(mgr.chests[key], msg, msg.chests)); save()
+      shareList(bot, 'chests', key, mgr.chests[key], cleanChests(msg.chests))
       break
     }
     case 'placesSet': {
       const key = String(msg.worldKey || '')
       if (!key) break
-      mgr.places[key] = cleanPlaces(msg.places); save()
-      for (const b of botList()) if (b !== bot && b.joinedKey === key) b.send({ t: 'places', worldKey: key, places: mgr.places[key] })
+      mgr.places[key] = cleanPlaces(merged(mgr.places[key], msg, msg.places)); save()
+      shareList(bot, 'places', key, mgr.places[key], cleanPlaces(msg.places))
       break
     }
     case 'worldmap': { // a bot's newly seen / changed chunks, and where it is
@@ -364,7 +376,7 @@ function onDiscordMessage ({ author, content }) {
       if (t?.state === 'on' && t.url) return discord.send(`🌐 웹 페이지 주소: ${t.url} (비밀번호로 로그인)`)
       return reply(`지금은 외부 접속 주소가 없어요 (터널 ${t?.state === 'starting' ? '켜는 중' : '꺼짐'})`)
     }
-    if (['webpass', 'tunnel', 'discord'].includes(cmd)) return reply('이 명령어는 관리자 프로그램을 켠 PC 의 터미널에서만 돼요')
+    if (['webpass', 'tunnel', 'webapp', 'discord'].includes(cmd)) return reply('이 명령어는 관리자 프로그램을 켠 PC 의 터미널에서만 돼요')
     const { targets, line, named } = parseTarget(whole)
     if (!line) return reply(`사용법: ${PREFIX}<봇 이름> <명령>, ${PREFIX}all <명령>, 또는 ${PREFIX}<명령> (모든 봇). 봇 목록: ${PREFIX}bots`)
     if (!targets.length) return reply('봇이 없어요')
@@ -440,14 +452,110 @@ function restartBot (alias, by) {
 
 // ---------- web page (one address for every bot) ----------
 let guard = null; let tunnel = null; let webPort = null
-let tunnelPost, webpassCommand, tunnelCommand // (webSetup in webguard.js, made in startWeb)
-const webInfo = req => ({ password: guard.hasPassword(), tunnel: tunnel.info(), tunnelAvailable: !!(tunnel.bin || Tunnel.findBin(ROOT, config.cloudflaredPath)), viaTunnel: WebGuard.viaTunnel(req), managed: true })
+
+// ---------- the world this PC hosts (bds.js: Mojang's Bedrock Dedicated Server in bin/bds) ----------
+const bdsHost = new BdsHost({ dir: path.resolve(ROOT, process.env.MANAGER_BDS_DIR || config.bdsDir || 'bin/bds'), program: process.env.MANAGER_BDS_PROGRAM || 'bedrock_server', portWaitMs: Number(process.env.MANAGER_BDS_PORT_WAIT_MS || 70000), log: (kind, msg) => log(kind, `[월드 열기] ${msg}`),
+  onChange: () => { if (bdsHost.state === 'stopped' && hostLink) { hostLink.stop(); hostLink = null } } }) // (the server stopped by itself: the friends tab goes too)
+const hostInfo = () => ({ ...bdsHost.info(), friends: hostLink ? hostLink.info() : null, hostAccount: mgr.hostAccount || '', accounts: hostAccounts() })
+function setHostAccount (alias, by) {
+  alias = String(alias || '').trim()
+  if (/^(none|없음|끄기|off)$/i.test(alias)) alias = ''
+  if (alias && !findBot(alias)) throw new Error(`'${alias}' 봇이 없어요`)
+  if (alias && !hostAccountInfo(findBot(alias).alias)) throw new Error(`'${alias}' 봇이 아직 Xbox 로그인하지 않았어요`)
+  mgr.hostAccount = alias ? findBot(alias).alias : ''; save()
+  log('info', `[월드 열기] 월드 주인 계정: ${mgr.hostAccount || '없음'} (${by})`)
+  return mgr.hostAccount ? `월드를 열면 ${mgr.hostAccount} 봇의 계정(${hostAccountInfo(mgr.hostAccount).gamertag})으로 친구 탭에 띄워요 (그동안 그 봇은 월드에 들어가지 않아요)` : '친구 탭에는 띄우지 않아요 (봇만 들어가요)'
+}
+// open a world; bots: aliases to send into it (by address: !connect http://127.0.0.1:<port>)
+// the friends tab (hostlink.js): one of our bots' Xbox accounts publishes the world (mgr.hostAccount = that bot's name);
+// while it does, that bot stays out of every world (one account, one place to be)
+let hostLink = null
+const hostAccountInfo = alias => {
+  try { const d = JSON.parse(fs.readFileSync(path.join(BOTS_DIR, alias, 'data.json'), 'utf8')); return d.xbox?.key ? { key: d.xbox.key, gamertag: d.xbox.gamertag || null } : null } catch { return null }
+}
+function hostAccounts () { return botList().map(b => ({ alias: b.alias, gamertag: hostAccountInfo(b.alias)?.gamertag || null })).filter(a => a.gamertag) }
+async function startFriendsTab (world) {
+  const alias = mgr.hostAccount
+  const acc = alias && hostAccountInfo(alias)
+  if (!acc) throw new Error(`월드 주인 계정(${alias || '없음'})이 Xbox 로그인돼 있지 않아요`)
+  const b = findBot(alias)
+  if (b?.ready()) b.send({ t: 'console', line: `${PREFIX}disconnect` }) // (the host account can't also be in a world)
+  const { Authflow, Titles } = require('prismarine-auth')
+  const authflow = new Authflow(acc.key, path.join(BOTS_DIR, alias, 'auth-cache'), { authTitle: Titles.MinecraftNintendoSwitch, deviceType: 'Nintendo', flow: 'live' },
+    () => { throw new Error(`${alias} 계정 로그인이 풀렸어요. 그 봇 탭의 Xbox 계정 칸에서 다시 로그인해 주세요`) })
+  const info = await BdsSignal.probe(bdsHost.address)
+  hostLink = new (global.__testHostLink || HostLink)({ authflow, bds: bdsHost.address, version: '1.26.70', log: (kind, msg) => log(kind, `[월드 열기] ${msg}`) })
+  await hostLink.start({ hostName: acc.gamertag, name: world.title || info.level, version: info.version, protocol: info.protocol, maxMembers: info.maxPlayers })
+  return acc.gamertag
+}
+async function hostStart (world, bots = [], by) {
+  const info = await bdsHost.start(world)
+  const sent = []
+  for (const alias of bots) { const b = findBot(alias); if (b?.ready() && alias !== mgr.hostAccount) { b.send({ t: 'console', line: `${PREFIX}connect ${bdsHost.address}` }); sent.push(b.alias) } }
+  let friends = ''
+  if (mgr.hostAccount) {
+    try { friends = ` · 친구 탭: ${await startFriendsTab(bdsHost.worlds().find(w => w.folder === info.world) || {})} 님의 친구들에게 보여요` } catch (err) { hostLink = null; friends = ` · 친구 탭에 띄우지 못했어요: ${err.message}`; log('warn', `[월드 열기] 친구 탭에 띄우지 못했어요: ${err.message}`) }
+  }
+  log('info', `[월드 열기] '${info.world}' 월드를 열었어요 (${by})${sent.length ? ` · 들어갈 봇: ${sent.join(', ')}` : ''}`)
+  return `'${info.world}' 월드를 열었어요 (${bdsHost.address})${sent.length ? ` · ${sent.join(', ')} 봇이 들어가요` : ''}${friends}`
+}
+async function hostStop (by) {
+  if (hostLink) { await hostLink.stop(); hostLink = null }
+  if (!(await bdsHost.stop())) return '열려 있는 월드가 없어요'
+  log('info', `[월드 열기] 월드를 닫았어요 (${by})`)
+  return '월드를 닫았어요 (저장했어요)'
+}
+// a .mcworld file, sent in pieces: the tunnel refuses one very big request (live 2026-12-24: 781 MB from a phone
+// → Cloudflare's 413 before anything reached us; 130 MB went through), and a phone's connection drops. POST ?id=&name=&size=&offset= with the piece as the body; a
+// piece counts only when all of it came. GET ?id= tells how much we have (so the same file goes on where it stopped).
+const UPLOAD_MAX = 2 * 1024 * 1024 * 1024; const PIECE_MAX = 32 * 1024 * 1024
+const uploads = new Map() // id → { file, size, received, busy, done: the import's promise, timer }
+const dropUpload = id => { const u = uploads.get(id); if (!u) return; clearTimeout(u.timer); uploads.delete(id); fs.rm(u.file, { force: true }, () => {}) }
+function hostUpload (req, url, sendJson) {
+  const id = url.searchParams.get('id') || ''; const name = url.searchParams.get('name') || ''
+  const size = Number(url.searchParams.get('size')); const offset = Number(url.searchParams.get('offset'))
+  const no = (code, error) => { req.resume(); sendJson(code, { error }) }
+  if (!/^[\w-]{6,80}$/.test(id)) return no(400, '올리기 번호가 잘못됐어요')
+  if (req.method === 'GET') return sendJson(200, { received: uploads.get(id)?.received || 0 })
+  if (!Number.isInteger(size) || size < 1 || !Number.isInteger(offset) || offset < 0) return no(400, '파일 크기가 잘못됐어요')
+  if (size > UPLOAD_MAX) return no(413, '월드 파일이 너무 커요 (2GB 까지)')
+  if (bdsHost.state !== 'stopped' && bdsHost.world === cleanName(name)) return no(400, '지금 열려 있는 월드는 덮어쓸 수 없어요. 먼저 닫아 주세요')
+  let u = uploads.get(id)
+  if (!u) {
+    if (uploads.size >= 3) return no(400, '올리는 중인 월드 파일이 너무 많아요. 잠시 뒤 다시 해 주세요')
+    u = { file: path.join(require('os').tmpdir(), `mcworld-${process.pid}-${id}.zip`), size, received: 0, busy: false, done: null, timer: null }
+    fs.writeFileSync(u.file, ''); uploads.set(id, u)
+  }
+  clearTimeout(u.timer); u.timer = setTimeout(() => dropUpload(id), 60 * 60 * 1000); u.timer.unref()
+  const answer = () => u.done
+    ? u.done.then(folder => sendJson(200, { ok: true, received: u.size, folder, message: `'${folder}' 월드를 가져왔어요`, host: hostInfo() }), err => sendJson(400, { error: err.message }))
+    : sendJson(200, { ok: true, received: u.received })
+  const chunks = []; let got = 0
+  req.on('data', c => { got += c.length; if (got <= PIECE_MAX) chunks.push(c) })
+  req.on('end', async () => {
+    if (got > PIECE_MAX) return sendJson(413, { error: '조각이 너무 커요' })
+    if (u.size !== size) return sendJson(400, { error: '파일이 바뀌었어요. 다시 올려 주세요' })
+    // (a piece we have already, sent again because our answer was lost; or one still being written)
+    if (u.done || u.busy || offset !== u.received) return answer()
+    if (offset + got > size) return sendJson(400, { error: '파일 크기가 맞지 않아요' })
+    u.busy = true
+    try { await fs.promises.appendFile(u.file, Buffer.concat(chunks)); u.received += got } catch (err) { dropUpload(id); return sendJson(500, { error: `파일을 저장하지 못했어요: ${err.message}` }) } finally { u.busy = false }
+    if (u.received === size) {
+      u.done = bdsHost.importWorld(u.file, name)
+      // (kept a minute: the last answer may get lost and be asked for again)
+      u.done.catch(() => {}).then(() => { fs.rm(u.file, { force: true }, () => {}); clearTimeout(u.timer); u.timer = setTimeout(() => uploads.delete(id), 60000); u.timer.unref() })
+    }
+    answer()
+  })
+}
+let tunnelPost, webpassCommand, tunnelCommand, webappCommand, appLink // (webSetup in webguard.js, made in startWeb)
+const webInfo = req => ({ password: guard.hasPassword(), tunnel: tunnel.info(), tunnelAvailable: !!(tunnel.bin || Tunnel.findBin(ROOT, config.cloudflaredPath)), viaTunnel: WebGuard.viaTunnel(req), app: appLink?.(), managed: true })
 
 function startWeb () {
   const port = process.env.MANAGER_WEB_PORT ? Number(process.env.MANAGER_WEB_PORT) : config.webPort || 8080
   const host = config.webHost || '127.0.0.1'
   const web = webSetup({ port, root: ROOT, cloudflaredPath: config.cloudflaredPath, prefix: PREFIX, log, web: () => mgr.web, setWeb: v => { mgr.web = v; save() }, announce: t => discord.send(t) })
-  ;({ guard, tunnel, tunnelPost, webpassCommand, tunnelCommand } = web)
+  ;({ guard, tunnel, tunnelPost, webpassCommand, tunnelCommand, webappCommand, appLink } = web)
   web.autoStart()
   const page = () => fs.readFileSync(path.join(ROOT, 'status.html'))
 
@@ -461,6 +569,26 @@ function startWeb () {
     if (url.pathname === '/api/tunnel' && req.method === 'POST') {
       return readJson(b => tunnelPost(req, b))
     }
+    // the world this PC hosts: open / close, and a world file to add
+    if (url.pathname === '/api/host' && req.method === 'GET') return sendJson(200, { host: hostInfo(), bots: botList().map(b => b.alias) })
+    if (url.pathname === '/api/host/settings' && req.method === 'GET') {
+      try { return sendJson(200, { settings: bdsHost.settings(url.searchParams.get('world') || '') }) } catch (err) { return sendJson(400, { error: err.message }) }
+    }
+    if (url.pathname === '/api/host/settings' && req.method === 'POST') {
+      return readJson(b => {
+        const world = String(b.world || ''); const settings = bdsHost.changeSettings(world, b.settings && typeof b.settings === 'object' ? b.settings : {})
+        log('info', `[월드 열기] '${world}' 월드 설정을 바꿨어요 (${Object.keys(b.settings || {}).join(', ')})`)
+        return { ok: true, message: '저장했어요. 다음에 월드를 열 때부터 적용돼요', settings, host: hostInfo() }
+      })
+    }
+    if (url.pathname === '/api/host/upload' && (req.method === 'POST' || req.method === 'GET')) return hostUpload(req, url, sendJson)
+    if (url.pathname === '/api/host' && req.method === 'POST') {
+      return readJson(async b => {
+        const message = b.action === 'start' ? await hostStart(String(b.world || ''), Array.isArray(b.bots) ? b.bots.map(String) : [], '웹') : b.action === 'stop' ? await hostStop('웹') : b.action === 'account' ? setHostAccount(b.alias, '웹') : null
+        if (!message) throw new Error('알 수 없는 작업이에요')
+        return { ok: true, message, host: hostInfo() }
+      })
+    }
     if (url.pathname === '/api/bots') {
       if (req.method === 'POST') {
         return readJson(b => {
@@ -469,13 +597,18 @@ function startWeb () {
           return { ok: true, message, bots: botList().map(x => x.info()) }
         })
       }
-      return sendJson(200, { bots: botList().map(b => b.info()), web: webInfo(req), discord: discord.info() })
+      return sendJson(200, { bots: botList().map(b => b.info()), web: webInfo(req), discord: discord.info(), host: { state: bdsHost.state, world: bdsHost.world, players: bdsHost.players.size } })
     }
     // the map tab: one map for all the bots (not under any bot's address)
     if (url.pathname === '/map') { res.writeHead(301, { location: '/map/' }); return res.end() }
     if (url.pathname === '/map/' || url.pathname === '/map/index.html') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' }); return res.end(page()) }
+    // the tab for opening a world on this PC: the same page with only that card
+    if (url.pathname === '/host') { res.writeHead(301, { location: '/host/' }); return res.end() }
+    if (url.pathname === '/host/') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' }); return res.end(page()) }
+    if (url.pathname.startsWith('/host/mc/')) { WebAssets.serveAsset(url.pathname.slice(8), res); return }
     if (url.pathname.startsWith('/map/mc/')) { WebAssets.serveAsset(url.pathname.slice(7), res); return }
     if (url.pathname.startsWith('/map/api/worldmap/all')) return mapAll(url, res, sendJson)
+    if (url.pathname === '/map/api/entities3d') return map3d(url, req, res)
     if (url.pathname === '/map/api/worldmap/lists') return mapLists(url, sendJson) // (the map tab: a world's places and chests)
     if (url.pathname.startsWith('/map/api/worldmap/')) {
       const first = botList().find(b => b.mapWorld)
@@ -534,11 +667,12 @@ function startWeb () {
   function proxy (bot, target, req, res, sendJson) {
     if (!bot.ready()) return sendJson(503, { error: `'${bot.alias}' 봇 프로그램이 ${bot.want ? '켜지는 중이에요' : '꺼져 있어요'}`, stopped: true })
     const headers = { 'x-bot-key': bot.key }
-    for (const h of ['content-type', 'content-length']) if (req.headers[h]) headers[h] = req.headers[h]
+    for (const h of ['content-type', 'content-length', 'accept-encoding']) if (req.headers[h]) headers[h] = req.headers[h]
+    if (!target.startsWith('/api/voxels')) delete headers['accept-encoding'] // (only the 3D view's answers are packed; the status is read here)
     const isStatus = target.startsWith('/api/status')
     const preq = http.request({ host: '127.0.0.1', port: bot.port, path: target, method: req.method, headers }, pres => {
       if (!isStatus || pres.statusCode !== 200) {
-        res.writeHead(pres.statusCode, { 'content-type': pres.headers['content-type'] || 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+        res.writeHead(pres.statusCode, { 'content-type': pres.headers['content-type'] || 'application/json; charset=utf-8', 'cache-control': 'no-store', ...(pres.headers['content-encoding'] ? { 'content-encoding': pres.headers['content-encoding'] } : {}) })
         return pres.pipe(res)
       }
       let body = ''
@@ -606,7 +740,7 @@ async function mapAll (url, res, sendJson) {
   const mobs = new Map(); const players = new Map(); const items = new Map(); const bots = []; const spawnLists = []; const trails = new Map()
   for (const { b, here, data } of got) {
     const me = data?.me
-    bots.push({ path: (data?.path || []).slice(0, 300), goto: data?.goto || null, stay: data?.stay || null, name: b.alias, gamertag: me?.name || b.gamertag || null, world: b.mapPos?.worldKey || null, worldName: worldMaps.get(b.mapPos?.worldKey)?.name || null, dim: data?.dimension || b.mapPos?.dim || null, online: !!data, x: me?.x ?? null, z: me?.z ?? null, y: me?.y ?? null, yaw: me?.yaw ?? 0, health: me?.health ?? null, maxHealth: me?.maxHealth ?? 20, hunger: me?.hunger ?? null, air: me?.air ?? null })
+    bots.push({ path: (data?.path || []).slice(0, 300), goto: data?.goto || null, stay: data?.stay || null, name: b.alias, gamertag: me?.name || b.gamertag || null, world: b.mapPos?.worldKey || null, worldName: worldMaps.get(b.mapPos?.worldKey)?.name || null, dim: data?.dimension || b.mapPos?.dim || null, online: !!data, x: me?.x ?? null, z: me?.z ?? null, y: me?.y ?? null, yaw: me?.yaw ?? 0, health: me?.health ?? null, maxHealth: me?.maxHealth ?? 20, hunger: me?.hunger ?? null, air: me?.air ?? null, effects: me?.effects || [] })
     // 몹 한도 세기: every mob each bot of this world and dimension sees (near the view or not), each once
     if (data && data.dimension === dim && b.mapPos?.worldKey === world && data.spawn) spawnLists.push(data.spawn)
     if (!here || !data || data.dimension !== dim) continue
@@ -623,6 +757,38 @@ async function mapAll (url, res, sendJson) {
   const gone = MobWatch.freshGone(watchGone[world]).filter(g => sameDim(g))
   const spawn = { ...SpawnCap.addUp(spawnLists), bots: spawnLists.length, cap: 200 }
   sendJson(200, { r: R, bots, spawn, mobs: [...mobs.values()], players: [...players.values()], items: [...items.values()], places, chests, watchGone: gone, watchTrails: [...trails.values()] })
+}
+// GET /map/api/entities3d?world=&dim=&r= — the map's 3D side, its fast half: every bot of ours in that world and
+// dimension, and the mobs, players, items, things and leads round them, each once. The page asks up to ten times a
+// second: one answer is shared by all viewers for 80 ms (and while it is being gathered)
+const dim3d = d => (d === 'the_end' ? 'end' : d)
+const cache3d = new Map() // "world|dim|r" → { at, body: Promise<{ json, gz }> }
+async function gather3d (world, dim, r) {
+  const list = botList().filter(b => b.ready() && b.mapPos?.worldKey === world)
+  const got = (await Promise.all(list.map(async b => ({ name: b.alias, data: await askBot(b, `/api/entities3d?r=${r}`) })))).filter(x => x.data && dim3d(x.data.dimension) === dim)
+  const ours = new Set(got.map(x => x.data.me.name)) // (our bots are drawn as bots, not again as players)
+  const by = (field, key) => [...new Map(got.flatMap(x => x.data[field] || []).map(e => [key(e), e])).values()]
+  const json = JSON.stringify({
+    bots: got.map(x => ({ name: x.name, me: x.data.me })),
+    mobs: by('mobs', m => m.u), things: by('things', t => t.u), items: by('items', i => i.u), leads: by('leads', l => l.u),
+    players: by('players', p => p.name).filter(p => !ours.has(p.name))
+  })
+  return { json, gz: zlib.gzipSync(json, { level: 1 }) }
+}
+function map3d (url, req, res) {
+  const q = url.searchParams; const world = q.get('world') || ''; const dim = dim3d(q.get('dim') || 'overworld')
+  const r = Math.max(8, Math.min(160, Math.round(Number(q.get('r'))) || 24))
+  const key = `${world}|${dim}|${r}`
+  let c = cache3d.get(key)
+  if (!c || Date.now() - c.at >= 80) {
+    if (cache3d.size > 50) cache3d.clear() // (many worlds or radii asked: start over)
+    cache3d.set(key, c = { at: Date.now(), body: gather3d(world, dim, r) })
+  }
+  c.body.then(({ json, gz }) => {
+    const packed = /\bgzip\b/.test(req.headers['accept-encoding'] || '')
+    res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...(packed ? { 'content-encoding': 'gzip' } : {}) })
+    res.end(packed ? gz : json)
+  })
 }
 // the map tab's places and chests, per world (kept here for all the bots); a version so the page redraws only on change
 const fp = o => { const t = JSON.stringify(o || {}); let h = 0; for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return `${t.length}:${h}` }
@@ -842,6 +1008,27 @@ function terminalLine (line, reply) {
         case 'discord': return discordSettingsCommand({ args, reply, d: mgr.discord, save, link: discord, send: t => discord.send(t), prefix: PREFIX })
         case 'webpass': return reply(webpassCommand(arg))
         case 'tunnel': return reply(tunnelCommand(args))
+        case 'webapp': return reply(webappCommand(arg))
+        case 'host': case '월드': { // !host [worlds | start <월드> [봇…|all] | stop]
+          const [sub, ...rest] = args
+          if (/^(start|open|열기)$/i.test(sub || '')) {
+            // the world's name can have spaces: the longest start of the rest that names a world, then bot names
+            const names = bdsHost.worlds().flatMap(w => [w.folder, w.title])
+            let n = rest.length; while (n > 1 && !names.includes(rest.slice(0, n).join(' '))) n--
+            const world = rest.slice(0, n).join(' '); const who = rest.slice(n)
+            if (!world) return reply(`사용법: ${PREFIX}host start <월드> [봇 이름… | all]`)
+            const bots = who.some(w => /^(all|모두)$/i.test(w)) ? botList().map(b => b.alias) : who
+            hostStart(world, bots, '터미널').then(reply, err => reply(err.message)); return
+          }
+          if (/^(stop|close|닫기)$/i.test(sub || '')) { hostStop('터미널').then(reply, err => reply(err.message)); return }
+          if (/^(account|계정)$/i.test(sub || '')) return reply(rest.length ? setHostAccount(rest.join(' '), '터미널') : `월드 주인 계정: ${mgr.hostAccount || '없음'} · ${PREFIX}host account <봇 이름|none>`)
+          const i = bdsHost.info()
+          if (!i.installed) return reply(`월드 서버 프로그램이 없어요 (bin/bds/bedrock_server, README 참고)`)
+          reply(i.state === 'stopped' ? '열린 월드 없음' : `${i.state === 'running' ? '열림' : i.state === 'starting' ? '여는 중' : '닫는 중'}: ${i.world} (${i.address}) · 들어온 사람 ${i.players.length}명${i.players.length ? ': ' + i.players.map(p => p.name).join(', ') : ''}${hostLink ? ` · 친구 탭: ${hostLink.info().host || '?'} (${hostLink.info().state})` : ''}`)
+          reply(`월드 주인 계정: ${mgr.hostAccount || '없음'}`)
+          reply(`월드: ${i.worlds.map(w => w.folder === w.title ? w.folder : `${w.folder} (${w.title})`).join(', ') || '없음 (웹에서 .mcworld 파일을 올려요)'}`)
+          return reply(`${PREFIX}host start <월드> [봇…|all] · ${PREFIX}host stop · ${PREFIX}host account <봇 이름|none>`)
+        }
       }
     } catch (err) { return reply(err.message) }
     const { targets, line: rest } = parseTarget(whole)
@@ -865,9 +1052,15 @@ function shutdown () {
   log('info', '관리자 종료: 봇들을 끄는 중')
   saveWorldMaps()
   for (const b of botList()) b.stop()
+  const hosting = !!bdsHost.proc
+  if (hosting) log('info', '열려 있는 월드를 저장하고 닫는 중')
+  for (const id of [...uploads.keys()]) dropUpload(id)
+  if (hostLink) hostLink.stop()
+  const closed = bdsHost.stop() // (saves the world: wait for it, not only the usual 1.5 s)
   if (tunnel) tunnel.stop()
   discord.stop()
-  setTimeout(() => process.exit(0), 1500).unref()
+  if (!hosting) setTimeout(() => process.exit(0), 1500).unref()
+  else { const t = setTimeout(() => process.exit(0), 35000); closed.then(() => { clearTimeout(t); process.exit(0) }) }
 }
 process.on('SIGINT', shutdown)
 process.on('SIGTERM', shutdown)

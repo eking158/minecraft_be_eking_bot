@@ -25,7 +25,7 @@ module.exports = function install (bot) {
         reply(`이동 설정: ${bot.PREFIX}move [time <초|off> | sprint/swim/avoid/boat on/off]`)
         reply(`타기: ${bot.PREFIX}ride [보트|마인카트|말|당나귀|노새|돼지|낙타|라마|스트라이더|...] (근처에 보이는 것에 타기, 기본 보트), ${bot.PREFIX}ride leave (내리기), 보트 조종은 ${bot.PREFIX}boat`)
         reply(`상태: ${bot.PREFIX}status (한눈에 보기), ${bot.PREFIX}health (체력·배고픔·공기), ${bot.PREFIX}air (공기방울)`)
-        reply(`블록: ${bot.PREFIX}block [x y z], ${bot.PREFIX}find <블록> [반경], ${bot.PREFIX}world, ${bot.PREFIX}biome [이름|all|alert on/off], ${bot.PREFIX}sleep [반경], ${bot.PREFIX}wake`)
+        reply(`블록: ${bot.PREFIX}block [x y z], ${bot.PREFIX}find <블록> [반경], ${bot.PREFIX}world, ${bot.PREFIX}biome [이름|all|alert on/off], ${bot.PREFIX}sleep [반경], ${bot.PREFIX}wake, ${bot.PREFIX}fish [stop|status] (자동 낚시)`)
         reply(`정보: ${bot.PREFIX}pos, ${bot.PREFIX}where <이름>, ${bot.PREFIX}players, ${bot.PREFIX}time, ${bot.PREFIX}health, ${bot.PREFIX}inv [all|log], ${bot.PREFIX}remind <10m> <내용>, ${bot.PREFIX}reminders, ${bot.PREFIX}every <1h> <명령> (예약, off <번호|all>), ${bot.PREFIX}plan [run|show|del|stop] (웹에서 만든 블록 계획)`)
         reply(`먹기: ${bot.PREFIX}eat (지금 먹기), ${bot.PREFIX}autoeat [on|off|<배고픔 기준>] / 버리기: ${bot.PREFIX}drop <아이템> [개수|all], ${bot.PREFIX}drop slot <칸> [개수]`)
         reply(`방어구: ${bot.PREFIX}armor (입은 것 보기), ${bot.PREFIX}armor on|off (더 좋은 방어구를 받으면 알아서 입기, 기본 켜짐)`)
@@ -196,11 +196,24 @@ module.exports = function install (bot) {
           c.shield = on(b); bot.saveData(); if (!c.shield) bot.state.shieldUp = false
           reply(c.shield ? '방패가 있으면 왼손에 들고, 몹이 가까이 오면 막을게요' : '방패를 쓰지 않을게요'); break
         }
-        if (a === 'wither' || a === '위더') { // !combat wither tunnel|bunker: how we shelter from a wither
-          const t = /^(tunnel|굴|땅굴)$/.test(b) ? 'tunnel' : /^(bunker|방|벙커|흑요석)$/.test(b) ? 'bunker' : null
-          const say = x => x === 'bunker' ? '흑요석 방 (흑요석 16개 필요, 모자라면 깊은 굴)' : '깊은 굴 (16칸 아래, 옆으로 12칸)'
-          if (!t) { reply(`사용법: ${bot.PREFIX}combat wither tunnel|bunker (깊은 굴/흑요석 방) · 지금: ${say(c.witherTactic)}`); break }
-          c.witherTactic = t; bot.saveData(); reply(`위더가 나오면 ${say(t)}에서 싸울게요`); break
+        if (a === 'wither' || a === '위더') { // !combat wither chest …: its supply chests
+          if (/^(chest|상자|보급)$/.test(b)) { // !combat wither chest <이름>|none: where we fetch apples, milk and arrows in the fight
+            const nm = args.slice(2).join(' ')
+            const now = () => c.witherChests.join(', ') || '없음'
+            if (/^(none|없음)$/i.test(nm)) { c.witherChests = []; bot.saveData(); reply('위더 보급 상자를 모두 지웠어요'); break }
+            const del = /^(?:del|remove|삭제|빼기)\s+(.+)$/i.exec(nm)
+            if (del) { try { bot.updateSettings({ combat: { witherChestDel: del[1] } }, from || '터미널'); reply(`'${del[1]}' 상자를 위더 보급 상자에서 뺐어요 · 지금: ${now()}`) } catch (err) { reply(err.message) } break }
+            const real = nm && bot.findChestName(nm)
+            if (!real) { reply(nm ? `'${nm}' 상자가 없어요 (${bot.PREFIX}chest list)` : `사용법: ${bot.PREFIX}combat wither chest <상자 이름> (추가) | del <상자 이름> | none · 지금: ${now()}`); break }
+            bot.updateSettings({ combat: { witherChestAdd: real } }, from || '터미널')
+            const take = Object.entries(bot.data.chests[real].take)
+            reply(`위더와 싸우다 황금 사과나 화살이 떨어지면 '${real}' 상자에서 챙겨 올게요 (${take.length ? take.map(([k, v]) => `${k} ${v}개`).join(', ') : `기본: 황금 사과·우유·화살·음식·검·방어구·방패. 바꾸기: ${bot.PREFIX}chest take ${real} <아이템> <개수>`}). 위더가 못 알아채게 싸울 곳에서 80~120블록 떨어진 상자가 좋아요${c.witherChests.length > 1 ? ` · 지금: ${now()} (가까운 상자부터 가고, 모자라면 다음 상자로 가요)` : ''}`); break
+          }
+          if (/^(check|ready|준비|확인)$/i.test(b || 'check')) { // !combat wither [check]: fit to fight one, here and now?
+            const L = bot.witherReady(); const bad = L.filter(x => !x.ok)
+            reply(`위더와 싸울 준비: ${bad.length ? `${bad.length}가지가 모자라요 — ${bad.map(x => `✗ ${x.text}`).join(' / ')}` : '다 됐어요'} · ✓ ${L.filter(x => x.ok).map(x => x.text).join(', ') || '없음'}`); break
+          }
+          reply(`위더와는 트인 곳에서 싸워요 (거리를 두고 활, 절반 아래는 검). 준비 확인: ${bot.PREFIX}combat wither check · 보급 상자: ${bot.PREFIX}combat wither chest <상자 이름> | del <상자 이름> | none · 지금: ${c.witherChests.join(', ') || '없음'}`); break
         }
         if (a === 'range' || a === '범위') { // !combat range <blocks>: only mobs this close are dealt with
           const n = Number(b)
@@ -675,6 +688,9 @@ module.exports = function install (bot) {
         bot.startSleep(Number.isFinite(r) && arg ? Math.max(4, Math.min(64, r)) : 24, reply)
         break
       }
+      case 'fish': case '낚시':
+        bot.fishCommand(args[0], reply)
+        break
       case 'wake':
         bot.wake(reply)
         break

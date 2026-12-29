@@ -9,6 +9,7 @@ const crypto = require('crypto')
 const fs = require('fs')
 const path = require('path')
 const { spawn } = require('child_process')
+const webapp = require('./webapp')
 
 const SESSION_MS = 7 * 24 * 3600 * 1000
 const MIN_PASSWORD = 8
@@ -243,12 +244,42 @@ function webSetup ({ port, root, cloudflaredPath, prefix, log, web, setWeb, anno
     bin: Tunnel.findBin(root, cloudflaredPath),
     log,
     onChange: info => {
+      if (info.state === 'off') publishApp(null)
       if (info.state !== 'on' || !info.url || info.url === toldUrl) return
       toldUrl = info.url
+      publishApp(info.url)
       announce(`🌐 웹 페이지 주소가 바뀌었어요: ${info.url} (비밀번호로 로그인)`)
     }
   })
   const setWanted = on => setWeb({ ...cur(), tunnel: on })
+
+  // the phone shortcut (webapp.js): { repo, key } in the settings; each new address (or "off") goes up to it
+  let wanted = null; let publishing = Promise.resolve()
+  function publishApp (url, app = cur().app) {
+    if (!app) return
+    wanted = url
+    publishing = publishing.then(async () => {
+      if (url) await webapp.waitForName(new URL(url).hostname, () => url !== wanted)
+      if (url !== wanted) return // (a newer address is already waiting)
+      await webapp.publish(app.repo, url ? webapp.seal(app.key, url) : { off: true })
+      log('info', `바로가기에 ${url ? '새 주소를' : '꺼짐을'} 올렸어요`)
+    }).catch(err => log('warn', `바로가기 주소를 못 올렸어요: ${err.message}`))
+  }
+  const appLink = () => cur().app ? `${webapp.pageUrl(cur().app.repo)}#${cur().app.key}` : null
+  // !webapp [<GitHub repository>|off] → the answer
+  function webappCommand (arg) {
+    if (/^(off|끔)$/i.test(arg)) {
+      publishApp(null); const { app, ...rest } = cur(); setWeb(rest)
+      return '바로가기를 껐어요. 다시 켜면 새 링크가 나오고 예전 링크는 못 써요'
+    }
+    if (arg) {
+      if (!webapp.repoOf(arg)) throw new Error(`GitHub 저장소 주소를 적어주세요: ${prefix}webapp git@github.com:<계정>/<저장소>.git`)
+      setWeb({ ...cur(), app: { repo: arg, key: cur().app?.repo === arg ? cur().app.key : webapp.newKey() } })
+      publishApp(tunnel.info().url)
+    }
+    if (!cur().app) return `바로가기 없음. GitHub 에 빈 공개 저장소를 만들고: ${prefix}webapp git@github.com:<계정>/<저장소>.git`
+    return `휴대폰 바로가기 링크 (열고 "홈 화면에 추가"): ${appLink()} · 처음 한 번은 GitHub 저장소 Settings → Pages 에서 main 브랜치를 켜야 열려요`
+  }
   function startTunnel (by) {
     if (!guard.hasPassword()) throw new Error(`먼저 웹 비밀번호를 정해주세요: 터미널에서 ${prefix}webpass <8글자 이상>`)
     tunnel.bin = tunnel.bin || Tunnel.findBin(root, cloudflaredPath)
@@ -279,7 +310,7 @@ function webSetup ({ port, root, cloudflaredPath, prefix, log, web, setWeb, anno
     const t = tunnel.info()
     return `터널: ${t.state === 'on' ? '켜짐 ' + t.url : t.state === 'starting' ? '켜는 중' : '꺼짐'}${t.error ? ' (' + t.error + ')' : ''} (${prefix}tunnel on/off)`
   }
-  return { guard, tunnel, startTunnel, stopTunnel, autoStart, tunnelPost, webpassCommand, tunnelCommand }
+  return { guard, tunnel, startTunnel, stopTunnel, autoStart, tunnelPost, webpassCommand, tunnelCommand, webappCommand, appLink }
 }
 
 module.exports = { WebGuard, Tunnel, LOGIN_PAGE, MIN_PASSWORD, sendJson, readJson, guardRequest, webSetup }
