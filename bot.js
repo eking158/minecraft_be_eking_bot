@@ -2010,7 +2010,7 @@ async function start () {
       if (m.key === 'flags' && m.value && typeof m.value === 'object') {
         for (const k of ['baby', 'tamed', 'leashed', 'saddled', 'chested', 'inlove', 'sitting', 'no_ai']) if (m.value[k] !== undefined) mob[k] = !!m.value[k]
       }
-      if (m.key === 'nametag') mob.named = !!String(m.value || '').trim()
+      if (m.key === 'nametag') { mob.nametag = String(m.value || '').replace(/§./g, '').trim(); mob.named = !!String(m.value || '').trim() }
       if (m.key === 'variant') mob.variant = Number(m.value) // (a villager's profession)
       if (m.key === 'mark_variant') mob.markVariant = Number(m.value)
       if (m.key === 'color') mob.color = Number(m.value) // (a sheep's wool)
@@ -2698,7 +2698,7 @@ async function start () {
   }
   // ---- what the terminal, reminders and web page use ----
   // a mob / our own numbers as the page is told them (the map and the 3D view)
-  const mobView = m => { const t = shortName(m.type); const v = mobVariant(m); return { ...horseStats(m), u: m.uid, type: t, ko: v?.ko || MOB_KO.get(t) || OTHER_MOB_KO[t] || t, ...(v?.key != null ? { variant: v.key } : {}), ...(v?.biome ? { biome: v.biome } : {}), kind: HOSTILE_IDS.includes(t) ? 'hostile' : MOB_KO.has(t) ? 'neutral' : 'animal', named: !!m.named, ...(t === 'wither' && m.health != null ? { hp: Math.round(m.health), maxHp: Math.round(m.maxHealth || 600) } : {}) } }
+  const mobView = m => { const t = shortName(m.type); const v = mobVariant(m); return { ...horseStats(m), u: m.uid, type: t, ko: v?.ko || MOB_KO.get(t) || OTHER_MOB_KO[t] || t, ...(v?.key != null ? { variant: v.key } : {}), ...(v?.biome ? { biome: v.biome } : {}), kind: HOSTILE_IDS.includes(t) ? 'hostile' : MOB_KO.has(t) ? 'neutral' : 'animal', named: !!m.named, ...(m.nametag ? { nametag: m.nametag } : {}), ...(t === 'wither' && m.health != null ? { hp: Math.round(m.health), maxHp: Math.round(m.maxHealth || 600) } : {}) } }
   // (the map's horse box, tamed ones only — asked for) speed in blocks a second, jump height in blocks — the usual conversions (from Java's horse: Bedrock's may differ a little)
   const horseStats = m => {
     if (!m.tamed || !HORSE_TYPES.test(shortName(m.type)) || (m.moveSpeed == null && m.jumpStrength == null)) return {}
