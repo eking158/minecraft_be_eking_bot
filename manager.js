@@ -33,8 +33,9 @@ function worldMapFor (key, name) {
 }
 // (the files already there: listed on the page even before a bot of ours is in that world again)
 try { for (const f of require('fs').readdirSync(MAP_DIR)) if (f.endsWith('.wmap')) { const m = WorldMaps.WorldMap.loadFile(require('path').join(MAP_DIR, f)); if (m && !worldMaps.has(m.key)) worldMaps.set(m.key, m) } } catch {}
-const saveWorldMaps = () => { for (const m of worldMaps.values()) { try { m.save() } catch (err) { console.log(`전체 지도 저장 실패: ${err.message}`) } } }
-setInterval(saveWorldMaps, 60000).unref()
+const mapFailed = err => console.log(`전체 지도 저장 실패: ${err.message}`)
+const saveWorldMaps = () => { for (const m of worldMaps.values()) { try { m.save() } catch (err) { mapFailed(err) } } } // (at exit)
+setInterval(() => { for (const m of worldMaps.values()) m.saveLater().catch(mapFailed) }, 60000).unref() // (the manager mustn't stand still)
 const { DiscordLink, escapeMd, discordSettingsCommand } = require('./discordlink')
 const MobWatch = require('./mobwatch')
 const SpawnCap = require('./spawncap')

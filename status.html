@@ -3602,8 +3602,12 @@ async function v3dLoad () {
     const r = Number($('v3dRadius').value); const view = v3d.view; const names = v3d.live.bots.map(b => b.name)
     if (v3d.r !== r) { v3d.r = r; v3d.bots.clear(); v3d.sections.clear() }
     let changed = false
-    for (const name of v3d.bots.keys()) if (!names.includes(name)) { v3d.bots.delete(name); changed = true } // (left)
     const asked = performance.now()
+    // (one answer without a bot — the manager busy, the bot slow to reply — is not the bot gone: only 10 s without it)
+    for (const [name, b] of v3d.bots) {
+      if (names.includes(name)) delete b.missing
+      else if (asked - (b.missing ||= asked) >= 10000) { v3d.bots.delete(name); changed = true } // (left)
+    }
     await Promise.all(names.map(async name => {
       const have = v3d.bots.get(name)?.have || ''
       const res = await fetch(`${name ? `/b/${encodeURIComponent(name)}/` : ''}api/voxels?r=${r}&have=${have}`, { cache: 'no-store' })

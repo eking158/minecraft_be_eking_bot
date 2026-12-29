@@ -25,6 +25,8 @@
 const fs = require('fs')
 const path = require('path')
 const zlib = require('zlib')
+const { Readable } = require('stream')
+const { pipeline } = require('stream/promises')
 const { encodePng } = require('./webassets')
 
 const DIMS = ['overworld', 'nether', 'end', 'nether_road']
@@ -137,6 +139,7 @@ class WorldMap {
     this.palette = []; this.byName = new Map()
     this.chunks = new Map() // "d:cx,cz" → Buffer(512)
     this.bounds = {} // dim → { minX, maxX, minZ, maxZ } in chunks
+    this.saving = false; this.saves = 0 // (saveLater() under way; how often save() has written)
     this.dirty = false; this.rev = 0 // (rev: goes up with every change — the page fetches tiles again only then)
     // which tiles changed at which rev (the page asks "what changed since rev N" and fetches only those again, not every
     // tile in view whenever any chunk anywhere changed); epoch: this map's start — revs restart with the program
@@ -235,20 +238,51 @@ class WorldMap {
     return Object.keys(out).length > 3000 ? null : out
   }
 
-  save () {
-    if (!this.dirty) return false
+  // the file's bytes, a few thousand chunks a piece — of the map as it is when this is called (merge() puts a new buffer
+  // in an old one's place, never writes into it)
+  pieces () {
     const head = Buffer.from(JSON.stringify({ key: this.key, name: this.name, palette: this.palette, savedAt: Date.now() }), 'utf8')
-    const parts = [Buffer.from('WMAP2'), Buffer.alloc(4)]; parts[1].writeUInt32LE(head.length); parts.push(head)
-    for (const [k, buf] of this.chunks) {
-      const [d, rest] = k.split(':'); const [cx, cz] = rest.split(',').map(Number)
-      const h = Buffer.alloc(9); h[0] = Number(d); h.writeInt32LE(cx, 1); h.writeInt32LE(cz, 5)
-      parts.push(h, buf)
-    }
+    const keys = [...this.chunks.keys()]; const bufs = [...this.chunks.values()]
+    return (function * () {
+      const len = Buffer.alloc(4); len.writeUInt32LE(head.length); yield Buffer.concat([Buffer.from('WMAP2'), len, head])
+      for (let i = 0; i < keys.length; i += 4000) {
+        const parts = []
+        for (let j = i; j < keys.length && j < i + 4000; j++) {
+          const [d, rest] = keys[j].split(':'); const [cx, cz] = rest.split(',').map(Number)
+          const h = Buffer.alloc(9); h[0] = Number(d); h.writeInt32LE(cx, 1); h.writeInt32LE(cz, 5)
+          parts.push(h, bufs[j])
+        }
+        yield Buffer.concat(parts)
+      }
+    })()
+  }
+
+  // written here and now (at exit); packed at gzip's usual level (9 took 8× as long for a file 3% smaller)
+  save () {
+    if (!this.dirty && !this.saving) return false
     fs.mkdirSync(path.dirname(this.file), { recursive: true })
     const tmp = `${this.file}.tmp`
-    fs.writeFileSync(tmp, zlib.gzipSync(Buffer.concat(parts), { level: 9 }))
+    fs.writeFileSync(tmp, zlib.gzipSync(Buffer.concat([...this.pieces()])))
     fs.renameSync(tmp, this.file) // (never a half-written file)
-    this.dirty = false
+    this.dirty = false; this.saves++
+    return true
+  }
+
+  // the periodic save: packed while everything else goes on — a big map in one go stops the program for seconds
+  async saveLater () {
+    if (!this.dirty || this.saving) return false
+    const pieces = this.pieces(); const saves = this.saves; const tmp = `${this.file}.later.tmp`
+    this.dirty = false; this.saving = true
+    try {
+      await fs.promises.mkdir(path.dirname(this.file), { recursive: true })
+      await pipeline(Readable.from(pieces), zlib.createGzip(), fs.createWriteStream(tmp))
+      if (saves === this.saves) fs.renameSync(tmp, this.file)
+      else fs.rmSync(tmp, { force: true }) // (save() ran meanwhile: its file is the newer one)
+    } catch (err) {
+      this.dirty = true
+      await fs.promises.rm(tmp, { force: true }).catch(() => {})
+      throw err
+    } finally { this.saving = false }
     return true
   }
 

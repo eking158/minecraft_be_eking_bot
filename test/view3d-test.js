@@ -233,6 +233,28 @@ const blocks = d => {
       (await get1('mc/model/entity/no_such_mob~~0.json')).status === 404 && (await get1('mc/bedrock/textures/..%2f..%2fx.png')).status === 404 && (await get1('mc/model/block/%E0%A4%A.json')).status === 404, `${res.status} ${png?.status}`)
     check('… no skin for a player we have none of: 404', (await get1('api/skin?name=Nobody')).status === 404)
   }
+  { // the page's block half, run on stand-ins: one answer without a bot (the manager busy, a bot slow to reply) is not the
+    // bot gone — taking its blocks away at once showed the flat far-off terrain round it until they were fetched again
+    const html = fs.readFileSync(path.join(__dirname, '..', 'status.html'), 'utf8')
+    const from = html.indexOf('async function v3dLoad ()'); const src = html.slice(from, html.indexOf('\n}\n', from) + 3)
+    let now = 1000
+    const v3d = { on: true, three: { beams: {} }, busy: false, origin: {}, view: 'w|overworld', r: 24, bots: new Map(), sections: new Map(), blocks: null, beamSig: '[]', live: null }
+    const stand = {
+      v3d, document: { hidden: false }, $: () => ({ value: '24' }), MV: { dim: 'overworld' }, performance: { now: () => now }, v3dDim: d => d, v3dRy: () => 16,
+      v3dNote: () => {}, v3dCut: () => {}, v3dDrop: () => {}, v3dBeam: async () => null, v3dBuild: async (boxes, r) => { v3d.blocks = { boxes, r } },
+      fetch: async url => { const n = url.startsWith('/b/b/') ? 'b' : 'a'; return { ok: true, json: async () => ({ dimension: 'overworld', have: n, data: { [n]: {} }, keys: [n], me: { x: n === 'a' ? 0 : 500, y: 64, z: 0 }, beacons: [] }) } }
+    }
+    const load = new Function(...Object.keys(stand), `${src}; return v3dLoad`)(...Object.values(stand))
+    const after = async (ms, ...names) => { now += ms; v3d.live = { bots: names.map(name => ({ name })) }; await load(); return `${v3d.blocks?.boxes.length} ${[...v3d.sections.keys()].sort().join('')}` }
+    const both = await after(0, 'a', 'b')
+    const once = await after(3000, 'a')
+    check('3D page: a bot missing from one answer keeps its blocks', both === '2 ab' && once === '2 ab', `${both} → ${once}`)
+    await after(3000, 'a', 'b')
+    const again = [await after(9000, 'a'), await after(9000, 'a')]
+    check('… back and missing again: counted anew', again[0] === '2 ab' && again[1] === '2 ab', again.join(' / '))
+    const gone = await after(2000, 'a')
+    check('… missing for 10 s: its blocks are taken away', gone === '1 a', gone)
+  }
 
   m.cleanup()
   process.exit(done() ? 1 : 0)

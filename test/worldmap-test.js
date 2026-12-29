@@ -194,6 +194,33 @@ const hills = (x, z) => [(x + z) % 7 === 0 ? 1 : 0, 64 + 63 + ((x * 3 + z) % 5)]
     const old = WorldMap.load('old', dir)
     check('an old (1-byte) file: read, blocks and unseen columns kept', old.blockAt('overworld', 32, -16)?.name === 'water' && old.blockAt('overworld', 33, -16) === null && old.blockAt('overworld', 32, -16).y === 6)
   }
+  { // packing a big map takes seconds (live, 2026-12-29: 4 s for one, 49 s for another, every minute, and the manager
+    // stood still meanwhile): the periodic save packs it while everything else goes on
+    const m = WorldMap.load('big', dir)
+    const noise = require('crypto').randomBytes(20000 * 768) // (doesn't pack: slow enough to see)
+    for (let k = 0; k < 20000; k++) m.setChunk(0, k % 200, Math.floor(k / 200), noise.subarray(k * 768, (k + 1) * 768))
+    const read = () => WorldMap.load('big', dir).chunks
+    m.merge(rec(0, 300, 300, hills))
+    let gap = 0; let last = performance.now()
+    const tick = () => { const t = performance.now(); gap = Math.max(gap, t - last); last = t }
+    const timer = setInterval(tick, 5)
+    const saving = m.saveLater()
+    m.merge(rec(0, 500, 500, hills)) // (a chunk arrives while it is being packed)
+    const wrote = await saving
+    tick(); clearInterval(timer)
+    check('saved while the rest goes on: the program never stands still for long', wrote === true && gap < 250, `${Math.round(gap)} ms`)
+    check('… what there was when it began is in the file, what came meanwhile goes with the next one', read().size === 20001 && !read().has('0:500,500') && await m.saveLater() === true && read().has('0:500,500'))
+    m.merge(rec(0, 600, 600, hills))
+    const late = m.saveLater()
+    check('… a save at exit, while one is being packed: writes at once', m.save() === true && read().has('0:600,600'))
+    m.merge(rec(0, 601, 601, hills)); m.save()
+    await late
+    check('… and the older one does not land on top of it', read().has('0:601,601'))
+    const file = m.file; m.file = path.join(file, 'under-a-file'); m.merge(rec(0, 700, 700, hills))
+    const failed = await m.saveLater().then(() => false, () => true)
+    check('… a save that fails: said, and tried again the next time', failed && m.dirty === true)
+    m.file = file
+  }
   fs.rmSync(dir, { recursive: true, force: true })
   process.exit(done() ? 1 : 0)
 })().catch(e => { console.log(e); process.exit(1) })
