@@ -500,7 +500,7 @@
       </dialog>
       <div id="mapSpawn" class="mapspawn maponlyshow only2d" hidden title="고른 월드·보고 있는 차원에서 우리 봇들 주변에 보이는 몹을 한 마리씩 센 수예요. +@ 는 봇 주변이 아닌 곳의 몹: 봇이 못 봐서 셀 수 없어요. 200 은 Bedrock 전체 몹 한도: 돌아가는 청크(플레이어에게서 시뮬레이션 거리 6청크, 약 96블록 안)에 있는, 스폰 규칙이 있는 종류의 몹이 자연 스폰이든 아니든(번식·이름표·스폰 알) 다 들어가요. 주민·골렘·상인·벡스처럼 스폰 규칙이 없는 몹은 한도 밖. 안 사라짐: 플레이어가 멀어져도 남아서 한도를 계속 차지하는 몹. 서버가 알려 주지 않아서 이름표·길들임·목줄·번식, 원래 안 사라지는 종류, 봇이 보는 동안 아이템을 주웠는지, 플레이어 24블록 안에서 갑자기 나타났는지(스폰 알·명령어·번식)로 짐작해요. 번식해서 다 자란 동물은 구분 못 해요"><div id="mapSpawnTotal"></div><div id="mapSpawnSplit" class="sub"></div></div>
       <div id="v3dBox" class="only3d" hidden><canvas id="v3dHud"></canvas><div id="v3dNet" title="최근 10초. 위치·블록: 요청하고 답을 받을 때까지(화면이 멈춰 있던 시간 포함). 그리기: 바뀐 블록을 화면에 새로 만드는 데 걸린 시간(그동안 화면이 멈춰요). 멈춤: 화면 한 장이 가장 오래 걸린 시간"></div><button type="button" id="v3dUnfull">전체 화면 끝내기</button><div id="v3dStick" class="v3dtouch" role="application" aria-label="조이스틱: 고른 봇 움직이기"><i></i></div><button type="button" id="v3dJump" class="v3dtouch">점프</button><div id="v3dDriveMsg" role="status"></div><div id="v3dPick" class="mappick" hidden></div></div>
-      <div class="sub only3d">끌어서 돌리고, 휠·두 손가락으로 크게·작게, 오른쪽 끌기·세 손가락으로 옮겨요. 고른 봇은 WASD로 움직이고 스페이스로 점프시킬 수 있어요 (휴대폰은 전체 화면에서 조이스틱·점프 버튼). 하던 일은 손을 떼고 3초 뒤에 이어서 해요. 블록을 누르면 그 자리를 장소·지옥문으로(상자·통·셜커 상자는 상자로도) 저장할 수 있어요. 먼 땅은 봇들이 본 청크의 지도 자료로 만든 지형이라 동굴·건물 안·나무 밑은 안 보이고, 봇이 다시 가 보기 전까지는 예전 모습이에요. 이 월드·차원에 있는 모든 봇의 주변(반경)은 봇이 받은 청크의 실제 블록·몹·플레이어를 게임의 모델과 텍스처로 그려요. 봇을 고르면 카메라가 그 봇을 따라가요.</div>
+      <div class="sub only3d">끌어서 돌리고, 휠·두 손가락으로 크게·작게, 오른쪽 끌기·세 손가락으로 옮겨요. 고른 봇은 WASD로 움직이고 스페이스로 점프시킬 수 있어요 (휴대폰은 전체 화면에서 조이스틱·점프 버튼). 하던 일은 손을 떼고 3초 뒤에 이어서 해요. 블록을 누르면 그 위에 좌표가 나오고, 그 자리를 장소·지옥문으로(상자·통·셜커 상자는 상자로도) 저장할 수 있어요. 먼 땅은 봇들이 본 청크의 지도 자료로 만든 지형이라 동굴·건물 안·나무 밑은 안 보이고, 봇이 다시 가 보기 전까지는 예전 모습이에요. 이 월드·차원에 있는 모든 봇의 주변(반경)은 봇이 받은 청크의 실제 블록·몹·플레이어를 게임의 모델과 텍스처로 그려요. 봇을 고르면 카메라가 그 봇을 따라가요.</div>
       <canvas id="map" class="only2d" width="760" height="760" aria-label="지도: 봇들이 다녀간 곳과 이 봇 주변" style="display:block;width:100%;max-width:760px;aspect-ratio:1/1;height:auto;border:2px solid #000;background:#1d1d1d;image-rendering:pixelated;cursor:grab;touch-action:none"></canvas>
       <div id="mapPick" class="mappick only2d" hidden></div>
       <div class="mapbots maponlyshow" id="mapBots"></div>
@@ -3784,6 +3784,22 @@ async function v3dItem (id) { // (a dropped item: its icon, floating)
   return s
 }
 // the fast answer: who and what is there now
+// a name on a coloured strip, with its picture: { mat, w: how wide for its height }. A chest's is a thing in the world,
+// the others are the same size however far (v3dTagSize: 20 px high; the camera sees 1.155 blocks at one block's distance)
+const v3dTagSize = () => 20 * 1.155 / Math.max(200, $('v3dBox').clientHeight)
+function v3dTag (kind, name) {
+  const T = v3d.three; const src = { portal: PORTAL_ICON, chest: 'mc/item/chest.png', place: 'mc/item/filled_map.png' }[kind]; const x = src ? 44 : 10
+  const font = 'bold 26px system-ui, sans-serif'
+  const c = document.createElement('canvas'); const g = c.getContext('2d'); g.font = font; c.width = Math.ceil(g.measureText(name).width) + x + 8; c.height = 40
+  const map = new T.THREE.CanvasTexture(c); const img = new Image()
+  const draw = () => {
+    g.clearRect(0, 0, c.width, 40); g.fillStyle = { portal: 'rgba(76,29,149,.8)', chest: 'rgba(92,58,20,.8)', place: 'rgba(20,83,45,.8)' }[kind] || 'rgba(0,0,0,.75)'; g.fillRect(0, 0, c.width, 40)
+    g.font = font; g.fillStyle = src ? '#fff' : '#ffe27a'; g.textBaseline = 'middle'; g.fillText(name, x, 21)
+    g.imageSmoothingEnabled = false; if (img.naturalWidth) g.drawImage(img, 6, 4, 32, 32); map.needsUpdate = true
+  }
+  if (src) { img.onload = draw; img.src = src } draw()
+  return { w: c.width / 40, mat: new T.THREE.SpriteMaterial({ map, depthTest: false, sizeAttenuation: kind === 'chest' }) }
+}
 // what is saved in this world and dimension, in its place: places and portals the same size however far (they are for
 // finding the way), chests' names as things in the world, so a storage room is only full of them from near by
 function v3dMarks () {
@@ -3796,20 +3812,8 @@ function v3dMarks () {
   if (sig === v3d.markSig) return
   v3d.markSig = sig; v3dDrop(T.saved)
   for (const [kind, name, x, y, z] of all) {
-    const key = `${kind}|${name}`; let m = T.savedMats.get(key)
-    if (!m) {
-      const c = document.createElement('canvas'); const g = c.getContext('2d'); g.font = 'bold 26px system-ui, sans-serif'
-      c.width = Math.ceil(g.measureText(name).width) + 52; c.height = 40
-      const map = new T.THREE.CanvasTexture(c); const img = new Image()
-      const draw = () => {
-        g.clearRect(0, 0, c.width, 40); g.fillStyle = kind === 'portal' ? 'rgba(76,29,149,.8)' : kind === 'chest' ? 'rgba(92,58,20,.8)' : 'rgba(20,83,45,.8)'; g.fillRect(0, 0, c.width, 40)
-        g.font = 'bold 26px system-ui, sans-serif'; g.fillStyle = '#fff'; g.textBaseline = 'middle'; g.fillText(name, 44, 21)
-        g.imageSmoothingEnabled = false; if (img.naturalWidth) g.drawImage(img, 6, 4, 32, 32); map.needsUpdate = true
-      }
-      img.onload = draw; img.src = kind === 'portal' ? PORTAL_ICON : kind === 'chest' ? 'mc/item/chest.png' : 'mc/item/filled_map.png'; draw()
-      m = { w: c.width / 40, mat: new T.THREE.SpriteMaterial({ map, depthTest: false, sizeAttenuation: kind === 'chest' }) }; T.savedMats.set(key, m)
-    }
-    const sp = new T.THREE.Sprite(m.mat); const size = kind === 'chest' ? 0.45 : 20 * 1.155 / Math.max(200, h) // (20 px high: the camera sees 1.155 blocks at one block's distance)
+    const key = `${kind}|${name}`; let m = T.savedMats.get(key); if (!m) T.savedMats.set(key, m = v3dTag(kind, name))
+    const sp = new T.THREE.Sprite(m.mat); const size = kind === 'chest' ? 0.45 : v3dTagSize()
     sp.scale.set(size * m.w, size, 1); sp.center.set(0.5, 0); sp.position.set(x - O.x, y - O.y, z - O.z); sp.renderOrder = 8; sp.userData = { kind, name }
     T.saved.add(sp)
   }
@@ -4016,7 +4020,15 @@ function v3dPortalOf (c) {
   }
   return out.sort((a, b) => a.y - b.y)
 }
-function v3dPickClose () { v3d.pick = null; $('v3dPick').hidden = true; const m = v3d.three?.mark; if (m) m.visible = false }
+function v3dPickClose () { v3d.pick = null; $('v3dPick').hidden = true; const m = v3d.three?.mark; if (m) m.visible = false; v3dPickTag(null) }
+// the picked block's coordinates, over it (asked for)
+function v3dPickTag (c) {
+  const T = v3d.three; if (!T) return
+  if (T.pickTag) { T.scene.remove(T.pickTag); T.pickTag.material.map.dispose(); T.pickTag.material.dispose(); T.pickTag = null }
+  if (!c) return
+  const { mat, w } = v3dTag('pick', `${c.x}, ${c.y}, ${c.z}`); const O = v3d.origin; const size = v3dTagSize()
+  const sp = T.pickTag = new T.THREE.Sprite(mat); sp.scale.set(size * w, size, 1); sp.center.set(0.5, 0); sp.position.set(c.x + 0.5 - O.x, c.y + 1.15 - O.y, c.z + 0.5 - O.z); sp.renderOrder = 11; T.scene.add(sp)
+}
 async function v3dPick (c) {
   const T = v3d.three; const O = v3d.origin; v3d.pick = c
   if (c.land) { // (the terrain knows only shapes: which block, and exactly how high, from the map's own record)
@@ -4024,7 +4036,7 @@ async function v3dPick (c) {
     if (v3d.pick !== c || v3d.origin !== O) return
   }
   if (!T.mark) { T.mark = new T.THREE.LineSegments(new T.THREE.EdgesGeometry(T.cube), new T.THREE.LineBasicMaterial({ color: 0xffe27a, depthTest: false })); T.mark.renderOrder = 9; T.scene.add(T.mark) }
-  T.mark.position.set(c.x - O.x, c.y - O.y, c.z - O.z); T.mark.visible = true
+  T.mark.position.set(c.x - O.x, c.y - O.y, c.z - O.z); T.mark.visible = true; v3dPickTag(c)
   const chestKo = { chest: '상자', trapped_chest: '덫 상자', barrel: '통', copper_chest: '구리 상자' }[c.name] || (/shulker_box$/.test(c.name) ? '셜커 상자' : null) // (what a bot can open: tasks/chest.js)
   const door = v3dPortalOf(c)
   const box = $('v3dPick'); box.hidden = false
