@@ -109,6 +109,20 @@ const term = cmd => new Promise(resolve => { const out = []; global.__botGlobal.
   res = await accountApi('nope')
   check('unknown action: 400', res.status === 400)
 
+  // ---- 시킬 일: how each job stands, for the page's one card ----
+  const works = async () => (await (await req('/api/status', { cookie })).json()).bot.works
+  const con = line => req('/api/console', { body: { line }, cookie })
+  await m.spawn()
+  let w = await works()
+  check('works: nothing given yet, nothing to go on with', !w.road.on && !w.road.can && !w.mine.on && !w.mine.can && !w.trade.on && w.trade.auto === false, JSON.stringify(w))
+  await con('!mine 다이아 10 100 왼쪽 동 5 5'); w = await works()
+  check('works: the mine is on', w.mine.on && w.mine.can && /다이아몬드 0\/10개/.test(w.mine.text), JSON.stringify(w.mine))
+  await con('!mine stop'); w = await works()
+  check('works: stopped, it can go on', !w.mine.on && w.mine.can, JSON.stringify(w.mine))
+  await con('!road 0 15 0 50 0'); w = await works()
+  check('works: the road is on, the mine is not', w.road.on && !w.mine.on && /지옥 도로/.test(w.road.text), JSON.stringify(w))
+  await con('!road stop')
+
   r = await req('/api/logout', { body: {}, cookie })
   check('logout: session ends', (await req('/api/status', { cookie })).status === 401)
   m.cleanup()

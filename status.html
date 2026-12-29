@@ -254,6 +254,15 @@
   .wfRow > span:first-child > * { display: block; overflow-wrap: anywhere; }
   .wfRow button { flex: none; min-width: 34px; }
   #jobTabs { margin: 0 0 10px; }
+  #workTabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); margin: 0 0 12px; }
+  #workTabs button { padding: 6px 2px; } #workTabs .tabIco { display: block; margin: 0 auto 3px; }
+  #workTabs button.run::after { content: '하는 중'; display: block; font-size: 11px; color: #a6f08a; }
+  .workBtns { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 8px 0; }
+  .workPane input[type=number] { width: 5.5em; }
+  .workPane .picksave { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 10px 0; } .workPane .picksave > span:first-child { width: 100%; }
+  .workPane .picksave .xz { display: flex; gap: 8px; }
+  #roadChests, #mineChests, #tradeChests { margin-top: 14px; }
+  @media (min-width: 880px) { #workCard { grid-column: span 2; } }
   @media (max-width: 520px) { #jobTabs button { flex: 1; padding: 6px 2px; } #jobTabs .tabIco { display: block; margin: 0 auto 3px; } }
   .jobTiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; margin: 6px 0 16px; }
   .jobTiles .chestTile { gap: 7px; padding: 8px 7px; } .jobTiles .chestTile span { white-space: normal; overflow-wrap: anywhere; }
@@ -392,30 +401,67 @@
       <div class="sub" id="combatLine"></div>
     </section>
 
-    <section class="card" id="fishCard">
-      <h2>낚시</h2>
-      <div id="fishState">–</div>
-      <div class="sub" id="fishCaught"></div>
-      <div style="margin-top:8px">
-        <button type="button" id="fishStart" title="근처 물에 낚싯대를 던지고, 물면 당기고, 다시 던져요 (!fish)">낚시 시작</button>
-        <button type="button" id="fishStop" title="!fish stop">그만</button>
-        <span class="sub" id="fishMsg"></span>
+    <section class="card wide" id="workCard">
+      <h2>시킬 일</h2>
+      <div class="cdtabs" id="workTabs"></div>
+      <div class="workPane" data-work="fish" hidden>
+        <div id="fishState">–</div>
+        <div class="sub" id="fishCaught"></div>
+        <div style="margin-top:8px">
+          <button type="button" id="fishStart" title="근처 물에 낚싯대를 던지고, 물면 당기고, 다시 던져요 (!fish)">낚시 시작</button>
+          <button type="button" id="fishStop" title="!fish stop">그만</button>
+          <span class="sub" id="fishMsg"></span>
+        </div>
+        <div class="sub">낚싯대를 가진 봇을 물가(8블록 안)에 두고 시작해요. 낚싯대 내구도 5% 이하, 인벤토리 가득, 새 명령이면 멈춰요.</div>
       </div>
-      <div class="sub">낚싯대를 가진 봇을 물가(8블록 안)에 두고 시작해요. 낚싯대 내구도 5% 이하, 인벤토리 가득, 새 명령이면 멈춰요.</div>
-    </section>
-
-    <section class="card" id="witherCard">
-      <h2>위더 전투</h2>
-      <div id="wfState">–</div>
-      <div class="sub" id="wfKit"></div>
-      <button type="button" id="wfOn" hidden title="전투 모드가 켜져 있어야 위더와 싸워요 (!combat on)" style="margin-top:8px">전투 모드 켜기</button>
-      <div style="margin-top:8px" title="혼자 싸우다 우유·황금 사과·화살이 모자라거나 죽으면 이 상자들에서 챙겨요 (!combat wither chest)">보급 상자</div>
-      <div id="wfChests"></div>
-      <div class="wfRow"><select id="wfChest" aria-label="추가할 보급 상자"></select><button type="button" id="wfAdd" title="고른 상자를 위더 보급 상자로 추가" aria-label="고른 상자를 위더 보급 상자로 추가">+</button></div>
-      <div class="sub" id="wfChestNote"></div>
-      <button type="button" id="wfCheck" style="margin-top:8px" title="장비·우유·상자·시간·장소를 봐요. 위더를 만들기 전에 싸울 곳에 봇을 세워 두고 눌러요 (!combat wither check)">싸울 준비 확인</button>
-      <div id="wfReady" class="sub"></div>
-      <div class="sub" id="wfMsg" role="status"></div>
+      <div class="workPane" data-work="wither" hidden>
+        <div id="wfState">–</div>
+        <div class="sub" id="wfKit"></div>
+        <button type="button" id="wfOn" hidden title="전투 모드가 켜져 있어야 위더와 싸워요 (!combat on)" style="margin-top:8px">전투 모드 켜기</button>
+        <div style="margin-top:8px" title="혼자 싸우다 우유·황금 사과·화살이 모자라거나 죽으면 이 상자들에서 챙겨요 (!combat wither chest)">보급 상자</div>
+        <div id="wfChests"></div>
+        <div class="wfRow"><select id="wfChest" aria-label="추가할 보급 상자"></select><button type="button" id="wfAdd" title="고른 상자를 위더 보급 상자로 추가" aria-label="고른 상자를 위더 보급 상자로 추가">+</button></div>
+        <div class="sub" id="wfChestNote"></div>
+        <button type="button" id="wfCheck" style="margin-top:8px" title="장비·우유·상자·시간·장소를 봐요. 위더를 만들기 전에 싸울 곳에 봇을 세워 두고 눌러요 (!combat wither check)">싸울 준비 확인</button>
+        <div id="wfReady" class="sub"></div>
+        <div class="sub" id="wfMsg" role="status"></div>
+      </div>
+      <div class="workPane" data-work="road" hidden>
+        <div id="roadState">–</div>
+        <div class="workBtns"><button type="button" id="roadGo" title="멈춘 지옥 도로를 이어서 파요 (!road)">이어서 하기</button><button type="button" id="roadStop" title="!road stop">멈추기</button></div>
+        <form id="roadForm" class="picksave" autocomplete="off">
+          <span>새 도로</span>
+          <span class="xz"><label class="sub">시작 X <input type="number" name="x1" step="1" required></label><label class="sub">Z <input type="number" name="z1" step="1" required></label></span>
+          <span class="xz"><label class="sub">끝 X <input type="number" name="x2" step="1" required></label><label class="sub">Z <input type="number" name="z2" step="1" required></label></span>
+          <label class="sub" title="걸을 바닥의 높이 (지옥)">높이 <input type="number" name="y" step="1" min="7" max="117" value="15" required></label>
+          <label class="sub" title="적은 X·Z가 오버월드 좌표면 켜요 (지옥 좌표로 바꿔서 파요)"><input type="checkbox" name="over"> 오버월드 좌표</label>
+          <button type="submit" class="primary" title="!road x1 y z1 x2 z2">도로 파기 시작</button>
+        </form>
+        <div id="roadChests"></div>
+      </div>
+      <div class="workPane" data-work="mine" hidden>
+        <div id="mineState">–</div>
+        <div class="workBtns"><button type="button" id="mineGo" title="멈춘 광물 모으기를 이어서 해요 (!mine)">이어서 하기</button><button type="button" id="mineStop" title="!mine stop">멈추기</button></div>
+        <div class="workBtns" id="mineOre"></div>
+        <div class="workBtns"><label class="sub">시작 X <input type="number" id="mineX" step="1" placeholder="봇 자리"></label><label class="sub">Z <input type="number" id="mineZ" step="1" placeholder="봇 자리"></label></div>
+        <div id="mineForm"></div>
+        <div id="mineChests"></div>
+      </div>
+      <div class="workPane" data-work="trade" hidden>
+        <div id="tradeState">–</div>
+        <div class="workBtns"><button type="button" id="tradeGo" title="!trade now">지금 거래하러 가기</button><button type="button" id="tradeStop" title="!stop">멈추기</button><button type="button" id="tradeAuto" title="정한 게임 시간마다 스스로 거래하러 가요 (!trade on / off)">자동 거래 켜기</button></div>
+        <div class="sub">상점 장소·시간·가져갈 양은 게임에서 !trade area · times · carry 로 바꿔요.</div>
+        <div id="tradeChests"></div>
+      </div>
+      <div class="workPane" data-work="plan" hidden>
+        <div class="sub">이 봇이 차례로 할 일 · 정한 간격마다 또는 지금 · 월드마다 따로 · 게임에서 !plan, !every</div>
+        <div class="sub" id="planRun"></div>
+        <div id="planList"></div>
+        <div class="padd"><button type="button" id="planNew">+ 새 계획</button><button type="button" class="primary" id="planSave" disabled>저장</button><span id="planMsg" class="sub"></span></div>
+        <div class="sub" style="margin-top:6px">블록은 위에서부터 하나씩 해요. 하나가 끝나야 다음으로 가요 · 꺼내기: 가방에 그만큼 더 생기게 꺼내요 · 넣기: 가진 것을 전부 넣어요 · 거래: 그 장소 근처의 주민마다 그 거래를 다 할 때까지 · 명령: 아무 !명령 (그 일이 끝나면 다음으로) · 정한 시간에 봇이 다른 일 중이면 끝날 때까지 기다려요</div>
+        <datalist id="planPlaces"></datalist>
+      </div>
+      <div class="sub" id="workMsg" role="status"></div>
     </section>
 
     <section class="card wide" id="mapCard">
@@ -643,21 +689,12 @@
       </dialog>
     </section>
 
-    <section class="card wide" id="jobChestCard">
+    <section class="card wide maponlyshow" id="jobChestCard">
       <h2>작업 보급 상자 <span class="sub">(월드마다 따로 · 같은 월드의 봇이 모두 같이 써요)</span></h2>
       <div class="sub" style="margin-bottom:8px">상자를 누르면 그 작업에 쓰고, 다시 누르면 빠져요. 여러 개를 고르면 번호 순서대로 들러요.</div>
       <div class="cdtabs" id="jobTabs"></div>
       <div id="jobChests"></div>
       <div class="sub" id="jobChestMsg" role="status"></div>
-    </section>
-
-    <section class="card wide" id="planCard">
-      <h2>블록 계획 <span class="sub">(이 봇이 차례로 할 일 · 정한 간격마다 또는 지금 · 월드마다 따로 · 게임에서 !plan, !every)</span></h2>
-      <div class="sub" id="planRun"></div>
-      <div id="planList"></div>
-      <div class="padd"><button type="button" id="planNew">+ 새 계획</button><button type="button" class="primary" id="planSave" disabled>저장</button><span id="planMsg" class="sub"></span></div>
-      <div class="sub" style="margin-top:6px">블록은 위에서부터 하나씩 해요. 하나가 끝나야 다음으로 가요 · 꺼내기: 가방에 그만큼 더 생기게 꺼내요 · 넣기: 가진 것을 전부 넣어요 · 거래: 그 장소 근처의 주민마다 그 거래를 다 할 때까지 · 명령: 아무 !명령 (그 일이 끝나면 다음으로) · 정한 시간에 봇이 다른 일 중이면 끝날 때까지 기다려요</div>
-      <datalist id="planPlaces"></datalist>
     </section>
 
     <section class="card wide" id="ownCfgCard" hidden>
@@ -954,7 +991,7 @@ async function refresh () {
   $('fishState').textContent = !f ? '–' : f.on ? `낚시 중 · 던진 횟수 ${f.casts}` : f.why ? `멈춤: ${f.why}` : '안 하는 중'
   $('fishCaught').textContent = !f ? '' : `${f.total ? `낚은 것 ${f.total}개: ${f.caught.map(c => `${c.name}${c.count > 1 ? ` x${c.count}` : ''}`).join(', ')}` : '낚은 것 없음'} · 낚싯대 ${f.rod == null ? '없음' : `내구도 ${f.rod}%`}`
   $('fishStart').disabled = !d.connected || !!f?.on; $('fishStop').disabled = !f?.on
-  renderWither(d); renderJobChests(d)
+  renderWither(d); renderWork(d)
   $('combatLine').textContent = !b ? '' : `전투 ${st.combat?.enabled ? '켜짐' : '꺼짐'} (${st.combat?.style === 'ranged' ? '원거리' : '근접'}) · 무기 ${cb?.weapon || '없음'}${st.combat?.enabled && cb && !cb.canFight ? ' (다이아몬드 이상 검·도끼나 활 필요)' : ''} · 활 ${cb?.bow ? `화살 ${cb.arrows}개` : '없음'} · 방패 ${cb?.shield === 'offhand' ? (cb.shieldUp ? '막는 중' : '왼손') : cb?.shield ? '가방에 있음' : '없음'}${cb?.drawing ? ' · 활 당기는 중' : ''}${cb?.target ? ` · 지금 ${cb.target.kind === 'food' ? '사냥' : '싸우는'} 상대: ${cb.target.mob} (${cb.target.hits}번 때림)` : ''} · 음식 ${cb?.food ?? '?'}개`
   list($('mobs'), (b?.alertMobs || []).sort((x, y) => x.distance - y.distance).map(m => [m.type, `${m.distance}m`, m.distance < 12 ? 'alert' : '']), '없어요')
   $('mobCount').textContent = b ? `보이는 엔티티 ${b.mobCount}개` : ''
@@ -1340,7 +1377,7 @@ function renderChests (d, force) {
   }
 }
 
-// 작업 보급 상자 (each bot's tab, and the map tab for the world chosen there): which of the world's chests each job uses, for
+// 작업 보급 상자 (the map tab, for the world chosen there; on a bot's tab under each job, renderWork): which of the world's chests each job uses, for
 // all its bots (the lists of !road chest, !mine chest, !trade from / to). A tile per chest: a click puts it in or takes it out
 const JOBS = [ // (the jobs of one tab at a time: tab, job, what it is, what it does there)
   ['지옥 도로', 'road', '보급 상자', '조약돌·곡괭이·음식·무기·방어구를 꺼내 와요 (!road chest)'],
@@ -1348,6 +1385,23 @@ const JOBS = [ // (the jobs of one tab at a time: tab, job, what it is, what it 
   ['주민 거래', 'tradeFrom', '재료 상자', '썩은 살점·금 블록을 꺼내요 (!trade from)'],
   ['주민 거래', 'tradeTo', '에메랄드 상자', '받은 에메랄드를 넣어요. 상자가 가득 차면 다음 상자로 가요 (!trade to)']
 ]
+// the tiles of one tab's jobs (all: the world's chests, by name)
+function jobChestTiles (d, all, which, msg) {
+  if (!all.length) return [el('div', 'empty', `이 월드에 등록된 상자가 없어요. ${d.managed ? '지도 탭의 상자 목록' : '이 페이지의 상자 칸'}이나 게임에서 !chest add 로 등록해요.`)]
+  return JOBS.filter(([tab]) => tab === which).flatMap(([, job, ko, how]) => {
+    const nth = c => c.jobs?.[job] || Infinity
+    const picked = all.filter(([, c]) => c.jobs?.[job]).sort((a, b) => nth(a[1]) - nth(b[1])); const rest = all.filter(([, c]) => !c.jobs?.[job])
+    const tiles = el('div', 'jobTiles'); tiles.setAttribute('role', 'group'); tiles.setAttribute('aria-label', `${which}: ${ko}`)
+    tiles.append(...[...picked, ...rest].map(([name, c], i) => {
+      const on = i < picked.length
+      const t = el('button', 'chestTile'); t.type = 'button'; t.setAttribute('aria-pressed', String(on)); t.title = `${name}: ${on ? '누르면 이 작업에서 빼요 (상자는 그대로 있어요)' : '누르면 이 작업에 써요'}`
+      const txt = el('span'); txt.append(el('span', 'cn', on ? `${i + 1}. ${name}` : name), el('span', 'cc', `${c.x}, ${c.y}, ${c.z}${dimOf(c) === 'overworld' ? '' : dimOf(c) === 'nether' ? ' · 지옥' : ' · 엔드'}`))
+      t.append(chestIcon(), txt); t.onclick = () => chestApi({ action: 'job', job, name, on: !on }, msg)
+      return t
+    }))
+    return [el('div', null, ko), el('div', 'sub', how), tiles]
+  })
+}
 const JOB_TAB_ICONS = { '지옥 도로': 'mc/item/netherrack.png', '광물 모으기': 'mc/item/diamond_pickaxe.png', '주민 거래': 'mc/item/emerald.png' }
 let jobChestsShown = null; let jobTab = '지옥 도로'
 function renderJobChests (d) {
@@ -1361,21 +1415,62 @@ function renderJobChests (d) {
     b.onclick = () => { jobTab = tab; $('jobChestMsg').textContent = ''; renderJobChests(d) }
     return b
   }))
-  if (!all.length) return $('jobChests').replaceChildren(el('div', 'empty', `이 월드에 등록된 상자가 없어요. ${d.managed ? '지도 탭의 상자 목록' : '이 페이지의 상자 칸'}이나 게임에서 !chest add 로 등록해요.`))
-  $('jobChests').replaceChildren(...JOBS.filter(([tab]) => tab === jobTab).flatMap(([, job, ko, how]) => {
-    const nth = c => c.jobs?.[job] || Infinity
-    const picked = all.filter(([, c]) => c.jobs?.[job]).sort((a, b) => nth(a[1]) - nth(b[1])); const rest = all.filter(([, c]) => !c.jobs?.[job])
-    const tiles = el('div', 'jobTiles'); tiles.setAttribute('role', 'group'); tiles.setAttribute('aria-label', `${jobTab}: ${ko}`)
-    tiles.append(...[...picked, ...rest].map(([name, c], i) => {
-      const on = i < picked.length
-      const t = el('button', 'chestTile'); t.type = 'button'; t.setAttribute('aria-pressed', String(on)); t.title = `${name}: ${on ? '누르면 이 작업에서 빼요 (상자는 그대로 있어요)' : '누르면 이 작업에 써요'}`
-      const txt = el('span'); txt.append(el('span', 'cn', on ? `${i + 1}. ${name}` : name), el('span', 'cc', `${c.x}, ${c.y}, ${c.z}${dimOf(c) === 'overworld' ? '' : dimOf(c) === 'nether' ? ' · 지옥' : ' · 엔드'}`))
-      t.append(chestIcon(), txt); t.onclick = () => chestApi({ action: 'job', job, name, on: !on }, $('jobChestMsg'))
-      return t
-    }))
-    return [el('div', null, ko), el('div', 'sub', how), tiles]
-  }))
+  $('jobChests').replaceChildren(...jobChestTiles(d, all, jobTab, $('jobChestMsg')))
 }
+
+// each bot's tab, 시킬 일: one card for every job, the tab chosen says which (asked for 2026-12-29: no card per job)
+const WORKS = [['fish', '낚시', 'fishing_rod'], ['wither', '위더 전투', 'nether_star'], ['road', '지옥 도로', 'netherrack'], ['mine', '광물 모으기', 'diamond_pickaxe'], ['trade', '주민 거래', 'emerald'], ['plan', '블록 계획', 'paper']]
+let workTab = null; let workShown = null; const workChests = {}
+function showWork (k) {
+  workTab = k; $('workMsg').textContent = ''; try { localStorage.setItem('workTab', k) } catch {}
+  for (const p of $('workCard').querySelectorAll('.workPane')) p.hidden = p.dataset.work !== k
+}
+const workCmd = async line => {
+  const msg = $('workMsg'); document.activeElement?.blur(); msg.className = 'sub'; msg.textContent = '…'
+  try { const r = await post('api/console', { line }); msg.textContent = (r.replies || []).join(' ') || '보냈어요' } catch (err) { msg.className = 'err'; msg.textContent = err.message }
+  refresh()
+}
+function renderWork (d) {
+  const w = d.bot?.works || {}; const on = { fish: d.bot?.fish?.on, wither: d.bot?.combat?.wither, road: w.road?.on, mine: w.mine?.on, trade: w.trade?.on, plan: d.plan?.running }
+  if (!workTab) { // the first time: what it's doing, else the tab chosen last
+    let k = null; try { k = localStorage.getItem('workTab') } catch {}
+    showWork((WORKS.find(([id]) => on[id]) || WORKS.find(([id]) => id === k) || WORKS[0])[0])
+  }
+  const sig = JSON.stringify([workTab, WORKS.map(([id]) => !!on[id])])
+  if (sig !== workShown) {
+    workShown = sig
+    $('workTabs').replaceChildren(...WORKS.map(([id, ko, icon]) => {
+      const b = el('button', `${id === workTab ? 'on' : ''}${on[id] ? ' run' : ''}`); b.type = 'button'; b.setAttribute('aria-pressed', String(id === workTab))
+      const i = el('img', 'tabIco'); i.src = `mc/item/${icon}.png`; i.alt = ''; b.append(i, ko); b.onclick = () => { showWork(id); renderWork(last) }
+      return b
+    }))
+  }
+  for (const k of ['road', 'mine', 'trade']) {
+    $(`${k}State`).textContent = w[k]?.text || '–'
+    $(`${k}Go`).disabled = !d.connected || !!w[k]?.on || !w[k]?.can; $(`${k}Stop`).disabled = !w[k]?.on
+    const all = Object.entries(d.chests || {}).sort((a, b) => a[0].localeCompare(b[0], 'ko')); const s = JSON.stringify(all)
+    if (s !== workChests[k]) { workChests[k] = s; $(`${k}Chests`).replaceChildren(...jobChestTiles(d, all, WORKS.find(([id]) => id === k)[1], $('workMsg')), el('div', 'sub', '상자는 같은 월드의 봇이 모두 같이 써요. 여러 개를 고르면 번호 순서대로 들러요.')) }
+  }
+  $('tradeAuto').textContent = `자동 거래 ${w.trade?.auto ? '끄기' : '켜기'}`; $('tradeAuto').disabled = !d.connected
+}
+$('roadGo').onclick = () => workCmd('!road'); $('roadStop').onclick = () => workCmd('!road stop')
+$('mineGo').onclick = () => workCmd('!mine'); $('mineStop').onclick = () => workCmd('!mine stop')
+$('tradeGo').onclick = () => workCmd('!trade now'); $('tradeStop').onclick = () => workCmd('!stop')
+$('tradeAuto').onclick = () => workCmd(`!trade ${last?.bot?.works?.trade?.auto ? 'off' : 'on'}`)
+$('roadForm').onsubmit = ev => {
+  ev.preventDefault(); const f = ev.target.elements
+  if (last?.bot?.works?.road?.can && !confirm('하던 지옥 도로가 있어요. 지우고 새 도로를 시작할까요?')) return
+  workCmd(`!road ${['x1', 'y', 'z1', 'x2', 'z2'].map(k => f[k].value).join(' ')}${f.over.checked ? ' over' : ''}`)
+}
+function mineOre (dim) {
+  $('mineOre').replaceChildren(...Object.entries(ORES).map(([k, O]) => { const b = el('button', k === dim ? 'primary' : '', O.ko); b.type = 'button'; b.setAttribute('aria-pressed', String(k === dim)); b.onclick = () => mineOre(k); return b }))
+  $('mineForm').replaceChildren(mineForm(() => {
+    const [x, z] = [$('mineX').value, $('mineZ').value]
+    if (!x !== !z) throw new Error('시작 X와 Z를 둘 다 적거나 둘 다 비워 주세요')
+    return x ? [Math.floor(x), Math.floor(z)] : null
+  }, null, dim, '캐기 시작'))
+}
+setTimeout(() => mineOre('overworld')) // (ORES is further down)
 
 // each bot's tab, 위더 전투: how it fights one, and which of this world's chests it fetches its supplies from
 let wfShown = null
@@ -2945,9 +3040,10 @@ cvMap.addEventListener('wheel', e => {
 // over to; a button per bot (null: this page's own bot). What was typed last stays for the next click
 const MINE = { want: 10, len: 100, side: 'left', dir: 'east' }
 const ORES = { nether: { ore: 'debris', ko: '고대의 잔해', y: 14, min: 7, max: 116, how: '' }, overworld: { ore: 'diamond', ko: '다이아몬드', y: -58, min: -59, max: 14, how: ' 이 자리에서 굴 높이까지 계단을 만들고 시작해요.' } }
-function mineForm (x, z, bots) {
+// spot: () => [x, z], or null for where the bot is
+function mineForm (spot, bots, dim = MV.dim, label = '여기서 캐기') {
   const f = el('form', 'picksave'); f.autocomplete = 'off'
-  const O = ORES[MV.dim]; const yKey = `y_${O.ore}`; MINE[yKey] ??= O.y
+  const O = ORES[dim]; const yKey = `y_${O.ore}`; MINE[yKey] ??= O.y
   const num = (k, label, min, max) => { const i = el('input'); i.type = 'number'; i.step = 1; i.min = min; i.max = max; i.required = true; i.value = MINE[k]; i.style.width = '5em'; i.oninput = () => { MINE[k] = i.value }; const l = el('label', 'sub'); l.append(`${label} `, i); return l }
   const pick = (k, opts, title) => {
     const bar = el('span', 'watchpick'); bar.title = title
@@ -2960,12 +3056,13 @@ function mineForm (x, z, bots) {
     if (!f.reportValidity()) return
     msg.className = 'sub'; msg.textContent = '…'
     try {
-      const r = await fetch(bot ? 'api/mine' : 'api/console', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(bot ? { world: MV.world, bot, ...MINE, ore: O.ore, y: MINE[yKey], x, z } : { line: `!mine ${O.ore} ${MINE.want} ${MINE.len} ${MINE.side} ${MINE.dir} ${x} ${z} 높이 ${MINE[yKey]}` }) })
+      const at = spot(); const [x, z] = at || []
+      const r = await fetch(bot ? 'api/mine' : 'api/console', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(bot ? { world: MV.world, bot, ...MINE, ore: O.ore, y: MINE[yKey], x, z } : { line: `!mine ${O.ore} ${MINE.want} ${MINE.len} ${MINE.side} ${MINE.dir}${at ? ` ${x} ${z}` : ''} 높이 ${MINE[yKey]}` }) })
       const res = await r.json()
       msg.className = r.ok ? 'ok' : 'err'; msg.textContent = r.ok ? (res.message || (res.replies || []).join(' ') || '보냈어요') : (res.error || '실패')
     } catch (err) { msg.className = 'err'; msg.textContent = err.message }
   }
-  const btns = (bots || [null]).map(b => { const btn = el('button', '', b ? `${b} 여기서 캐기` : '여기서 캐기'); btn.type = 'button'; btn.title = `이 자리에서 ${O.ko} 캐기를 시작해요.${O.how} (다른 차원에 있으면 지옥문으로 넘어가요)`; btn.onclick = () => send(b); return btn })
+  const btns = (bots || [null]).map(b => { const btn = el('button', bots ? '' : 'primary', b ? `${b} ${label}` : label); btn.type = 'button'; btn.title = `이 자리에서 ${O.ko} 캐기를 시작해요.${O.how} (다른 차원에 있으면 지옥문으로 넘어가요)`; btn.onclick = () => send(b); return btn })
   f.onsubmit = ev => { ev.preventDefault() } // (Enter in a box doesn't start it: which bot is a button)
   f.append(el('span', '', `⛏ ${O.ko}`), num('want', '개수', 1, 640), num('len', '직진 칸수', 8, 500), num(yKey, '굴 높이', O.min, O.max),
     pick('dir', [['east', '동'], ['west', '서'], ['south', '남'], ['north', '북']], '처음 파 나갈 방향'), pick('side', [['left', '왼쪽으로'], ['right', '오른쪽으로']], '한 줄을 다 파면 옮겨 갈 쪽'), ...btns, msg)
@@ -3043,7 +3140,7 @@ async function mapClick (e) {
     if (ok) { msg.className = 'ok'; msg.textContent = `${K.ko} '${name}' 저장했어요 (${where})`; nm.value = ''; y.value = ''; y.dataset.auto = '' }
   }
   box.append(form)
-  if (!MAP_ONLY) { if (ORES[MV.dim]) box.append(mineForm(bx, bz, null)); return } // (a bot's own page has no manager to pick a bot through)
+  if (!MAP_ONLY) { if (ORES[MV.dim]) box.append(mineForm(() => [bx, bz], null)); return } // (a bot's own page has no manager to pick a bot through)
   // send a bot here (!goto; it stops staying first): a button for every bot in this world, the nearest first (buttons,
   // not a dropdown: the map redraws every 2 s and a dropdown closed before a choice was made; asked for 2026-12-19 —
   // only the one chosen bot could be sent from here). A bot in the other dimension can't walk there.
@@ -3074,7 +3171,7 @@ async function mapClick (e) {
   mv.onsubmit = ev => { ev.preventDefault(); (goBtns.find(x => !x.disabled))?.click() } // (Enter in the height box: the nearest bot)
   if (goBtns.length) mv.append(my, ...goBtns, mmsg); else mv.append(el('span', 'sub', '이 월드에 접속한 봇이 없어요'))
   box.append(mv)
-  if (ORES[MV.dim] && list.length) box.append(mineForm(bx, bz, list.map(b => b.name)))
+  if (ORES[MV.dim] && list.length) box.append(mineForm(() => [bx, bz], list.map(b => b.name)))
   // 지옥 도로 블록 from here: the block at this spot (the nether; on the road layer the floor at the road's height)
   if (MV.dim === 'nether' && block && !block.solid && /^[a-z0-9_]+$/.test(block.name || '')) {
     const rb = el('form', 'picksave'); const rmsg = el('span', 'sub')

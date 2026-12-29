@@ -407,5 +407,5 @@ module.exports = function install (bot) {
   }
   if (process.env.BOT_TEST) global.__botMine = { nextLeg, isBuilt, mayMine }
 
-  return { aboveMine, floorAt, goHome, inTunnels, kindOf, leaveMine, mayMine, mineApproach, mineChests, mineCommand, mineEntry, mineGot, mineHere, mineHoming, mineNext, mineProgress, mineReturn, nextLeg, noteMinePlaced, onOurWay, shapeOf }
+  return { aboveMine, floorAt, goHome, inTunnels, kindOf, leaveMine, mayMine, mineApproach, mineChests, mineCommand, mineEntry, mineGot, mineHere, mineHoming, mineNext, mineProgress, mineReturn, mineStatus, nextLeg, noteMinePlaced, onOurWay, shapeOf }
 }
