@@ -2699,9 +2699,9 @@ async function start () {
   // ---- what the terminal, reminders and web page use ----
   // a mob / our own numbers as the page is told them (the map and the 3D view)
   const mobView = m => { const t = shortName(m.type); const v = mobVariant(m); return { ...horseStats(m), u: m.uid, type: t, ko: v?.ko || MOB_KO.get(t) || OTHER_MOB_KO[t] || t, ...(v?.key != null ? { variant: v.key } : {}), ...(v?.biome ? { biome: v.biome } : {}), kind: HOSTILE_IDS.includes(t) ? 'hostile' : MOB_KO.has(t) ? 'neutral' : 'animal', named: !!m.named, ...(t === 'wither' && m.health != null ? { hp: Math.round(m.health), maxHp: Math.round(m.maxHealth || 600) } : {}) } }
-  // (the map's horse box) speed in blocks a second, jump height in blocks — the usual conversions (from Java's horse: Bedrock's may differ a little)
+  // (the map's horse box, tamed ones only — asked for) speed in blocks a second, jump height in blocks — the usual conversions (from Java's horse: Bedrock's may differ a little)
   const horseStats = m => {
-    if (!HORSE_TYPES.test(shortName(m.type)) || (m.moveSpeed == null && m.jumpStrength == null)) return {}
+    if (!m.tamed || !HORSE_TYPES.test(shortName(m.type)) || (m.moveSpeed == null && m.jumpStrength == null)) return {}
     const j = m.jumpStrength
     return { horse: { ...(m.moveSpeed != null ? { speed: +(m.moveSpeed * 42.16).toFixed(2) } : {}), ...(j != null ? { jump: +(-0.1817584952 * j ** 3 + 3.689713992 * j ** 2 + 2.128599134 * j - 0.343930367).toFixed(2) } : {}), ...(m.health != null ? { hp: Math.round(m.health), maxHp: Math.round(m.maxHealth || m.health) } : {}) } }
   }
