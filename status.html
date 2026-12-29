@@ -356,7 +356,15 @@
 <script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/" } }</script>
 <style>
   #v3dBox { position: relative; width: 100%; aspect-ratio: 4 / 3; max-height: 70vh; background: #9cc8f0; border-radius: 8px; overflow: hidden; touch-action: none; }
-  #v3dBox:fullscreen { max-height: none; border-radius: 0; }
+  #v3dBox.full { position: fixed; inset: 0; z-index: 900; height: auto; aspect-ratio: auto; max-height: none; border-radius: 0; }
+  #v3dUnfull { display: none; position: absolute; left: 6px; top: 6px; } #v3dBox.full #v3dUnfull { display: block; }
+  /* driving by hand on a phone: only in full screen, only on a touch screen (asked for) */
+  .v3dtouch { display: none; position: absolute; bottom: 28px; border-radius: 50%; background: rgba(0,0,0,.35); border: 2px solid rgba(255,255,255,.6); color: #fff; touch-action: none; user-select: none; -webkit-user-select: none; }
+  @media (pointer: coarse) { #v3dBox.full .v3dtouch { display: block; } }
+  #v3dStick { left: 28px; width: 120px; height: 120px; }
+  #v3dStick i { position: absolute; left: 35px; top: 35px; width: 46px; height: 46px; border-radius: 50%; background: rgba(255,255,255,.75); pointer-events: none; }
+  #v3dJump { right: 130px; width: 76px; height: 76px; padding: 0; font-size: 16px; box-shadow: none; } #v3dJump.on { background: rgba(255,255,255,.45); }
+  #v3dDriveMsg { position: absolute; left: 50%; top: 84px; transform: translateX(-50%); max-width: 90%; padding: 4px 10px; background: rgba(0,0,0,.7); color: #ff9a8a; font-size: 13px; pointer-events: none; } #v3dDriveMsg:empty { display: none; }
   #v3dBox canvas { display: block; width: 100%; height: 100%; }
   .maphead .mapMode { margin: 0; }
   #v3dBox #v3dHud { position: absolute; left: 0; top: 0; pointer-events: none; }
@@ -491,8 +499,8 @@
         <div id="mtBody"></div>
       </dialog>
       <div id="mapSpawn" class="mapspawn maponlyshow only2d" hidden title="고른 월드·보고 있는 차원에서 우리 봇들 주변에 보이는 몹을 한 마리씩 센 수예요. +@ 는 봇 주변이 아닌 곳의 몹: 봇이 못 봐서 셀 수 없어요. 200 은 Bedrock 전체 몹 한도: 돌아가는 청크(플레이어에게서 시뮬레이션 거리 6청크, 약 96블록 안)에 있는, 스폰 규칙이 있는 종류의 몹이 자연 스폰이든 아니든(번식·이름표·스폰 알) 다 들어가요. 주민·골렘·상인·벡스처럼 스폰 규칙이 없는 몹은 한도 밖. 안 사라짐: 플레이어가 멀어져도 남아서 한도를 계속 차지하는 몹. 서버가 알려 주지 않아서 이름표·길들임·목줄·번식, 원래 안 사라지는 종류, 봇이 보는 동안 아이템을 주웠는지, 플레이어 24블록 안에서 갑자기 나타났는지(스폰 알·명령어·번식)로 짐작해요. 번식해서 다 자란 동물은 구분 못 해요"><div id="mapSpawnTotal"></div><div id="mapSpawnSplit" class="sub"></div></div>
-      <div id="v3dBox" class="only3d" hidden><canvas id="v3dHud"></canvas><div id="v3dNet" title="최근 10초. 위치·블록: 요청하고 답을 받을 때까지(화면이 멈춰 있던 시간 포함). 그리기: 바뀐 블록을 화면에 새로 만드는 데 걸린 시간(그동안 화면이 멈춰요). 멈춤: 화면 한 장이 가장 오래 걸린 시간"></div><div id="v3dPick" class="mappick" hidden></div></div>
-      <div class="sub only3d">끌어서 돌리고, 휠·두 손가락으로 크게·작게, 오른쪽 끌기·세 손가락으로 옮겨요. 상자·통·셜커 상자를 누르면 그 자리를 상자로 저장할 수 있어요. 먼 땅은 봇들이 본 청크의 지도 자료로 만든 지형이라 동굴·건물 안·나무 밑은 안 보이고, 봇이 다시 가 보기 전까지는 예전 모습이에요. 이 월드·차원에 있는 모든 봇의 주변(반경)은 봇이 받은 청크의 실제 블록·몹·플레이어를 게임의 모델과 텍스처로 그려요. 봇을 고르면 카메라가 그 봇을 따라가요.</div>
+      <div id="v3dBox" class="only3d" hidden><canvas id="v3dHud"></canvas><div id="v3dNet" title="최근 10초. 위치·블록: 요청하고 답을 받을 때까지(화면이 멈춰 있던 시간 포함). 그리기: 바뀐 블록을 화면에 새로 만드는 데 걸린 시간(그동안 화면이 멈춰요). 멈춤: 화면 한 장이 가장 오래 걸린 시간"></div><button type="button" id="v3dUnfull">전체 화면 끝내기</button><div id="v3dStick" class="v3dtouch" role="application" aria-label="조이스틱: 고른 봇 움직이기"><i></i></div><button type="button" id="v3dJump" class="v3dtouch">점프</button><div id="v3dDriveMsg" role="status"></div><div id="v3dPick" class="mappick" hidden></div></div>
+      <div class="sub only3d">끌어서 돌리고, 휠·두 손가락으로 크게·작게, 오른쪽 끌기·세 손가락으로 옮겨요. 고른 봇은 WASD로 움직이고 스페이스로 점프시킬 수 있어요 (휴대폰은 전체 화면에서 조이스틱·점프 버튼). 하던 일은 손을 떼고 3초 뒤에 이어서 해요. 상자·통·셜커 상자를 누르면 그 자리를 상자로 저장할 수 있어요. 먼 땅은 봇들이 본 청크의 지도 자료로 만든 지형이라 동굴·건물 안·나무 밑은 안 보이고, 봇이 다시 가 보기 전까지는 예전 모습이에요. 이 월드·차원에 있는 모든 봇의 주변(반경)은 봇이 받은 청크의 실제 블록·몹·플레이어를 게임의 모델과 텍스처로 그려요. 봇을 고르면 카메라가 그 봇을 따라가요.</div>
       <canvas id="map" class="only2d" width="760" height="760" aria-label="지도: 봇들이 다녀간 곳과 이 봇 주변" style="display:block;width:100%;max-width:760px;aspect-ratio:1/1;height:auto;border:2px solid #000;background:#1d1d1d;image-rendering:pixelated;cursor:grab;touch-action:none"></canvas>
       <div id="mapPick" class="mappick only2d" hidden></div>
       <div class="mapbots maponlyshow" id="mapBots"></div>
@@ -3821,7 +3829,7 @@ async function v3dAsk () {
 async function v3dPace () {
   const start = performance.now()
   await v3dAsk()
-  setTimeout(v3dPace, Math.max(10, Number($('v3dRate').value) * 1000 - (performance.now() - start)))
+  setTimeout(v3dPace, Math.max(10, (v3dDrive.busy ? Math.min(0.2, Number($('v3dRate').value)) : Number($('v3dRate').value)) * 1000 - (performance.now() - start)))
 }
 // the slow half, at its own chosen pace: each bot's new or changed blocks
 async function v3dLoad () {
@@ -3933,18 +3941,76 @@ function v3dChestPick (c) {
     go.disabled = false
   }
 }
+// ---- the chosen bot by hand: WASD and space, or the stick and the jump button on a phone (tasks/drive.js) ----
+// While something is held, which way (as the camera looks) goes to the bot ten times a second, one request at a time; the
+// last one says stop. Without a word for 0.7 s the bot stops by itself.
+const v3dDrive = { keys: new Set(), stick: null, jump: false, held: false, busy: false }
+function v3dDriveWay () {
+  const k = c => v3dDrive.keys.has(c) ? 1 : 0; const st = v3dDrive.stick
+  const f = st ? -st.y : k('KeyW') - k('KeyS'), r = st ? st.x : k('KeyD') - k('KeyA')
+  const a = v3d.three.controls.getAzimuthalAngle()
+  return { x: -Math.sin(a) * f + Math.cos(a) * r, z: -Math.cos(a) * f - Math.sin(a) * r, on: !!(f || r) }
+}
+let v3dDriveMsgT = 0
+function v3dDriveSay (msg) { $('v3dDriveMsg').textContent = msg; clearTimeout(v3dDriveMsgT); v3dDriveMsgT = setTimeout(() => { $('v3dDriveMsg').textContent = '' }, 4000) }
+function v3dDriveStop () { v3dDrive.keys.clear(); v3dDrive.stick = null; v3dDrive.held = v3dDrive.jump = false; $('v3dStick').firstElementChild.style.transform = ''; $('v3dJump').classList.remove('on') }
+async function v3dDriveRun () {
+  if (v3dDrive.busy || !v3d.on || !v3d.three) return
+  const bot = v3dFollowed()?.name
+  if (bot == null) return v3dDriveSay('조종할 봇을 먼저 골라 주세요 (위의 봇 목록이나 오른쪽 아래 체력바)')
+  v3dDrive.busy = true
+  try {
+    for (;;) {
+      const w = v3dDriveWay(); const jump = v3dDrive.jump || v3dDrive.held; v3dDrive.jump = false
+      const res = await fetch(`${bot ? `/b/${encodeURIComponent(bot)}/` : ''}api/drive`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ x: +w.x.toFixed(3), z: +w.z.toFixed(3), jump }) })
+      if (!res.ok) { v3dDriveSay(res.status === 404 ? '이 봇은 아직 예전 프로그램이라 조종할 수 없어요 (봇을 다시 켜 주세요)' : (await res.json().catch(() => ({}))).error || `조종하지 못했어요 (${res.status})`); break }
+      if (!w.on && !jump && !v3dDrive.jump && !v3dDriveWay().on) break
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
+  } catch (err) { v3dDriveSay(`조종하지 못했어요: ${err.message}`) } finally { v3dDrive.busy = false }
+}
+const V3D_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space'] // (where the keys are, so the Korean layout works too)
+document.addEventListener('keydown', e => {
+  if (!v3d.on || !V3D_KEYS.includes(e.code) || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('input, select, textarea, button, a, dialog, [contenteditable]') || document.querySelector('dialog[open]')) return
+  e.preventDefault()
+  if (e.repeat) return
+  if (e.code === 'Space') v3dDrive.jump = v3dDrive.held = true; else v3dDrive.keys.add(e.code)
+  v3dDriveRun()
+})
+document.addEventListener('keyup', e => { if (e.code === 'Space') v3dDrive.held = false; else v3dDrive.keys.delete(e.code) })
+addEventListener('blur', v3dDriveStop); document.addEventListener('visibilitychange', () => { if (document.hidden) v3dDriveStop() })
+$('mapFollowBot').addEventListener('change', () => { if (v3d.on) $('mapFollowBot').blur() }) // (or W would pick another bot in the list)
+{
+  const st = $('v3dStick'), jb = $('v3dJump')
+  const at = e => {
+    const r = st.getBoundingClientRect(); let x = (e.clientX - r.left - r.width / 2) / (r.width / 2), y = (e.clientY - r.top - r.height / 2) / (r.height / 2)
+    const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l }
+    v3dDrive.stick = l < 0.15 ? { x: 0, y: 0 } : { x, y }
+    st.firstElementChild.style.transform = `translate(${x * 40}px, ${y * 40}px)`
+  }
+  st.addEventListener('pointerdown', e => { e.stopPropagation(); st.setPointerCapture(e.pointerId); at(e); v3dDriveRun() })
+  st.addEventListener('pointermove', e => { if (st.hasPointerCapture(e.pointerId)) { at(e); v3dDriveRun() } })
+  const up = () => { v3dDrive.stick = null; st.firstElementChild.style.transform = '' }
+  st.addEventListener('pointerup', up); st.addEventListener('pointercancel', up)
+  jb.addEventListener('pointerdown', e => { e.stopPropagation(); jb.setPointerCapture(e.pointerId); v3dDrive.jump = v3dDrive.held = true; jb.classList.add('on'); v3dDriveRun() })
+  for (const ev of ['pointerup', 'pointercancel']) jb.addEventListener(ev, () => { v3dDrive.held = false; jb.classList.remove('on') })
+}
 let v3dDown = null
 $('v3dBox').addEventListener('pointerdown', e => { v3dDown = { x: e.clientX, y: e.clientY } })
 $('v3dBox').addEventListener('pointerup', e => {
   const click = v3dDown && Math.hypot(e.clientX - v3dDown.x, e.clientY - v3dDown.y) <= 5; v3dDown = null
-  if (!click || e.button > 0 || e.target.closest('#v3dPick')) return
+  if (!click || e.button > 0 || e.target.closest('#v3dPick, button')) return
   const bot = botHit($('v3dHud'), e); const u = bot ? null : bossHit($('v3dHud'), e)
   if (bot) return pickBot(bot)
   if (u) return pickBoss(u)
   const c = v3dChestAt(e); if (c) v3dChestPick(c); else v3dChestClose()
 })
 $('v3dBox').addEventListener('pointermove', e => { $('v3dBox').style.cursor = botHit($('v3dHud'), e) || bossHit($('v3dHud'), e) ? 'pointer' : '' })
-$('v3dFull').addEventListener('click', () => $('v3dBox').requestFullscreen?.().catch(() => {}))
+// full screen: the browser's own, or (iPhones have none for a page's part) the box over the whole page
+const v3dFullScreen = on => { $('v3dBox').classList.toggle('full', on); if (!on) v3dDriveStop() }
+$('v3dFull').addEventListener('click', () => { $('v3dFull').blur(); v3dFullScreen(true); $('v3dBox').requestFullscreen?.()?.catch(() => {}) })
+$('v3dUnfull').addEventListener('click', () => { v3dFullScreen(false); if (document.fullscreenElement) document.exitFullscreen() })
+document.addEventListener('fullscreenchange', () => v3dFullScreen(document.fullscreenElement === $('v3dBox')))
 // (where the map is: the map tab, or a bot's own page without a manager)
 try { if (localStorage.getItem('mapMode') === '3d' && (MAP_ONLY || (!currentBot && !HOST_ONLY))) setMapMode('3d') } catch {}
 try { $('v3dBlockRate').value = localStorage.getItem('v3dBlockRate') || '3' } catch {}

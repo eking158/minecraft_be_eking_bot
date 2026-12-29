@@ -123,7 +123,7 @@ class Pathfinder {
       return info
     }
     const top = boxes.reduce((m, b) => Math.max(m, b[4]), 0)
-    info = { collide: boxes.length > 0, top, tall: top > 1.05, bad: AVOID.has(name) || /_campfire$/.test(name), water: WATER.has(name), leaves: /leaves\d?$/.test(name) }
+    info = { collide: boxes.length > 0, boxes, portal: name === 'portal' || name === 'end_portal', top, tall: top > 1.05, bad: AVOID.has(name) || /_campfire$/.test(name), water: WATER.has(name), leaves: /leaves\d?$/.test(name) }
     this.infoCache.set(sid, info)
     return info
   }

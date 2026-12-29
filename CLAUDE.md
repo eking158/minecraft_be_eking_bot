@@ -26,7 +26,8 @@ There is no build step and no linter.
   - `commands`: chat and terminal `!commands`
   - `movement`: navigation, doors, fleeing, stuck detection, biomes, air
   - `blocks`: digging, placing, line of sight, tools
-- **tasks/** has one file per job: chest, portal, road, mine, recover, sleep, explore, escape, suicide, combat, boat, eat, armor, items, trade, mapper, plan.
+- **tasks/** has one file per job: chest, portal, road, mine, recover, sleep, explore, escape, suicide, combat, boat, eat, armor, items, trade, mapper, plan, drive.
+  - `drive` (the 3D map's WASD / joystick, `POST /api/drive`) is the first row of BODY and moves the body itself; the Brain waits while `driving()`.
   - `plan` (block plans made on the web page, `!plan`, `!every`) runs outside the Brain: each block starts an existing job (startGoto, the chest job, the trade round, a `!command`) and `planTick` polls until it has ended. It is not cancelled by `cancelTasks()` (its own blocks call that); `!stop` stops it.
   - `mine` (`!mine`: ancient debris in the nether, diamonds in the overworld; what differs is in its `KINDS` table) has no loop of its own: while `data.mine` is active, `workData()` in `road` returns it instead of `data.road`, and the road's loop does the lava, fights, supplies and deaths. `D.kind` tells the two apart; `mine` holds the tunnel's shape and what may be broken (`mayMine`). Diamonds start with a staircase: a leg with a `slope`, so a slice's floor is `floorAt(D, s)`, not `D.y`.
 - **brain.js** decides what to do next: Job, Brain and Phases, with priorities, pausing and resuming, and jobs started by jobs.

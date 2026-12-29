@@ -996,6 +996,7 @@ async function start () {
     get formatDuration () { return formatDuration },
     get gameClock () { return gameClock },
     get gameDay () { return gameDay },
+    get handleDoor () { return handleDoor },
     get gotoTarget () { return gotoTarget }, set gotoTarget (v) { gotoTarget = v },
     get guardRange () { return guardRange },
     get hasBow () { return hasBow },
@@ -2209,6 +2210,7 @@ async function start () {
     ['좌표로 이동', { order: 13, text: () => (gotoTarget.hunt ? '몹에게 가는 중' : `(${Math.round(gotoTarget.x)}, ${Math.round(gotoTarget.z)}) 로 이동 중`), active: () => gotoTarget, tags: ['roadStallOk', 'roadWaits', 'work'] }],
     ['걸어서 이동', { show: 'hidden', active: () => gotoTarget && !gotoTarget.hunt, tags: ['holdsShield'] }], // (walking after a mob doesn't lower the shield)
     ['따라가기', { order: 11, text: () => `${followTarget} 님 따라가는 중`, active: () => followTarget, tags: ['holdsShield'] }],
+    ['직접 조종', { show: 'reflex', text: () => '웹에서 직접 조종하는 중', active: () => driving(), tags: ['holdsHunt'], priority: 95 }],
     ['죽음', { show: 'reflex', text: () => '죽음 · 리스폰 기다리는 중', active: () => state.dead, tags: ['holdsHunt'], priority: 100 }],
     ['자는 중', { show: 'reflex', text: () => '침대에서 자는 중', active: () => state.sleeping, tags: ['holdsHunt', 'holdsShield'] }],
     ['침대로 가기', { show: 'hidden', active: () => state.sleepTask, tags: ['holdsHunt', 'holdsShield'] }], // (shown by the SleepJob)
@@ -2279,6 +2281,8 @@ async function start () {
   const { boatSlot, boatTick, cantSteer, checkBoatTrip, isBoatType, leaveBoat, maybeBoatTrip, mountTick, onBoatAdded, onEntityLink, rideLabel, rideTick, startBoatRide, startRide, takeBoat } = require('./tasks/boat')(bot)
 
   const { escapeMoveTick, escapeThenResume, trappedHere, startEscape, idleTrapCheck, blockPlacedNear } = require('./tasks/escape')(bot)
+
+  const { driveOrder, driveTick, driving } = require('./tasks/drive')(bot)
 
   const { TravelJob, nearestPortal, onDimensionArrived, otherDim, sendStillInput, stepInTick, travelDim, walkOnto } = require('./tasks/portal')(bot)
 
@@ -2427,6 +2431,7 @@ async function start () {
   // (digging waits while we eat or drink: it would switch back to the pickaxe mid-bite — live: withered in the tunnel
   //  we dug, never healed)
   const BODY = [
+    { name: '직접 조종', wants: () => driving(), step: driveTick }, // (tasks/drive.js: someone at the web page's 3D map has the wheel)
     { name: '블록 캐기', wants: () => state.dig && !state.eat, step: (inputs, out) => { out.blockActions = digTick(state.dig); if (out.blockActions) inputs.push('block_action'); checkDig() } },
     { name: '구덩이 탈출', wants: () => state.escape?.move, step: (inputs, out) => { if (escapeMoveTick(state.escape, inputs)) out.forward = true } },
     { name: '스스로 죽기', wants: () => state.suicide && ['drown', 'fall', 'wait'].includes(state.suicide.phase), step: (inputs, out) => { if (suicideTick(state.suicide, inputs)) out.forward = true } },
@@ -2451,7 +2456,7 @@ async function start () {
   const TASK_TICKS = [
     [20n, 5n, () => watchAir()],
     [60n, 7n, () => { if (state.spawned) armorTick() }],
-    [1n, 0n, () => brain.tick({}, state.tick)], // the Brain's jobs, each at its old cadence: hunting (5) alongside, then the main job (chest 5, portal 10, sleep 1 / bed 5 …), then the shield (4)
+    [1n, 0n, () => { if (!driving()) brain.tick({}, state.tick) }], // the Brain's jobs, each at its old cadence: hunting (5) alongside, then the main job (chest 5, portal 10, sleep 1 / bed 5 …), then the shield (4)
     [1n, 0n, () => noteTrail()] // (every tick: every 4th, sprinting, it missed cells and the way back was cut off)
   ]
   const runEvery = list => { for (const [n, at, fn] of list) if (state.tick % n === at) fn() }
@@ -2530,7 +2535,7 @@ async function start () {
     if (state.dead) { state.dig = null; state.place = null }
     // a creeper close by: run away from it first (whatever we were doing carries on afterwards) — a step aside under way
     // stops: both at once walked twice in one tick
-    const flee = !state.dead && !state.sleeping ? checkFlee() : null
+    const flee = !state.dead && !state.sleeping && !driving() ? checkFlee() : null
     if (flee) state.stepIn = null
     // the body: the first BODY row that wants it (digging, getting out of a pit, …) — walking waits
     const out = { forward: false, blockActions: undefined, placeJump: false }
@@ -2930,6 +2935,7 @@ async function start () {
       }
     },
     dimension: () => state.world.dimension,
+    driveOrder,
     dropSlot: (slot, count) => new Promise(resolve => {
       const it = state.inventory[slot]
       if (state.dead) return resolve({ ok: false, message: '죽어 있어서 못 버려요' })
@@ -3396,6 +3402,17 @@ if (config.webPort !== 0 || MANAGED) {
       const r = current.findBlocks(term, radius)
       if (!r.names.length) return json(400, { error: `'${term}' 이름의 블록을 모르겠어요 (영어 ID로 써보세요, 예: iron_ore)` })
       return json(200, { term, radius, names: r.names.slice(0, 20), results: r.results.map(f => ({ ...f, distance: +f.distance.toFixed(1) })) })
+    } else if (req.url === '/api/drive' && req.method === 'POST') { // the 3D map's WASD / joystick: tasks/drive.js
+      if (!String(req.headers['content-type'] || '').startsWith('application/json')) return sendJson(415, { error: 'JSON 으로 보내주세요' })
+      let body = ''
+      req.on('data', c => { body += c; if (body.length > 500) req.destroy() })
+      req.on('end', () => {
+        try {
+          if (!current) return sendJson(503, { error: '봇이 월드에 없어요' })
+          const r = current.driveOrder(JSON.parse(body || '{}') || {})
+          sendJson(r.error ? 409 : 200, r)
+        } catch (err) { sendJson(400, { error: err.message }) }
+      })
     } else if (req.url === '/api/drop' && req.method === 'POST') {
       const json = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(obj)) }
       if (!String(req.headers['content-type'] || '').startsWith('application/json')) return json(415, { error: 'JSON 으로 보내주세요' })
