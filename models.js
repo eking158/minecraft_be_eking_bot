@@ -142,7 +142,7 @@ function stateModels (name, props) {
 const TINTS = [ // (shortcut: one biome's colours, the plains; the real game tints by biome)
   [/^(grass_block|short_grass|tall_grass|fern|large_fern|potted_fern|sugar_cane|bush)$/, 0x91bd59], [/^birch_leaves$/, 0x80a755], [/^spruce_leaves$/, 0x619961],
   [/^(oak|jungle|acacia|dark_oak|mangrove)_leaves$|^vine$/, 0x48b518], [/^lily_pad$/, 0x208030], [/water|bubble/, 0x3f76e4],
-  [/^redstone_wire$/, 0x8b0000], [/stem$/, 0x59c93c]
+  [/^leaf_litter$/, 0xa37546], [/^redstone_wire$/, 0x8b0000], [/stem$/, 0x59c93c]
 ]
 const tintOf = name => TINTS.find(([re]) => re.test(name))?.[1] || 0
 function modelQuads (name, part) {

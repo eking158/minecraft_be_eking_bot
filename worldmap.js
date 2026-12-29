@@ -111,7 +111,7 @@ const SCALES = [1, 2, 4, 8, 16, 32]
 // block colours (the same rules the page's small map uses), [r, g, b]
 const BLOCK_COLORS = [
   [/water|kelp|seagrass|bubble_column/, '#3f76e4'], [/lava|magma/, '#cf5a10'], [/ice/, '#9fc5f8'], [/snow|powder_snow/, '#f4f8ff'],
-  [/^grass_block$|moss/, '#6aa84f'], [/leaves|azalea/, '#3b7d2b'], [/_log$|_wood$|stem$|hyphae/, '#6d4c2a'],
+  [/^grass_block$|moss/, '#6aa84f'], [/leaf_litter/, '#a37546'], [/leaves|azalea/, '#3b7d2b'], [/_log$|_wood$|stem$|hyphae/, '#6d4c2a'],
   [/short_grass|tall_grass|fern|flower|tulip|dandelion|poppy|orchid|allium|bluet|daisy|bush|sapling|vine/, '#5f9a46'],
   [/planks|door|fence|trapdoor|crafting|bookshelf|ladder|sign|stairs|slab/, '#a07a45'], [/chest|barrel/, '#a0522d'],
   [/sandstone|^sand$|suspicious_sand/, '#dccf8f'], [/red_sand/, '#c0703a'], [/gravel/, '#8b8680'], [/clay|terracotta/, '#b0705a'],

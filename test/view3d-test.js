@@ -214,6 +214,8 @@ const blocks = d => {
   {
     const res = await get1(`mc/model/block/${encodeURIComponent('grass_block[snowy=false]')}.json`); const q = res.body && JSON.parse(res.body)
     check('… served: a grass block\'s quads, the top tinted green, the sides not', res.status === 200 && q.some(x => /grass_block_top/.test(x.t) && x.c === 0x91bd59) && q.some(x => /grass_block_side\.png/.test(x.t) && !x.c), `${res.status} ${q?.length}`)
+    const leaf = JSON.parse((await get1(`mc/model/block/${encodeURIComponent('leaf_litter[facing=north,segment_amount=4]')}.json`)).body)
+    check('… fallen leaves are brown, not the picture\'s own grey', leaf.length > 0 && leaf.every(x => x.c === 0xa37546), leaf[0] && leaf[0].c.toString(16))
   }
   {
     const mobs = ['leash_knot', 'tnt', 'squid', 'zombie', 'cow', 'sheep', 'pig', 'player', 'creeper', 'skeleton', 'spider', 'villager_v2', 'horse', 'wolf', 'cat', 'chicken', 'enderman', 'iron_golem', 'wither', 'minecart', 'boat', 'armor_stand', 'arrow']
