@@ -281,6 +281,13 @@ const term = line => { const out = []; M.terminalLine(line, x => out.push(x)); r
   const pd = await waitFor(async () => (await received('bot1', 'places')).at(-1)?.places?.지옥문)
   check('places: the dimension and the portal mark go along (not dropped by the manager)', pd?.dim === 'nether' && pd?.portal === true && M.mgr.places['host|w1'].지옥문?.dim === 'nether', JSON.stringify(pd))
 
+  // two bots each add a chest at the same moment, neither knowing of the other's yet: both kept, both bots get both
+  fromDiscord('!봇2 addchest 철 1'); fromDiscord('!bot1 addchest 금 2')
+  const both = L => L?.철?.x === 1 && L?.금?.x === 2
+  check('chests: added by two bots at once → both kept', await waitFor(() => both(M.mgr.chests['host|w1'])), JSON.stringify(M.mgr.chests['host|w1']))
+  check('… and both bots have both', await waitFor(async () => both((await received('bot1', 'chests')).at(-1)?.chests) && both((await received('봇2', 'chests')).at(-1)?.chests)))
+  fromDiscord('!봇2 delchest 철'); check('… one taken out: only that one', await waitFor(() => !M.mgr.chests['host|w1'].철 && M.mgr.chests['host|w1'].금))
+
   // terminal
   const b1before = (await received('bot1', 'console')).length // (the map's sendmap above went to it)
   term('!봇2 ping')

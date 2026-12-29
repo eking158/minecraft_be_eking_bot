@@ -854,6 +854,31 @@ module.exports = function install (bot) {
     if (Date.now() - (B.outSaid || 0) > 8000) { B.outSaid = Date.now(); bot.log('boss', `길이 막혀서 걸어갈 수 있는 쪽으로 물러나요 (${hd.toFixed(0)} → ${best.d.toFixed(0)}블록)`) }
     return best
   }
+  // the nearest spot on foot with a clear shot at it, 14–40 off it, or null (we're on our way there then)
+  function viewOnFoot (m, B, c) {
+    const me = bot.state.me.pos; const r = bot.state.pf?.reach(bot.toFeet(me), 2500, { full: true }); if (!r) return null
+    const L = []
+    for (const n of r.nodes) {
+      const x = n.x + 0.5; const z = n.z + 0.5; const eye = { x, y: n.F + bot.EYE_HEIGHT, z }; const d = bot.dist3d(eye, c); if (n.d < 3 || d < 14 || d > 40) continue
+      const h = Math.hypot(x - c.x, z - c.z); L.push({ x, y: n.y, z, eye, r: h, steps: n.d, cost: n.d + (h < 20 ? 2 * (20 - h) : 0) + offHome(B, { x, z }) * 0.5 + (byHole(B, { x, z }) ? 14 : 0) })
+    }
+    // (open round it as well, as in toView: not a slit between the leaves)
+    const round = [5, 10].flatMap(d => [0, 1, 2, 3, 4, 5, 6, 7].map(k => ({ x: c.x + Math.cos(k * Math.PI / 4) * d, y: c.y, z: c.z + Math.sin(k * Math.PI / 4) * d })))
+    L.sort((a, b) => a.cost - b.cost); let looked = 0; let last = null; const good = []
+    for (const v of L) {
+      if (last && bot.dist2d(v, last) < 2) continue // (not each cell of the same corner)
+      last = v; if (++looked > 120) break
+      if (!bot.clearShot(v.eye, c) || wetAt(v.x, v.z) || nearEdge(v.x, v.z, v.y)) continue
+      const open = round.filter(p => bot.clearShot(v.eye, p)).length / round.length; if (open < 0.3) continue
+      v.cost += (1 - open) * 40; good.push(v); if (good.length >= 10) break
+    }
+    for (const v of good.sort((a, b) => a.cost - b.cost).slice(0, 2)) {
+      bot.gotoTarget = null; bot.state.nav = null; bot.state.stepIn = null
+      bot.startGoto({ x: v.x, y: v.y, z: v.z }, { silent: true, task: true, timeoutSec: 12, yTol: 1 })
+      if (bot.gotoTarget) { bot.gotoTarget.hunt = true; return v }
+    }
+    return null
+  }
   // out of sight behind a hill: to a spot 24–30 off it that has it in view (live 2026-12-26: straight toward it, then off
   // it again at 19 for the blast coming, back and forth for 5 minutes without a shot). false: none
   function toView (m, B) {
@@ -863,6 +888,12 @@ module.exports = function install (bot) {
     if (B.view && bot.gotoTarget?.hunt && bot.gotoTarget.x === B.view.x && bot.gotoTarget.z === B.view.z && now - B.viewAt < 12000 && bot.clearShot(B.view.eye, c)) return true
     if (now - (B.viewAt || 0) < 1000) return !!B.view
     B.viewAt = now; const list = []
+    // alone: of what we can walk to from here in a few steps, first (live 2026-12-29: it over a cliff, we in the valley below; the
+    // spots on top were 240 steps round, given up after 12 s each time, 5 minutes without an arrow — from the valley it was in view)
+    if (B.alone && !nearly && now - (B.footAt || 0) > 2500) {
+      B.footAt = now; const V = viewOnFoot(m, B, c)
+      if (V) { B.view = V; if (now - (B.viewSaid || 0) > 10000) { B.viewSaid = now; bot.log('boss', `위더가 가려서 안 보여요: 걸어서 ${V.steps}칸, 보이는 자리로 가요 → ${bot.fmt(V.eye)}`) } return true }
+    }
     // (open round it as well: seen only from where it is now, two steps of the wither and a tree is in the way again —
     //  live 2026-12-27, hidden 41–54% of the first half in four fights, 71% of it by leaves)
     const round = [5, 10].flatMap(d => [0, 1, 2, 3, 4, 5, 6, 7].map(k => ({ x: c.x + Math.cos(k * Math.PI / 4) * d, y: c.y, z: c.z + Math.sin(k * Math.PI / 4) * d })))
@@ -1035,7 +1066,7 @@ module.exports = function install (bot) {
   // Its !chest take rules say what and how many; none set: this. The chest is best 80–120 blocks from the fight, out of
   // the wither's notice (70): it blows a chest up as easily as it does us
   const SUPPLY_GEAR = { _sword: 1, bow: 1, _helmet: 1, _chestplate: 1, _leggings: 1, _boots: 1, shield: 1 } // (missing after a death: taken whatever the rules say)
-  const SUPPLY_TAKE = { golden_apple: 64, ...SUPPLY_GEAR, milk_bucket: 16, arrow: 192, cooked: 16 }
+  const SUPPLY_TAKE = { golden_apple: 64, ...SUPPLY_GEAR, milk_bucket: 24, arrow: 192, cooked: 16 } // (milk: 22 went in half the fights without enchanted weapons, 29 of them by 2026-12-29)
   const SUPPLY_FAR = 200
   // the ones we could go to now, nearest first (supplyAfter: { name: until } — just been there, or nothing in it)
   function supplyChests () {
@@ -1052,7 +1083,8 @@ module.exports = function install (bot) {
     if (!S || bot.state.chestTask) return false
     if (bot.state.bow) cancelBow()
     bot.gotoTarget = null; bot.state.nav = null; bot.state.stepIn = null
-    const rules = Object.keys(S.c.take).length ? S.c.take : SUPPLY_TAKE; const take = died ? { ...SUPPLY_GEAR, ...rules } : rules
+    const rules = Object.keys(S.c.take).length ? S.c.take : SUPPLY_TAKE
+    const take = died ? { ...SUPPLY_GEAR, ...rules } : rules.milk_bucket ? { milk_bucket: rules.milk_bucket, ...rules } : rules // (the milk first: it may be close behind us)
     // (the empty buckets, what mobs dropped and what its blasts threw up (ten stacks of sand) stay in the chest: with them the bag was full after 4 of 10 milk, live 2026-12-28)
     const putSlots = bot.state.inventory.slice(0, 36).flatMap((it, i) => (it && /^(bucket|rotten_flesh|bone|string|gunpowder|spider_eye|feather|wither_rose|(red_)?sand(stone)?|(coarse_)?dirt|gravel|flint|granite|diorite|andesite|stick|wheat_seeds|.*_sapling)$/.test(it.name) ? [i] : []))
     bot.log('boss', `${why}: '${S.name}' 상자로 보급하러 가요 (${bot.dist2d(bot.state.me.pos, S.c).toFixed(0)}블록)`)
@@ -1086,7 +1118,8 @@ module.exports = function install (bot) {
   }
   // alone against it: the fight goes to the most open ground within ~120 blocks — level (to go sideways on), no trees or hills
   // to lose sight of it behind (live 2026-12-28: alone on a mountainside, out of sight a third of the time, 8 minutes for 110 of 600)
-  function openGround () {
+  // (near: the wither, in a first half that gets nowhere — not here again, and no further than 60 from it, so that it comes along)
+  function openGround (near = null) {
     const G = 8; const cols = new Map()
     const col = (i, k) => {
       const key = i + ',' + k; if (cols.has(key)) return cols.get(key)
@@ -1104,16 +1137,38 @@ module.exports = function install (bot) {
       const mid = [...L].sort((a, b) => a - b)[L.length >> 1]
       return L.reduce((a, y) => a + Math.min(12, Math.abs(y - mid)), 0) / n + 30 * bad / n + 30 * L.wet / n
     }
-    const ci = Math.round(me.x / G); const ck = Math.round(me.z / G); const here = rate(ci, ck); let best = null; const S = supplyChests()
+    const ci = Math.round(me.x / G); const ck = Math.round(me.z / G); const here = rate(ci, ck); let best = null; const S = supplyChests(); openGround.here = here
     for (let di = -14; di <= 14; di++) for (let dk = -14; dk <= 14; dk++) {
       const c = col(ci + di, ck + dk); if (!c || c.wet || c.tree) continue
       const v = rate(ci + di, ck + dk); if (v == null) continue
       const p = { x: (ci + di) * G + 0.5, y: c.y, z: (ck + dk) * G + 0.5 }; const cost = v + bot.dist2d(me, p) * 0.03
       if (S.length && S.every(s => bot.dist2d(p, s.c) > 150)) continue // (a supply chest in reach)
       if (nearBase(p) > 10) continue // (… and out of the wither's, the bed too)
+      if (near && (bot.dist2d(p, me) < 30 || bot.dist2d(p, near) > 60)) continue
       if (!best || cost < best.cost) best = { ...p, v, cost }
     }
-    return best && (here == null || best.cost < here - 1.5) ? { ...best, here } : null
+    return best && (here == null || best.cost < here - 1.5 || (near && best.v < 6)) ? { ...best, here } : null
+  }
+  // Before a wither is built: is this one of us fit to fight it alone, here and now? [{ ok, text }] — what the fights that were
+  // lost or cost a death had wrong from the start (live 2026-12-28/29: no enchanted weapon, night falling, mountains, milk)
+  function witherReady () {
+    const out = []; const say = (ok, text) => out.push({ ok, text }); const me = bot.state.me.pos; if (!me) return [{ ok: false, text: '아직 월드에 없어요' }]
+    const lvl = (it, ids) => Math.max(0, ...bot.armorEnchants(it?.raw).filter(e => ids.includes(e.id)).map(e => e.lvl)); const inv = bot.state.inventory
+    if (!bot.combatOn()) say(false, `전투 모드가 꺼져 있어요 (${bot.PREFIX}combat on)`)
+    const w = bot.bestWeapon(['sword']); const smite = w ? Math.max(...inv.filter(it => it && /^(diamond|netherite)_sword$/.test(it.name)).map(it => lvl(it, [9, 10])), 0) : 0 // (sharpness, smite)
+    if (!w || w.tier < 4) say(false, '다이아몬드 이상 검이 없어요'); else say(smite >= 3, smite ? `검 마법 ${smite}단계` : '검에 강타나 날카로움이 없어요: 싸움이 세 배 길어져요')
+    const bow = bot.bowSlot() >= 0; const power = Math.max(0, ...inv.filter(it => it?.name === 'bow').map(it => lvl(it, [19])))
+    if (!bow) say(false, '활이 없어요'); else say(power >= 3, power ? `활 힘 ${power}단계` : '활에 힘 마법이 없어요')
+    const need = (id, n, ko) => say(countOf(id) >= n, `${ko} ${countOf(id)}개${countOf(id) >= n ? '' : ` (${n}개 이상이 좋아요)`}`)
+    need('arrow', 64, '화살'); need('milk_bucket', smite >= 3 ? 10 : 24, '우유'); need('golden_apple', smite >= 3 ? 10 : 20, '황금 사과')
+    const worn = (bot.state.windows.armor || []).filter(it => /^(diamond|netherite)_/.test(it?.name || '')).length; say(worn >= 4, worn >= 4 ? '다이아몬드 이상 갑옷 한 벌' : `다이아몬드 이상 갑옷이 ${worn}칸뿐이에요`)
+    const S = (bot.data.settings.combat?.witherChests || []).map(n => bot.data.chests[bot.findChestName(n)]).filter(c => c && (c.dim || 'overworld') === bot.state.world.dimension); const d = Math.min(...S.map(c => bot.dist2d(me, c)))
+    say(d >= 60 && d <= 150, !S.length ? `보급 상자가 없어요 (${bot.PREFIX}combat wither chest <상자>)` : `보급 상자까지 ${d.toFixed(0)}블록${d < 60 ? ' (너무 가까워요: 위더가 부숴요)' : d > 150 ? ' (너무 멀어요)' : ''}`)
+    const bed = bot.state.respawnAt; const bd = bed && bot.dist2d(me, bed); say(!!bed && bd >= 60 && bd <= SUPPLY_FAR && S.some(c => bot.dist2d(bed, c) <= SUPPLY_FAR), !bed ? '살아날 침대를 몰라요 (침대에서 한 번 자게 해 주세요)' : `살아나는 곳까지 ${bd.toFixed(0)}블록${bd < 60 ? ' (너무 가까워요)' : bd > SUPPLY_FAR ? ' (너무 멀어요)' : S.length && !S.some(c => bot.dist2d(bed, c) <= SUPPLY_FAR) ? ', 상자에서 너무 멀어요' : ''}`)
+    if (bot.state.world.dimension === 'overworld' && bot.state.time != null) { const t = ((bot.state.time % 24000) + 24000) % 24000; const left = Math.round((13000 - t) / 1200); const min = smite >= 3 ? 6 : 10; say(left >= min, left >= min ? `밤까지 ${left}분` : `${left > 0 ? `밤까지 ${left}분뿐이에요` : '지금은 밤이에요'}: 아침에 시작하세요`) }
+    openGround.here = null; const to = openGround(); const here = openGround.here; const v = Math.min(here ?? 99, to?.v ?? 99)
+    say(v < 8, here == null && !to ? '주변 땅을 아직 다 못 봤어요' : v < 8 ? `트인 땅이에요${to ? ` (싸울 곳: ${bot.fmt(to)})` : ''}` : '산이나 숲이라 화살이 가려져요: 넓은 평지로 옮기세요')
+    return out
   }
   // the moment to eat or drink in a fight alone against it: 1.6 s without a skull coming — right after a volley's fourth one
   function lull () {
@@ -1237,8 +1292,17 @@ module.exports = function install (bot) {
     B.id = W.id; B.d = W.d; B.home = B.home || fightHome(m)
     B.alone = !someoneNear(m, 64)
     if (B.open === undefined && m.health > m.maxHealth * 0.6 && !bot.state.chestTask && B.alone) {
-      const t0 = Date.now(); B.open = openGround()
+      const t0 = Date.now(); B.open = openGround(); B.openSet = Date.now()
       if (B.open) { B.home = { ...B.open }; bot.log('boss', `혼자예요: 트인 평지로 옮겨서 싸워요 → ${bot.fmt(B.open)} (울퉁불퉁한 정도 ${B.open.here?.toFixed(1) ?? '?'} → ${B.open.v.toFixed(1)}, ${Date.now() - t0}ms)`) }
+    }
+    // its first half and nothing off it for a minute (behind trees and hills all the time: 5 and 6 minutes of that in the two
+    // longest fights, live 2026-12-29): to other open ground, whether it's after us or not
+    const hpNow = m.health ?? m.maxHealth ?? 600; const hurt = R.prog === undefined || hpNow < R.prog.hp - 5 || !R.ready || R.half || bot.state.chestTask; if (hurt) R.prog = { hp: hpNow, at: Date.now() }
+    if (B.open && !B.openAt && Date.now() - (B.openSet || 0) > 60000) B.open = null // (it never came after us: not from here)
+    if (B.alone && !B.open && Date.now() - R.prog.at > 60000 && hpNow > (m.maxHealth ?? 600) * 0.57 && free && !bot.state.eat) {
+      R.prog.at = Date.now(); const to = openGround(m.pos)
+      bot.log('boss', to ? `1분 동안 위더를 못 맞혔어요: 더 트인 땅으로 옮겨요 → ${bot.fmt(to)} (울퉁불퉁한 정도 ${to.here?.toFixed(1) ?? '?'} → ${to.v.toFixed(1)})` : '1분 동안 위더를 못 맞혔는데 근처에 더 트인 땅이 없어요')
+      if (to) { B.open = { ...to, anyway: true }; B.openSet = Date.now(); B.openAt = 0; B.openTries = 0; B.settled = false; B.home = { ...to }; B.view = null }
     }
     if (R.said === undefined && bot.state.bosses.size > 1) R.said = true // (already said it for the first)
     if (!R.said) { R.said = true; bot.log('boss', `위더와 싸워요 (${W.d.toFixed(1)}블록, 체력 ${m.health ?? '?'}/${m.maxHealth ?? '?'})`); bot.notify('위더가 나타났어요. 싸울게요') }
@@ -1277,9 +1341,11 @@ module.exports = function install (bot) {
       // its first half it can come after us all the way, and blows the chest up with everything in it (live 2026-12-28, 2 of 4 trips):
       // still close by as we near it — not there, on with the fight. Below half it's left behind
       const T = bot.state.chestTask; const at = { x: T.pos.x + 0.5, z: T.pos.z + 0.5 }
-      if (T.wither && !T.died && !half && T.phase === 'walk' && W.d < 40 && bot.dist2d(bot.state.me.pos, at) < 60) {
+      // (the milk gone: with 14 blocks between us too — it comes along 13–39 behind whatever we do, nine trips of nine put off with 40,
+      //  and without milk the fight is lost, live 2026-12-29. At the chest the milk first, and off with six when it's 12 near)
+      if (T.wither && !T.died && !half && ((T.phase === 'walk' && W.d < (countOf('milk_bucket') < 2 ? 14 : 40) && bot.dist2d(bot.state.me.pos, at) < 60) || (T.phase !== 'walk' && W.d < 12 && countOf('milk_bucket') >= 6))) {
         bot.log('boss', `위더가 따라와요 (${W.d.toFixed(0)}블록): 상자를 부술 수 있어서 보급을 미뤄요`)
-        bot.brain.cancel(T.job, '위더가 따라와요'); bot.gotoTarget = null; bot.state.nav = null; for (const s of supplyChests()) restSupply('supplyAfter', s.name, 60000) // (nor to another one)
+        bot.brain.cancel(T.job, '위더가 따라와요'); bot.gotoTarget = null; bot.state.nav = null; for (const s of supplyChests()) restSupply('supplyAfter', s.name, 30000) // (nor to another one)
       }
       return true
     }
@@ -1289,6 +1355,12 @@ module.exports = function install (bot) {
     if (R.ready && free && !B.luring && !bot.state.eat && !bot.state.dig && (dry || !(half && m.health <= (B.alone ? 90 : 60) && countOf('golden_apple') > 1))) {
       // (alone, every skull is at us and milk is what keeps us going; below half, what's missing as it begins, or while it's down its shaft)
       const few = B.alone && B.kit0?.milk > 2 && countOf('milk_bucket') < 2 && supplyChests().some(mayHaveMilk) ? '우유가 거의 떨어졌어요' : B.alone && half && (B.waiting || now - R.halfAt < 8000) && (countOf('milk_bucket') < 6 || countOf('golden_apple') < 10) ? '후반전에 쓸 우유·사과가 모자라요' : countOf('golden_apple') <= 4 ? `황금 사과가 ${countOf('golden_apple')}개 남았어요` : !half && arrowCount() < 8 && bowSlot() >= 0 ? `화살이 ${arrowCount()}개 남았어요` : null
+      // (alone, its first half and it close by: it came along to the chest in 9 of 13 trips begun within 30 blocks of it, in none
+      //  of 3 from further off, live by 2026-12-29 — shaken off first, 20 s at most)
+      if (few && B.alone && !half && W.d < 34 && supplyChests().length) {
+        if (!B.shakeAt || now - B.shakeAt > 60000) { B.shakeAt = now; bot.log('boss', `${few}: 위더를 먼저 떼어 놓고 보급하러 가요 (${W.d.toFixed(0)}블록)`) }
+        if (now - B.shakeAt < 20000) { if (bot.state.bow) cancelBow(); runFrom(m, 60, B); return true }
+      }
       // (alone, below half: only right after a charge, with 9 s and more to the next — off as one was due, the way led past it: charged
       //  within 3 s, dead at 152 and at 155 of 600, live 2026-12-28)
       // (the milk gone and well off it: at once — off it for long, any moment counts as "a charge due", and we stood 50 off till dead)
@@ -1321,7 +1393,7 @@ module.exports = function install (bot) {
     // to the open ground, the wither in tow: only while it's after us and no more than 28 off (live 2026-12-28: further ahead
     // it stayed where it was, and we walked back to it, for 3 minutes)
     if (B.open && !half && B.ready) {
-      if (bot.dist2d(bot.state.me.pos, B.open) < 10 || now - (B.openAt || now) > 90000) { B.open = null; B.settled = true } else if (W.d < 28 && now - (m.skullAt || 0) < 6000 && now - (m.skullAt || 0) > (m.volleyOut ? 450 : 1300)) { // (not through its skulls: across their line first, below)
+      if (bot.dist2d(bot.state.me.pos, B.open) < 10 || now - (B.openAt || now) > 90000) { B.open = null; B.settled = true } else if ((B.open.anyway && now - (m.skullAt || 0) > 1300) || (W.d < 28 && now - (m.skullAt || 0) < 6000 && now - (m.skullAt || 0) > (m.volleyOut ? 450 : 1300))) { // (not through its skulls: across their line first, below)
         B.openAt = B.openAt || now
         if (free && !bot.state.eat && !(bot.gotoTarget?.hunt && bot.gotoTarget.x === B.open.x)) { if (bot.state.bow) cancelBow(); bot.startGoto({ x: B.open.x, z: B.open.z }, { silent: true, task: true, timeoutSec: 60 }); if (bot.gotoTarget) bot.gotoTarget.hunt = true; B.openTries = (B.openTries || 0) + 1; if (!bot.gotoTarget || B.openTries > 20) B.open = null } // (no way there: here then)
         if (B.open) return true
@@ -1453,7 +1525,10 @@ module.exports = function install (bot) {
       // (alone: only as its next four are about due — till then nothing comes, near or not, and there's an arrow or two in it)
       const sk = now - (m.skullAt || 0)
       B.nearRun = !volley && !shut && !half && B.ready && !B.resting && (B.alone ? sk > 3600 && !bot.state.bow : true) && (hd < 13 || (!!B.nearRun && hd < 20))
-      const run = !clock && !volley && !dodge && (B.nearRun || (blast && W.d < (half ? 19 : off) && (half || !walled)) || // (behind a hill its blast doesn't reach us)
+      // (about to blow up at half: once too near, on till 7 blocks clear of the limit — stopping right at it, it was over it again
+      //  before the bow was drawn: 336 of 600 for 4 minutes till the milk was gone, live 2026-12-29)
+      B.blastRun = blast && !half && !walled && W.d < (B.blastRun ? off + 7 : off)
+      const run = !clock && !volley && !dodge && (B.nearRun || B.blastRun || (blast && half && W.d < 19) || // (behind a hill its blast doesn't reach us)
          (B.resting && hd < (B.short || (B.alone && !half) ? 46 : 28)) || (unbraced && !B.resting && hd < 21))
       if (run) B.leavingAt = now
       if (run) { letGo(); runFrom(m, B.short || (B.resting && B.alone && !half) ? 52 : B.nearRun ? 28 : 34, B) } else if (charge) { // right up to it, wherever it has dug itself in
@@ -1682,5 +1757,5 @@ module.exports = function install (bot) {
     })
   }
 
-  return { arrowCount, bowSlot, closeInvScreen, finishOffhand, finishWeaponMove, fireballTick, guardRange, guardTick, hasBow, hasShieldOff, hitEntity, holdWeapon, hopTick, huntOrderText, huntRadius, lull, mobOnUs, onMobGone, onMobHurt, resupplyAfterDeath, shieldTick, skullComing, startHuntOrder, strafeTick }
+  return { arrowCount, bowSlot, closeInvScreen, finishOffhand, finishWeaponMove, fireballTick, guardRange, guardTick, hasBow, hasShieldOff, hitEntity, holdWeapon, hopTick, huntOrderText, huntRadius, lull, mobOnUs, onMobGone, onMobHurt, resupplyAfterDeath, shieldTick, skullComing, startHuntOrder, strafeTick, witherReady }
 }

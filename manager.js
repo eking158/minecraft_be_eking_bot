@@ -236,6 +236,13 @@ function cleanChests (chests) {
   return out
 }
 
+// a bot's change to a list its world's bots share: what it set and took out, on top of what's here (an older bot: its whole list)
+const merged = (now, msg, whole) => { if (!msg.set) return whole; const out = { ...now, ...msg.set }; for (const n of msg.del || []) delete out[n]; return out }
+// … and to every bot of the world that hasn't got it like that (the one it came from too, when another's was there)
+function shareList (bot, t, key, list, had) {
+  const same = JSON.stringify(Object.entries(list).sort()) === JSON.stringify(Object.entries(had || {}).sort())
+  for (const b of botList()) if (b.joinedKey === key && (b !== bot || !same)) b.send({ t, worldKey: key, [t]: list })
+}
 function onBotMessage (bot, msg) {
   switch (msg?.t) {
     case 'web': // (started: what every bot shares)
@@ -310,15 +317,15 @@ function onBotMessage (bot, msg) {
     case 'chestsSet': {
       const key = String(msg.worldKey || '')
       if (!key) break
-      mgr.chests[key] = cleanChests(msg.chests); save()
-      for (const b of botList()) if (b !== bot && b.joinedKey === key) b.send({ t: 'chests', worldKey: key, chests: mgr.chests[key] })
+      mgr.chests[key] = cleanChests(merged(mgr.chests[key], msg, msg.chests)); save()
+      shareList(bot, 'chests', key, mgr.chests[key], cleanChests(msg.chests))
       break
     }
     case 'placesSet': {
       const key = String(msg.worldKey || '')
       if (!key) break
-      mgr.places[key] = cleanPlaces(msg.places); save()
-      for (const b of botList()) if (b !== bot && b.joinedKey === key) b.send({ t: 'places', worldKey: key, places: mgr.places[key] })
+      mgr.places[key] = cleanPlaces(merged(mgr.places[key], msg, msg.places)); save()
+      shareList(bot, 'places', key, mgr.places[key], cleanPlaces(msg.places))
       break
     }
     case 'worldmap': { // a bot's newly seen / changed chunks, and where it is

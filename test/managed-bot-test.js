@@ -142,6 +142,11 @@ const api = (port, p, { body, key = process.env.BOT_WEB_KEY } = {}) => fetch(`ht
   r = await api(web.port, '/api/chests', { body: { action: 'rename', name: '곡식 창고', newName: '창고' } })
   check('… to a name in use: refused', r.status !== 200 && (await (await api(web.port, '/api/status')).json()).chests['곡식 창고'])
 
+  // only what changed goes along (two bots at the same moment: the later whole list wiped out the other's, live 2026-12-29)
+  n = ipcOut.length; await api(web.port, '/api/chests', { body: { action: 'save', name: '새 상자', pos: { x: 40, y: 64, z: 2 } } }); const one = sentOf('chestsSet', n)[0]
+  check('chests: one added → only that one named as set', Object.keys(one?.set || {}).join() === '새 상자' && one.del.length === 0, JSON.stringify([Object.keys(one?.set || {}), one?.del]))
+  n = ipcOut.length; await api(web.port, '/api/chests', { body: { action: 'remove', name: '새 상자' } }); const gone = sentOf('chestsSet', n)[0]
+  check('… removed → only that one named as taken out', !Object.keys(gone?.set || {}).length && gone.del.join() === '새 상자', JSON.stringify([gone?.set, gone?.del]))
   // the wither supply chest, picked on the bot's tab from the world's chests
   const combat = async () => (await (await api(web.port, '/api/status')).json()).settings.combat
   const enabled0 = (await combat()).enabled

@@ -646,6 +646,25 @@ const removeAll = () => { for (const id of mobs.keys()) m.client.emit('remove_en
     check('alone, wither below half, the bed behind us: off it to the side, not to the bed', off >= 19 && bed >= 28, `${off.toFixed(1)} off it, ${bed.toFixed(1)} from the bed`)
     m.botState().respawnAt = null; removeAll(); m.say('Eking The God', '!stop'); await ask('!combat off'); await m.wait(300)
   }
+  { // alone, its first half, a minute without a hit, rough ground: to the level ground 48 off (live 2026-12-29: 5 minutes behind trees and hills)
+    const rough = (x, z) => { const h = x > 32 ? 0 : (Math.abs(Math.floor(x / 4) * 7 + Math.floor(z / 4) * 5) % 9); return Array.from({ length: h + 1 }, (_, i) => ({ y: 63 + i, name: 'stone' })) }
+    removeAll(); await m.sendTerrain(-5, -5, 7, 5, rough); await m.wait(400)
+    m.client.emit('move_player', { runtime_id: 1n, position: { x: 2.5, y: 63 + 9 + 1.62 + 1, z: 0.5 }, mode: 'teleport' }); await m.wait(300)
+    inv = Array(36).fill(EMPTY); inv[0] = item('diamond_sword'); inv[1] = item('bow'); inv[2] = { ...item('arrow'), count: 64 }; send(); await ask('!combat on'); await m.wait(300)
+    const w = addMob('wither', 22.5, 0.5, { hp: 1000, y: 90 }); m.client.emit('update_attributes', { runtime_entity_id: BigInt(w), attributes: [{ name: 'minecraft:health', min: 0, max: 600, current: 600, default: 600, modifiers: [] }], tick: 0n })
+    await m.waitFor(() => m.botState().bosses?.get(w)?.ready, 5000); await m.wait(500); const st = m.botState(); if (st.boss) st.boss.open = null
+    const L = m.logs.length; st.bosses.get(w).prog.at -= 61000; const said = await m.waitFor(() => m.logs.slice(L).find(l => l.includes('더 트인 땅으로 옮겨요')), 5000)
+    check('alone, a minute without a hit on it: to more open ground', !!said && st.boss?.open?.x > 40, `${said || m.logs.slice(L).filter(l => l.includes('[boss]')).slice(-2).join(' | ')} → ${st.boss?.open?.x}`)
+    removeAll(); m.say('Eking The God', '!stop'); await ask('!combat off'); await m.sendTerrain(-5, -5, 7, 5, () => [{ y: 63, name: 'grass_block' }]); await m.wait(300)
+  }
+  { // !combat wither check: what's missing before a fight, and what's there
+    inv = Array(36).fill(EMPTY); inv[0] = item('diamond_sword'); inv[2] = { ...item('arrow'), count: 64 }; send(); await m.wait(300)
+    const L = await (await fetch('http://127.0.0.1:18099/api/wither-ready', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).json(); const t = ok => (L.list || []).filter(x => x.ok === ok).map(x => x.text).join(' / ')
+    check('wither check: no bow, plain sword, no milk, no armour, no chest, combat off: all named', ['활이 없어요', '강타', '우유 0개', '갑옷', '보급 상자가 없어요', '전투 모드가 꺼져'].every(x => t(false).includes(x)) && t(true).includes('화살 64개'), `✗ ${t(false)} ✓ ${t(true)}`)
+    m.botState().respawnAt = { x: 900, y: 64, z: 0, dim: 'overworld' }; const far = (await (await fetch('http://127.0.0.1:18099/api/wither-ready', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).json()).list; m.botState().respawnAt = null
+    check('… the bed 900 off: too far', far.some(x => !x.ok && /살아나는 곳까지 \d+블록 \(너무 멀어요\)/.test(x.text)))
+    m.say('Eking The God', '!combat wither check'); const said = await m.waitFor(() => m.chats().find(c => c.includes('싸울 준비')), 3000); check('… and as a command', !!said, String(said).slice(0, 120))
+  }
   { // alone, below half, it's over a lake: we wait on dry land, not in after it; over land again: at it with the sword (live 2026-12-29)
     removeAll(); await m.sendTerrain(-5, -5, 5, 5, x => (x >= 8 ? [{ y: 61, name: 'stone' }, { y: 62, name: 'water' }, { y: 63, name: 'water' }] : [{ y: 63, name: 'grass_block' }])); await m.wait(300)
     m.client.emit('move_player', { runtime_id: 1n, position: { x: -4.5, y: 65.62, z: 0.5 }, mode: 'teleport' }); await m.wait(300)

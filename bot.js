@@ -579,8 +579,16 @@ function cleanPos (pos) {
 }
 // Managed: places belong to the world and are shared by every bot in it (the manager keeps them).
 const worldKeyOf = (host, world) => `${String(host || '?').toLowerCase()}|${String(world || '?').toLowerCase()}`
+// What we changed in a list all the world's bots share, against what the manager last had from us or gave us: only that
+// goes to it (the whole list from two bots at the same moment, and the later one wiped out what the other had just added)
+const synced = {} // { places | chests: { name: json } }
+const noteSynced = (what, list) => { synced[what] = Object.fromEntries(Object.entries(list).map(([n, v]) => [n, JSON.stringify(v)])) }
+function sharedDiff (what, list) {
+  const was = synced[what] || {}; const set = Object.fromEntries(Object.entries(list).filter(([n, v]) => was[n] !== JSON.stringify(v))); const del = Object.keys(was).filter(n => !(n in list))
+  noteSynced(what, list); return { set, del }
+}
 function placesChanged () {
-  if (MANAGED && shared.worldKey) ipcSend({ t: 'placesSet', worldKey: shared.worldKey, places: data.bookmarks })
+  if (MANAGED && shared.worldKey) ipcSend({ t: 'placesSet', worldKey: shared.worldKey, places: data.bookmarks, ...sharedDiff('places', data.bookmarks) })
 }
 // Find a saved place by name, ignoring case and extra spaces.
 function findPlaceName (text) {
@@ -641,7 +649,7 @@ function chestsChanged () {
   data.chestsVersion++
   if (shared.worldKey) data.chestWorlds[shared.worldKey] = data.chests
   saveData()
-  if (MANAGED && shared.worldKey) ipcSend({ t: 'chestsSet', worldKey: shared.worldKey, chests: data.chests })
+  if (MANAGED && shared.worldKey) ipcSend({ t: 'chestsSet', worldKey: shared.worldKey, chests: data.chests, ...sharedDiff('chests', data.chests) })
 }
 function findChestName (text) {
   const t = String(text || '').trim().replace(/\s+/g, ' ').toLowerCase()
@@ -1039,6 +1047,7 @@ async function start () {
     get travelDim () { return travelDim },
     get TravelJob () { return TravelJob },
     get updateSettings () { return updateSettings },
+    get witherReady () { return witherReady },
     get useItemData () { return useItemData },
     get wake () { return wake },
     get walkableArea () { return walkableArea },
@@ -2134,7 +2143,7 @@ async function start () {
   state.roam = null // { anchor, nextAt }
   function combatOn () { return !!data.settings.combat?.enabled }
 
-  const { arrowCount, bowSlot, closeInvScreen, finishOffhand, finishWeaponMove, fireballTick, guardRange, guardTick, hasBow, hasShieldOff, hitEntity, holdWeapon, hopTick, huntOrderText, huntRadius, lull, mobOnUs, onMobGone, onMobHurt, resupplyAfterDeath, shieldTick, skullComing, startHuntOrder, strafeTick } = require('./tasks/combat')(bot)
+  const { arrowCount, bowSlot, closeInvScreen, finishOffhand, finishWeaponMove, fireballTick, guardRange, guardTick, hasBow, hasShieldOff, hitEntity, holdWeapon, hopTick, huntOrderText, huntRadius, lull, mobOnUs, onMobGone, onMobHurt, resupplyAfterDeath, shieldTick, skullComing, startHuntOrder, strafeTick, witherReady } = require('./tasks/combat')(bot)
 
   const { RecoverJob, lootText, noteDeathLoot, noteValuables, recoverDied, startRecover } = require('./tasks/recover')(bot)
 
@@ -2698,7 +2707,7 @@ async function start () {
     watchSay,
     runCommand,
     handleCommand,
-    planStatus,
+    planStatus, witherReady,
     planWeb,
     name: () => myName(),
     blockAt: (x, y, z) => state.world.blockAt(x, y, z),
@@ -3113,6 +3122,7 @@ function joinedWorld () {
   }
   // this world's chests (the manager sends its list in a moment when managed)
   data.chests = data.chestWorlds[shared.worldKey] || {}; data.chestsVersion++
+  delete synced.places; delete synced.chests // (another world's)
   if (!MANAGED) return
   // the first time, the places this bot saved before (one bot, one data.json) become the world's places
   const seed = !data.placesSeeded && Object.keys(data.bookmarks || {}).length ? data.bookmarks : null
@@ -3124,9 +3134,9 @@ if (MANAGED) {
     try {
       if (msg?.t === 'siblings') siblings = Array.isArray(msg.list) ? msg.list : []
       else if (msg?.t === 'places' && msg.worldKey === shared.worldKey) {
-        data.bookmarks = msg.places || {}; data.placesVersion++; saveData()
+        data.bookmarks = msg.places || {}; noteSynced('places', data.bookmarks); data.placesVersion++; saveData()
       } else if (msg?.t === 'chests' && msg.worldKey === shared.worldKey) {
-        const before = data.chests; data.chests = msg.chests || {}; followWitherChests(before)
+        const before = data.chests; data.chests = msg.chests || {}; noteSynced('chests', data.chests); followWitherChests(before)
         data.chestWorlds[shared.worldKey] = data.chests; data.chestsVersion++; saveData()
       } else if (msg?.t === 'discordIn') onDiscordMessage({ author: String(msg.author || '?'), content: String(msg.content || '') })
       else if (msg?.t === 'console') terminalLine(String(msg.line || ''), text => ipcSend({ t: 'console', id: msg.id, text: String(text) }))
@@ -3195,6 +3205,7 @@ if (config.webPort !== 0 || MANAGED) {
         return { ok: true, replies }
       })
     }
+    if (req.url === '/api/wither-ready' && req.method === 'POST') return readJson(req, res, () => { if (!current?.witherReady) throw new Error('봇이 월드에 없어요'); return { ok: true, list: current.witherReady() } })
     if (req.url === '/api/worlds') {
       return listWorlds(false).then(list => sendJson(200, { worlds: list, target: targetHost() })).catch(err => sendJson(502, { error: `월드 목록을 못 가져왔어요: ${err.message}` }))
     }
