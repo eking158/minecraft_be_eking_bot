@@ -2,6 +2,7 @@
 const fs = require('fs'); const path = require('path'); const os = require('os')
 const fake = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cfd-')), 'cloudflared')
 fs.writeFileSync(fake, '#!/bin/sh\necho "INF |  https://test-tunnel-abc.trycloudflare.com  |" >&2\nexec sleep 600\n', { mode: 0o755 })
+require('../webapp').waitForName = async () => true // (the fake address: registered at once)
 const { loadBot, tester } = require('./mock')
 const m = loadBot({ port: 18092, config: { cloudflaredPath: fake, reconnectDelaySec: 1 } })
 const { check, done } = tester(m.print)

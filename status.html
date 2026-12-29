@@ -1837,7 +1837,7 @@ function renderCommon (only) {
   }
   if (!only || only === 'web') {
     const w = c.web || {}; const t = w.tunnel || {}; const box = $('cmTunnelState'); box.replaceChildren()
-    if (t.state === 'on' && t.url) { const a = el('a', null, t.url); a.href = t.url; a.target = '_blank'; a.rel = 'noopener'; box.append('켜짐: ', a) } else box.textContent = t.state === 'starting' ? '켜는 중…' : !w.password ? '꺼짐 · 먼저 비밀번호를 정해야 켤 수 있어요' : !w.tunnelAvailable ? '꺼짐 · cloudflared 프로그램이 없어요' : `꺼짐${t.error ? ' · ' + t.error : ''}`
+    if (t.state === 'on' && t.url) { const a = el('a', null, t.url); a.href = t.url; a.target = '_blank'; a.rel = 'noopener'; box.append('켜짐: ', a) } else box.textContent = t.state === 'starting' ? '켜는 중…' : t.state === 'waiting' ? '주소가 인터넷에 등록되기를 기다리는 중… (몇 초~15분)' : !w.password ? '꺼짐 · 먼저 비밀번호를 정해야 켤 수 있어요' : !w.tunnelAvailable ? '꺼짐 · cloudflared 프로그램이 없어요' : `꺼짐${t.error ? ' · ' + t.error : ''}`
     appLine(box, w)
     $('cmTunnelOn').disabled = !w.password || !w.tunnelAvailable || t.state !== 'off'; $('cmTunnelOff').disabled = t.state === 'off'
   }
@@ -2260,7 +2260,7 @@ function renderConn (d) {
     const a = el('a', null, t.url); a.href = t.url; a.target = '_blank'; a.rel = 'noopener'
     $('tunnelState').append('켜짐: ', a, ' (다른 곳에서 이 주소로 접속하고 비밀번호로 로그인)')
   } else {
-    $('tunnelState').textContent = t.state === 'starting' ? '켜는 중…' : !w.password ? '꺼짐 · 먼저 터미널에서 !webpass <비밀번호> 로 비밀번호를 정해야 켤 수 있어요' : !w.tunnelAvailable ? '꺼짐 · cloudflared 프로그램이 없어요 (README 참고)' : `꺼짐${t.error ? ' · ' + t.error : ''}`
+    $('tunnelState').textContent = t.state === 'starting' ? '켜는 중…' : t.state === 'waiting' ? '주소가 인터넷에 등록되기를 기다리는 중… (몇 초~15분)' : !w.password ? '꺼짐 · 먼저 터미널에서 !webpass <비밀번호> 로 비밀번호를 정해야 켤 수 있어요' : !w.tunnelAvailable ? '꺼짐 · cloudflared 프로그램이 없어요 (README 참고)' : `꺼짐${t.error ? ' · ' + t.error : ''}`
   }
   appLine($('tunnelState'), w)
   $('tunnelOn').disabled = !w.password || !w.tunnelAvailable || t.state !== 'off'

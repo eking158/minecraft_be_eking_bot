@@ -35,6 +35,7 @@ try { if (key) localStorage.setItem('botKey', key); else key = localStorage.getI
 async function find () {
   const sealed = await (await fetch('address.json?t=' + Date.now(), { cache: 'no-store' })).json()
   if (sealed.off) return null
+  if (sealed.wait) return 'wait'
   const k = await crypto.subtle.importKey('raw', bytes(key), 'AES-GCM', false, ['decrypt'])
   return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(sealed.iv) }, k, bytes(sealed.data)))
 }
@@ -47,6 +48,7 @@ async function go () {
     msg.textContent = '주소를 못 읽었어요. 다시 해 볼게요…'; return setTimeout(go, 5000)
   }
   if (!url) { msg.textContent = '지금은 외부 접속이 꺼져 있어요.'; return setTimeout(go, 15000) }
+  if (url === 'wait') { msg.textContent = '새 주소가 인터넷에 등록되기를 기다리는 중이에요. 이 화면을 켜 두면 저절로 열려요 (보통 몇 초~15분).'; return setTimeout(go, 10000) }
   if (!/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(url)) { msg.textContent = '주소가 이상해요.'; return }
   const anyway = document.getElementById('anyway'); anyway.href = url; anyway.hidden = false
   try { await fetch(url + '/', { mode: 'no-cors', cache: 'no-store' }) } catch {

@@ -3,7 +3,7 @@
 const fs = require('fs'); const os = require('os'); const path = require('path')
 const { execFileSync } = require('child_process')
 const webapp = require('../webapp')
-const { webSetup } = require('../webguard')
+const { Tunnel, webSetup } = require('../webguard')
 const { tester } = require('./mock')
 const { check, done } = tester(console.log)
 
@@ -71,7 +71,6 @@ async function page (hash, sealed, { up = true, stored = {} } = {}) {
   // !webapp and a new tunnel address
   const up = []
   webapp.publish = async (to, payload) => up.push([to, payload])
-  webapp.waitForName = async () => true
   let web = {}
   const setup = webSetup({ port: 1, root: tmp, prefix: '!', log: () => {}, web: () => web, setWeb: v => { web = v }, announce: () => {} })
   const bad = (() => { try { setup.webappCommand('here'); return '' } catch (err) { return err.message } })()
@@ -83,13 +82,32 @@ async function page (hash, sealed, { up = true, stored = {} } = {}) {
   setup.tunnel.set('on', { url })
   await new Promise(resolve => setTimeout(resolve, 50))
   check('a new tunnel address: goes up, readable with the link', up.length === 2 && up[0][1].off === true && (await page('#go.' + link.split('#')[1], up[1][1])).went === url + '/', JSON.stringify(up.map(u => Object.keys(u[1]))))
-  let renews = 0; setup.tunnel.renew = () => { renews++ }; webapp.waitForName = async () => false
-  for (let i = 1; i <= 4; i++) { setup.tunnel.set('on', { url: `https://dead-${i}.trycloudflare.com` }); await new Promise(resolve => setTimeout(resolve, 50)) }
-  check('a name never registered: a new tunnel instead of that address, 3 times at most', renews === 3 && up.length === 3, `${renews} ${up.length}`)
-  up.pop()
+  setup.tunnel.set('starting', { url: null }); setup.tunnel.set('waiting')
+  await new Promise(resolve => setTimeout(resolve, 50))
+  check('between addresses: says it is waiting for one, once', up.length === 3 && up[2][1].wait === true && /기다리는 중/.test((await page('#go.' + key, up[2][1])).msg.textContent), JSON.stringify(up[2]))
   setup.tunnel.set('off', { url: null })
   await new Promise(resolve => setTimeout(resolve, 50))
-  check('the tunnel off: that goes up too', up.length === 3 && up[2][1].off === true)
+  check('the tunnel off: that goes up too', up.length === 4 && up[3][1].off === true)
+
+  { // several addresses at once, made by a fake cloudflared (each its own name): the first one registered is used
+    const bin = path.join(tmp, 'cloudflared'); fs.writeFileSync(bin, '#!/bin/sh\necho "https://name-$$.trycloudflare.com" >&2\nexec sleep 60\n', { mode: 0o755 })
+    const until = async pred => { for (let i = 0; i < 100 && !pred(); i++) await new Promise(resolve => setTimeout(resolve, 50)); return !!pred() }
+    const alive = pid => { try { process.kill(pid, 0); return true } catch { return false } }
+    const asked = new Map(); webapp.waitForName = host => new Promise(resolve => asked.set(host, resolve))
+    const states = []; const t = new Tunnel({ port: 1, bin, log: () => {}, onChange: i => states.push(i.state) })
+    t.start(); t.start()
+    check('tunnel: three addresses asked for, none given out before it is registered', await until(() => asked.size === 3) && t.info().state === 'waiting' && t.info().url === null, JSON.stringify(t.info()))
+    const pids = [...t.runs].map(r => r.p.pid); const second = [...asked.keys()][1]; asked.get(second)(true)
+    await until(() => pids.filter(alive).length === 1)
+    check('… the first one registered is the address, the others are closed', t.info().url === `https://${second}` && t.runs.size === 1 && pids.filter(alive).length === 1 && states.join() === 'starting,waiting,on', states.join())
+    t.stop(); check('… off: nothing left running', await until(() => t.info().state === 'off') && !pids.some(alive))
+    asked.clear(); t.start(); await until(() => asked.size === 3)
+    const gone = [...t.runs].find(r => r.url === `https://${[...asked.keys()][0]}`).p.pid; [...asked.values()][0](false)
+    check('… one never registered: closed, the others still in the race', await until(() => !alive(gone)) && t.runs.size === 2 && t.info().state === 'waiting' && t.info().url === null)
+    t.stop(); t.start()
+    check('… off and on again at once: a new race', await until(() => asked.size === 6) && t.runs.size === 3)
+    t.stop(); await until(() => t.info().state === 'off')
+  }
   setup.webappCommand('off')
   check('!webapp off: no link', setup.appLink() === null && !web.app)
 

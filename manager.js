@@ -18,7 +18,7 @@ const crypto = require('crypto')
 const readline = require('readline')
 const zlib = require('zlib')
 const { fork } = require('child_process')
-const { WebGuard, Tunnel, sendJson: sendJsonTo, readJson: readJsonFrom, guardRequest, webSetup } = require('./webguard')
+const { WebGuard, Tunnel, STATE_KO, sendJson: sendJsonTo, readJson: readJsonFrom, guardRequest, webSetup } = require('./webguard')
 const { CONFIG_KEYS, cleanConfig } = require('./configkeys')
 const WebAssets = require('./webassets')
 const WorldMaps = require('./worldmap')
@@ -375,7 +375,7 @@ function onDiscordMessage ({ author, content }) {
     if (['web', '웹'].includes(cmd)) {
       const t = tunnel?.info()
       if (t?.state === 'on' && t.url) return discord.send(`🌐 웹 페이지 주소: ${t.url} (비밀번호로 로그인)`)
-      return reply(`지금은 외부 접속 주소가 없어요 (터널 ${t?.state === 'starting' ? '켜는 중' : '꺼짐'})`)
+      return reply(`지금은 외부 접속 주소가 없어요 (터널 ${STATE_KO[t?.state] || '꺼짐'})`)
     }
     if (['webpass', 'tunnel', 'webapp', 'discord'].includes(cmd)) return reply('이 명령어는 관리자 프로그램을 켠 PC 의 터미널에서만 돼요')
     const { targets, line, named } = parseTarget(whole)

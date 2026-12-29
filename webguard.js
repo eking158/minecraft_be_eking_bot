@@ -137,10 +137,12 @@ document.getElementById('f').addEventListener('submit', async e => {
 </script></body></html>`
 
 // ---- Cloudflare quick tunnel: `cloudflared tunnel --url http://127.0.0.1:<port>` gives a random https URL ----
+const RACE = 3 // (addresses asked for at once)
 class Tunnel {
   constructor ({ port, bin, log, onChange }) {
     this.port = port; this.bin = bin; this.log = log; this.onChange = onChange || (() => {})
-    this.proc = null; this.url = null; this.want = false; this.state = 'off'; this.error = null; this.restarts = 0
+    this.runs = new Set(); this.live = null // the cloudflareds running, and the one whose address we use
+    this.url = null; this.want = false; this.state = 'off'; this.error = null; this.restarts = 0; this.unregistered = 0
   }
 
   static findBin (root, configured) {
@@ -152,42 +154,67 @@ class Tunnel {
     return null
   }
 
+  // state: off → starting (cloudflared starting) → waiting (addresses given, none registered yet) → on
   info () { return { state: this.state, url: this.url, error: this.error } }
 
   set (state, extra = {}) { Object.assign(this, { state }, extra); this.onChange(this.info()) }
 
+  // Several quick tunnels at once: Cloudflare registers an address's name in anything from seconds to a quarter of an
+  // hour, or never (cloudflared issue 1835). The first one registered is ours; the others are closed.
   start () {
-    if (this.proc) return
+    if (this.want) return
     if (!this.bin) { this.set('off', { error: 'cloudflared 프로그램이 없어요 (bin/cloudflared)' }); throw new Error(this.error) }
-    this.want = true
+    this.want = true; this.restarts = 0; this.unregistered = 0
+    this.runs.clear() // (ones just told to stop: not waited for)
     this.set('starting', { url: null, error: null })
-    const p = this.proc = spawn(this.bin, ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${this.port}`], { stdio: ['ignore', 'pipe', 'pipe'] })
-    const scan = buf => {
-      const m = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/.exec(String(buf))
-      if (m && this.url !== m[0]) {
-        this.restarts = 0
-        this.set('on', { url: m[0] })
-        this.log('info', `외부 접속 주소(터널): ${m[0]}`)
-      }
-    }
-    p.stdout.on('data', scan); p.stderr.on('data', scan)
-    p.on('error', err => { this.log('error', `터널 실행 실패: ${err.message}`); this.error = err.message })
-    p.on('exit', code => {
-      this.proc = null
-      if (!this.want) { this.set('off', { url: null }); return }
-      // dropped by itself: try again a few times
-      if (++this.restarts > 5) { this.want = false; this.set('off', { url: null, error: `터널이 계속 꺼져요 (코드 ${code})` }); this.log('error', this.error); return }
-      this.set('starting', { url: null })
-      this.log('warn', `터널이 꺼졌어요 (코드 ${code}). 10초 후 다시 켜요 (주소가 바뀌어요)`)
-      setTimeout(() => { if (this.want && !this.proc) this.start() }, 10000)
-    })
+    this.fill()
   }
 
-  renew () { try { this.proc?.kill() } catch {} } // (still wanted, so the exit above starts it again with a new address)
+  fill () { while (this.want && !this.live && this.runs.size < RACE) this.run() }
+
+  run () {
+    const p = spawn(this.bin, ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${this.port}`], { stdio: ['ignore', 'pipe', 'pipe'] })
+    const r = { p, url: null }; this.runs.add(r)
+    const scan = buf => {
+      const m = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/.exec(String(buf))
+      if (!m || r.url || !this.runs.has(r)) return
+      r.url = m[0]
+      if (this.state === 'starting') { this.set('waiting'); this.log('info', '터널 주소를 받았어요. 인터넷에 등록되기를 기다려요 (몇 초~15분)') }
+      this.check(r)
+    }
+    p.stdout.on('data', scan); p.stderr.on('data', scan)
+    const gone = why => { // (exit, or an error when it couldn't even start)
+      if (!this.runs.delete(r)) return
+      const wasLive = this.live === r; if (wasLive) this.live = null
+      if (!this.want) { if (!this.runs.size) this.set('off', { url: null }); return }
+      if (this.live) return // (one that lost the race)
+      if (!r.late && ++this.restarts > 5 * RACE) { // dropped by itself, again and again
+        if (this.runs.size) return
+        this.want = false; this.set('off', { url: null, error: `터널이 계속 꺼져요 (${why})` }); this.log('error', this.error); return
+      }
+      if (wasLive) { this.set('starting', { url: null }); this.log('warn', `터널이 꺼졌어요 (${why}). 10초 후 다시 켜요 (주소가 바뀌어요)`) }
+      setTimeout(() => this.fill(), 10000)
+    }
+    p.on('error', err => { this.log('error', `터널 실행 실패: ${err.message}`); gone(err.message) })
+    p.on('exit', code => gone(`코드 ${code}`))
+  }
+
+  async check (r) {
+    const found = await webapp.waitForName(new URL(r.url).hostname, () => this.live || !this.runs.has(r))
+    if (this.live || !this.want || !this.runs.has(r)) return
+    // not registered in 20 minutes: another address instead, 3 rounds at most, in case it's only this PC that can't ask 1.1.1.1
+    if (!found && ++this.unregistered <= 3 * RACE) { r.late = true; this.log('warn', '터널 주소 하나가 인터넷에 등록되지 않아서 새 주소로 바꿔요'); this.kill(r); return }
+    this.live = r; this.restarts = 0; this.unregistered = 0
+    for (const o of this.runs) if (o !== r) this.kill(o)
+    this.set('on', { url: r.url })
+    this.log('info', `외부 접속 주소(터널): ${r.url}`)
+  }
+
+  kill (r) { try { r.p.kill() } catch {} }
 
   stop () {
-    this.want = false
-    if (this.proc) { try { this.proc.kill() } catch {} } else this.set('off', { url: null })
+    this.want = false; this.live = null
+    if (this.runs.size) for (const r of this.runs) this.kill(r); else this.set('off', { url: null })
   }
 }
 
@@ -235,6 +262,7 @@ function guardRequest (guard, req, res, pathname, isApi) {
 // One web page's password guard and tunnel, with the !webpass / !tunnel commands and the tunnel switch on the page.
 // web() is where its settings live (data.web or mgr.web), setWeb(v) replaces and saves them, announce(text) tells
 // the Discord channel a new tunnel address.
+const WAITING = 'waiting'; const STATE_KO = { starting: '켜는 중', waiting: '주소가 인터넷에 등록되기를 기다리는 중', off: '꺼짐' }
 function webSetup ({ port, root, cloudflaredPath, prefix, log, web, setWeb, announce }) {
   const cur = () => web() || {}
   // the removed fixed-address tunnel's token (a secret) and address, left in saved settings: drop them
@@ -246,7 +274,7 @@ function webSetup ({ port, root, cloudflaredPath, prefix, log, web, setWeb, anno
     bin: Tunnel.findBin(root, cloudflaredPath),
     log,
     onChange: info => {
-      if (info.state === 'off') publishApp(null)
+      if (info.state !== 'on') publishApp(info.state === 'off' ? null : WAITING)
       if (info.state !== 'on' || !info.url || info.url === toldUrl) return
       toldUrl = info.url
       publishApp(info.url)
@@ -255,33 +283,28 @@ function webSetup ({ port, root, cloudflaredPath, prefix, log, web, setWeb, anno
   })
   const setWanted = on => setWeb({ ...cur(), tunnel: on })
 
-  // the phone shortcut (webapp.js): { repo, key } in the settings; each new address (or "off") goes up to it
-  let wanted = null; let publishing = Promise.resolve(); let renewed = 0
+  // the phone shortcut (webapp.js): { repo, key } in the settings; each new address (or "off", or "waiting for one") goes up to it
+  let wanted; let publishing = Promise.resolve()
   function publishApp (url, app = cur().app) {
-    if (!app) return
+    if (!app || url === wanted) return
     wanted = url
     publishing = publishing.then(async () => {
-      const found = !url || await webapp.waitForName(new URL(url).hostname, () => url !== wanted)
-      if (url !== wanted) return // (a newer address is already waiting)
-      // Cloudflare can take 14 minutes to register the name it gave, or never does (cloudflared issue 1835): after 20, a new tunnel. 3 times
-      // at most, in case it's only this PC that can't ask 1.1.1.1
-      if (!found && renewed < 3) { renewed++; log('warn', '새 주소가 인터넷에 등록되지 않아서 터널을 새로 열어요'); return tunnel.renew() }
-      if (found && url) renewed = 0
-      await webapp.publish(app.repo, url ? webapp.seal(app.key, url) : { off: true })
-      log('info', `바로가기에 ${url ? '새 주소를' : '꺼짐을'} 올렸어요`)
-    }).catch(err => log('warn', `바로가기 주소를 못 올렸어요: ${err.message}`))
+      if (url !== wanted) return // (a newer one is already waiting)
+      await webapp.publish(app.repo, url === WAITING ? { wait: true } : url ? webapp.seal(app.key, url) : { off: true })
+      log('info', `바로가기에 ${url === WAITING ? "'주소 기다리는 중'을" : url ? '새 주소를' : '꺼짐을'} 올렸어요`)
+    }).catch(err => { if (url === wanted) wanted = undefined; log('warn', `바로가기 주소를 못 올렸어요: ${err.message}`) })
   }
   const appLink = () => cur().app ? `${webapp.pageUrl(cur().app.repo)}#${cur().app.key}` : null
   // !webapp [<GitHub repository>|off] → the answer
   function webappCommand (arg) {
     if (/^(off|끔)$/i.test(arg)) {
-      publishApp(null); const { app, ...rest } = cur(); setWeb(rest)
+      publishApp(null); wanted = undefined; const { app, ...rest } = cur(); setWeb(rest)
       return '바로가기를 껐어요. 다시 켜면 새 링크가 나오고 예전 링크는 못 써요'
     }
     if (arg) {
       if (!webapp.repoOf(arg)) throw new Error(`GitHub 저장소 주소를 적어주세요: ${prefix}webapp git@github.com:<계정>/<저장소>.git`)
       setWeb({ ...cur(), app: { repo: arg, key: cur().app?.repo === arg ? cur().app.key : webapp.newKey() } })
-      publishApp(tunnel.info().url)
+      wanted = undefined; const now = tunnel.info(); publishApp(now.state === 'on' ? now.url : now.state === 'off' ? null : WAITING)
     }
     if (!cur().app) return `바로가기 없음. GitHub 에 빈 공개 저장소를 만들고: ${prefix}webapp git@github.com:<계정>/<저장소>.git`
     return `휴대폰 바로가기 링크 (열고 "홈 화면에 추가"): ${appLink()} · 처음 한 번은 GitHub 저장소 Settings → Pages 에서 main 브랜치를 켜야 열려요`
@@ -291,7 +314,7 @@ function webSetup ({ port, root, cloudflaredPath, prefix, log, web, setWeb, anno
     tunnel.bin = tunnel.bin || Tunnel.findBin(root, cloudflaredPath)
     tunnel.start(); setWanted(true)
     log('info', `터널 켜기 (${by})`)
-    return '터널을 켜는 중이에요. 몇 초 뒤 주소가 나와요 (웹 페이지 / 로그)'
+    return '터널을 켜는 중이에요. 주소가 인터넷에 등록되면 나와요 (몇 초~15분, 웹 페이지 / 로그)'
   }
   function stopTunnel () { tunnel.stop(); setWanted(false) }
   // the tunnel was on when we stopped last time: on again
@@ -314,9 +337,9 @@ function webSetup ({ port, root, cloudflaredPath, prefix, log, web, setWeb, anno
     if (/^(on|켬|켜)$/i.test(arg)) return startTunnel('터미널')
     if (/^(off|끔|꺼)$/i.test(arg)) { stopTunnel(); return '터널을 껐어요' }
     const t = tunnel.info()
-    return `터널: ${t.state === 'on' ? '켜짐 ' + t.url : t.state === 'starting' ? '켜는 중' : '꺼짐'}${t.error ? ' (' + t.error + ')' : ''} (${prefix}tunnel on/off)`
+    return `터널: ${t.state === 'on' ? '켜짐 ' + t.url : t.state === 'off' ? '꺼짐' : STATE_KO[t.state]}${t.error ? ' (' + t.error + ')' : ''} (${prefix}tunnel on/off)`
   }
   return { guard, tunnel, startTunnel, stopTunnel, autoStart, tunnelPost, webpassCommand, tunnelCommand, webappCommand, appLink }
 }
 
-module.exports = { WebGuard, Tunnel, LOGIN_PAGE, MIN_PASSWORD, sendJson, readJson, guardRequest, webSetup }
+module.exports = { WebGuard, Tunnel, STATE_KO, LOGIN_PAGE, MIN_PASSWORD, sendJson, readJson, guardRequest, webSetup }

@@ -1,5 +1,6 @@
 // Discord link against a fake Discord (gateway over ws + REST over http).  Run: node test/discord-test.js
 const http = require('http')
+require('../webapp').waitForName = async () => true // (the fake tunnel address: registered at once)
 const { WebSocketServer } = require('ws')
 const sent = [] // messages the bot posted
 const api = http.createServer((req, res) => {
