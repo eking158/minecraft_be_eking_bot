@@ -103,6 +103,15 @@ m.hooks.push((name, p) => {
     await m.waitFor(() => m.chats().slice(n0).some(c => c.includes('주민 거래 끝') || c.includes('실패')), 50000); clearInterval(eye)
     check('emeralds: each chest in turn while some are left', went.join() === '함1,함2', went.join())
   }
+  { // the form on the bot's tab
+    const save = trade => fetch('http://127.0.0.1:18141/api/settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ trade }) }).then(async r => ({ code: r.status, ...await r.json() }))
+    await ask('!save 새 상점 20 64 0'); await ask('!save shop 12 64 0')
+    let r = await save({ area: '새 상점', radius: 30, height: 10, times: [9000, 1000], flesh: 64, goldBlocks: 0 }); const t = r.settings?.trade
+    check('trade form: saved, a place with a space in its name too', r.code === 200 && t.area === '새 상점' && t.radius === 30 && t.height === 10 && t.times.join() === '1000,9000' && t.flesh === 64 && t.goldBlocks === 0 && t.enabled === false, JSON.stringify(r))
+    const bad = []; for (const x of [{ area: '없는 곳' }, { radius: 3 }, { flesh: '' }, { times: [] }, { times: [24000] }, { times: ['a'] }, { area: 'shop', height: 999 }]) bad.push(await save(x))
+    r = await save({ area: 'shop' })
+    check('… anything else: refused, nothing changed', bad.every(x => x.code === 400 && x.error) && r.settings.trade.radius === 30 && r.settings.trade.times.length === 2 && r.settings.trade.area === 'shop', bad.map(x => x.error).join(' / '))
+  }
   { // the settings
     const r = await ask('!trade times 2000 8000')
     check('!trade times', r.includes('2000, 8000'), r)

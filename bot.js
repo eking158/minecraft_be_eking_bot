@@ -402,7 +402,7 @@ function applyCommon () {
   if (JSON.stringify(COMMON_SETTINGS.map(k => data.settings[k])) === before) data.settings.version-- // (nothing really changed)
 }
 function useCommonSettings () { data.settingsOwn = []; saveData(); applyCommon() }
-function updateSettings ({ alertMobs, alertRadius, weatherAlerts, autoEat, biomeAlerts, move, combat, autoArmor, recover, chat }, by) {
+function updateSettings ({ alertMobs, alertRadius, weatherAlerts, autoEat, biomeAlerts, move, combat, autoArmor, recover, chat, trade }, by) {
   const s = data.settings
   const commonBefore = Object.fromEntries(COMMON_SETTINGS.map(k => [k, JSON.stringify(s[k])]))
   if (chat !== undefined) {
@@ -422,6 +422,21 @@ function updateSettings ({ alertMobs, alertRadius, weatherAlerts, autoEat, biome
       if (!Number.isFinite(n) || n < 0 || n > 256) throw new Error('사냥 기준 음식 개수는 0~256 이어야 해요')
       s.combat.huntBelow = Math.round(n)
     }
+  }
+  if (trade !== undefined) { // (the form on the bot's tab; in the game !trade area / times / carry)
+    const t = {}
+    if (trade.area !== undefined && !(t.area = findPlaceName(trade.area))) throw new Error(`'${trade.area}' 장소가 이 월드에 없어요`)
+    for (const [k, ko, lo, hi] of [['radius', '반경', 4, 96], ['height', '위아래', 2, 128], ['flesh', '썩은 살점', 0, 1600], ['goldBlocks', '금 블록', 0, 256]]) {
+      if (trade[k] === undefined) continue
+      const n = Number(trade[k]); if (trade[k] === '' || !Number.isInteger(n) || n < lo || n > hi) throw new Error(`${withEun(ko)} ${lo}~${hi} 사이의 정수로 적어 주세요`)
+      t[k] = n
+    }
+    if (trade.times !== undefined) {
+      const L = trade.times
+      if (!Array.isArray(L) || !L.length || L.length > 4 || !L.every(x => Number.isInteger(x) && x >= 0 && x < 24000)) throw new Error('거래 시간은 0~23999 사이의 게임 시간으로 4개까지 적어 주세요')
+      t.times = [...new Set(L)].sort((x, y) => x - y)
+    }
+    s.trade = { ...s.trade, ...t }
   }
   if (autoArmor !== undefined) s.autoArmor = !!autoArmor
   if (recover !== undefined) {
@@ -634,7 +649,7 @@ function itemEnglish (id) {
   return itemEnNames[id] || ''
 }
 // '철 삽' → '철 삽으로', '돌 곡괭이' → '돌 곡괭이로' (a final consonant other than ㄹ takes 으로)
-const { withI, withEul, withRo } = require('./korean') // '좀비' → '좀비가', '다이아몬드 검' → '다이아몬드 검을', '집' → '집으로'
+const { withI, withEul, withEun, withRo } = require('./korean') // '좀비' → '좀비가', '다이아몬드 검' → '다이아몬드 검을', '집' → '집으로'
 const cleanItemKey = t => String(t || '').trim().toLowerCase().replace(/^minecraft:/, '').replace(/\s+/g, '_').slice(0, 40)
 function chestsChanged () {
   data.chestsVersion++
@@ -3528,8 +3543,8 @@ if (config.webPort !== 0 || MANAGED) {
           const b = JSON.parse(body)
           if (b.useCommon) { useCommonSettings(); return json(200, { ok: true, settings: data.settings }) } // (back to the shared alerts / chat)
           if (b.ownConfig) { const own = setOwnConfig(b.ownConfig); return json(200, { ok: true, own }) } // (this bot's own config values)
-          const { alertMobs, alertRadius, weatherAlerts, autoEat, biomeAlerts, move, combat, autoArmor, recover, chat } = b
-          updateSettings({ alertMobs, alertRadius, weatherAlerts, autoEat, biomeAlerts, move, combat, autoArmor, recover, chat }, '웹')
+          const { alertMobs, alertRadius, weatherAlerts, autoEat, biomeAlerts, move, combat, autoArmor, recover, chat, trade } = b
+          updateSettings({ alertMobs, alertRadius, weatherAlerts, autoEat, biomeAlerts, move, combat, autoArmor, recover, chat, trade }, '웹')
           json(200, { ok: true, settings: data.settings })
         } catch (err) { json(400, { error: err.message }) }
       })

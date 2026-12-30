@@ -453,7 +453,17 @@
       <div class="workPane" data-work="trade" hidden>
         <div id="tradeState">–</div>
         <div class="workBtns"><button type="button" id="tradeGo" title="!trade now">지금 거래하러 가기</button><button type="button" id="tradeStop" title="!stop">멈추기</button><button type="button" id="tradeAuto" title="정한 게임 시간마다 스스로 거래하러 가요 (!trade on / off)">자동 거래 켜기</button></div>
-        <div class="sub">상점 장소·시간·가져갈 양은 게임에서 !trade area · times · carry 로 바꿔요.</div>
+        <form id="tradeForm" class="picksave" autocomplete="off">
+          <span>거래 설정 <span class="sub">(이 봇만)</span></span>
+          <label class="sub" title="성직자가 있는 곳 (저장된 장소, !trade area)">상점 위치 <select name="area" required></select></label>
+          <label class="sub" title="상점 위치에서 옆으로 이만큼 안의 성직자를 찾아요">반경 <input type="number" name="radius" min="4" max="96" step="1" required></label>
+          <label class="sub" title="상점 위치에서 위아래로 이만큼 안의 성직자를 찾아요">위아래 <input type="number" name="height" min="2" max="128" step="1" required></label>
+          <label class="sub" title="자동 거래를 하러 갈 게임 시간 (!trade times)">시간 <input name="times" inputmode="text" pattern="\s*\d{1,5}(\s*[, ]\s*\d{1,5}){0,3}\s*" required></label>
+          <label class="sub" title="한 번에 꺼내 갈 개수 (!trade carry)">썩은 살점 <input type="number" name="flesh" min="0" max="1600" step="1" required></label>
+          <label class="sub" title="한 번에 꺼내 갈 개수 (!trade carry)">금 블록 <input type="number" name="goldBlocks" min="0" max="256" step="1" required></label>
+          <button type="submit" class="primary">저장</button>
+          <span class="sub">시간은 게임 시간 0~23999 (아침 0 · 정오 6000 · 해 질 녘 12000), 쉼표로 4개까지. 반경과 위아래는 블록 수예요.</span>
+        </form>
         <div id="tradeChests"></div>
       </div>
       <div class="workPane" data-work="plan" hidden>
@@ -1457,12 +1467,29 @@ function renderWork (d) {
   for (const k of ['road', 'mine', 'trade', 'wither']) {
     if (s !== workChests[k]) { workChests[k] = s; $(`${k}Chests`).replaceChildren(...jobChestTiles(d, all, WORKS.find(([id]) => id === k)[1], $('workMsg')), el('div', 'sub', `상자는 같은 월드의 봇이 모두 같이 써요.${k === 'wither' ? '' : ' 여러 개를 고르면 번호 순서대로 들러요.'}`)) }
   }
+  renderTradeForm(d)
   $('tradeAuto').textContent = `자동 거래 ${w.trade?.auto ? '끄기' : '켜기'}`; $('tradeAuto').disabled = !d.connected
 }
 $('roadGo').onclick = () => workCmd('!road'); $('roadStop').onclick = () => workCmd('!road stop')
 $('mineGo').onclick = () => workCmd('!mine'); $('mineStop').onclick = () => workCmd('!mine stop')
 $('tradeGo').onclick = () => workCmd('!trade now'); $('tradeStop').onclick = () => workCmd('!stop')
 $('tradeAuto').onclick = () => workCmd(`!trade ${last?.bot?.works?.trade?.auto ? 'off' : 'on'}`)
+// 주민 거래: where, when and how much (filled in again when the bot's own change, not over what is being typed)
+let tradeShown = null; let tradeDirty = false
+function renderTradeForm (d) {
+  const f = $('tradeForm').elements; const t = d.settings?.trade; const names = Object.keys(d.places || {}).sort((a, b) => a.localeCompare(b, 'ko'))
+  const sig = JSON.stringify([t, names]); if (!t || tradeDirty || sig === tradeShown) return
+  tradeShown = sig
+  f.area.replaceChildren(...[...(names.includes(t.area) ? [] : [t.area]), ...names].map(n => { const o = el('option', null, names.includes(n) ? n : `${n} (이 월드에 없음)`); o.value = n; return o }))
+  f.area.value = t.area; f.times.value = t.times.join(', '); for (const k of ['radius', 'height', 'flesh', 'goldBlocks']) f[k].value = t[k]
+}
+$('tradeForm').oninput = () => { tradeDirty = true }
+$('tradeForm').onsubmit = async ev => {
+  ev.preventDefault(); const f = ev.target.elements; const msg = $('workMsg'); document.activeElement?.blur(); msg.className = 'sub'; msg.textContent = '저장 중…'
+  const trade = { area: f.area.value, times: f.times.value.trim().split(/[\s,]+/).map(Number) }; for (const k of ['radius', 'height', 'flesh', 'goldBlocks']) trade[k] = Number(f[k].value)
+  try { await post('api/settings', { trade }); tradeDirty = false; tradeShown = null; msg.textContent = '거래 설정을 저장했어요' } catch (err) { msg.className = 'err'; msg.textContent = err.message }
+  refresh()
+}
 $('roadForm').onsubmit = ev => {
   ev.preventDefault(); const f = ev.target.elements
   if (last?.bot?.works?.road?.can && !confirm('하던 지옥 도로가 있어요. 지우고 새 도로를 시작할까요?')) return
