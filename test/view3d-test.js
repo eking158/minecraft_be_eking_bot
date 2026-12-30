@@ -30,6 +30,9 @@ const blocks = d => {
     ...((x === -6 || x === -5) && z === -12 ? [{ y: 64, name: 'cobblestone_wall' }] : []),
     ...((x === 10 || x === 11) && z === 4 ? [{ y: 64, name: 'chest', states: { 'minecraft:cardinal_direction': 'north' } }] : []),
     ...(x === 10 && z === 6 ? [{ y: 64, name: 'flower_pot' }] : []),
+    // water running over the grass: a source, then one and two steps down, and a fall two high
+    ...(z === -4 && x >= 8 && x <= 10 ? [{ y: 64, name: x === 8 ? 'water' : 'flowing_water', states: { liquid_depth: x - 8 } }] : []),
+    ...(x === 13 && z === -4 ? [{ y: 64, name: 'flowing_water', states: { liquid_depth: 8 } }, { y: 65, name: 'water' }] : []),
     ...(x === 10 && z === 8 ? [{ y: 64, name: 'bed' }] : []),
     ...((x === 9 || x === 10) && z === 11 ? [{ y: 64, name: 'trip_wire' }] : []),
     // three beacons on 3×3 iron: under red glass, under stone, and on a base with a block missing
@@ -70,6 +73,9 @@ const blocks = d => {
   await m.wait(300)
 
   const live = async () => (await fetch('http://127.0.0.1:18310/api/entities3d?r=12')).json()
+  // a fence standing in the pond, with water in its block (layer 1)
+  m.put(6, 63, -8, 'oak_fence')
+  m.client.emit('update_block', { position: { x: 6, y: 63, z: -8 }, block_runtime_id: m.sid('water'), flags: {}, layer: 1 })
   const { status, d } = await get('?r=12')
   check('api/voxels: blocks and beacons only (who is around is api/entities3d)', !d.mobs && !d.players && !d.items && !d.leads, Object.keys(d).join())
   Object.assign(d, await live())
@@ -79,6 +85,16 @@ const blocks = d => {
   check('… the stone right under the grass is buried: not sent', !b.has('0,62,0') && !b.has('0,60,0'), `${b.get('0,62,0')} ${b.get('0,60,0')}`)
   check('… the pillar\'s top and sides', b.get('-4,66,0') === 'stone' && b.get('-4,64,0') === 'stone', `${b.get('-4,66,0')} ${b.get('-4,64,0')}`)
   check('… the pond\'s water, and the stone under it shows through', b.get('6,63,3') === 'water' && b.get('6,62,3') === 'stone', `${b.get('6,63,3')} ${b.get('6,62,3')}`)
+  const water = (x, y, z) => { // (every state sent for that one block: a fence in water is two)
+    const s = d.data[`${x >> 4},${y >> 4},${z >> 4}`]; const out = []; let cell = 0
+    for (let i = 0; i < s.c.length; i += 2) { cell += s.c[i]; if (cell === (y & 15) * 256 + (z & 15) * 16 + (x & 15)) out.push(s.p[s.c[i + 1]]) }
+    return out.join(' ')
+  }
+  check('… water inside water shows its top only (no walls between two waters, none against stone)', water(6, 63, 3) === 'water[f=up,h=14.14.14.14]' && water(5, 63, 3) === 'water[f=up,h=14.14.14.14]', `${water(6, 63, 3)} · ${water(5, 63, 3)}`)
+  check('… a fence in the pond: the water in its block too, and no wall round it', /^water\[f=up,h=14\.14\.14\.14\] oak_fence/.test(water(6, 63, -8)) && water(6, 63, -7) === 'water[f=up,h=14.14.14.14]', `${water(6, 63, -8)} · ${water(6, 63, -7)}`)
+  const h = (x, y, z) => /h=([\d.]+)/.exec(water(x, y, z))?.[1].split('.').map(Number) || [] // (north-west, north-east, south-east, south-west)
+  check('… running water slopes down, each block meeting the next at one height', h(8, 64, -4)[1] === h(9, 64, -4)[0] && h(9, 64, -4)[1] === h(10, 64, -4)[0] && h(8, 64, -4)[1] > h(9, 64, -4)[1] && h(9, 64, -4)[1] > h(10, 64, -4)[1], [8, 9, 10].map(x => h(x, 64, -4)).join(' | '))
+  check('… a fall is whole to its top: full height below, no floor between', water(13, 64, -4) === 'water[f=north-south-west-east,h=16.16.16.16]' && /^water\[f=up-north-south-west-east,/.test(water(13, 65, -4)), `${water(13, 64, -4)} · ${water(13, 65, -4)}`)
   check('… short grass is drawn, and the grass under it too', b.get('2,64,2') === 'short_grass' && b.get('2,63,2') === 'grass_block', `${b.get('2,64,2')} ${b.get('2,63,2')}`)
   check('… Java states: a fence joins the one beside it, the stairs face a way', /east=false/.test(b.state.get('-8,64,-8')) && /west=true/.test(b.state.get('-8,64,-8')) && /east=true/.test(b.state.get('-9,64,-8')) && /^oak_stairs\[.*facing=.*shape=straight/.test(b.state.get('-8,64,8')), [b.state.get('-8,64,-8'), b.state.get('-9,64,-8'), b.state.get('-8,64,8')].join(' · '))
   check('… the cow faces its way, the arrow is among the things', d.mobs.find(x => x.type === 'cow')?.yaw === 90 && d.things.some(t => t.type === 'arrow' && t.y === 65) && !d.mobs.some(x => x.type === 'arrow'), JSON.stringify({ mobs: d.mobs.map(x => [x.type, x.yaw]), things: d.things }))
@@ -184,6 +200,8 @@ const blocks = d => {
   {
     const low = t => Math.min(...M.entityModel(t).quads.flatMap(q => [q.p[1], q.p[4], q.p[7], q.p[10]]))
     check('… a squid stands on the ground, lightning draws nothing', low('squid') === 0 && M.entityModel('lightning_bolt').quads.length === 0, `${low('squid')}`)
+    const slope = M.blockModel('water[f=up-east,h=14.8.8.14]').quads // (its top, and the lower east side)
+    check('model: water with the faces and the corner heights asked for', slope.length === 2 && slope[0].p.filter((v, i) => i % 3 === 1).sort().join() === '0.5,0.5,0.875,0.875' && Math.max(...slope[1].p.filter((v, i) => i % 3 === 1)) === 0.5 && Math.min(...slope[1].u.filter((v, i) => i % 2)) === 0.5, JSON.stringify(slope.map(q => q.p)))
     const chest = M.blockModel('chest[facing=north,pair=left,type=right,waterlogged=false]').quads
     const frame = M.blockModel(M.stateString(M.javaState({ name: 'minecraft:frame', states: { facing_direction: { value: 3 } } }))).quads
     check('models: half a double chest reaches to the side, an item frame is a thin panel on its wall', Math.max(...chest.flatMap(q => [q.p[0], q.p[3]])) === 1 && chest.every(x => /normal_left/.test(x.t) && fs.existsSync(fileOf(x.t))) && frame.every(x => [2, 5, 8, 11].every(i => x.p[i] <= 0.1) && fs.existsSync(fileOf(x.t))), `${chest.length} ${frame.length}`)
