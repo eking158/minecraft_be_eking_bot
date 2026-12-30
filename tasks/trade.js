@@ -506,16 +506,17 @@ module.exports = function install (bot) {
   }
   const dealText = D => `${PROFS[D.prof]}: ${D.give ? bot.itemLabel(D.give) : '가진 것'}${D.count === 'max' ? ' 가득' : Number.isFinite(D.count) ? ` ${D.count}개` : ''} → ${bot.itemLabel(D.get)}`
   // the !trade settings as a trading round's options (opts: another round — a plan's trade step: tasks/plan.js)
-  function tradeOpts (o = null) {
+  // only: one trade of the list, by itself
+  function tradeOpts (o = null, only = null) {
     const s = S()
-    const deals = o ? [{ prof: PROFS[o.prof] ? o.prof : 'cleric', give: o.give || null, get: o.get || 'emerald', count: Infinity }] : s.deals
+    const deals = o ? [{ prof: PROFS[o.prof] ? o.prof : 'cleric', give: o.give || null, get: o.get || 'emerald', count: Infinity }] : only ? [only] : s.deals
     const O = o ? { dests: [], area: o.area, radius: o.radius || 24, height: o.height || 8, craft: o.give === 'gold_ingot' || o.give === 'gold_block' } : { dests: bot.jobChests('tradeTo'), area: s.area, radius: s.radius, height: s.height, craft: deals.some(D => D.give === 'gold_block'), fetch: true }
     return { ...O, deals, profKo: [...new Set(deals.map(D => PROFS[D.prof]))].join('·') }
   }
   // onDone(result, why, message): for a plan's trade step
-  function startTradeRun (reply, { auto = false, opts = null, onDone = null } = {}) {
+  function startTradeRun (reply, { auto = false, opts = null, only = null, onDone = null } = {}) {
     if (bot.state.tradeRun) { reply('이미 주민 거래 중이에요'); onDone?.('failed', '이미 주민 거래 중이에요'); return }
-    const O = { ...tradeOpts(opts), say: reply }
+    const O = { ...tradeOpts(opts, only), say: reply }
     if (!O.deals.length) { const why = `거래할 것이 정해지지 않았어요 (웹의 거래 설정 또는 ${bot.PREFIX}trade add)`; reply(why); onDone?.('failed', why); return }
     const R = bot.state.tradeRun = { startedAt: Date.now(), done: new Map(), skip: new Set(), seen: new Set(), badOffer: new Set(), got: {}, used: {}, paid: new Map(), own: bot.state.inventory.map(it => it?.name), ingotsMade: 0, auto }
     bot.cancelTasks()

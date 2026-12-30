@@ -603,7 +603,11 @@ module.exports = function install (bot) {
         const show = () => `주민 거래 ${t.enabled ? '켜짐' : '꺼짐'} · 받은 물건 상자 '${bot.jobChests('tradeTo').join(', ') || '-'}' · 상점 '${t.area}' (반경 ${t.radius}, 높이 ±${t.height}) · 시간 ${t.times.join(', ')} · 거래 ${t.deals.map((D, i) => `${i + 1}) ${bot.dealText(D)} [재료 상자: ${D.from?.join(', ') || '없음'}]`).join(', ') || '없음'}`
         if (a === 'look' || a === '보기') { bot.tradeLook(reply); break }
         if (a === 'villagers' || a === '주민') { bot.listVillagers(reply); break }
-        if (a === 'now' || a === '지금') { bot.startTradeRun(reply); break }
+        if (a === 'now' || a === '지금') { // !trade now [번호]: every trade of the list, or that one by itself
+          const only = args[1] == null ? null : t.deals[Number(args[1]) - 1]
+          if (only === undefined) { reply(`${args[1]}번 거래가 없어요 · 지금: ${t.deals.map((x, i) => `${i + 1}) ${bot.dealText(x)}`).join(', ') || '없음'}`); break }
+          bot.startTradeRun(reply, { only }); break
+        }
         if (a === 'craft' || a === '조합') { const n = Math.max(1, Math.min(64, Number(args[1]) || 1)); bot.craftCommand(n, reply); break }
         if (a === 'to' || a === '에메랄드') { // !trade to <상자> [상자…]: the next one when one is full (a single name may have spaces)
           const whole = args.slice(1).join(' '); const names = chestOk(whole) ? [whole] : args.slice(1); const bad = names.filter(n => !chestOk(n))
