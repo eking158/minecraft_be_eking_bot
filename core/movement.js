@@ -481,11 +481,11 @@ module.exports = function install (bot) {
   // onDone('arrived' | 'timeout' | 'noway') is called when this walk ends by itself (not when it's cancelled);
   // without `task` a new walk also ends a running route / exploration
   // keepFollow: a short detour (going for the mob the followed player hit) — following carries on after it
-  function startGoto (pos, { silent = false, onDone = null, timeoutSec, task = false, yTol, keepFollow = false } = {}) {
+  function startGoto (pos, { silent = false, onDone = null, timeoutSec, task = false, yTol, within = 1, keepFollow = false } = {}) { // (within: this close, in blocks, counts as there)
     if (bot.state.sleeping) bot.wake()
     if (!task) bot.cancelTasks()
     bot.log('move', `이동 시작 위치(예측): ${bot.state.me.pos ? bot.fmt(bot.toFeet(bot.state.me.pos)) : '?'}`)
-    bot.gotoTarget = { x: pos.x, y: pos.y ?? null, z: pos.z, silent, onDone, timeoutSec, yTol }
+    bot.gotoTarget = { x: pos.x, y: pos.y ?? null, z: pos.z, silent, onDone, timeoutSec, yTol, within }
     // far in the nether: along the road (the whole-world map's road layer), then the last bit as usual
     const me = bot.state.me.pos
     if (me && bot.state.world?.dimension === 'nether' && bot.shared.worldKey && bot.dist2d(me, pos) > 64) {

@@ -2530,11 +2530,12 @@ async function start () {
     let stopDistance = config.followDistance || 3
     if (gotoTarget) {
       target = { pos: { x: gotoTarget.x, y: gotoTarget.y != null ? gotoTarget.y + EYE_HEIGHT : me.pos.y, z: gotoTarget.z } }
-      stopDistance = 1
+      const within = gotoTarget.within ?? 1
+      stopDistance = within
       // arrived: horizontally close and, when the target has a height, at about that height (not on a roof above it)
       const levelOk = gotoTarget.y == null || Math.abs(toFeet(me.pos).y - gotoTarget.y) <= (gotoTarget.yTol ?? 0.5)
       if (!levelOk && dist2d(me.pos, target.pos) <= stopDistance) stopDistance = 0.2 // keep navigating to the right level
-      if (levelOk && dist2d(me.pos, target.pos) <= 1) {
+      if (levelOk && dist2d(me.pos, target.pos) <= within) {
         if (!gotoTarget.silent) say(`도착했어요: ${fmt(toFeet(me.pos))}`)
         log('info', `좌표 도착: ${fmt(toFeet(me.pos))}`)
         endGoto('arrived')
@@ -2611,7 +2612,7 @@ async function start () {
       const exact = gotoTarget && !flee
       const goalY = flee ? undefined : onRoute ? onRoute.y : gotoTarget ? gotoTarget.y : target.pos.y - EYE_HEIGHT // feet height of the goal (players: eye - 1.62)
       // following a player: any spot near them is fine, height can differ more (they may be on a slab, jumping...)
-      const nav = navInfo = navigate({ x: target.pos.x, y: goalY ?? undefined, z: target.pos.z, yTolerance: onRoute ? 1.5 : exact ? (gotoTarget.yTol ?? 0.5) : 1.6 }, exact ? 0.8 : flee ? 2 : Math.max(1, stopDistance - 1), me)
+      const nav = navInfo = navigate({ x: target.pos.x, y: goalY ?? undefined, z: target.pos.z, yTolerance: onRoute ? 1.5 : exact ? (gotoTarget.yTol ?? 0.5) : 1.6 }, exact ? Math.min(0.8, gotoTarget.within ?? 1) : flee ? 2 : Math.max(1, stopDistance - 1), me)
       if (!nav) { // no terrain data here: old behaviour (straight line, jump when not making progress)
         aim = target.pos
         const now = Date.now(); const lp = state.lastProgress

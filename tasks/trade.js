@@ -434,8 +434,10 @@ module.exports = function install (bot) {
         if (bot.gotoTarget) { bot.gotoTarget = null; bot.state.nav = null } return this.ph.go('open') }
       if (bot.gotoTarget) return
       if (R.tries++ >= 3) { R.skip.add(R.target); bot.log('trade', `주민 ${R.target}에게 가지 못했어요 (${bot.fmt(mob.pos)})`); return this.ph.go('next') }
-      const L = tradeCells(mob).filter(c => !bot.state.pf.shutIn({ ...c, yTolerance: 1 }, 0.8)); const to = L[(R.tries - 1) % L.length] || mob.pos
-      bot.startGoto({ x: to.x, y: to.y, z: to.z }, { silent: true, task: true, timeoutSec: 60, yTol: 1 }); if (bot.gotoTarget) bot.gotoTarget.trade = true
+      const L = tradeCells(mob).filter(c => !bot.state.pf.shutIn({ ...c, yTolerance: 1 }, 0.8))
+      const to = L[(R.tries - 1) % L.length] || mob.pos
+      // (within: a block short of the front of its stall, the stall's side wall hides it)
+      bot.startGoto({ x: to.x, y: to.y, z: to.z }, { silent: true, task: true, timeoutSec: 60, yTol: 1, within: 0.4 }); if (bot.gotoTarget) bot.gotoTarget.trade = true
     }
 
     open () {

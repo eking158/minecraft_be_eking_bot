@@ -183,6 +183,19 @@ m.hooks.push((name, p) => {
     check('… to bed on our way: given up at once', !was && !!await m.waitFor(() => m.chats().slice(n2).some(c => c.includes('자고 있어요')), 2000) && !opened.length)
     m.say('Eking The God', '!stop'); await m.wait(300)
   }
+  { // stalls side by side, walked along: right up to the front of the next one, its side wall hides it from a block short
+    // (live 2026-12-30: 31 of 36 clerics "not reached" from there)
+    for (const id of villagers.keys()) m.client.emit('remove_entity', { entity_id_self: -BigInt(id) })
+    villagers.clear(); m.client.emit('set_time', { time: 27000 })
+    for (const z of [-11, -10, -9]) for (const y of [64, 65]) m.put(16, y, z, 'air')
+    m.put(16, 64, -8, 'brewing_stand'); m.put(16, 65, -8, 'air')
+    m.say('Eking The God', '!goto 9 64 -7'); await m.waitFor(() => Math.hypot(m.botState().me.pos.x - 9.5, m.botState().me.pos.z + 6.5) < 1.01, 15000)
+    const next = addVillager('cleric', 16.5, -8.9, [{ a: 'rotten_flesh', n: 32, sell: 'emerald', k: 1, uses: 0, max: 16, netId: 502 }])
+    inv = Array(36).fill(EMPTY); inv[0] = item('rotten_flesh', 64); send(); opened.length = 0
+    m.say('Eking The God', '!trade now'); await m.waitFor(() => opened.includes(next), 15000)
+    check('the next stall along: opened from right in front of it', opened.includes(next), `at ${m.botState().me.pos.x.toFixed(1)}, ${m.botState().me.pos.z.toFixed(1)}`)
+    m.say('Eking The God', '!stop'); await m.wait(300)
+  }
   m.cleanup()
   process.exit(done() ? 1 : 0)
 })().catch(e => { m.print(e); process.exit(1) })
