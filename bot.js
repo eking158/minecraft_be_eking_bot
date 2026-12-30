@@ -674,7 +674,7 @@ function cleanDeals (deals) {
     seen.add(key)
     if (d.from !== undefined && !Array.isArray(d.from)) throw new Error(`${at}재료 상자는 목록으로 보내 주세요`)
     const from = [...new Set((d.from || []).map(n => { const real = findChestName(n) || (had.includes(n) && n); if (!real) throw new Error(`${at}'${n}' 상자가 이 월드에 없어요`); return real }))]
-    return { prof: d.prof, give, get, count, ...(from.length ? { from } : {}) }
+    return { prof: d.prof, give, get, count, from }
   })
 }
 // chests renamed (here or by another bot; before: as they were): the trades that take from them follow, by where they are

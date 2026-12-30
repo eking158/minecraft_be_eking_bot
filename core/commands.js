@@ -600,16 +600,11 @@ module.exports = function install (bot) {
       case 'trade': case '거래': { // !trade: villager trading (twice a day: the trades of its list, with the professions in it)
         const a = (args[0] || '').toLowerCase(); const t = bot.tradeSettings()
         const chestOk = n => !!bot.findChestName(n)
-        const show = () => `주민 거래 ${t.enabled ? '켜짐' : '꺼짐'} · 재료 상자 '${bot.jobChests('tradeFrom').join(', ') || '-'}' · 받은 물건 상자 '${bot.jobChests('tradeTo').join(', ') || '-'}' · 상점 '${t.area}' (반경 ${t.radius}, 높이 ±${t.height}) · 시간 ${t.times.join(', ')} · 거래 ${t.deals.map((D, i) => `${i + 1}) ${bot.dealText(D)}${D.from ? ` [${D.from.join(', ')}]` : ''}`).join(', ') || '없음'}`
+        const show = () => `주민 거래 ${t.enabled ? '켜짐' : '꺼짐'} · 받은 물건 상자 '${bot.jobChests('tradeTo').join(', ') || '-'}' · 상점 '${t.area}' (반경 ${t.radius}, 높이 ±${t.height}) · 시간 ${t.times.join(', ')} · 거래 ${t.deals.map((D, i) => `${i + 1}) ${bot.dealText(D)} [재료 상자: ${D.from?.join(', ') || '없음'}]`).join(', ') || '없음'}`
         if (a === 'look' || a === '보기') { bot.tradeLook(reply); break }
         if (a === 'villagers' || a === '주민') { bot.listVillagers(reply); break }
         if (a === 'now' || a === '지금') { bot.startTradeRun(reply); break }
         if (a === 'craft' || a === '조합') { const n = Math.max(1, Math.min(64, Number(args[1]) || 1)); bot.craftCommand(n, reply); break }
-        if (a === 'from' || a === '재료') { // !trade from <상자> [상자…]: one or more (flesh and gold may be in different ones)
-          const names = args.slice(1); const bad = names.filter(n => !chestOk(n))
-          if (!names.length || bad.length) { reply(`${bad.length ? `'${bad.join("', '")}' 상자가 없어요. 상자 앞에서 ${bot.PREFIX}chest add <이름> 으로 먼저 저장해 주세요` : `사용법: ${bot.PREFIX}trade from <상자> [상자…]`}`); break }
-          bot.setJobChests('tradeFrom', names.map(n => bot.findChestName(n)), from || '터미널'); reply(`재료는 '${bot.jobChests('tradeFrom').join("', '")}' 상자에서 꺼낼게요`); break
-        }
         if (a === 'to' || a === '에메랄드') { // !trade to <상자> [상자…]: the next one when one is full (a single name may have spaces)
           const whole = args.slice(1).join(' '); const names = chestOk(whole) ? [whole] : args.slice(1); const bad = names.filter(n => !chestOk(n))
           if (!names.length || bad.length) { reply(`${bad.length ? `'${bad.join("', '")}' 상자가 없어요. 상자 앞에서 ${bot.PREFIX}chest add <이름> 으로 먼저 저장해 주세요` : `사용법: ${bot.PREFIX}trade to <상자> [상자…]`}`); break }
@@ -634,16 +629,16 @@ module.exports = function install (bot) {
             const [D] = bot.cleanDeals([{ prof, give: args[2], get: args[3], count: /^(max|가득|최대)$/i.test(args[4]) ? 'max' : args[4] ?? 64 }])
             const at = t.deals.findIndex(x => x.prof === D.prof && x.give === D.give && x.get === D.get)
             if (at < 0 && t.deals.length >= 20) { reply('거래는 20개까지 정할 수 있어요'); break }
-            t.deals = at < 0 ? [...t.deals, D] : t.deals.map((x, i) => i === at ? { ...x, ...D } : x); bot.saveData()
-            reply(`거래 ${at < 0 ? '추가' : '바꿈'}: ${bot.dealText(D)}`)
+            t.deals = at < 0 ? [...t.deals, D] : t.deals.map((x, i) => i === at ? { ...D, from: x.from } : x); bot.saveData()
+            reply(`거래 ${at < 0 ? '추가' : '바꿈'}: ${bot.dealText(D)}${at < 0 ? ` (재료 상자는 ${bot.PREFIX}trade from ${t.deals.length} <상자> 로 정해 주세요)` : ''}`)
           } catch (err) { reply(err.message) }
           break
         }
-        if (a === 'chest' || a === '상자') { // !trade chest <번호> [상자…]: this trade's own source chests (none: the ones of !trade from)
+        if (a === 'from' || a === '재료') { // !trade from <번호> [상자…]: the chests this trade's things are in (none: only what it holds)
           const D = t.deals[Number(args[1]) - 1]; const whole = args.slice(2).join(' '); const names = chestOk(whole) ? [whole] : args.slice(2); const bad = names.filter(n => !chestOk(n))
-          if (!D || bad.length) { reply(bad.length ? `'${bad.join("', '")}' 상자가 없어요. 상자 앞에서 ${bot.PREFIX}chest add <이름> 으로 먼저 저장해 주세요` : `사용법: ${bot.PREFIX}trade chest <번호> [상자…] (상자를 안 적으면 공통 재료 상자) · 지금: ${t.deals.map((x, i) => `${i + 1}) ${bot.dealText(x)}`).join(', ') || '없음'}`); break }
-          if (names.length) D.from = [...new Set(names.map(n => bot.findChestName(n)))]; else delete D.from
-          bot.saveData(); reply(`${bot.dealText(D)}: 재료는 ${D.from ? `'${D.from.join("', '")}' 상자` : '공통 재료 상자'}에서 꺼낼게요`); break
+          if (!D || bad.length) { reply(D ? `'${bad.join("', '")}' 상자가 없어요. 상자 앞에서 ${bot.PREFIX}chest add <이름> 으로 먼저 저장해 주세요` : `사용법: ${bot.PREFIX}trade from <거래 번호> <상자> [상자…] · 지금: ${t.deals.map((x, i) => `${i + 1}) ${bot.dealText(x)}`).join(', ') || '없음'}`); break }
+          D.from = [...new Set(names.map(n => bot.findChestName(n)))]; bot.saveData()
+          reply(`${bot.dealText(D)}: ${D.from.length ? `재료는 '${D.from.join("', '")}' 상자에서 꺼낼게요` : '상자에서 꺼내지 않고 가진 것으로만 거래할게요'}`); break
         }
         if (a === 'del' || a === '삭제') {
           const D = t.deals[Number(args[1]) - 1]
@@ -652,7 +647,7 @@ module.exports = function install (bot) {
         }
         if (['on', '켬', '켜기'].includes(a)) { t.enabled = true; bot.saveData(); reply(`주민 거래를 켰어요. ${show()}`); break }
         if (['off', '끔', '끄기'].includes(a)) { t.enabled = false; bot.saveData(); reply('주민 거래를 껐어요'); break }
-        reply(`${show()}\n명령: ${bot.PREFIX}trade on|off|now|look · from <상자> · to <상자…> · area <장소> [반경] [높이] · times <시간…> · add <직업> <줄 것> <받을 것> [개수|가득] · chest <번호> [상자…] · del <번호>`); break
+        reply(`${show()}\n명령: ${bot.PREFIX}trade on|off|now|look · from <거래 번호> <상자…> · to <상자…> · area <장소> [반경] [높이] · times <시간…> · add <직업> <줄 것> <받을 것> [개수|가득] · del <번호>`); break
       }
       case 'suicide': case '자살': {
         if (!/^(yes|네|응|확인)$/i.test(args[0] || '')) {

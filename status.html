@@ -256,7 +256,8 @@
   .workBtns { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 8px 0; }
   .workPane input[type=number] { width: 5.5em; }
   .workPane .picksave { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 10px 0; } .workPane .picksave > span:first-child { width: 100%; }
-  #tradeDeals { width: 100%; display: grid; gap: 8px; } #tradeDeals > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; } #tradeDeals > div + div { border-top: 1px solid #0003; padding-top: 8px; } #tradeDeals input[list] { width: 11em; } #tradeDeals .chips { width: 100%; align-items: center; }
+  #tradeDeals { width: 100%; display: grid; gap: 8px; } #tradeDeals > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; } #tradeDeals > div + div { border-top: 1px solid #0003; padding-top: 8px; } #tradeDeals input[list] { width: 11em; }
+  .chestFold { width: 100%; } .chestFold > summary { cursor: pointer; padding: 6px 0; overflow-wrap: anywhere; }
   .workPane .picksave .xz { display: flex; gap: 8px; }
   #roadChests, #mineChests, #tradeChests, #witherChests { margin-top: 14px; }
   @media (min-width: 880px) { #workCard { grid-column: span 2; } }
@@ -463,7 +464,7 @@
           <div id="tradeDeals"></div>
           <button type="button" id="tradeAdd">+ 거래 추가</button>
           <button type="submit" class="primary">저장</button>
-          <span class="sub">재료 상자는 거래마다 고를 수 있어요. 여러 개를 고르면 순서대로 들르고, 안 고르면 아래의 공통 재료 상자를 써요. 개수는 한 번 갈 때 재료 상자에서 챙겨 가서 쓰는 최대 양이에요. 가득을 켜면 받을 물건 자리만 남기고 가방에 들어가는 만큼 챙겨 가요 (여러 개를 켜면 빈칸을 똑같이 나눠요). 금 블록은 금 주괴로 만들어서 줘요. 받을 물건은 봇이 원래 가진 것까지 상자에 넣어요 (도구·갑옷은 새로 산 것만). 에메랄드에 다른 물건을 더 얹어 주는 거래(마법 책 등)는 아직 못 해요.</span>
+          <span class="sub">재료 상자는 거래마다 눌러서 펼치고 골라요. 여러 개를 고르면 번호 순서대로 들르고, 안 고르면 가진 것으로만 거래해요. 개수는 한 번 갈 때 재료 상자에서 챙겨 가서 쓰는 최대 양이에요. 가득을 켜면 받을 물건 자리만 남기고 가방에 들어가는 만큼 챙겨 가요 (여러 개를 켜면 빈칸을 똑같이 나눠요). 금 블록은 금 주괴로 만들어서 줘요. 받을 물건은 봇이 원래 가진 것까지 상자에 넣어요 (도구·갑옷은 새로 산 것만). 에메랄드에 다른 물건을 더 얹어 주는 거래(마법 책 등)는 아직 못 해요.</span>
           <span class="sub">시간은 게임 시간 0~23999 (아침 0 · 정오 6000 · 해 질 녘 12000), 쉼표로 4개까지. 반경과 위아래는 블록 수예요.</span>
         </form>
         <div id="tradeChests"></div>
@@ -1397,10 +1398,16 @@ function renderChests (d, force) {
 const JOBS = [ // (the jobs of one tab at a time: tab, job, what it is, what it does there)
   ['지옥 도로', 'road', '보급 상자', '조약돌·곡괭이·음식·무기·방어구를 꺼내 와요 (!road chest)'],
   ['광물 모으기', 'mine', '보급 상자 (잔해·다이아)', '곡괭이·음식·무기·방어구를 꺼내 오고, 다 모으면 첫 상자로 돌아와요. 안 고르면 지옥 도로 상자를 써요 (!mine chest)'],
-  ['주민 거래', 'tradeFrom', '공통 재료 상자', '재료 상자를 따로 고르지 않은 거래에 줄 물건을 꺼내요 (!trade from)'],
   ['주민 거래', 'tradeTo', '받은 물건 상자', '에메랄드 등 받은 물건을 넣어요. 상자가 가득 차면 다음 상자로 가요 (!trade to)'],
   ['위더 전투', 'wither', '보급 상자', '혼자 싸우다 우유·황금 사과·화살이 모자라거나 죽으면 챙겨요. 200블록 안에서 가까운 상자부터 가요. 꺼낼 것을 정하지 않은 상자에서는 황금 사과 64, 우유 24, 화살 192, 익힌 음식 16, 없는 장비를 꺼내요 (!combat wither chest)']
 ]
+// a chest to choose or not (nth: its turn, 0: none shown; c: null when this world has no such chest)
+function pickTile (name, c, on, nth, title) {
+  const t = el('button', 'chestTile'); t.type = 'button'; t.setAttribute('aria-pressed', String(on)); t.title = `${name}: ${title}`
+  const txt = el('span'); txt.append(el('span', 'cn', nth ? `${nth}. ${name}` : name), el('span', 'cc', c ? `${c.x}, ${c.y}, ${c.z}${dimOf(c) === 'overworld' ? '' : dimOf(c) === 'nether' ? ' · 지옥' : ' · 엔드'}` : '이 월드에 없음'))
+  t.append(chestIcon(), txt); return t
+}
+let tradeToOpen = false
 // the tiles of one tab's jobs (all: the world's chests, by name)
 function jobChestTiles (d, all, which, msg) {
   if (!all.length) return [el('div', 'empty', `이 월드에 등록된 상자가 없어요. ${d.managed ? '지도 탭의 상자 목록' : '이 페이지의 상자 칸'}이나 게임에서 !chest add 로 등록해요.`)]
@@ -1410,12 +1417,14 @@ function jobChestTiles (d, all, which, msg) {
     const tiles = el('div', 'jobTiles'); tiles.setAttribute('role', 'group'); tiles.setAttribute('aria-label', `${which}: ${ko}`)
     tiles.append(...[...picked, ...rest].map(([name, c], i) => {
       const on = i < picked.length
-      const t = el('button', 'chestTile'); t.type = 'button'; t.setAttribute('aria-pressed', String(on)); t.title = `${name}: ${on ? '누르면 이 작업에서 빼요 (상자는 그대로 있어요)' : '누르면 이 작업에 써요'}`
-      const txt = el('span'); txt.append(el('span', 'cn', on && job !== 'wither' ? `${i + 1}. ${name}` : name), el('span', 'cc', `${c.x}, ${c.y}, ${c.z}${dimOf(c) === 'overworld' ? '' : dimOf(c) === 'nether' ? ' · 지옥' : ' · 엔드'}`))
-      t.append(chestIcon(), txt); t.onclick = () => chestApi({ action: 'job', job, name, on: !on }, msg)
+      const t = pickTile(name, c, on, on && job !== 'wither' ? i + 1 : 0, `누르면 이 작업${on ? '에서 빼요 (상자는 그대로 있어요)' : '에 써요'}`)
+      t.onclick = () => chestApi({ action: 'job', job, name, on: !on }, msg)
       return t
     }))
-    return [el('div', null, ko), el('div', 'sub', how), tiles]
+    if (job !== 'tradeTo') return [el('div', null, ko), el('div', 'sub', how), tiles]
+    const fold = el('details', 'chestFold'); fold.open = tradeToOpen; fold.ontoggle = () => { tradeToOpen = fold.open } // (drawn again after each choice)
+    fold.append(el('summary', null, `${ko}: ${picked.map(([n]) => n).join(', ') || '없음 (눌러서 고르기)'}`), el('div', 'sub', how), tiles)
+    return [fold]
   })
 }
 const JOB_TAB_ICONS = { '지옥 도로': 'mc/item/netherrack.png', '광물 모으기': 'mc/item/diamond_pickaxe.png', '주민 거래': 'mc/item/emerald.png', '위더 전투': 'mc/item/nether_star.png' }
@@ -1467,7 +1476,7 @@ function renderWork (d) {
   }
   const all = Object.entries(d.chests || {}).sort((a, b) => a[0].localeCompare(b[0], 'ko')); const s = JSON.stringify(all)
   for (const k of ['road', 'mine', 'trade', 'wither']) {
-    if (s !== workChests[k]) { workChests[k] = s; $(`${k}Chests`).replaceChildren(...jobChestTiles(d, all, WORKS.find(([id]) => id === k)[1], $('workMsg')), el('div', 'sub', `상자는 같은 월드의 봇이 모두 같이 써요.${k === 'wither' ? '' : ' 여러 개를 고르면 번호 순서대로 들러요.'}`)) }
+    if (s !== workChests[k]) { workChests[k] = s; $(`${k}Chests`).replaceChildren(...jobChestTiles(d, all, WORKS.find(([id]) => id === k)[1], $('workMsg')), el('div', 'sub', `${k === 'trade' ? '받은 물건 ' : ''}상자는 같은 월드의 봇이 모두 같이 써요.${k === 'wither' ? '' : ' 여러 개를 고르면 번호 순서대로 들러요.'}`)) }
   }
   renderTradeForm(d)
   $('tradeAuto').textContent = `자동 거래 ${w.trade?.auto ? '끄기' : '켜기'}`; $('tradeAuto').disabled = !d.connected
@@ -1522,20 +1531,21 @@ function tradeRow (D) {
   row.append(prof, el('span', 'sub', '에게'), ...item('give', '줄 것'), count, el('span', 'sub', '개'), fullL, el('span', 'sub', '→'), ...item('get', '받을 것'), del, tradeChests(row, D.from || []))
   return row
 }
-// a trade's own source chests (row.from), in the order to go round them; none: the common ones below
+// a trade's source chests (row.from), in the order to go round them: folded away, a tile per chest inside, a click takes it in or out
 function tradeChests (row, from) {
   row.from = [...from]
-  const box = el('div', 'chips'); const here = Object.keys(last?.chests || {}).sort((a, b) => a.localeCompare(b, 'ko'))
+  const chests = last?.chests || {}; const fold = el('details', 'chestFold'); const head = el('summary'); const tiles = el('div', 'jobTiles')
+  const names = [...from, ...Object.keys(chests).filter(n => !from.includes(n)).sort((a, b) => a.localeCompare(b, 'ko'))]
   const draw = () => {
-    const add = el('select'); add.setAttribute('aria-label', '재료 상자 추가')
-    add.append(...[['', row.from.length ? '+ 상자' : '공통 재료 상자 (바꾸려면 고르세요)'], ...here.filter(n => !row.from.includes(n)).map(n => [n, n])].map(([v, t]) => { const o = el('option', null, t); o.value = v; return o }))
-    add.onchange = () => { if (!add.value) return; row.from.push(add.value); tradeDirty = true; draw() }
-    box.replaceChildren(el('span', 'sub', '재료 상자'), ...row.from.map(n => {
-      const c = el('span', 'chip', here.includes(n) ? n : `${n} (이 월드에 없음)`); const x = el('button', '', '×'); x.type = 'button'; x.setAttribute('aria-label', `${n} 빼기`)
-      x.onclick = () => { row.from = row.from.filter(q => q !== n); tradeDirty = true; draw() }; c.append(x); return c
-    }), add)
+    head.textContent = `재료 상자: ${row.from.join(', ') || '없음 (눌러서 고르기)'}`
+    tiles.replaceChildren(...names.map(n => {
+      const at = row.from.indexOf(n); const t = pickTile(n, chests[n], at >= 0, at + 1, at >= 0 ? '누르면 이 거래에서 빼요' : '누르면 이 거래에 써요')
+      t.onclick = () => { row.from = at >= 0 ? row.from.filter(q => q !== n) : [...row.from, n]; tradeDirty = true; draw(); tiles.children[names.indexOf(n)].focus() }
+      return t
+    }))
+    if (!names.length) tiles.replaceChildren(el('div', 'empty', '이 월드에 등록된 상자가 없어요'))
   }
-  draw(); return box
+  draw(); fold.append(head, tiles); return fold
 }
 $('tradeAdd').onclick = () => { $('tradeDeals').append(tradeRow({ prof: 'cleric', give: '', get: 'emerald', count: 64 })); tradeDirty = true }
 $('tradeForm').oninput = () => { tradeDirty = true }

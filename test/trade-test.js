@@ -122,7 +122,7 @@ m.hooks.push((name, p) => {
     for (const id of [...villagers.keys()]) { m.client.emit('remove_entity', { entity_id_self: -BigInt(id) }); villagers.delete(id) }
     await ask('!trade del 1'); await ask('!trade add 농부 밀 에메랄드 40'); await ask('!trade add 도구대장장이 에메랄드 iron_axe 1')
     const twice = await ask('!trade add 농부 밀 에메랄드 45'); const s = await ask('!trade')
-    check('!trade add: Korean names, the same one again changes its count', twice.includes('바꿈') && s.includes('1) 농부: 밀 45개 → 에메랄드, 2) 도구 대장장이: 에메랄드 1개 → 철 도끼') && !s.includes('3)'), s)
+    check('!trade add: Korean names, the same one again changes its count', twice.includes('바꿈') && s.includes('1) 농부: 밀 45개 → 에메랄드 [재료 상자: 없음], 2) 도구 대장장이: 에메랄드 1개 → 철 도끼') && !s.includes('3)'), s)
     check('… an item or a profession that is not there: refused', (await ask('!trade add 농부 없는것 에메랄드')).includes('아이템이 없어요') && (await ask('!trade add 임금님 밀 에메랄드')).includes('직업을 몰라요'))
     const farmer = addVillager('farmer', 14.5, 1.5, [{ a: 'wheat', n: 20, sell: 'emerald', k: 1, uses: 0, max: 16, netId: 601 }, { a: 'emerald', n: 1, sell: 'bread', k: 6, uses: 0, max: 16, netId: 602 }])
     const smith = addVillager('toolsmith', 11.5, 1.5, [{ a: 'coal', n: 15, sell: 'emerald', k: 1, uses: 0, max: 16, netId: 611 }, { a: 'emerald', n: 1, sell: 'iron_axe', k: 1, uses: 0, max: 3, netId: 612 }])
@@ -138,22 +138,23 @@ m.hooks.push((name, p) => {
     check("… into the chest: emeralds and the axe it bought, not its own", !!job?.exact && job.put.join() === 'emerald' && job.putSlots.length === 1 && job.putSlots[0] !== 1, JSON.stringify(job))
     // as much as the bag holds: 36 slots, 2 taken (one of them 10 rotten flesh), 1 for emeralds, 1 to spare, 5 for the 320 wheat → 27 more
     // stacks of flesh; with gold blocks as well: 13 each, and 13 slots of ingots are 92 blocks
-    await ask('!trade del 2'); await ask('!trade add 농부 밀 에메랄드 320'); await ask('!trade add 성직자 썩은살점 에메랄드 가득'); await ask('!trade from 함1')
+    await ask('!trade del 2'); await ask('!trade add 농부 밀 에메랄드 320'); await ask('!trade add 성직자 썩은살점 에메랄드 가득'); await ask('!trade from 1 함1'); await ask('!trade from 2 함1')
     const takes = async () => {
       inv = Array(36).fill(EMPTY); inv[0] = item('iron_axe'); inv[1] = item('rotten_flesh', 10); send(); await m.wait(200)
       m.say('Eking The God', '!trade now'); const c = await m.waitFor(() => m.botState().chestTask?.c, 5000); m.say('Eking The God', '!stop'); await m.waitFor(() => !m.botState().tradeRun, 3000); return JSON.stringify(c?.take)
     }
-    const one = await takes(); await ask('!trade add 성직자 금블록 에메랄드 가득'); const two = await takes()
-    check('as much as the bag holds: room left for what it gets and the other trades', one === JSON.stringify({ wheat: 320, rotten_flesh: 28 * 64 }) && two === JSON.stringify({ wheat: 320, rotten_flesh: 14 * 64, gold_block: 92 }), `${one} ${two}`)
+    const one = await takes(); await ask('!trade add 성직자 금블록 에메랄드 가득'); const none = await takes(); await ask('!trade from 3 함1'); const two = await takes()
+    check('as much as the bag holds: room left for what it gets and the other trades', one === JSON.stringify({ wheat: 320, rotten_flesh: 28 * 64 }) && none === one && two === JSON.stringify({ wheat: 320, rotten_flesh: 14 * 64, gold_block: 92 }), `${one} ${two}`)
     await ask('!trade del 3'); await ask('!trade del 1')
-    // a trade with chests of its own: only they are gone to for it, the common one for the rest; a renamed one is followed
-    await ask('!trade add 농부 밀 에메랄드 40'); const set = await ask('!trade chest 2 함2'); await ask('!trade add 농부 밀 에메랄드 50')
+    // each trade from its own chests; a renamed one is followed
+    await ask('!trade add 농부 밀 에메랄드 40'); const set = await ask('!trade from 2 함2'); await ask('!trade add 농부 밀 에메랄드 50')
     const web = body => fetch('http://127.0.0.1:18141/api/chests', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json())
     const ren = await web({ action: 'rename', name: '함2', newName: '밀 상자' })
     inv = Array(36).fill(EMPTY); send(); await m.wait(200); const went = []; const eye2 = setInterval(() => { const T = m.botState().chestTask; if (T && went.at(-1)?.[0] !== T.name) went.push([T.name, Object.keys(T.c.take).join()]) }, 10)
     const n1 = m.chats().length; m.say('Eking The God', '!trade now'); await m.waitFor(() => m.chats().slice(n1).some(c => c.includes('주민 거래 끝')), 40000); clearInterval(eye2)
-    check('own chests: each trade from its own, the others from the common one; a renamed chest followed, a new count keeps it', set.includes("'함2'") && went.slice(0, 2).join(' / ') === '함1,rotten_flesh / 밀 상자,wheat', `${set} / ${went.join(' / ')} / ${JSON.stringify(ren)}`)
-    check('… one that is not there: refused', (await ask('!trade chest 2 없는함')).includes('상자가 없어요') && (await ask('!trade chest 2')).includes('공통'))
+    check('own chests: each trade from its own; a renamed chest followed, a new count keeps it', set.includes("'함2'") && went.slice(0, 2).join(' / ') === '함1,rotten_flesh / 밀 상자,wheat', `${set} / ${went.join(' / ')} / ${JSON.stringify(ren)}`)
+    check('… one that is not there: refused', (await ask('!trade from 2 없는함')).includes('상자가 없어요') && (await ask('!trade from 2')).includes('가진 것으로만'))
+    { const T = global.__botData.settings.trade; for (const D of T.deals) delete D.from; await web({ action: 'job', job: 'tradeFrom', name: '함1', on: true }); const s = await ask('!trade'); check("… the old common list becomes every trade's own", T.deals.every(D => D.from.join() === '함1') && s.split('재료 상자: 함1').length === 3, s) }
     await ask('!trade del 2')
   }
   { // a trading hall (live 2026-12-30): the cleric shut in a stall behind its counter, an open passage beside it that ends
@@ -174,6 +175,12 @@ m.hooks.push((name, p) => {
     check('all asleep: says so and waits', !!said && !!m.botState().tradeRun && !opened.length && m.botState().tradeRun.skip.size === 0, `${said}`)
     m.client.emit('set_time', { time: 24500 }); const up = place(asleep, 64, -8.7)
     check('… up in the morning: traded with', !!await m.waitFor(() => opened.includes(up), 15000), opened.join())
+    m.say('Eking The God', '!stop'); await m.wait(300)
+    // off to bed while we're on our way: given up at once, not walked at
+    m.say('Eking The God', '!goto 14 64 6'); await m.waitFor(() => m.botState().me.pos.z > 5, 15000); opened.length = 0; const n2 = m.chats().length
+    m.say('Eking The God', '!trade now'); await m.waitFor(() => m.botState().tradeRun?.target === up, 15000); const was = m.chats().slice(n2).some(c => c.includes('자고 있어요'))
+    m.client.emit('remove_entity', { entity_id_self: -BigInt(up) }); m.client.emit('add_entity', { runtime_id: BigInt(up), unique_id: -BigInt(up), entity_type: 'minecraft:villager_v2', position: { x: 14.5, y: 64.6, z: -9.9 }, metadata: [{ key: 'variant', type: 'int', value: 7 }] })
+    check('… to bed on our way: given up at once', !was && !!await m.waitFor(() => m.chats().slice(n2).some(c => c.includes('자고 있어요')), 2000) && !opened.length)
     m.say('Eking The God', '!stop'); await m.wait(300)
   }
   m.cleanup()

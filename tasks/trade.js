@@ -9,9 +9,9 @@ const GEAR = /_(sword|axe|pickaxe|shovel|hoe|helmet|chestplate|leggings|boots)$|
 
 module.exports = function install (bot) {
   // ---- settings (per bot: !trade …) ----
-  // (the chests: bot.jobChests('tradeFrom' / 'tradeTo'), the world's) area: a saved place (!save) the villagers are round, radius / height: how far
+  // (what we get goes to the chests bot.jobChests('tradeTo'), the world's) area: a saved place (!save) the villagers are round, radius / height: how far
   // round it (the shop is 10+ floors); times: game times of day (0–24000) to go at — villagers restock up to twice a
-  // day while they work (~2000–9000); deals: [{ prof, give, get, count, from? }], from: the chests its `give` is in (none: tradeFrom's), count: how many of `give` to bring and pay a
+  // day while they work (~2000–9000); deals: [{ prof, give, get, count, from? }], from: the chests its `give` is in, count: how many of `give` to bring and pay a
   // round at most, 'max': all the bag has room for ('gold_block': made into ingots on the way, 9 each — villagers buy those)
   const DEFAULTS = { enabled: false, area: 'shop', radius: 24, height: 48, times: [2500, 8500] }
   function tradeSettings () { // (always the same object: a command holds on to it while others ask too)
@@ -21,6 +21,7 @@ module.exports = function install (bot) {
       s.deals = [['rotten_flesh', s.flesh ?? 320], ['gold_block', s.goldBlocks ?? 32]].filter(([, n]) => n > 0).map(([give, count]) => ({ prof: 'cleric', give, get: 'emerald', count }))
       delete s.flesh; delete s.goldBlocks
     }
+    for (const D of s.deals) if (!D.from && bot.jobChests('tradeFrom').length) D.from = bot.jobChests('tradeFrom') // (until 2026-12-30: one list for them all)
     return s
   }
   const S = tradeSettings
@@ -313,7 +314,7 @@ module.exports = function install (bot) {
   // the chests to go round for what the deals pay with, in order: [[name, [give, …]]]
   function sourcesOf (O) {
     const by = new Map()
-    for (const D of O.deals) for (const n of D.from || O.sources) { const name = bot.findChestName(n); if (name) by.set(name, [...(by.get(name) || []), D.give]) }
+    for (const D of O.deals) for (const n of D.from || []) { const name = bot.findChestName(n); if (name) by.set(name, [...(by.get(name) || []), D.give]) }
     return [...by]
   }
   // how many of each to have when we set off: { give: n }. 'max': the empty slots the others leave, shared equally, less one
@@ -366,7 +367,7 @@ module.exports = function install (bot) {
 
     // each source chest in turn (live: the flesh and the gold blocks were in different chests), taking what's still
     // short of the deals' counts (the chest job counts what we already hold)
-    fetch () { this.R.want = this.O.fetch ? wants(this.O.deals) : {}; this.R.sources = this.O.fetch ? sourcesOf(this.O) : []; this.R.srcI = 0; if (this.O.fetch && !this.R.sources.length) bot.log('trade', '재료 상자가 정해지지 않았어요: 가진 것으로만 거래해요'); setTimeout(() => this.ph.name === 'fetch' && this.fetchNext(), 0) }
+    fetch () { this.R.want = this.O.fetch ? wants(this.O.deals.filter(D => D.from?.some(n => bot.findChestName(n)))) : {}; this.R.sources = this.O.fetch ? sourcesOf(this.O) : []; this.R.srcI = 0; if (this.O.fetch && !this.R.sources.length) bot.log('trade', '재료 상자가 정해지지 않았어요: 가진 것으로만 거래해요'); setTimeout(() => this.ph.name === 'fetch' && this.fetchNext(), 0) }
     fetchNext () {
       const R = this.R; const take = {}
       for (const g in R.want) if (held(g) < R.want[g]) take[g] = R.want[g] - (g === 'gold_block' ? asBlocks() : 0)
@@ -426,6 +427,7 @@ module.exports = function install (bot) {
     approach () {
       const R = this.R; const mob = bot.state.mobs.get(R.target)
       if (!mob) { R.skip.add(R.target); return this.ph.go('next') }
+      if (inBed(mob)) { if (bot.gotoTarget) { bot.gotoTarget = null; bot.state.nav = null } return this.ph.go('next') } // (off to bed on our way, by day too in a thunderstorm: live 2026-12-30, 3 minutes up and down the ladder)
       const eye = bot.state.me.pos
       const d = bot.dist3d(eye, { x: mob.pos.x, y: mob.pos.y + 1, z: mob.pos.z })
       if (d <= (bot.gotoTarget ? 3 : 3.5) && bot.canSeeMob(mob)) { // (there: a walk ends up to 0.8 short of its cell, 3.01 from one behind its counter)
@@ -505,7 +507,7 @@ module.exports = function install (bot) {
   function tradeOpts (o = null) {
     const s = S()
     const deals = o ? [{ prof: PROFS[o.prof] ? o.prof : 'cleric', give: o.give || null, get: o.get || 'emerald', count: Infinity }] : s.deals
-    const O = o ? { sources: [], dests: [], area: o.area, radius: o.radius || 24, height: o.height || 8, craft: o.give === 'gold_ingot' || o.give === 'gold_block' } : { sources: bot.jobChests('tradeFrom'), dests: bot.jobChests('tradeTo'), area: s.area, radius: s.radius, height: s.height, craft: deals.some(D => D.give === 'gold_block'), fetch: true }
+    const O = o ? { dests: [], area: o.area, radius: o.radius || 24, height: o.height || 8, craft: o.give === 'gold_ingot' || o.give === 'gold_block' } : { dests: bot.jobChests('tradeTo'), area: s.area, radius: s.radius, height: s.height, craft: deals.some(D => D.give === 'gold_block'), fetch: true }
     return { ...O, deals, profKo: [...new Set(deals.map(D => PROFS[D.prof]))].join('·') }
   }
   // onDone(result, why, message): for a plan's trade step
