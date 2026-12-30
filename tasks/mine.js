@@ -272,6 +272,7 @@ module.exports = function install (bot) {
   // the first time: the stairs are laid out from where we come to stand
   function mineApproach (R, D) {
     const f = bot.feetCell(); const S = D.start
+    if (bot.blockInfo(f.x, f.y, f.z)?.solid) f.y++ // (halfway up a step: our height is still inside the block we're getting onto)
     if (bot.dist2d(bot.state.me.pos, { x: S.x + 0.5, z: S.z + 0.5 }) < 1.5 && (S.y == null || Math.abs(f.y - S.y) <= 1.5) && bot.blockInfo(f.x, f.y - 1, f.z)?.solid) {
       const s = { x: S.x, y: f.y, z: S.z } // (from the very cell asked for, unless there's no standing on it)
       return layStairs(D, bot.blockInfo(s.x, s.y - 1, s.z)?.solid && !bot.blockInfo(s.x, s.y, s.z)?.solid ? s : f)

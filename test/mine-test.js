@@ -306,6 +306,12 @@ async function diamonds () {
     const l = await m.waitFor(() => m.logs.slice(l0).find(l => l.includes('계단')), 15000); check('a second job down the same stairs: not stopped by its own cobblestone', !!l && l.includes('만들게요'), l || m.logs.slice(-6).join('\n'))
     await ask('!mine cancel', ['지웠어요']); await m.wait(300)
   }
+  { // told to start while it's still coming up a step, next to the start: from the ground, not from inside it (live: it stood there trying to get in)
+    m.client.emit('move_player', { runtime_id: 1n, position: { x: -0.4, y: 15.7 + 1.62, z: 0.5 }, mode: 'teleport' }); await m.wait(300)
+    const l0 = m.logs.length; await ask('!mine 다이아 4 8 동 0 0 높이 9', ['모을게요', '사용법'])
+    const l = await m.waitFor(() => m.logs.slice(l0).find(l => l.includes('계단')), 15000); check('started halfway up a step: the stairs begin on the ground asked for', !!l && l.includes('(0, 16, 0)에서 높이 9까지 계단 7칸'), l || m.logs.slice(-6).join('\n'))
+    await ask('!mine cancel', ['지웠어요']); await m.wait(300)
+  }
   // planks in the way of the stairs, or the sea: it says so before a block is dug, and which ways are free
   await to(-4, 0); const n0 = at.length; const l0 = m.logs.length
   r = await ask('!mine 다이아 4 8 서 높이 9', ['모을게요', '사용법']); check('!mine diamonds from where it stands', r.includes('(-4, 16, 0)'), r)
