@@ -27,6 +27,9 @@ const LEAF_COST = 3 // per leaf block we'd break to get through (a moment's digg
 const EDGE_COST = 3 // standing next to a drop deeper than we'd ever jump down: one slip and we're in a pit
 const EDGE_DEPTH = 3 // a drop this deep (or more) next to a node counts as a cliff edge (3: deeper than we can climb out of)
 const DROP_GAIN = 8 // a partial path ends past a drop we can't climb back up only when that gets us this much closer
+const SHUT_AFTER = 3000 // nodes searched without finding the goal: time to look whether it can be reached at all
+const SHUT_NODES = 5000 // … and when it can't, this many more to find the best spot near it
+const SHUT_AREA = 400 // a goal with more room than this around it counts as open
 const SWIM_LIFT = 0.6 // floating at the surface: feet this far above the bottom of the top water cell
 
 const WALL = { collide: true, top: 1, tall: false, bad: false }
@@ -123,7 +126,7 @@ class Pathfinder {
       return info
     }
     const top = boxes.reduce((m, b) => Math.max(m, b[4]), 0)
-    info = { collide: boxes.length > 0, top, tall: top > 1.05, bad: AVOID.has(name) || /_campfire$/.test(name), water: WATER.has(name), leaves: /leaves\d?$/.test(name) }
+    info = { collide: boxes.length > 0, boxes, portal: name === 'portal' || name === 'end_portal', top, tall: top > 1.05, bad: AVOID.has(name) || /_campfire$/.test(name), water: WATER.has(name), leaves: /leaves\d?$/.test(name) }
     this.infoCache.set(sid, info)
     return info
   }
@@ -305,8 +308,10 @@ class Pathfinder {
     // from: one reached by dropping down further than we can jump back up may be the bottom of a pit
     // — unless only a drop gets us much closer (on a hill, the goal out in land we haven't loaded: every way there goes
     // down a step we can't climb back): then the partial path may end down there (a pit is got out of by the caller)
-    let closest = start; let closestH = h(start)
-    let lowest = start; let lowestH = h(start) // (the same, counting nodes past such a drop too)
+    // nor halfway up a ladder: it may pass right by the goal behind a wall, with no way off it there (live 2026-12-30: up
+    // and down a shop's outer ladder for a minute)
+    let closest = start; let closestH = this.hanging(start) ? Infinity : h(start)
+    let lowest = start; let lowestH = closestH // (the same, counting nodes past such a drop too)
     let expanded = 0
     const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]
 
@@ -315,10 +320,12 @@ class Pathfinder {
       if (cur.g > (best.get(key(cur)) ?? Infinity)) continue
       expanded++
       if (expanded % slice === 0) yield expanded
+      // the goal is walled in: no use searching the whole world for a way
+      if (expanded === SHUT_AFTER && this.shutIn(goal, radius)) maxNodes = Math.min(maxNodes, SHUT_AFTER + SHUT_NODES)
       if (done(cur)) return { path: this.unwind(cur), complete: true, expanded }
       const hc = h(cur)
-      if (!cur.oneWay && hc < closestH) { closest = cur; closestH = hc }
-      if (hc < lowestH) { lowest = cur; lowestH = hc }
+      if (hc < lowestH && !this.hanging(cur)) { lowest = cur; lowestH = hc }
+      if (!cur.oneWay && hc < closestH && !this.hanging(cur)) { closest = cur; closestH = hc }
       // climbing: up/down one cell along ladders/vines, opening trapdoor hatches on the way
       const here = this.cell(cur.x, cur.y, cur.z)
       const vertical = []
@@ -375,6 +382,41 @@ class Pathfinder {
     const end = closestH - lowestH >= DROP_GAIN ? lowest : closest
     if (end === start) return { path: [], complete: false, expanded }
     return { path: this.unwind(end), complete: false, expanded }
+  }
+
+  // holding on to a ladder / vine, nothing to stand on under us
+  hanging ({ x, y, z }) {
+    const b = this.cell(x, y - 1, z)
+    return !b?.collide && !!(b?.climb || this.cell(x, y, z)?.climb)
+  }
+
+  // no way in to the goal from outside (a walled-in stall, or nothing to stand on there)? Floods backwards from it, over
+  // the steps that lead to each spot. False when we can't tell: any height will do, terrain not loaded, a ladder, a big area
+  shutIn (goal, radius = 1) {
+    if (goal.y == null) return false
+    const tol = goal.yTolerance ?? 0.5; const queue = []; const seen = new Set()
+    const add = (x, y, z, F) => { const k = `${x},${y},${z}`; if (!seen.has(k)) { seen.add(k); queue.push({ x, y, z, F }) } }
+    for (let x = Math.floor(goal.x - radius); x <= Math.floor(goal.x + radius); x++) {
+      for (let z = Math.floor(goal.z - radius); z <= Math.floor(goal.z + radius); z++) {
+        if (Math.hypot(x + 0.5 - goal.x, z + 0.5 - goal.z) > radius) continue
+        if (this.world.stateIdAt(x, Math.floor(goal.y), z) === null) return false
+        for (let y = Math.floor(goal.y - tol); y <= Math.floor(goal.y + tol) + 1; y++) { const F = this.floorAt(x, y, z); if (F !== null && Math.abs(F - goal.y) <= tol) add(x, y, z, F) }
+      }
+    }
+    for (let i = 0; i < queue.length; i++) {
+      const { x, y, z } = queue[i]
+      if (queue.length > SHUT_AREA) return false
+      for (let cy = y - 2; cy <= y + 1; cy++) if (this.cell(x, cy, z)?.climb) return false
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const px = x + dx; const pz = z + dz
+        if (this.world.stateIdAt(px, y, pz) === null) return false
+        for (let py = y - 2; py <= y + 3; py++) { // (every height stepTo() can come from)
+          const F = this.floorAt(px, py, pz)
+          if (F !== null && this.stepTo(px, pz, py, F, x, z)?.y === y) add(px, py, pz, F)
+        }
+      }
+    }
+    return true
   }
 
   // is a column next to (x, floor F, z) a drop of EDGE_DEPTH+ blocks? (open air straight down; water or unknown

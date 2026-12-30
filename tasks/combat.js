@@ -461,15 +461,24 @@ module.exports = function install (bot) {
   const angry = mob => (mob.angryAt || 0) > Date.now() - 20000
   // a mob right on us, hitting (eat.js: get it off first)
   const mobOnUs = () => threatsNear(3.2).some(n => n.reach <= bot.REACH && !/creeper|skeleton|witch|pillager/.test(bot.shortName(n.mob.type).replace('wither_skeleton', 'melee')))
+  // at the mine (!mine), on another level: a cave below the steps we laid, a ledge above. It can't get at us nor we at it, so
+  // the work goes on — unless we've just been hit (live: ten zombies under the stairs, the bot "fought" them for minutes)
+  const offLevel = mob => {
+    const D = bot.workData(); if (!(D?.kind && D.active && bot.state.road)) return false
+    const dy = mob.pos.y - bot.toFeet(bot.state.me.pos).y
+    return (dy <= -1.5 || dy >= 2.5) && Date.now() - ((bot.state.hurtLog || []).at(-1)?.at || 0) > 4000
+  }
   function threatsNear (r) {
     const feet = bot.toFeet(bot.state.me.pos)
     const out = []
     for (const [id, mob] of bot.state.mobs) {
       const t = bot.shortName(mob.type)
       if ((!bot.MELEE_TARGETS.has(t) && !angry(mob) && !(t === 'creeper' && bot.state.flee)) || mob.named) continue // (a creeper that caught up while we run: a hit knocks it back — any fight, as in the wither's)
-      if (Math.abs(mob.pos.y - feet.y) > 3) continue
+      if (Math.abs(mob.pos.y - feet.y) > 3 || (!/skeleton|stray|bogged|parched/.test(t) && offLevel(mob))) continue
       const d = bot.dist3d(mob.pos, feet)
-      if (t === 'zombie_pigman' && d > 2 && !angry(mob)) continue
+      // (!mine: a calm one is left alone even right on us — live: hitting one that stood in the tunnel set its group on us, 7.8 a hit)
+      const D = bot.workData()
+      if (t === 'zombie_pigman' && !angry(mob) && (d > 2 || (D?.kind && D.active))) continue
       if (d > r || !bot.canSeeMob(mob)) continue
       out.push({ id, mob, d, reach: reachTo(mob) })
     }
@@ -742,7 +751,7 @@ module.exports = function install (bot) {
   // where we respawn and our supply chests: not run to, and the wither not drawn there (live 2026-12-28: below half it came after
   // us from 60 blocks off right up to the bed, blew the chest up and killed us 44 times as we respawned)
   const BASE_OFF = 60
-  const bases = () => [...(bot.data.settings.combat?.witherChests || []).map(n => bot.data.chests[bot.findChestName(n)]), bot.state.respawnAt].filter(b => b && (b.dim || 'overworld') === bot.state.world.dimension)
+  const bases = () => [...bot.jobChests('wither').map(n => bot.data.chests[n]), bot.state.respawnAt].filter(b => b && (b.dim || 'overworld') === bot.state.world.dimension)
   const nearBase = p => bases().reduce((n, b) => Math.max(n, BASE_OFF - bot.dist2d(p, b)), 0)
   // the middle of the fight: here — near one of those, on past the wither, well off it
   function fightHome (m) {
@@ -1107,7 +1116,7 @@ module.exports = function install (bot) {
   const SUPPLY_FAR = 200
   // the ones we could go to now, nearest first (supplyAfter: { name: until } — just been there, or nothing in it)
   function supplyChests () {
-    return (bot.data.settings.combat?.witherChests || []).map(n => bot.findChestName(n)).filter(Boolean).map(name => ({ name, c: bot.data.chests[name] }))
+    return bot.jobChests('wither').map(name => ({ name, c: bot.data.chests[name] }))
       .filter(({ name, c }) => (c.dim || 'overworld') === bot.state.world.dimension && bot.dist2d(bot.state.me.pos, c) <= SUPPLY_FAR && Date.now() >= (bot.state.supplyAfter?.[name] || 0))
       .sort((a, b) => bot.dist2d(bot.state.me.pos, a.c) - bot.dist2d(bot.state.me.pos, b.c))
   }
@@ -1199,7 +1208,7 @@ module.exports = function install (bot) {
     const need = (id, n, ko) => say(countOf(id) >= n, `${ko} ${countOf(id)}개${countOf(id) >= n ? '' : ` (${n}개 이상이 좋아요)`}`)
     need('arrow', 64, '화살'); need('milk_bucket', smite >= 3 ? 10 : 24, '우유'); need('golden_apple', smite >= 3 ? 10 : 20, '황금 사과')
     const worn = (bot.state.windows.armor || []).filter(it => /^(diamond|netherite)_/.test(it?.name || '')).length; say(worn >= 4, worn >= 4 ? '다이아몬드 이상 갑옷 한 벌' : `다이아몬드 이상 갑옷이 ${worn}칸뿐이에요`)
-    const S = (bot.data.settings.combat?.witherChests || []).map(n => bot.data.chests[bot.findChestName(n)]).filter(c => c && (c.dim || 'overworld') === bot.state.world.dimension); const d = Math.min(...S.map(c => bot.dist2d(me, c)))
+    const S = bot.jobChests('wither').map(n => bot.data.chests[n]).filter(c => (c.dim || 'overworld') === bot.state.world.dimension); const d = Math.min(...S.map(c => bot.dist2d(me, c)))
     say(d >= 60 && d <= 150, !S.length ? `보급 상자가 없어요 (${bot.PREFIX}combat wither chest <상자>)` : `보급 상자까지 ${d.toFixed(0)}블록${d < 60 ? ' (너무 가까워요: 위더가 부숴요)' : d > 150 ? ' (너무 멀어요)' : ''}`)
     const bed = bot.state.respawnAt; const bd = bed && bot.dist2d(me, bed); say(!!bed && bd >= 60 && bd <= SUPPLY_FAR && S.some(c => bot.dist2d(bed, c) <= SUPPLY_FAR), !bed ? '살아날 침대를 몰라요 (침대에서 한 번 자게 해 주세요)' : `살아나는 곳까지 ${bd.toFixed(0)}블록${bd < 60 ? ' (너무 가까워요)' : bd > SUPPLY_FAR ? ' (너무 멀어요)' : S.length && !S.some(c => bot.dist2d(bed, c) <= SUPPLY_FAR) ? ', 상자에서 너무 멀어요' : ''}`)
     if (bot.state.world.dimension === 'overworld' && bot.state.time != null) { const t = ((bot.state.time % 24000) + 24000) % 24000; const left = Math.round((13000 - t) / 1200); const min = smite >= 3 ? 6 : 10; say(left >= min, left >= min ? `밤까지 ${left}분` : `${left > 0 ? `밤까지 ${left}분뿐이에요` : '지금은 밤이에요'}: 아침에 시작하세요`) }
@@ -1796,5 +1805,5 @@ module.exports = function install (bot) {
     })
   }
 
-  return { arrowCount, bowSlot, closeInvScreen, finishOffhand, finishWeaponMove, fireballTick, guardRange, guardTick, hasBow, hasShieldOff, hitEntity, holdWeapon, hopTick, huntOrderText, huntRadius, lull, mobOnUs, onMobGone, onMobHurt, resupplyAfterDeath, shieldTick, skullComing, startHuntOrder, strafeTick, witherReady }
+  return { arrowCount, bowSlot, closeInvScreen, finishOffhand, finishWeaponMove, fireballTick, guardRange, guardTick, hasBow, hasShieldOff, hitEntity, holdWeapon, hopTick, huntOrderText, huntRadius, lull, mobOnUs, offLevel, onMobGone, onMobHurt, resupplyAfterDeath, shieldTick, skullComing, startHuntOrder, strafeTick, witherReady }
 }

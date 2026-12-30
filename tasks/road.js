@@ -29,14 +29,31 @@ module.exports = function install (bot) {
   const isLiquidName = n => /^(flowing_)?(lava|water)$/.test(n || '')
   const isLavaSource = c => { const sid = bot.state.world.stateIdAt(c.x, c.y, c.z); return sid != null && bot.state.world.registry.blockStates[sid]?.states?.liquid_depth?.value === 0 }
   const invCount = test => bot.state.inventory.reduce((n, it) => n + (it && test(it.name) ? it.count : 0), 0)
-  const cobbleCount = () => invCount(n => n === 'cobblestone')
-  const debrisPick = () => { const t = bot.bestToolFor('ancient_debris'); return t && t.canHarvest ? t : null }
+  // what floors and seals are made of: cobblestone; the diamond mine any stone it digs (asked for)
+  const fill = () => {
+    const K = bot.kindOf(workData()); if (!K?.fillLast) return K?.fill || 'cobblestone'
+    return !invCount(n => K.fill.test(n)) && invCount(n => K.fillLast.test(n)) ? K.fillLast : K.fill // (dirt: a cave right under the grass, before any stone was dug)
+  }
+  const fillKo = () => bot.kindOf(workData())?.fillKo || '조약돌'
+  const cobbleCount = () => { const f = fill(); return invCount(n => (f instanceof RegExp ? f.test(n) : n === f)) }
+  const debrisPick = () => { const t = bot.bestToolFor(workData()?.kind === 'diamond' ? 'deepslate_diamond_ore' : 'ancient_debris'); return t && t.canHarvest ? t : null }
   // a diamond/netherite pickaxe with more than 10% left: below that the road swaps it for a fresh one at the
   // supply chest (the worn one goes into the chest) before the 5% stop rule would end the work
   const WORN_SWAP = 0.10
-  const goodPick = () => bot.state.inventory.some(it => it && /^(diamond|netherite)_pickaxe$/.test(it.name) && !(bot.toolLeft(it) <= WORN_SWAP))
+  const goodPick = () => bot.state.inventory.some(it => it && (workData()?.kind === 'diamond' ? /^(iron|diamond|netherite)_pickaxe$/ : /^(diamond|netherite)_pickaxe$/).test(it.name) && !(bot.toolLeft(it) <= WORN_SWAP)) // (diamonds: an iron one will do)
   const swordWorn = () => { const w = bot.bestWeapon(); return !!w && bot.toolLeft(w.it) <= WORN_SWAP }
   const roadHere = () => bot.data.road && bot.data.road.worldKey === bot.shared.worldKey
+  // what this loop works on: the mine (!mine, tasks/mine.js) while that's active in this world, else the road
+  const workData = () => (bot.data.mine?.active && bot.mineHere() ? bot.data.mine : bot.data.road)
+  const workHere = () => !!workData() && workData().worldKey === bot.shared.worldKey
+  const workName = () => (workData()?.kind ? `${bot.kindOf(workData()).ko} 모으기` : '지옥 도로')
+  const workDim = () => bot.kindOf(workData())?.dim || 'nether'
+  const isOre = n => (bot.kindOf(workData())?.ore || /^ancient_debris$/).test(n || '')
+  const isOreItem = n => (bot.kindOf(workData())?.item || /^ancient_debris$/).test(n || '')
+  const oreKo = () => bot.kindOf(workData())?.ko || '고대의 잔해'
+  const floorAt = (D, s) => (D.kind ? bot.floorAt(D, s) : D.y) // (the diamond mine's stairs go down as they go)
+  const workCmd = () => `${bot.PREFIX}${workData()?.kind ? 'mine' : 'road'}`
+  const workChests = () => (workData()?.kind ? bot.mineChests() : bot.jobChests('road'))
   // standing inside this world's road tunnel (finished or not): its 5 wide × 4 high inside, one below for the ground of a
   // slice still only dug out. (A finished road is a closed tube between two portals — the walkable-area check calls
   // that a pit: live, chasing a zombified piglin it pillared 4 cobblestones up inside the finished road.)
@@ -52,7 +69,7 @@ module.exports = function install (bot) {
   const roadCell = (D, s, l, h) => (D.axis === 'x' ? { x: D.sx + s * D.dir, y: h, z: D.lat + l } : { x: D.lat + l, y: h, z: D.sz + s * D.dir })
   // where we stand to work on slice s: the middle of slice s-1 — on its floor (feet at y) once that's there, else on
   // the ground of the dug-out 7×6 one lower (feet at y-1) while we're still only digging
-  const roadStand = (D, s) => { const c = roadCell(D, s - 1, 0, D.y); return s - 1 < D.done || bot.blockInfo(c.x, D.y - 1, c.z)?.solid ? c : { ...c, y: D.y - 1 } } // (walkway placed over bad ground: on it)
+  const roadStand = (D, s) => { const y = floorAt(D, s - 1); const c = roadCell(D, s - 1, 0, y); return s - 1 < D.done || bot.blockInfo(c.x, y - 1, c.z)?.solid ? c : { ...c, y: y - 1 } } // (walkway placed over bad ground: on it)
   // two passes (asked for): first the whole 7×6 dug out to the end (D.dug), then back to the start and the
   // cobblestone ring put in slice by slice (D.done). Where the dug-out ground under the middle is missing we put a
   // cobblestone at floor height (y-1) on the way — one up, so it already is the road's floor later
@@ -85,19 +102,27 @@ module.exports = function install (bot) {
     const R = bot.state.road
     const now = Date.now()
     const skip = k => R?.sealSkip?.get(k) > now
-    const inRegion = c => { for (let ds = -1; ds <= 0; ds++) for (let l = -3; l <= 3; l++) for (let h = D.y - 1; h <= D.y + 4; h++) { const r = roadCell(D, s + ds, l, h); if (r.x === c.x && r.y === c.y && r.z === c.z) return true } return false }
+    const { lo, hi, high } = D.kind ? bot.shapeOf(D) : { lo: -3, hi: 3, high: 4 }; const under = D.kind ? 0 : 1 // (the mine: 5×5; and the holes where it took debris out of the walls)
+    const holes = D.kind ? (R?.holes || []).filter(c => reach(c) <= 6) : []
+    const inRegion = c => { if (holes.some(o => o.x === c.x && o.y === c.y && o.z === c.z)) return true; for (let ds = -1; ds <= 0; ds++) { const y = floorAt(D, s + ds); for (let l = lo; l <= hi; l++) for (let h = y - under; h <= y + high; h++) { const r = roadCell(D, s + ds, l, h); if (r.x === c.x && r.y === c.y && r.z === c.z) return true } } return false }
     const open = c => { const n = nameAt(c); return n != null && (AIRISH.test(n) || isLiquidName(n) || !bot.blockInfo(c.x, c.y, c.z)?.solid) }
-    const touching = []
+    const touching = []; const wet = []
     for (let ds = -1; ds <= 1; ds++) {
-      for (let l = -4; l <= 4; l++) {
-        for (let h = D.y - 2; h <= D.y + 5; h++) {
+      const y = floorAt(D, s + ds)
+      for (let l = lo - 1; l <= hi + 1; l++) {
+        for (let h = y - under - 1; h <= y + high + 1; h++) {
           const c = roadCell(D, s + ds, l, h)
+          if (/^((flowing_)?water|bubble_column)$/.test(nameAt(c) || '') && bot.kindOf(D)?.water) { // (what's running in our own space dries up by itself once it's shut out)
+            if (inRegion(c) ? isLavaSource(c) : bot.FACE_DIRS.some(([dx, dy, dz]) => { const n = { x: c.x + dx, y: c.y + dy, z: c.z + dz }; return inRegion(n) && open(n) })) wet.push(c)
+            continue
+          }
           if (!isLavaName(nameAt(c))) continue
           if (inRegion(c) || bot.FACE_DIRS.some(([dx, dy, dz]) => { const n = { x: c.x + dx, y: c.y + dy, z: c.z + dz }; return inRegion(n) && open(n) })) touching.push(c)
         }
       }
     }
-    if (!touching.length) return null
+    for (const o of holes) for (const [dx, dy, dz] of [[0, 0, 0], ...bot.FACE_DIRS]) { const c = { x: o.x + dx, y: o.y + dy, z: o.z + dz }; if (isLavaName(nameAt(c)) && open(o) && !touching.some(t => t.x === c.x && t.y === c.y && t.z === c.z)) touching.push(c) }
+    if (!touching.length) { const w = wet.filter(c => placeable(c) && !skip(`${c.x},${c.y},${c.z}`)).sort((a, b) => reach(a) - reach(b))[0]; return w ? { ...w, wet: true } : null }
     // the lava they're fed from: walk the connected lava cells (up to 6 steps) looking for sources we can fill
     const queue = touching.map(c => ({ c, d: 0 })); const visited = new Set(touching.map(c => `${c.x},${c.y},${c.z}`))
     const sources = []
@@ -114,7 +139,10 @@ module.exports = function install (bot) {
     const byDist = list => list.sort((a, b) => reach(a) - reach(b))
     const src = byDist(sources)[0]
     if (src) return { ...src, src: true }
-    const fill = byDist(touching.filter(c => placeable(c) && !skip(`${c.x},${c.y},${c.z}`)))[0]
+    // (debris just dug out, lying in lava that ran in from behind: with the source shut that dries up by itself. A block
+    //  put there pushed the item out through the rock, live)
+    const holdsItem = c => D.kind && !isLavaSource(c) && holes.some(o => o.at > now - 8000 && o.x === c.x && o.y === c.y && o.z === c.z)
+    const fill = byDist(touching.filter(c => placeable(c) && !holdsItem(c) && !skip(`${c.x},${c.y},${c.z}`)))[0]
     return fill ? { ...fill, src: isLavaSource(fill) } : null
   }
   // ancient debris we can actually see (not through blocks), around slice s and the one ahead
@@ -124,16 +152,17 @@ module.exports = function install (bot) {
   function debrisInSight (D, s) {
     const lo = Math.max(0, s - 12)
     for (let ds = lo - s; ds <= 1; ds++) {
+      const y = floorAt(D, s + ds)
       for (let l = -5; l <= 5; l++) {
-        for (let h = D.y - 3; h <= D.y + 6; h++) {
+        for (let h = y - 3; h <= y + 6; h++) {
           const c = roadCell(D, s + ds, l, h)
-          if (nameAt(c) !== 'ancient_debris' || !bot.canSeeBlock(c, 12)) continue
+          if (!isOre(nameAt(c)) || !bot.canSeeBlock(c, 12)) continue
           if (reach(c) <= 5.3) return c
           // somewhere in the dug-out part to reach it from
           let best = null
           for (let ps = Math.max(-1, s + ds - 2); ps <= Math.min(s - 1, s + ds + 2); ps++) {
             for (let pl = -3; pl <= 3; pl++) {
-              for (const fy of [D.y - 1, D.y]) {
+              for (const fy of [floorAt(D, ps) - 1, floorAt(D, ps)]) {
                 const st = roadCell(D, ps, pl, fy)
                 if (!standable(st)) continue
                 const d = bot.dist3d({ x: st.x + 0.5, y: st.y + bot.EYE_HEIGHT, z: st.z + 0.5 }, { x: c.x + 0.5, y: c.y + 0.5, z: c.z + 0.5 })
@@ -217,7 +246,7 @@ module.exports = function install (bot) {
   function debrisItemNear (D, s) {
     const R = bot.state.road
     for (const [id, it] of bot.state.droppedItems) {
-      if (it.name !== 'ancient_debris' || (R.gaveUp && R.gaveUp.has(id))) continue
+      if (!isOreItem(it.name) || (R.gaveUp && R.gaveUp.has(id))) continue
       // lying in a slice we haven't dug yet: no way there now — picked up once we've dug that far (live: walked at it
       // for over a minute and gave up)
       const a = Math.floor((D.axis === 'x' ? it.pos.x - D.sx : it.pos.z - D.sz) * D.dir)
@@ -228,7 +257,7 @@ module.exports = function install (bot) {
   }
   // a stack of `name` into the hotbar: true when it's there now
   function toHotbar (name) {
-    const i = bot.state.inventory.findIndex(it => it?.name === name)
+    const i = bot.state.inventory.findIndex(it => it && (name instanceof RegExp ? name.test(it.name) : it.name === name))
     if (i < 0) return false
     if (i < 9) return true
     bot.holdWeapon({ slot: i, it: bot.state.inventory[i] })
@@ -238,7 +267,7 @@ module.exports = function install (bot) {
   const TOOL_RE = /_(pickaxe|axe|shovel|hoe|sword)$|^(shears|bow|crossbow|flint_and_steel|fishing_rod|trident|shield)$/
   function wornOutTool (limit = 0.05) {
     for (const it of [...bot.state.inventory, ...(bot.state.windows.offhand || [])]) {
-      if (!it || !TOOL_RE.test(it.name)) continue
+      if (!it || !TOOL_RE.test(it.name) || (workData()?.kind && /_shovel$/.test(it.name))) continue // (!mine goes on without a shovel)
       const max = bot.state.world.registry.itemsByName[it.name]?.maxDurability
       if (!max) continue
       const left = (max - (Number(bot.nbtVal(bot.itemNbt(it.raw).Damage)) || 0)) / max
@@ -246,17 +275,32 @@ module.exports = function install (bot) {
     }
     return null
   }
-  const roadSay = msg => { bot.log('info', `[지옥 도로] ${msg}`); bot.notify(`지옥 도로: ${msg}`) }
+  // what to throw away when the bag is full: slots. The diamond mine keeps some of its stone to build with; its other ores go
+  // into the supply chest (bagFull), and out too once there's no room for them there
+  const isJunk = n => { const K = bot.kindOf(workData()); return K?.junk ? K.junk.test(n) || !!(bot.state.road?.chestFull && K.extra.test(n)) : ROAD_JUNK.test(n) }
+  function junkSlots () {
+    const f = fill(); let keep = bot.kindOf(workData())?.keep || 0; const out = []
+    bot.state.inventory.forEach((it, i) => {
+      if (i >= 36 || !it || !isJunk(it.name)) return
+      if (keep > 0 && f instanceof RegExp && f.test(it.name)) { keep -= it.count; return }
+      out.push({ slot: i, count: it.count })
+    })
+    return out
+  }
+  const freeSlots = () => bot.state.inventory.slice(0, 36).filter(x => !x).length
+  const extraSlots = () => { const x = bot.kindOf(workData())?.extra; return x ? bot.state.inventory.flatMap((it, i) => (i < 36 && it && x.test(it.name) ? [i] : [])) : [] }
+  const junkKo = () => bot.kindOf(workData())?.junkKo || '지옥 부산물'
+  const roadSay = msg => { bot.log('info', `[${workName()}] ${msg}`); bot.notify(`${workName()}: ${msg}`) }
   // blocks we put down ourselves on the way (lava fills, floors): ours to dig again if they're in the way
   bot.state.myPlaced = new Set()
-  function notePlaced (c) { if (bot.state.myPlaced.size > 5000) bot.state.myPlaced.clear(); bot.state.myPlaced.add(`${c.x},${c.y},${c.z}`) }
+  function notePlaced (c) { if (bot.state.myPlaced.size > 5000) bot.state.myPlaced.clear(); bot.state.myPlaced.add(`${c.x},${c.y},${c.z}`); if (workData()?.kind) bot.noteMinePlaced(c) }
   function roadBusy (R, why) { R.busy = true; R.why = why; R.busySince = Date.now() }
   function roadFree (R) { if (bot.state.road === R) { R.busy = false; R.why = null } }
 
   // ---- the trail: every cell we've stood in while working on the road (nether, this world) ----
   // The path search often finds no way through our own stairs and tunnels (and we then dug a new straight tunnel
   // every trip). So we remember where we've walked and, going to the supply chests or back to work, follow that:
-  // a breadth-first search over the remembered cells (steps of one block across, up or down one).
+  // a breadth-first search over the remembered cells (steps of one block across, up or down one, or a level corner).
   const ROAD_TRAIL_MAX = 30000
   function trailMap () {
     const k = `${bot.shared.worldKey || '?'}:${bot.state.world.dimension}`
@@ -265,8 +309,8 @@ module.exports = function install (bot) {
     return bot.state.trail
   }
   function noteTrail () {
-    if (!bot.state.me.pos || bot.state.dead || bot.state.dimChange || bot.state.world.dimension !== 'nether') return
-    if (!(bot.data.road && bot.data.road.worldKey === bot.shared.worldKey)) return
+    if (!bot.state.me.pos || bot.state.dead || bot.state.dimChange) return
+    if (bot.state.world.dimension === 'nether' ? !roadHere() && !bot.mineHere() : !(workHere() && workData().active && workDim() === bot.state.world.dimension)) return
     const f = bot.state.me.pos; const x = Math.floor(f.x); const y = Math.floor(f.y - bot.EYE_HEIGHT + 0.05); const z = Math.floor(f.z)
     const k = `${x},${y},${z}`
     if (bot.state.lastTrail === k) return
@@ -301,12 +345,16 @@ module.exports = function install (bot) {
           if (!prev.has(n) && T.set.has(n)) { prev.set(n, k); q.push(n) }
         }
       }
+      for (const [dx, dz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) { // (walked across a corner: on the level, both sides of it open)
+        const n = `${c.x + dx},${c.y},${c.z + dz}`
+        if (!prev.has(n) && T.set.has(n) && standable({ ...c, x: c.x + dx }) && standable({ ...c, z: c.z + dz })) { prev.set(n, k); q.push(n) }
+      }
     }
     if (!prev.has(goal)) return null
     const out = []; for (let k = goal; k; k = prev.get(k)) out.unshift(parse(k))
     return out
   }
-  // walk the trail route cell by cell; done(true) when at its end, done(false) when a cell isn't walkable any more
+  // walk the trail route cell by cell; done(true) when at its end, done(false, the next one's index) when a cell isn't walkable any more
   // (a wall went up there: the cell is dropped from the trail)
   function followTrail (route, done) {
     const owner = () => bot.state.road || bot.state.recover; const R = owner()
@@ -315,10 +363,10 @@ module.exports = function install (bot) {
       if (owner() !== R) return
       if (i >= route.length) return done(true)
       const c = route[i++]
-      if (!standable(c)) { trailMap().set.delete(`${c.x},${c.y},${c.z}`); return done(false) }
+      if (!standable(c)) { trailMap().set.delete(`${c.x},${c.y},${c.z}`); return done(false, i) }
       // couldn't get onto it: drop it from the trail so the next try takes another way (live: the same blocked cell
       // made every trip fail and the bot stood by the chests)
-      bot.walkOnto(c, r => { if (r === 'arrived') return next(); bot.log('move', `발자취 (${c.x}, ${c.y}, ${c.z}) 로 못 가서 빼요 (${i}/${route.length}번째, 내 위치 ${bot.fmt(bot.toFeet(bot.state.me.pos))})`); trailMap().set.delete(`${c.x},${c.y},${c.z}`); done(false) }, { quick: true })
+      bot.walkOnto(c, r => { if (r === 'arrived') return next(); bot.log('move', `발자취 (${c.x}, ${c.y}, ${c.z}) 로 못 가서 빼요 (${i}/${route.length}번째, 내 위치 ${bot.fmt(bot.toFeet(bot.state.me.pos))})`); trailMap().set.delete(`${c.x},${c.y},${c.z}`); done(false, i) }, { quick: true })
     }
     bot.log('move', `발자취를 따라가요 (${route.length}칸)`)
     next()
@@ -327,13 +375,17 @@ module.exports = function install (bot) {
   // ---- getting somewhere: a path if there is one, else dig our own 1×2 way there (with a floor) ----
   // done('ok' | reason)
   // noWalk: dig our own way from the start (there's no path to a cell inside the ground)
+  // direct: our trail only when it isn't much longer than the straight way
   // keepOn: called before each step, false stops it (quietly)
-  function digWalkTo (to, done, { maxSteps = 400, noWalk = false, keepOn = null } = {}) {
+  function digWalkTo (to, done, { maxSteps = 400, noWalk = false, keepOn = null, direct = false } = {}) {
     // whoever asked (the road's work, or going back for our things after a death): stop when that's over
     const owner = () => bot.state.road || bot.state.recover
     const R = owner()
+    if (workHere() && workData().active && workData().kind) { const f = bot.feetCell(); maxSteps = 200 + 4 * (Math.abs(to.x - f.x) + Math.abs(to.y - f.y) + Math.abs(to.z - f.z)) } // (the mine may be far off; blocked, it doesn't go round for ever)
     let steps = 0; let tried = noWalk; let trailTried = noWalk
     const visited = new Set() // cells we stood in (detours don't go back and forth)
+    let trailGaps = 0
+    let again = 0 // steps back onto cells we'd been on (mining: hemmed in by things we don't break)
     let lastDir = null // the way the last step went (stairs keep going straight)
     const floorFails = new Map() // floor blocks the server refused, by cell
     const step = () => {
@@ -342,20 +394,32 @@ module.exports = function install (bot) {
       const cx = Math.floor(f.x); const cz = Math.floor(f.z)
       if (cx === to.x && cz === to.z && fy === to.y) return bot.walkOnto(to, () => done('ok'))
       if (cx === to.x && cz === to.z && fy < to.y && !bot.blockInfo(to.x, to.y - 1, to.z)?.solid) { // in the hole where the floor should be: pillar up
-        if (!toHotbar('cobblestone')) return setTimeout(step, 400)
-        return bot.placeUnderFeet(r => setTimeout(r === 'ok' ? step : () => done(`블록을 쌓지 못했어요 (${r})`), 300), { block: 'cobblestone' })
+        if (!toHotbar(fill())) return cobbleCount() ? setTimeout(step, 400) : done(`놓을 ${bot.withI(fillKo())} 없어요`)
+        return bot.placeUnderFeet(r => setTimeout(r === 'ok' ? step : () => done(`블록을 쌓지 못했어요 (${r})`), 300), { block: fill() })
       }
-      if (!tried && !trailTried && bot.state.world.dimension === 'nether') { // our own trail first (stairs and tunnels we've dug)
+      if (!tried && !trailTried && (bot.state.world.dimension === 'nether' || bot.state.world.dimension === workDim())) { // our own trail first (stairs and tunnels we've dug)
         trailTried = true
         const route = trailRoute(to)
-        if (route && route.length > 3) return followTrail(route, () => setTimeout(step, 100))
+        if (route && route.length > 3 && !(direct && route.length > 20 + 2 * (Math.abs(to.x - cx) + Math.abs(to.z - cz)))) {
+          // (the mine: where a cell of it is blocked now, dig on to the next one we can stand in and follow the rest. Live: it
+          // left the trail for good at a gravel slope and dug straight to the outside of the wall the portal stands behind)
+          const follow = cells => followTrail(cells, (ok, at) => (ok || !workData()?.kind ? setTimeout(step, 100) : over(cells, at)))
+          const over = (cells, at) => { // to the first cell from there on that we can get to
+            const k = ++trailGaps > 20 ? -1 : cells.findIndex((c, n) => n >= at && standable(c))
+            if (k < 0) return setTimeout(step, 100)
+            digWalkTo(cells[k], r => (r === 'ok' ? follow(cells.slice(k)) : over(cells, k + 1)), { noWalk: true, keepOn })
+          }
+          return follow(route)
+        }
       }
       // in the nether, for the road: no path search across the terrain (live: it led up to the lava sea at y32, where
       // the bot burned) — our own trail above, else dig our own way at the road's level
-      if (!tried && bot.state.world.dimension === 'nether' && bot.data.road && bot.data.road.worldKey === bot.shared.worldKey) tried = true
+      if (!tried && bot.state.world.dimension === 'nether' && workHere()) tried = true
+      // (nor from down in the diamond mine: live, fallen two blocks off the stairs into a cave it set off on a 150 block way round)
+      if (!tried && workHere() && workData().active && workData().kind && bot.inTunnels()) tried = true
       if (!tried) { // try walking first
         tried = true
-        return bot.startGoto({ x: to.x + 0.5, y: to.y, z: to.z + 0.5 }, { silent: true, task: true, yTol: 0.5, timeoutSec: Math.max(30, Math.ceil(bot.dist3d(f, to) * 1.5)), onDone: r => { if (owner() !== R) return; if (r === 'arrived') bot.walkOnto(to, () => setTimeout(step, 200)); else step() } })
+        return bot.startGoto({ x: to.x + 0.5, y: to.y, z: to.z + 0.5 }, { silent: true, task: true, yTol: 0.5, timeoutSec: Math.max(30, Math.ceil(bot.dist3d(f, to) * 1.5)), onDone: r => { if (owner() !== R) return; if (r === 'arrived') bot.walkOnto(to, () => setTimeout(step, 200)); else if (bot.kindOf(workData())?.stairs && workData().active && bot.aboveMine()) done('걸어갈 길이 없어요'); else step() } })
       }
       if (steps++ >= maxSteps) return done('너무 멀어요')
       const dx = to.x - cx; const dz = to.z - cz
@@ -368,8 +432,8 @@ module.exports = function install (bot) {
         if (dy > 0) {
           const head = { x: cx, y: fy + 2, z: cz }
           if (!AIRISH.test(nameAt(head) || 'air')) return bot.digBlock(head, () => setTimeout(step, 150))
-          if (!toHotbar('cobblestone')) return setTimeout(step, 400)
-          return bot.placeUnderFeet(r => setTimeout(r === 'ok' ? step : () => done(`블록을 쌓지 못했어요 (${r})`), 300), { block: 'cobblestone' })
+          if (!toHotbar(fill())) return cobbleCount() ? setTimeout(step, 400) : done(`놓을 ${bot.withI(fillKo())} 없어요`)
+          return bot.placeUnderFeet(r => setTimeout(r === 'ok' ? step : () => done(`블록을 쌓지 못했어요 (${r})`), 300), { block: fill() })
         }
       }
       // the step: along the longer way first, else the other way, else sideways around what's in the way (we only
@@ -378,8 +442,9 @@ module.exports = function install (bot) {
       const cellsFor = n => { const c = [{ ...n, y: ny }, { ...n, y: ny + 1 }]; if (dy > 0) c.push({ x: cx, y: fy + 2, z: cz }); if (dy < 0) c.push({ ...n, y: ny + 2 }); return c }
       // (inside our own road's 7×6, the stand before it included, everything gets dug anyway: not "built" for us —
       //  live: our own lava-fill cobblestone on the start cell kept the bot walking round it for 400 steps)
-      const inOwnRoad = c => { const D = bot.data.road; if (!D || !roadHere()) return false; const a = (D.axis === 'x' ? c.x - D.sx : c.z - D.sz) * D.dir; const l = (D.axis === 'x' ? c.z : c.x) - D.lat; if (a === D.done - 1) return Math.abs(l) <= 2 && c.y >= D.y && c.y <= D.y + 3; if (c.y === D.y - 1 && nameAt(c) === 'cobblestone') return false /* the walkway floor stays */; return a >= D.done && a < D.len && Math.abs(l) <= 3 && c.y >= D.y - 1 && c.y <= D.y + 4 } // (the finished part's walls stay)
-      const builtIn = c => { const nm = nameAt(c); return !!nm && !AIRISH.test(nm) && !isLiquidName(nm) && !bot.state.myPlaced.has(`${c.x},${c.y},${c.z}`) && !inOwnRoad(c) && (nm === 'cobblestone' || !(bot.NATURAL.test(nm) || ROAD_JUNK.test(nm) || /^(ancient_debris|glowstone|\w+_nylium|\w+_wart_block|shroomlight)$/.test(nm))) }
+      const inOwnRoad = c => { const D = workData(); if (!D || D.kind || !workHere()) return false; const a = (D.axis === 'x' ? c.x - D.sx : c.z - D.sz) * D.dir; const l = (D.axis === 'x' ? c.z : c.x) - D.lat; if (a === D.done - 1) return Math.abs(l) <= 2 && c.y >= D.y && c.y <= D.y + 3; if (c.y === D.y - 1 && nameAt(c) === 'cobblestone') return false /* the walkway floor stays */; return a >= D.done && a < D.len && Math.abs(l) <= 3 && c.y >= D.y - 1 && c.y <= D.y + 4 } // (the finished part's walls stay)
+      const mining = workHere() && workData().active && workData().kind // (!mine: only what tasks/mine.js allows)
+      const builtIn = c => { const nm = nameAt(c); if (mining) return !!nm && !AIRISH.test(nm) && !isLiquidName(nm) && !bot.mayMine(c); return !!nm && !AIRISH.test(nm) && !isLiquidName(nm) && !bot.state.myPlaced.has(`${c.x},${c.y},${c.z}`) && !inOwnRoad(c) && (nm === 'cobblestone' || !(bot.NATURAL.test(nm) || ROAD_JUNK.test(nm) || /^(ancient_debris|glowstone|\w+_nylium|\w+_wart_block|shroomlight)$/.test(nm))) }
       const sx = Math.sign(dx); const sz = Math.sign(dz)
       const down = !dx && !dz // right above (or below) the target: a stair step beside it
       const major = down ? [1, 0] : Math.abs(dx) >= Math.abs(dz) ? [sx, 0] : [0, sz]
@@ -396,12 +461,13 @@ module.exports = function install (bot) {
       // no stair step anywhere (e.g. right under the bedrock roof, no room to step down): one level step sideways first
       if (!n && dy) { const keep = { dy, ny }; dy = 0; ny = fy; n = options.find(o => !cellsFor(o).some(builtIn)); if (!n) { dy = keep.dy; ny = keep.ny } }
       if (!n) { const b = cellsFor(options[0]).find(builtIn); return done(`가는 길에 ${bot.withI(bot.itemLabel(nameAt(b)))} 막고 있어요 (${b.x}, ${b.y}, ${b.z})`) }
+      if (mining && visited.has(`${n.x},${ny},${n.z}`) && ++again > 10) return done('부수면 안 되는 블록에 둘러싸여 있어요')
       const clear = cellsFor(n)
       lastDir = [n.x - cx, n.z - cz]
       for (const c of [...clear, { ...n, y: ny - 1 }]) { // lava where we'd open up: fill it first
         for (const [ax, ay, az] of [[0, 0, 0], ...bot.FACE_DIRS]) {
           const l = { x: c.x + ax, y: c.y + ay, z: c.z + az }
-          if (isLavaName(nameAt(l)) && placeable(l)) { if (!bot.placeableSlot() && !toHotbar('cobblestone')) return setTimeout(step, 400); return bot.placeAt(l, r => { if (r === 'ok') notePlaced(l); setTimeout(step, 200) }) } // (lava: any block we hold)
+          if (isLavaName(nameAt(l)) && placeable(l)) { if (!bot.placeableSlot() && !toHotbar(fill())) return setTimeout(step, 400); return bot.placeAt(l, r => { if (r === 'ok') notePlaced(l); setTimeout(step, 200) }) } // (lava: any block we hold)
         }
       }
       const solid = clear.find(c => { const nm = nameAt(c); return nm && !AIRISH.test(nm) && !isLiquidName(nm) })
@@ -423,8 +489,8 @@ module.exports = function install (bot) {
       const helper = { x: cx, y: fy - 2, z: cz }
       if (dy < 0 && !bot.blockInfo(floor.x, floor.y, floor.z)?.solid && !placeable(floor) && bot.blockInfo(cx, fy - 1, cz)?.solid &&
           !bot.blockInfo(helper.x, helper.y, helper.z)?.solid && placeable(helper)) {
-        if (!toHotbar('cobblestone')) return setTimeout(step, 400)
-        return bot.placeAt(helper, r => { if (r === 'ok') notePlaced(helper); setTimeout(r === 'ok' ? step : () => done(`계단 블록을 못 놓았어요 (${r})`), 200) }, { block: 'cobblestone' })
+        if (!toHotbar(fill())) return cobbleCount() ? setTimeout(step, 400) : done(`놓을 ${bot.withI(fillKo())} 없어요`)
+        return bot.placeAt(helper, r => { if (r === 'ok') notePlaced(helper); setTimeout(r === 'ok' ? step : () => done(`계단 블록을 못 놓았어요 (${r})`), 200) }, { block: fill() })
       }
       // still nowhere to attach it: bridge across at our own level and go down further on
       if (dy < 0 && !bot.blockInfo(floor.x, floor.y, floor.z)?.solid && !placeable(floor)) {
@@ -434,7 +500,14 @@ module.exports = function install (bot) {
         if (solid2) return bot.digBlock(solid2, r => setTimeout(r === 'ok' || r === '비어 있어요' ? step : () => done(`길을 못 팠어요 (${r})`), 150))
       }
       if (!bot.blockInfo(floor.x, floor.y, floor.z)?.solid) {
-        if (!toHotbar('cobblestone')) return setTimeout(step, 400)
+        // the mine, with nothing left to lay (back for our things after a death; live: a creeper's hole one block deep in
+        // the stairs, and everything was given up): down into it, if it's a fall that doesn't hurt
+        if (mining && dy <= 0 && !cobbleCount()) {
+          const at = d => ({ x: n.x, y: floor.y - d, z: n.z }); const open = d => AIRISH.test(nameAt(at(d)) || '')
+          const d = open(0) && (bot.blockInfo(n.x, floor.y - 1, n.z)?.solid ? 1 : open(1) && fy - ny < 1 && bot.blockInfo(n.x, floor.y - 2, n.z)?.solid ? 2 : 0)
+          if (d && !hurtFloor(at(d))) return bot.walkOnto({ ...n, y: ny - d }, r => setTimeout(r === 'arrived' ? step : () => done(`구멍 아래로 못 내려갔어요 (${r})`), 200), { quick: true })
+        }
+        if (!toHotbar(fill())) return cobbleCount() ? setTimeout(step, 400) : done(`놓을 ${bot.withI(fillKo())} 없어요`)
         return bot.placeAt(floor, r => {
           if (r === 'ok') { notePlaced(floor); return setTimeout(step, 200) }
           // refused (live: the server still had us partly in that cell): stand in the middle of ours and try once more,
@@ -445,7 +518,7 @@ module.exports = function install (bot) {
           if (floorFails.get(fk) > 4) return done(`발판을 못 놓았어요 (${r})`)
           visited.add(`${n.x},${ny},${n.z}`)
           setTimeout(step, 200)
-        }, { block: 'cobblestone' })
+        }, { block: fill() })
       }
       // straight on to the next step, no stopping at every block (asked for: moving to a place should be quick)
       bot.walkOnto({ ...n, y: ny }, r => (r === 'arrived' ? step() : setTimeout(() => done(`한 칸 앞 (${n.x}, ${ny}, ${n.z}) 으로 못 갔어요`), 200)), { quick: true })
@@ -462,27 +535,34 @@ module.exports = function install (bot) {
   }
   function roadNeeds () {
     const need = []
-    if (cobbleCount() < ROAD_MIN_COBBLE) need.push('cobblestone')
+    const R = bot.state.road
+    if (bot.kindOf(workData())?.keep ? R?.wantFill && cobbleCount() < 8 : cobbleCount() < ROAD_MIN_COBBLE) need.push('cobblestone')
+    else if (R) R.wantFill = false
+    if (R?.bagFull && freeSlots() <= 2) need.push('space')
     if (!goodPick()) need.push('diamond_pickaxe')
     if (bot.foodCount() < 2) need.push('food')
     if (swordWorn() || (bot.combatOn() && !(bot.bestWeapon()?.tier >= 4))) need.push('diamond_sword') // (unarmed it only runs: died again and again to magma cubes)
     if (armorGaps().length >= 2) need.push('armor')
     return need
   }
-  const NEED_KO = { cobblestone: '조약돌', diamond_pickaxe: '다이아몬드(이상) 곡괭이', food: '음식', diamond_sword: '다이아몬드(이상) 검', armor: '철 이상 방어구' }
+  const NEED_KO = { cobblestone: '조약돌', diamond_pickaxe: '다이아몬드(이상) 곡괭이', food: '음식', diamond_sword: '다이아몬드(이상) 검', armor: '철 이상 방어구', space: '가방 빈칸' }
   // what to take out of the road's chests: fill up, not just the minimum
   function roadTakeList () {
     const take = {}
-    const freeSlots = bot.state.inventory.slice(0, 36).filter(x => !x).length + Math.floor(cobbleCount() / 64)
-    take.cobblestone = Math.max(64, Math.min(64 * 12, (freeSlots - 6) * 64)) // (12 stacks a trip: the bots share the chests)
+    const free = freeSlots() + Math.floor(cobbleCount() / 64)
+    if (!bot.kindOf(workData())?.keep) take.cobblestone = Math.max(64, Math.min(64 * 12, (free - 6) * 64)) // (12 stacks a trip: the bots share the chests)
+    else if (cobbleCount() < 30) take.cobblestone = 64
     if (!goodPick()) take._pickaxe = 1
     if (bot.foodCount() < 16) for (const f of ['cooked_beef', 'cooked_porkchop', 'golden_carrot', 'cooked_mutton', 'cooked_chicken', 'bread', 'baked_potato', 'cooked_salmon', 'cooked_cod']) take[f] = 16
     if (!(bot.bestWeapon()?.tier >= 4) || swordWorn()) take._sword = 1
+    if (workData()?.kind && !bot.state.inventory.some(it => it && /_shovel$/.test(it.name))) take._shovel = 1 // (if there is one: a gravel pit by hand is a second a block)
     // one per missing piece, whichever iron-or-better one the chest has (live: one key per material took three
     // helmets per bot and the chest's armor ran out at once)
     for (const piece of armorGaps()) take['_' + piece] = 1
     return take
   }
+  // an empty armour slot we carry a piece for
+  const armorToPutOn = () => bot.data.settings.autoArmor !== false && !!bot.state.windows?.armor && [0, 1, 2, 3].some(s => !bot.state.windows.armor[s] && bot.state.inventory.some(it => it && bot.armorScore(it)?.slot === s && bot.armorScore(it).score > 0))
   // the road's supply trip as a Brain job (docs/statemachine-plan.md, step 6), chest after chest of the list until
   // nothing is missing: travel (other dimension: the trip there on top of this job) → walk (next to the chest, our
   // own stairs if need be) → chest (the chest job on top) → pause → the next one. The jobs on top hand back in
@@ -497,12 +577,13 @@ module.exports = function install (bot) {
         travel: {}, // (resume moves on)
         walk: { enter: () => this.walk() }, // (the walk's callback moves on)
         chest: { enter: () => this.open() }, // (resume moves on)
-        pause: { tick: () => (this.ph.in() >= 500 ? 'next' : undefined) }
+        // (the armour just taken out goes on first, a piece at a time: live, it set off with one piece on and died in it)
+        pause: { tick: () => (this.ph.in() >= (armorToPutOn() ? 15000 : 500) ? 'next' : undefined) }
       }, 'next', { log: msg => bot.log('brain', `보급 단계: ${msg}`) })
     }
 
     tick () {
-      if (bot.state.road !== this.R) return { result: 'failed', why: '지옥 도로가 멈췄어요' }
+      if (bot.state.road !== this.R) return { result: 'failed', why: `${workName()} 작업이 멈췄어요` }
       if (this.result) return this.result
       if (!bot.state.dead) this.ph.tick()
       return this.result || 'running'
@@ -512,10 +593,10 @@ module.exports = function install (bot) {
       if (this.i >= this.names.length || !roadNeeds().length) return this.finish()
       const name = this.cur = this.names[this.i++]
       const c = this.c = bot.data.chests[name]
-      if (!c) { bot.log('warn', `[지옥 도로] 상자 보급 실패: '${name}' 상자가 없어요`); return 'pause' }
+      if (!c) { bot.log('warn', `[${workName()}] 상자 보급 실패: '${name}' 상자가 없어요`); return 'pause' }
       const r = bot.travelDim(c.dim || 'overworld', null, { parent: this })
       if (r === null) return 'travel'
-      if (r !== 'ok') { bot.log('warn', `[지옥 도로] 상자 보급 실패: ${r}`); return 'pause' }
+      if (r !== 'ok') { bot.log('warn', `[${workName()}] 상자 보급 실패: ${r}`); return 'pause' }
       return 'walk'
     }
 
@@ -523,7 +604,7 @@ module.exports = function install (bot) {
       if (!child || this.result) return
       if (child.job instanceof bot.TravelJob && this.ph.name === 'travel') {
         if (child.result === 'done') return this.ph.go('walk')
-        bot.log('warn', `[지옥 도로] 상자 보급 실패: ${child.why || child.result}`); return this.ph.go('pause')
+        bot.log('warn', `[${workName()}] 상자 보급 실패: ${child.why || child.result}`); return this.ph.go('pause')
       }
       if (child.job instanceof bot.ChestJob && this.ph.name === 'chest') this.ph.go('pause') // (its report is in the log)
     }
@@ -542,33 +623,35 @@ module.exports = function install (bot) {
       const take = roadTakeList()
       const putSlots = [] // nearly broken pickaxes/swords go into the chest
       bot.state.inventory.forEach((it, i) => { if (i < 36 && it && /_(pickaxe|sword|axe|shovel)$/.test(it.name) && bot.toolLeft(it) <= WORN_SWAP) putSlots.push(i) })
-      bot.log('info', `[지옥 도로] '${name}' 상자에서 보급: ${Object.entries(take).map(([k, v]) => `${k} ${v}`).join(', ')}`)
-      bot.startChestJob({ name, pos: { x: c.x, y: c.y, z: c.z }, c: { ...c, put: [], putSlots, take }, reply: msg => bot.log('info', `[지옥 도로] ${msg}`) }, { parent: this })
+      putSlots.push(...extraSlots()) // (the coal, iron … the diamond mine came by)
+      bot.log('info', `[${workName()}] '${name}' 상자에서 보급: ${Object.entries(take).map(([k, v]) => `${k} ${v}`).join(', ')}`)
+      bot.startChestJob({ name, pos: { x: c.x, y: c.y, z: c.z }, c: { ...c, put: [], putSlots, take }, reply: msg => bot.log('info', `[${workName()}] ${msg}`) }, { parent: this })
     }
 
     finish () {
       const R = this.R
       this.result = 'done'
       bot.brain.end(this, 'done') // first: waiting for a refill may walk to the chest (a job of its own)
+      if (R.bagFull) { R.bagFull = false; if (freeSlots() <= 2) R.chestFull = true }
       const still = roadNeeds()
       if (still.length) return roadMissing(R, still)
-      roadSay(`보급 끝: 조약돌 ${cobbleCount()}개${debrisPick() ? `, ${bot.itemLabel(debrisPick().it.name)}` : ''}, 음식 ${bot.foodCount()}개. 작업하러 돌아가요`)
+      roadSay(`보급 끝: ${fillKo()} ${cobbleCount()}개${debrisPick() ? `, ${bot.itemLabel(debrisPick().it.name)}` : ''}, 음식 ${bot.foodCount()}개. 작업하러 돌아가요`)
       roadFree(R)
     }
 
     status () { return this.cur ? `'${this.cur}' 상자로 보급하러 가는 중 (${this.i}/${this.names.length})` : '보급하러 가는 중' }
   }
   function roadResupply (R, D) {
-    const names = (bot.data.roadChests || []).filter(n => bot.data.chests[n])
+    const names = workChests()
     const need = roadNeeds()
     // (live: handed what it needed while it waited, it then asked for "" and waited on)
-    if (!need.length) { bot.log('info', '[지옥 도로] 모자란 게 없어요. 작업하러 돌아가요'); return roadFree(R) }
-    if (!names.length) return roadMissing(R, need, `보급 상자가 정해지지 않았어요 (${bot.PREFIX}road chest <상자 이름>)`)
+    if (!need.length) { bot.log('info', `[${workName()}] 모자란 게 없어요. 작업하러 돌아가요`); return roadFree(R) }
+    if (!names.length) return roadMissing(R, need, `보급 상자가 정해지지 않았어요 (${workCmd()} chest <상자 이름>)`)
+    if (D.kind && bot.leaveMine(R, D, () => roadResupply(R, D))) return // (out of the tunnels first)
     roadBusy(R, 'supply')
     // a full inventory can't take anything out: the nether junk goes first, right here (live: "inventory full", no
     // pickaxe taken, the bot waited for one forever)
-    const junk = []
-    bot.state.inventory.forEach((it, i) => { if (i < 36 && it && ROAD_JUNK.test(it.name)) junk.push({ slot: i, count: it.count }) })
+    const junk = junkSlots()
     if (junk.length && bot.state.inventory.slice(0, 36).filter(x => !x).length <= 3 && !R.supplyDropped) {
       R.supplyDropped = true
       // dropped where we stand it was picked straight back up (live: 653 dropped and picked up again every minute):
@@ -577,13 +660,14 @@ module.exports = function install (bot) {
       const f = bot.toFeet(bot.state.me.pos); const fx = Math.floor(f.x); const fy = Math.floor(f.y + 0.05); const fz = Math.floor(f.z)
       let spot = null
       for (let r = 6; r <= 8 && !spot; r++) for (const [dx, dz] of [[r, 0], [-r, 0], [0, r], [0, -r], [r, r], [-r, r], [r, -r], [-r, -r]]) {
+        if (D.kind && bot.onOurWay({ x: fx + dx, z: fz + dz })) continue
         for (const dy of [0, -1, 1, -2, 2]) { if (pf.floorAt(fx + dx, fy + dy, fz + dz) != null) { spot = { x: fx + dx, y: fy + dy, z: fz + dz }; break } }
         if (spot) break
       }
       const drop = () => {
         if (bot.state.invScreen == null) bot.client.queue('interact', { action_id: 'open_inventory', target_entity_id: BigInt(bot.state.me.runtimeId), has_position: false })
-        const list = []; bot.state.inventory.forEach((it, i) => { if (i < 36 && it && ROAD_JUNK.test(it.name)) list.push({ slot: i, count: it.count }) })
-        setTimeout(() => bot.dropSlots(list, '지옥 부산물', msg => { bot.log('info', `[지옥 도로] ${msg}`); bot.closeInvScreen(); setTimeout(() => roadFree(R), 300) }), 300)
+        const list = junkSlots()
+        setTimeout(() => bot.dropSlots(list, junkKo(), msg => { bot.log('info', `[${workName()}] ${msg}`); bot.closeInvScreen(); setTimeout(() => roadFree(R), 300) }), 300)
       }
       if (!spot) { drop(); return }
       return bot.startGoto({ x: spot.x + 0.5, y: spot.y, z: spot.z + 0.5 }, { silent: true, task: true, yTol: 2, timeoutSec: 20, onDone: () => { if (bot.state.road === R) drop() } })
@@ -602,10 +686,10 @@ module.exports = function install (bot) {
     const now = Date.now()
     if (!R.askedAt || now - R.askedAt >= 15 * 60000 || R.askedWhat !== list) {
       R.askedAt = now; R.askedWhat = list
-      bot.say(`지옥 도로를 계속하려면 ${bot.withI(list)} 필요한데 ${why || '인벤토리에도 보급 상자에도 없어요'}. 보급 상자 앞에서 기다리다가 채워지면 바로 가져갈게요`)
+      bot.say(`${bot.withEul(workName())} 계속하려면 ${bot.withI(list)} 필요한데 ${why || '인벤토리에도 보급 상자에도 없어요'}. 보급 상자 앞에서 기다리다가 채워지면 바로 가져갈게요`)
     }
     R.busy = false; R.waitUntil = now + 60000; R.waitWhy = 'supply'
-    const c = bot.data.chests[(bot.data.roadChests || []).find(n => bot.data.chests[n])]
+    const c = bot.data.chests[workChests()[0]]
     if (!c) return
     const near = (c.dim || 'overworld') === bot.state.world.dimension && bot.dist3d(bot.state.me.pos, { x: c.x + 0.5, y: c.y + 0.5, z: c.z + 0.5 }) < 6
     if (near) return
@@ -615,7 +699,7 @@ module.exports = function install (bot) {
   // at the chest's side (its dimension reached): wait right in front of it
   function waitAtChest (R, c) {
     const cell = bot.chestStandCell({ x: c.x, y: c.y, z: c.z })
-    bot.startGoto(cell ? { x: cell.x, y: cell.y, z: cell.z } : { x: c.x + 0.5, z: c.z + 0.5 }, { silent: true, task: true, yTol: 2, timeoutSec: 1800, onDone: () => { if (bot.state.road === R) { roadFree(R); bot.log('info', '[지옥 도로] 보급 상자 앞에서 기다려요') } } })
+    bot.startGoto(cell ? { x: cell.x, y: cell.y, z: cell.z } : { x: c.x + 0.5, z: c.z + 0.5 }, { silent: true, task: true, yTol: 2, timeoutSec: 1800, onDone: () => { if (bot.state.road === R) { roadFree(R); bot.log('info', `[${workName()}] 보급 상자 앞에서 기다려요`) } } })
   }
   // a trip to another dimension for the road, as a job on top of it (docs/statemachine-plan.md: the road hears
   // how it went in RoadJob.resume, like any job that starts another): kind 'toNether' | 'home' | 'toChest'
@@ -629,13 +713,13 @@ module.exports = function install (bot) {
     if (bot.state.road !== R) return
     if (kind === 'toChest') return r === 'ok' ? waitAtChest(R, extra.c) : roadFree(R)
     roadFree(R) // toNether
-    if (r !== 'ok') { roadSay(`지옥으로 못 가요: ${r}. 5분 뒤에 다시 해볼게요`); R.waitUntil = Date.now() + 5 * 60000 }
+    if (r !== 'ok') { roadSay(`${workDim() === 'nether' ? '지옥으로' : '오버월드로'} 못 가요: ${r}. 5분 뒤에 다시 해볼게요`); R.waitUntil = Date.now() + 5 * 60000 }
   }
 
   // ---- the work loop ----
   function hostileClose (r) {
     const f = bot.toFeet(bot.state.me.pos)
-    for (const m of bot.state.mobs.values()) if (bot.HOSTILE_IDS.includes(bot.shortName(m.type)) && !m.named && bot.dist3d(m.pos, f) < r && bot.canSeeMob(m)) return m
+    for (const m of bot.state.mobs.values()) if (bot.HOSTILE_IDS.includes(bot.shortName(m.type)) && !m.named && bot.dist3d(m.pos, f) < r && !bot.offLevel(m) && bot.canSeeMob(m)) return m
     return null
   }
   // lava right under our feet or beside them (feet/head level, and the cells below those): put a block into the lava
@@ -647,7 +731,8 @@ module.exports = function install (bot) {
     for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (const dy of [-1, 0, 1]) cells.push({ x: x + dx, y: fy + dy, z: z + dz })
     const lava = cells.find(c => isLavaName(nameAt(c)) && placeable(c) && !(R.sealSkip?.get(`${c.x},${c.y},${c.z}`) > Date.now()))
     if (!lava) return false
-    if (!bot.placeableSlot() && !toHotbar('cobblestone') && !toHotbar('netherrack')) return true
+    if (workData()?.kind && cobbleCount() && !toHotbar(fill())) return true
+    if (!bot.placeableSlot() && !toHotbar(fill()) && !toHotbar('netherrack')) return true
     // (a walk in progress just pauses: placing comes before walking in the tick, and it re-plans afterwards)
     bot.state.holdUntil = Date.now() + 1500; bot.state.nav = null
     if (!R.lavaSaidAt || Date.now() - R.lavaSaidAt > 30000) { R.lavaSaidAt = Date.now(); roadSay(`${lava.y < fy ? '발밑' : '바로 옆'}에 용암이 있어서 블록으로 막아요 (${lava.x}, ${lava.y}, ${lava.z})`) }
@@ -656,38 +741,42 @@ module.exports = function install (bot) {
       const k = `${lava.x},${lava.y},${lava.z}`
       R.sealFails = R.sealFails || new Map(); R.sealFails.set(k, (R.sealFails.get(k) || 0) + 1)
       if (R.sealFails.get(k) >= 2) { R.sealSkip = R.sealSkip || new Map(); R.sealSkip.set(k, Date.now() + 30000); R.sealFails.delete(k) }
-    }, bot.placeableSlot('cobblestone') ? { block: 'cobblestone' } : {})
+    }, { quick: true, ...(bot.placeableSlot(fill()) ? { block: fill() } : {}) })
     return true
   }
   // how long the last slices must stay whole after the last cobblestone before the road counts as finished
   const ROAD_END_SETTLE_MS = 15000
+  // back along what's dug: straight, but up or down the diamond mine's stairs step by step
+  // (far from it, e.g. hurt on the way down to the mine: our own way too. Live: a creeper had blown a hole in the stairs, the
+  // path search found no way and it wandered off upwards)
+  function backTo (D, cell, done) { if (D.slope || (D.kind && bot.dist3d(bot.feetCell(), cell) > 12)) digWalkTo(cell, r => done(r === 'ok' ? 'arrived' : r)); else bot.walkOnto(cell, done) }
   function roadTick () {
-    if (!bot.state.road && roadHere() && bot.data.road.active && bot.state.spawned && !bot.state.dead) startRoadRuntime()
-    if (bot.state.pf) bot.state.pf.maxDrop = bot.data.road?.active && roadHere() ? 1.25 : undefined // (also while getting our things back)
+    if (!bot.state.road && workHere() && workData().active && bot.state.spawned && !bot.state.dead) startRoadRuntime()
+    if (bot.state.pf) bot.state.pf.maxDrop = workData()?.active && workHere() ? 1.25 : undefined // (also while getting our things back)
     const R = bot.state.road
     if (!R || bot.state.dead || bot.state.dimChange || !bot.state.me.pos) return
-    const D = bot.data.road
-    if (!roadHere() || !D.active) { bot.state.road = null; return }
+    const D = workData()
+    if (!workHere() || !D.active) { bot.state.road = null; return }
     // walking for the road: never drop down further than we can climb back up (asked for: the way down must also be
     // a way back up — the bots had jumped down ledges they could never climb again)
     if (bot.state.pf) bot.state.pf.maxDrop = 1.25
-    if (bot.state.world.dimension === 'nether' && lavaGuard(R)) return
+    if (bot.state.world.dimension === workDim() && lavaGuard(R)) return
     const now = Date.now()
     // low on health (magma cubes come in swarms when they split): back off 6 blocks into what's already dug, eat
     // there and wait for the health to come back, then carry on (asked for: it fought on until it died)
     const hp = bot.state.me.health
-    if (hp != null && hp <= 8 && !R.retreat && bot.state.world.dimension === 'nether') {
-      const ph = roadPhase(D); const cur = ph === 'dig' ? D.dug : D.done
+    if (hp != null && hp <= 8 && !R.retreat && bot.state.world.dimension === workDim() && !D.approach) {
+      const cur = !D.kind && roadPhase(D) === 'dig' ? D.dug : D.done
       if (cur > 3) {
         R.retreat = { since: now }
         bot.state.hunt = null; bot.state.dig = null; bot.state.place = null; bot.state.stepIn = null; if (bot.gotoTarget) { bot.gotoTarget = null; bot.state.nav = null }
         roadSay(`체력이 ${Math.round(hp)}밖에 없어서 뒤로 물러나 회복할게요`)
         roadBusy(R, 'retreat')
-        return bot.walkOnto(roadStand(D, Math.max(0, cur - 6)), () => roadFree(R))
+        return backTo(D, roadStand(D, Math.max(0, cur - 6)), () => roadFree(R))
       }
     }
     if (R.retreat) {
-      if ((hp ?? 20) >= 14 || now - R.retreat.since > 90000) { bot.log('info', `[지옥 도로] 회복했어요 (체력 ${Math.round(hp ?? 0)}). 작업으로 돌아가요`); R.retreat = null } else {
+      if ((hp ?? 20) >= 14 || now - R.retreat.since > 90000) { bot.log('info', `[${workName()}] 회복했어요 (체력 ${Math.round(hp ?? 0)}). 작업으로 돌아가요`); R.retreat = null } else {
         if (!R.busy && !bot.state.eat && (bot.state.me.hunger ?? 20) < 20) bot.startEat('auto')
         return
       }
@@ -698,9 +787,9 @@ module.exports = function install (bot) {
       const fk = `${Math.floor(bot.state.me.pos.x)},${Math.floor(bot.state.me.pos.y)},${Math.floor(bot.state.me.pos.z)}`
       if (fk !== R.lastPosKey) { R.lastPosKey = fk; R.lastMoveAt = now }
       if (R.why !== 'supply' && !bot.brain.any('roadStallOk') && now - (R.lastMoveAt || now) > 20000 && now - R.busySince > 20000) {
-        bot.log('warn', `[지옥 도로] '${R.why}' 단계가 멈춰 있어서 다시 시작해요`); roadFree(R); return
+        bot.log('warn', `[${workName()}] '${R.why}' 단계가 멈춰 있어서 다시 시작해요`); roadFree(R); return
       }
-      if (now - R.busySince > (R.why === 'supply' || R.why === 'travel' ? 30 * 60000 : 90000)) { bot.log('warn', `[지옥 도로] '${R.why}' 단계가 너무 오래 걸려서 다시 시작해요`); roadFree(R); bot.state.dig = null; bot.state.place = null; bot.state.stepIn = null; bot.gotoTarget = null; bot.state.nav = null }
+      if (now - R.busySince > (R.why === 'supply' || R.why === 'travel' ? 30 * 60000 : 90000)) { bot.log('warn', `[${workName()}] '${R.why}' 단계가 너무 오래 걸려서 다시 시작해요`); roadFree(R); bot.state.dig = null; bot.state.place = null; bot.state.stepIn = null; bot.gotoTarget = null; bot.state.nav = null }
       return
     }
     if (R.waitUntil && now < R.waitUntil) return
@@ -717,30 +806,39 @@ module.exports = function install (bot) {
     // (live: the server took back a floor block right after the last one was placed; on 2026-12-11 it took one back
     // 6s after it had confirmed it, and once more after a 4s check had passed — the road was reported finished with
     // a hole in its last floor corner), then the report
-    if (D.done >= D.len && !roadNext(D, D.len, true)) {
+    if (D.kind && bot.mineHoming(R, D)) return // (gathered enough: on the way back to the supply chest)
+    if (!D.kind && D.done >= D.len && !roadNext(D, D.len, true)) {
       if (!R.endCheckAt) { R.endCheckAt = Math.max(now + 4000, (R.lastPlaceAt || 0) + ROAD_END_SETTLE_MS); return }
       if (now < R.endCheckAt) return
       return finishRoad(R, D)
     }
-    if (D.done >= D.len) R.endCheckAt = 0 // something to fix: fix it, then wait and look again
+    if (!D.kind && D.done >= D.len) R.endCheckAt = 0 // something to fix: fix it, then wait and look again
     // a tool about to break: stop the work and go back to the overworld (asked for: don't lose it in the nether)
     const worn = wornOutTool()
+    if (worn && D.kind) { roadSay(`${bot.itemLabel(worn.it.name)} 내구도가 ${worn.pct}%밖에 안 남아서 멈추고 돌아갈게요`); return bot.goHome(D, 'worn') }
     if (worn) {
       roadSay(`${bot.itemLabel(worn.it.name)} 내구도가 ${worn.pct}%밖에 안 남아서 작업을 멈추고 오버월드로 돌아가요 (${D.done}/${D.len}블록, ${bot.PREFIX}road 로 이어서 해요)`)
       stopRoad(true)
       if (bot.state.world.dimension !== 'overworld') roadTrip(R, 'overworld', 'home')
       return
     } // (else: the last slices' fix-ups below first)
-    // in the overworld (died, or just started there): to the nether
-    if (bot.state.world.dimension !== 'nether') {
+    // in the overworld (died, or just started there): to the nether (the diamond mine: the other way round)
+    if (bot.state.world.dimension !== workDim()) {
       if (roadNeeds().length) return roadResupply(R, D)
       roadBusy(R, 'travel')
-      return roadTrip(R, 'nether', 'toNether')
+      return roadTrip(R, workDim(), 'toNether')
     }
-    if (D.dug == null) D.dug = D.done // (roads started before the two passes: carry on from there)
-    const phase = roadPhase(D)
+    if (D.approach) return roadNeeds().length ? roadResupply(R, D) : bot.mineApproach(R, D) // (a mine with stairs: to where they start)
+    if (D.kind && D.done >= D.len) { // this leg of the mine is dug: across to the next lane, or back along it
+      if (!bot.nextLeg(D)) { roadSay(`(${D.start.x}, ${D.start.y}, ${D.start.z}) 쪽에서 더 옆으로 갈 자리가 없어서 멈췄어요 (${bot.mineProgress(D)}). 다른 자리에서 다시 시켜 주세요`); return stopRoad(true) }
+      bot.saveData()
+      if (D.turn) roadSay(`${D.lane}번째 줄을 다 팠어요. 옆으로 옮겨서 반대로 팔게요 (${bot.mineGot(D)}/${D.want}개)`)
+      return
+    }
+    if (D.dug == null && !D.kind) D.dug = D.done // (roads started before the two passes: carry on from there)
+    const phase = D.kind ? 'dig' : roadPhase(D)
     if (phase === 'line' && !R.lineSaid && D.done === 0) { R.lineSaid = true; roadSay(`굴을 끝까지 팠어요 (${D.len}블록). 시작점으로 돌아가서 바닥·벽·천장을 조약돌로 만들게요`) }
-    const s = phase === 'dig' ? D.dug : D.done
+    const s = phase === 'dig' && !D.kind ? D.dug : D.done
     const stand = roadStand(D, s)
     const f = bot.state.me.pos; const fy = Math.floor(f.y - bot.EYE_HEIGHT + 0.05)
     // within a block of the middle of the work spot, at its height: close enough to reach the whole slice (live: the
@@ -760,8 +858,14 @@ module.exports = function install (bot) {
     }
     if (!atStand) {
       // fell below the road: say so (the walk back pillars up / digs its own way)
-      if (fy < D.y - 1 && !R.fellSaid) { R.fellSaid = true; roadSay(`도로 아래로 떨어졌어요 (${bot.fmt(bot.toFeet(f))}). 블록을 쌓고 올라갈게요`) }
+      if (fy < floorAt(D, s - 1) - 1 && !R.fellSaid && !(D.kind && bot.aboveMine())) { R.fellSaid = true; roadSay(`${D.kind ? '굴' : '도로'} 아래로 떨어졌어요 (${bot.fmt(bot.toFeet(f))}). 블록을 쌓고 올라갈게요`) }
       roadBusy(R, 'travel')
+      if (D.kind && bot.mineEntry(r => { // (above ground: on foot to where our stairs start)
+        if (bot.state.road !== R) return
+        roadFree(R)
+        if (r === 'arrived') { R.entryFails = 0; return }
+        if ((R.entryFails = (R.entryFails || 0) + 1) >= 3) { roadSay(`계단 입구 (${D.start.x}, ${D.start.y}, ${D.start.z})까지 걸어갈 길이 없어서 멈췄어요`); stopRoad(false) }
+      })) return
       // outside the finished part of the road: get to its entrance first (the walls are never dug through), then
       // walk in along it
       const inRoad = (() => {
@@ -769,22 +873,28 @@ module.exports = function install (bot) {
         const l = D.axis === 'x' ? Math.floor(f.z) - D.lat : Math.floor(f.x) - D.lat
         return a >= -1 && a <= s && Math.abs(l) <= 3 && Math.abs(fy - D.y) <= 1 // (the slice being worked on too)
       })()
-      const target = s > 0 && !inRoad && !R.triedDirect ? roadStand(D, 0) : stand
-      if (target !== stand) bot.log('info', `[지옥 도로] 도로 입구 (${target.x}, ${target.y}, ${target.z}) 로 먼저 가요`)
+      const target = !D.kind && s > 0 && !inRoad && !R.triedDirect ? roadStand(D, 0) : stand
+      if (target !== stand) bot.log('info', `[${workName()}] 도로 입구 (${target.x}, ${target.y}, ${target.z}) 로 먼저 가요`)
       return digWalkTo(target, r => {
         if (bot.state.road !== R) return
         if (target !== stand) { roadFree(R); if (r !== 'ok') R.triedDirect = true; return } // at the entrance: next tick walks in
         R.triedDirect = false
         roadFree(R)
-        if (r === 'ok') { R.fellSaid = false; R.walkFails = 0; return }
+        if (r === 'ok') { R.fellSaid = false; R.walkFails = 0; R.walkedRound = false; return }
         R.walkFails = (R.walkFails || 0) + 1
-        bot.log('warn', `[지옥 도로] 작업 자리 (${stand.x}, ${stand.y}, ${stand.z}) 로 못 갔어요: ${r}`)
-        if (R.walkFails >= 3) { roadSay(`작업 자리로 돌아가지 못해서 멈췄어요 (${r}). ${bot.PREFIX}road 로 다시 시작해요`); stopRoad(false) }
+        bot.log('warn', `[${workName()}] 작업 자리 (${stand.x}, ${stand.y}, ${stand.z}) 로 못 갔어요: ${r}`)
+        // the mine: shut in by something built (live: the portal it came through stood inside an old nether road): out on
+        // foot, along that road if there is one, then on from the nearest place it got to
+        if (D.kind && !R.walkedRound) {
+          R.walkedRound = true; roadBusy(R, 'travel')
+          roadSay('부수면 안 되는 블록으로 막혀 있어서 걸어서 돌아가 볼게요')
+          return bot.startGoto({ x: stand.x + 0.5, y: stand.y, z: stand.z + 0.5 }, { silent: true, task: true, yTol: 3, timeoutSec: 300, onDone: () => { if (bot.state.road === R) roadFree(R) } })
+        }
+        if (R.walkFails >= 3) { roadSay(`작업 자리로 돌아가지 못해서 멈췄어요 (${r}). ${workCmd()} 로 다시 시작해요`); stopRoad(false) }
       })
     }
     // junk out (facing back the way we came, so we don't walk over it again)
-    const junk = []
-    bot.state.inventory.forEach((it, i) => { if (it && ROAD_JUNK.test(it.name)) junk.push({ slot: i, count: it.count }) })
+    const junk = junkSlots()
     // (only when the inventory is full — 2 free slots or fewer; asked for. Ancient debris is never junk)
     if (junk.length && !(R.dropPauseUntil > now) && bot.state.inventory.slice(0, 36).filter(x => !x).length <= 2) {
       // picked-up stacks have guessed ids until the server resends the inventory (dropping them was refused live)
@@ -792,19 +902,21 @@ module.exports = function install (bot) {
       // dropped at our feet it was picked straight back up, and fell into the floor hole we were about to fill (the
       // block was then refused there): drop it 3 blocks back in the finished road and walk away before it can be
       // picked up again
-      if (s < 4) { R.dropPauseUntil = now + 120000 } else {
+      if (s < 4 && !(D.kind && D.back)) { R.dropPauseUntil = now + 120000 } else {
         roadBusy(R, 'drop')
-        const back = roadStand(D, s - 3)
-        return bot.walkOnto(back, r => {
+        // (the mine's 5 wide tunnel: against its wall, we come by here on the way home)
+        const aside = l => { const c = roadCell(D, s - 4, l, D.y); return AIRISH.test(nameAt(c) || '') && !!bot.blockInfo(c.x, c.y - 1, c.z)?.solid }
+        const side = D.kind && !D.slope && s >= 4 ? [1, -1].find(l => aside(l) && aside(2 * l)) || 0 : 0
+        const back = side ? roadCell(D, s - 4, side, D.y) : roadStand(D, s - 3)
+        return backTo(D, back, r => {
           if (bot.state.road !== R) return
           if (r !== 'arrived') { R.dropPauseUntil = Date.now() + 60000; return roadFree(R) }
-          bot.state.me.yaw = (D.axis === 'x' ? (D.dir > 0 ? 90 : -90) : (D.dir > 0 ? 180 : 0)); bot.state.me.pitch = 0; bot.state.faceUntil = Date.now() + 3000
-          const list = []
-          bot.state.inventory.forEach((it, i) => { if (i < 36 && it && ROAD_JUNK.test(it.name)) list.push({ slot: i, count: it.count }) })
+          bot.state.me.yaw = side ? bot.yawTo(back, roadCell(D, s - 4, 2 * side, D.y)) : (D.axis === 'x' ? (D.dir > 0 ? 90 : -90) : (D.dir > 0 ? 180 : 0)); bot.state.me.pitch = 0; bot.state.faceUntil = Date.now() + 3000
+          const list = junkSlots()
           // with our inventory screen open (moves in our own inventory needed it)
           if (bot.state.invScreen == null) bot.client.queue('interact', { action_id: 'open_inventory', target_entity_id: BigInt(bot.state.me.runtimeId), has_position: false })
-          setTimeout(() => bot.dropSlots(list, '지옥 부산물', msg => {
-            bot.log('info', `[지옥 도로] ${msg}`)
+          setTimeout(() => bot.dropSlots(list, junkKo(), msg => {
+            bot.log('info', `[${workName()}] ${msg}`)
             bot.closeInvScreen()
             if (/못|실패/.test(msg)) R.dropPauseUntil = Date.now() + 60000
             bot.walkOnto(stand, () => roadFree(R)) // back to work at once, away from what we dropped
@@ -812,10 +924,18 @@ module.exports = function install (bot) {
         })
       }
     }
-    const a = roadNext(D, s, phase === 'line' && s >= D.len)
+    if (!junk.length && freeSlots() <= 2 && extraSlots().length && !R.chestFull) { // only ores left to put away: into the supply chest
+      if (!workChests().length) { R.chestFull = true; return }
+      R.bagFull = true; roadSay('가방이 꽉 차서 다른 광물을 보급 상자에 넣고 올게요'); return roadResupply(R, D)
+    }
+    // cobblestone at hand before anything is opened up: lava is only shut with that (live: a stack of netherrack that
+    // grew with every block we dug was refused, 3s each time, and the bot stood in the lava down to 3 health)
+    if (D.kind && cobbleCount() && !toHotbar(fill())) return
+    const a = D.kind ? bot.mineNext(D, s) : roadNext(D, s, phase === 'line' && s >= D.len)
     if (!a) { // slice finished: step onto it
       roadBusy(R, 'advance')
       const to = roadStand(D, s + 1)
+      if (D.kind) return bot.walkOnto(to, r => { if (bot.state.road !== R) return; roadFree(R); if (r !== 'arrived') return; D.done = s + 1; D.y += D.slope || 0; D.stats.slices = (D.stats.slices || 0) + 1; bot.saveData() })
       if (phase === 'dig' && s + 1 >= D.len) { D.dug = D.len; bot.saveData(); return roadFree(R) } // dug to the end: back to the start next
       return bot.walkOnto(to, r => {
         if (bot.state.road !== R) return
@@ -832,34 +952,41 @@ module.exports = function install (bot) {
     }
     R.lastAction = a
     if (a.type === 'stuck') { roadSay(`${a.why}. 멈췄어요`); return stopRoad(false) }
+    if (a.type === 'blocked') { // (the mine: something built, or no way on) this lane ends here
+      roadSay(`${a.why} 있어서 ${D.slope ? '계단을 더 못 만들고 멈춰요. 다른 자리나 방향으로 다시 시켜 주세요' : D.turn ? '옆으로 못 가고 멈춰요' : '이 줄은 여기까지만 파요'}`)
+      if (D.turn || D.slope) return stopRoad(false)
+      D.len = D.done; return bot.saveData()
+    }
     if (a.type === 'unknown') { roadBusy(R, 'wait'); return setTimeout(() => roadFree(R), 1000) } // terrain not here yet
     if (a.type === 'seal') { // (any block we hold does for lava; cobblestone when there's no other)
-      if (!bot.placeableSlot() && !toHotbar('cobblestone')) return
-      if (!R.lavaSaidAt || now - R.lavaSaidAt > 60000) { R.lavaSaidAt = now; roadSay(`용암이 나와서 블록으로 막아요${a.cell.src ? " (근원지)" : ""} (${a.cell.x}, ${a.cell.y}, ${a.cell.z})`) }
-      D.stats.lava = (D.stats.lava || 0) + 1
+      if (!bot.placeableSlot() && !toHotbar(fill())) return
+      const what = a.cell.wet ? 'water' : 'lava'; R.sealSaid = R.sealSaid || {}
+      if (!R.sealSaid[what] || now - R.sealSaid[what] > 60000) { R.sealSaid[what] = now; roadSay(`${a.cell.wet ? '물이' : '용암이'} 나와서 블록으로 막아요${a.cell.src ? " (근원지)" : ""} (${a.cell.x}, ${a.cell.y}, ${a.cell.z})`) }
+      D.stats[what] = (D.stats[what] || 0) + 1
       roadBusy(R, 'seal')
       return bot.placeAt(a.cell, r => {
         if (r === 'ok') notePlaced(a.cell)
         if (r !== 'ok') { // don't keep trying the same cell: leave it for a minute
-          bot.log('warn', `[지옥 도로] 용암 막기 실패: ${r}`)
+          bot.log('warn', `[${workName()}] ${a.cell.wet ? '물' : '용암'} 막기 실패: ${r}`)
           const k = `${a.cell.x},${a.cell.y},${a.cell.z}`
           R.sealFails = R.sealFails || new Map(); R.sealFails.set(k, (R.sealFails.get(k) || 0) + 1)
-          if (R.sealFails.get(k) >= 2) { R.sealSkip = R.sealSkip || new Map(); R.sealSkip.set(k, Date.now() + 60000); R.sealFails.delete(k) }
+          if (R.sealFails.get(k) >= 4) { R.sealSkip = R.sealSkip || new Map(); R.sealSkip.set(k, Date.now() + 60000); R.sealFails.delete(k) }
         }
         setTimeout(() => roadFree(R), 100)
-      }, bot.placeableSlot('cobblestone') ? { block: 'cobblestone' } : {}) // (cobblestone first: a seal in the ring's place can stay)
+      }, { quick: true, ...(bot.placeableSlot(fill()) ? { block: fill() } : {}) }) // (cobblestone first: a seal in the ring's place can stay)
     }
     if (a.type === 'debris') {
       const key = `${a.cell.x},${a.cell.y},${a.cell.z}`
-      if (!R.debrisSaid?.has(key)) { R.debrisSaid = R.debrisSaid || new Set(); R.debrisSaid.add(key); roadSay(`고대의 잔해를 찾았어요! (${key.replace(/,/g, ', ')}) 캐서 가져갈게요`) }
+      if (!R.debrisSaid?.has(key)) { R.debrisSaid = R.debrisSaid || new Set(); R.debrisSaid.add(key); roadSay(`${bot.withEul(oreKo())} 찾았어요! (${key.replace(/,/g, ', ')}) 캐서 가져갈게요`) }
       roadBusy(R, 'debris')
       if (a.cell.standAt) { // walk to where we reach it first (the next tick digs it, then we go back to work)
         const st = a.cell.standAt
-        bot.log('info', `[지옥 도로] 고대의 잔해가 손에 안 닿아서 (${st.x}, ${st.y}, ${st.z}) 로 가서 캐요`)
+        bot.log('info', `[${workName()}] ${bot.withI(oreKo())} 손에 안 닿아서 (${st.x}, ${st.y}, ${st.z}) 로 가서 캐요`)
         return bot.walkOnto({ x: st.x, y: st.y, z: st.z }, () => setTimeout(() => roadFree(R), 200))
       }
       return bot.digBlock(a.cell, r => {
-        if (r === 'ok') { D.stats.debris = (D.stats.debris || 0) + 1; bot.saveData() } else bot.log('warn', `[지옥 도로] 고대의 잔해 캐기 실패: ${r}`)
+        if (r === 'ok' && D.kind) { R.holes = [...(R.holes || []), { ...a.cell, at: Date.now() }].slice(-20); if (lavaToSeal(D, s)) { roadFree(R); return setImmediate(roadTick) } } // (lava behind it: at once)
+        if (r === 'ok') { D.stats.debris = (D.stats.debris || 0) + 1; bot.saveData() } else bot.log('warn', `[${workName()}] ${oreKo()} 캐기 실패: ${r}`)
         setTimeout(() => roadFree(R), 600) // let the drop appear
       })
     }
@@ -871,8 +998,9 @@ module.exports = function install (bot) {
       if (R.digTries > 40) { roadSay(`(${key.replace(/,/g, ', ')}) 블록이 계속 다시 생겨서(자갈?) 멈췄어요`); return stopRoad(false) }
       roadBusy(R, 'dig')
       return bot.digBlock(a.cell, r => {
-        if (r !== 'ok' && r !== '비어 있어요') bot.log('warn', `[지옥 도로] 캐기 실패 (${key}): ${r}`)
+        if (r !== 'ok' && r !== '비어 있어요') bot.log('warn', `[${workName()}] 캐기 실패 (${key}): ${r}`)
         if (r !== 'ok' && /캘 수 없어요/.test(r)) { roadSay(`길에 캘 수 없는 블록(${nameAt(a.cell)})이 있어서 멈췄어요: (${key.replace(/,/g, ', ')})`); return stopRoad(false) }
+        if (r === 'refused' && D.kind) { R.refused = R.refused || new Map(); R.refused.set(key, (R.refused.get(key) || 0) + 1); if (R.refused.get(key) >= 3) (R.skipDig = R.skipDig || new Set()).add(key) }
         // next block right away (not on the next road tick); falling blocks get a moment to land
         if (/gravel|sand/.test(nameAt(a.cell) || '')) return setTimeout(() => roadFree(R), 400)
         roadFree(R); setImmediate(roadTick)
@@ -887,35 +1015,42 @@ module.exports = function install (bot) {
       if (it.pos.y > D.y + 1.3) {
         const below = { x: Math.floor(it.pos.x), y: Math.floor(it.pos.y + 0.05) - 1, z: Math.floor(it.pos.z) }
         const n = nameAt(below)
-        if (n && !AIRISH.test(n) && n !== 'cobblestone' && (bot.NATURAL.test(n) || ROAD_JUNK.test(n)) && reach(below) <= 5.3) {
-          bot.log('info', `[지옥 도로] 고대의 잔해가 높은 곳에 있어서 아래 ${bot.withEul(bot.itemLabel(n))} 파서 떨어뜨려요`)
+        if (n && !AIRISH.test(n) && (D.kind || n !== 'cobblestone') && (D.kind ? bot.mayMine(below) : bot.NATURAL.test(n) || ROAD_JUNK.test(n)) && reach(below) <= 5.3) {
+          bot.log('info', `[${workName()}] ${bot.withI(oreKo())} 높은 곳에 있어서 아래 ${bot.withEul(bot.itemLabel(n))} 파서 떨어뜨려요`)
           return bot.digBlock(below, () => setTimeout(() => roadFree(R), 1200))
         }
       }
-      bot.log('info', `[지옥 도로] 고대의 잔해 주우러 가요 (${bot.fmt(it.pos)})`)
+      bot.log('info', `[${workName()}] ${oreKo()} 주우러 가요 (${bot.fmt(it.pos)})`)
       return bot.startGoto({ x: it.pos.x, y: Math.round(it.pos.y), z: it.pos.z }, {
         silent: true, task: true, yTol: 2, timeoutSec: 15,
-        onDone: () => setTimeout(() => {
+        onDone: () => setTimeout(function look (tried) {
           if (bot.state.road !== R) return
+          // in the hole an ore of the floor left: out of reach from its edge, so down into it (live: a diamond given up one
+          // block below the floor); the way back up is the same as after any fall
+          const hole = { x: Math.floor(it.pos.x), y: Math.floor(it.pos.y + 0.2), z: Math.floor(it.pos.z) }
+          if (!tried && D.kind && bot.state.droppedItems.has(it.id) && hole.y < D.y && hole.y >= D.y - 3 && bot.blockInfo(hole.x, hole.y - 1, hole.z)?.solid &&
+            Array.from({ length: D.y - hole.y }, (_, i) => nameAt({ ...hole, y: hole.y + i })).every(n => n && AIRISH.test(n))) { R.fellSaid = true; return bot.walkOnto(hole, () => setTimeout(look, 800, true)) } // (not a fall to tell of)
           if (bot.state.droppedItems.has(it.id)) {
             const n = (R.collectTries?.get(it.id) || 0) + 1
             R.collectTries = R.collectTries || new Map(); R.collectTries.set(it.id, n)
-            if (n >= 5) { R.gaveUp.set(it.id, true); roadSay(`고대의 잔해를 캤는데 주울 수 없는 곳에 떨어졌어요 (${bot.fmt(it.pos)})`) }
+            if (n >= 5) { R.gaveUp.set(it.id, true); roadSay(`${bot.withEul(oreKo())} 캤는데 주울 수 없는 곳에 떨어졌어요 (${bot.fmt(it.pos)})`) }
           } // (picked up: announced where the pickup is seen)
           roadFree(R)
         }, 800)
       })
     }
     if (a.type === 'place') {
-      if (!toHotbar('cobblestone')) return
+      if (!cobbleCount()) { R.wantFill = true; return roadResupply(R, D) } // (the diamond mine digs its own stone, but none yet)
+      if (!toHotbar(fill())) return
       roadBusy(R, 'place')
       const key = `${a.cell.x},${a.cell.y},${a.cell.z}`
       R.placeTries = R.placeKey === key ? (R.placeTries || 0) + 1 : 1; R.placeKey = key
-      if (R.placeTries > 6) { roadSay(`(${key.replace(/,/g, ', ')}) 에 조약돌을 못 놓아서 멈췄어요`); return stopRoad(false) }
+      if (R.placeTries > 6) { roadSay(`(${key.replace(/,/g, ', ')}) 에 ${bot.withEul(fillKo())} 못 놓아서 멈췄어요`); return stopRoad(false) }
       return bot.placeAt(a.cell, r => {
-        if (r === 'ok') { D.stats.cobble = (D.stats.cobble || 0) + 1; R.lastPlaceAt = Date.now() } else bot.log('warn', `[지옥 도로] 조약돌 놓기 실패 (${key}): ${r}`)
+        if (r === 'ok' && D.kind) notePlaced(a.cell)
+        if (r === 'ok') { D.stats.cobble = (D.stats.cobble || 0) + 1; R.lastPlaceAt = Date.now() } else bot.log('warn', `[${workName()}] ${fillKo()} 놓기 실패 (${key}): ${r}`)
         setTimeout(() => roadFree(R), 80)
-      }, { block: 'cobblestone' })
+      }, { block: fill() })
     }
   }
   // the road as a Brain job running alongside (docs/statemachine-plan.md, step 5): it starts itself whenever this
@@ -927,6 +1062,9 @@ module.exports = function install (bot) {
       this.order = 1
       this.tags = new Set(['work'])
     }
+
+    get name () { return workName() } // (in the log's job path: the mine or the road)
+    set name (v) {}
 
     on () { return bot.roadHereActive() }
     tick () { roadTick() }
@@ -943,23 +1081,23 @@ module.exports = function install (bot) {
       if (child.result === 'cancelled') { if (t.kind !== 'home' && R === t.R && R.why === 'travel') roadFree(R); return }
       roadTripDone(t.R, t.kind, child.result === 'done' ? 'ok' : child.why || child.result, t)
     }
-    cancel () { if (bot.state.road) { bot.log('info', '지옥 도로 작업 멈춤'); stopRoad(true) } }
-    text () { const D = bot.data.road; const R = bot.state.road; return `지옥 도로 ${D.done}/${D.len}블록 (조약돌 ${cobbleCount()}개${D.stats?.debrisPicked ? `, 고대의 잔해 ${D.stats.debrisPicked}개` : ''}${R?.waitUntil > Date.now() ? ', 보급 기다리는 중' : R?.why === 'supply' ? ', 보급 중' : R?.retreat ? ', 물러나서 회복 중' : ''})` }
+    cancel () { if (bot.state.road) { bot.log('info', `${workName()} 작업 멈춤`); stopRoad(true) } }
+    text () { const D = workData(); const R = bot.state.road; return `${D.kind ? bot.mineProgress(D) : `지옥 도로 ${D.done}/${D.len}블록`} (${fillKo()} ${cobbleCount()}개${!D.kind && D.stats?.debrisPicked ? `, 고대의 잔해 ${D.stats.debrisPicked}개` : ''}${R?.waitUntil > Date.now() ? ', 보급 기다리는 중' : R?.why === 'supply' ? ', 보급 중' : R?.retreat ? ', 물러나서 회복 중' : D.home ? ', 돌아가는 중' : ''})` }
   }
   const roadJob = bot.brain.alongside(new RoadJob(), { after: true })
   function startRoadRuntime () {
     bot.state.road = { busy: false, startedAt: Date.now() }
-    const D = bot.data.road
-    bot.log('info', `[지옥 도로] 작업 시작/계속: ${D.done}/${D.len}블록`)
+    const D = workData()
+    bot.log('info', `[${workName()}] 작업 시작/계속: ${D.done}/${D.len}블록`)
   }
   function stopRoad (byUser) {
     if (bot.state.pf) bot.state.pf.maxDrop = undefined
-    const D = bot.data.road
+    const D = workData(); const name = workName(); const cmd = workCmd() // (stopped, the mine isn't what we work on any more)
     if (D) { D.active = false; bot.saveData() }
     const R = bot.state.road
     bot.state.road = null
     if (R) { bot.state.dig = null; bot.state.place = null; bot.state.stepIn = null; if (bot.gotoTarget) { bot.gotoTarget = null; bot.state.nav = null } }
-    if (!byUser && D) roadSay(`작업을 멈췄어요 (${D.done}/${D.len}블록). ${bot.PREFIX}road 로 이어서 할 수 있어요`)
+    if (!byUser && D) { const msg = `작업을 멈췄어요 (${D.kind ? bot.mineProgress(D) : `${D.done}/${D.len}블록`}). ${cmd} 로 이어서 할 수 있어요`; bot.log('info', `[${name}] ${msg}`); bot.notify(`${name}: ${msg}`) }
   }
   function finishRoad (R, D) {
     bot.state.road = null
@@ -985,11 +1123,12 @@ module.exports = function install (bot) {
     if (len > 4000) return reply('한 번에 4000블록까지만 할 수 있어요')
     const off = axis === 'x' ? z2 - z1 : x2 - x1
     bot.cancelTasks()
+    if (bot.mineHere()) bot.data.mine.active = false
     bot.data.road = { worldKey: bot.shared.worldKey, axis, dir: Math.sign(axis === 'x' ? x2 - x1 : z2 - z1), sx: x1, sz: z1, lat: axis === 'x' ? z1 : x1, y, len, done: 0, active: true, startedAt: Date.now(), stats: {} }
     bot.saveData()
     const end = roadCell(bot.data.road, len - 1, 0, y)
     reply(`지옥 도로를 팔게요: (${x1}, ${y}, ${z1}) → (${end.x}, ${y}, ${end.z}), ${len}블록, ${axis === 'x' ? 'x' : 'z'}축 일직선${off ? ` (끝점이 일직선에서 ${Math.abs(off)}블록 벗어나서 시작점에 맞췄어요)` : ''}. 안쪽 5×4, 벽은 모두 조약돌이에요`)
-    if (!(bot.data.roadChests || []).length) reply(`보급 상자가 아직 없어요: ${bot.PREFIX}road chest <상자 이름> [이름...] (조약돌·곡괭이·음식을 꺼내 와요)`)
+    if (!bot.jobChests('road').length) reply(`보급 상자가 아직 없어요: ${bot.PREFIX}road chest <상자 이름> [이름...] (조약돌·곡괭이·음식을 꺼내 와요)`)
   }
   function roadStatus () {
     const D = bot.data.road
@@ -1000,5 +1139,5 @@ module.exports = function install (bot) {
     return `지옥 도로 (${a.x}, ${a.y}, ${a.z}) → (${b.x}, ${b.y}, ${b.z}): 굴 ${D.dug ?? D.done}/${D.len}, 벽 ${D.done}/${D.len}블록 ${D.finishedAt ? '완성' : D.active ? (R?.waitUntil > Date.now() ? '(보급 기다리는 중)' : '(작업 중)') : '(멈춤)'} / 조약돌 ${cobbleCount()}개, 고대의 잔해 ${st.debrisPicked || 0}개 / 보급 상자: ${(bot.data.roadChests || []).join(', ') || '없음'}`
   }
 
-  return { ROAD_JUNK, cobbleCount, digWalkTo, inRoad, noteTrail, roadCell, roadHere, roadNeeds, roadStatus, setupRoad, stopRoad }
+  return { cobbleCount, debrisInSight, debrisItemNear, digWalkTo, hurtFloor, inRoad, isJunk, isOreItem, lavaToSeal, noteTrail, placeable, reach, roadBusy, roadCell, roadFree, roadHere, roadNeeds, roadSay, roadStatus, roadTrip, setupRoad, stopRoad, trailRoute, workData, workDim, workHere, workName }
 }

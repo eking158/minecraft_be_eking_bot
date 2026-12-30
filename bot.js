@@ -19,7 +19,7 @@ const RoadMap = require('./worldmap') // (the nether road's blocks: a setting; t
 const { ROAD_Y } = RoadMap
 const { Brain, Tracked, Job, Phases } = require('./brain')
 const { Pathfinder } = require('./pathfinder')
-const { WebGuard, Tunnel, sendJson: sendJsonTo, readJson, guardRequest, webSetup } = require('./webguard')
+const { WebGuard, Tunnel, STATE_KO, sendJson: sendJsonTo, readJson, guardRequest, webSetup } = require('./webguard')
 const Skin = require('./skin')
 const BdsSignal = require('./bdssignal')
 BdsSignal.install()
@@ -367,7 +367,7 @@ if (!['melee', 'ranged'].includes(data.settings.combat.style)) data.settings.com
 if (!Number.isFinite(data.settings.combat.range)) data.settings.combat.range = 4 // only mobs this close are dealt with (asked for: never gone after)
 if (!Number.isFinite(data.settings.combat.huntRadius)) data.settings.combat.huntRadius = 32 // !hunt: round the spot it was given
 delete data.settings.combat.witherTactic; delete data.settings.combat.witherOpen // (how to fight a wither, until 2026-12-28: always in the open now)
-if (!Array.isArray(data.settings.combat.witherChests)) data.settings.combat.witherChests = data.settings.combat.witherChest ? [data.settings.combat.witherChest] : [] // (one name until 2026-12-28)
+if (!Array.isArray(data.settings.combat.witherChests)) data.settings.combat.witherChests = data.settings.combat.witherChest ? [data.settings.combat.witherChest] : [] // (one name until 2026-12-28; the world's since 2026-12-30: moveOldJobChests)
 delete data.settings.combat.witherChest
 if (data.settings.combat.shieldHit === undefined) data.settings.combat.shieldHit = true // keep the shield up while hitting (live: 3 hits instead of 5 against 12 mobs, the hits still land)
 if (data.settings.combat.shield === undefined) data.settings.combat.shield = true // hold a shield in the left hand and block // hunt animals only with this much food or less
@@ -402,7 +402,7 @@ function applyCommon () {
   if (JSON.stringify(COMMON_SETTINGS.map(k => data.settings[k])) === before) data.settings.version-- // (nothing really changed)
 }
 function useCommonSettings () { data.settingsOwn = []; saveData(); applyCommon() }
-function updateSettings ({ alertMobs, alertRadius, weatherAlerts, autoEat, biomeAlerts, move, combat, autoArmor, recover, chat }, by) {
+function updateSettings ({ alertMobs, alertRadius, weatherAlerts, autoEat, biomeAlerts, move, combat, autoArmor, recover, chat, trade }, by) {
   const s = data.settings
   const commonBefore = Object.fromEntries(COMMON_SETTINGS.map(k => [k, JSON.stringify(s[k])]))
   if (chat !== undefined) {
@@ -417,21 +417,27 @@ function updateSettings ({ alertMobs, alertRadius, weatherAlerts, autoEat, biome
       s.combat.style = combat.style
     }
     if (combat.shield !== undefined) s.combat.shield = !!combat.shield
-    if (combat.witherChestAdd !== undefined) { // (one of this world's chests)
-      const real = findChestName(combat.witherChestAdd)
-      if (!real) throw new Error(`'${combat.witherChestAdd}' 상자가 이 월드에 없어요`)
-      if (!s.combat.witherChests.includes(real)) s.combat.witherChests.push(real)
-    }
-    if (combat.witherChestDel !== undefined) { // (gone from this world, or another world's: can go too)
-      const t = String(combat.witherChestDel).toLowerCase(); const left = s.combat.witherChests.filter(n => n.toLowerCase() !== t)
-      if (left.length === s.combat.witherChests.length) throw new Error(`'${combat.witherChestDel}' 상자는 위더 보급 상자가 아니에요`)
-      s.combat.witherChests = left
-    }
     if (combat.huntBelow !== undefined) {
       const n = Number(combat.huntBelow)
       if (!Number.isFinite(n) || n < 0 || n > 256) throw new Error('사냥 기준 음식 개수는 0~256 이어야 해요')
       s.combat.huntBelow = Math.round(n)
     }
+  }
+  if (trade !== undefined) { // (the form on the bot's tab; in the game !trade area / times / add)
+    const t = {}
+    if (trade.area !== undefined && !(t.area = findPlaceName(trade.area))) throw new Error(`'${trade.area}' 장소가 이 월드에 없어요`)
+    for (const [k, ko, lo, hi] of [['radius', '반경', 4, 96], ['height', '위아래', 2, 128]]) {
+      if (trade[k] === undefined) continue
+      const n = Number(trade[k]); if (trade[k] === '' || !Number.isInteger(n) || n < lo || n > hi) throw new Error(`${withEun(ko)} ${lo}~${hi} 사이의 정수로 적어 주세요`)
+      t[k] = n
+    }
+    if (trade.times !== undefined) {
+      const L = trade.times
+      if (!Array.isArray(L) || !L.length || L.length > 4 || !L.every(x => Number.isInteger(x) && x >= 0 && x < 24000)) throw new Error('거래 시간은 0~23999 사이의 게임 시간으로 4개까지 적어 주세요')
+      t.times = [...new Set(L)].sort((x, y) => x - y)
+    }
+    if (trade.deals !== undefined) t.deals = cleanDeals(trade.deals)
+    s.trade = { ...s.trade, ...t }
   }
   if (autoArmor !== undefined) s.autoArmor = !!autoArmor
   if (recover !== undefined) {
@@ -547,7 +553,7 @@ function armorLabel (id) {
   const m = /^([a-z]+)_(helmet|chestplate|leggings|boots|sword|axe|pickaxe|shovel|hoe)$/.exec(id || '')
   return m && ARMOR_KO_MAT[m[1]] ? `${ARMOR_KO_MAT[m[1]]} ${ARMOR_KO_PIECE[m[2]]}` : null
 }
-const ITEM_KO = { fishing_rod: '낚싯대', waterlily: '수련잎', name_tag: '이름표', nautilus_shell: '앵무조개 껍데기', tripwire_hook: '철사 덫 갈고리', lily_pad: '수련잎', enchanted_book: '마법이 부여된 책', glass_bottle: '유리병', ink_sac: '먹물 주머니', leather_boots: '가죽 부츠', potion: '물약', bowl: '그릇', shears: '가위', bow: '활', arrow: '화살', shield: '방패', crossbow: '쇠뇌', carrot_on_a_stick: '당근 낚싯대', warped_fungus_on_a_stick: '뒤틀린 균 낚싯대', saddle: '안장', leather: '가죽', feather: '깃털', wool: '양털', white_wool: '흰색 양털', rabbit_hide: '토끼 가죽', rotten_flesh: '썩은 살점', bone: '뼈', arrow: '화살', gunpowder: '화약', string: '실', spider_eye: '거미 눈', diamond: '다이아몬드', emerald: '에메랄드', iron_ingot: '철 주괴', gold_ingot: '금 주괴', dirt: '흙', cobblestone: '조약돌', egg: '달걀', wheat_seeds: '밀 씨앗', torch: '횃불', stick: '막대기', coal: '석탄', oak_planks: '참나무 판자', oak_log: '참나무 원목' }
+const ITEM_KO = { ancient_debris: '고대의 잔해', gravel: '자갈', flint: '부싯돌', quartz_ore: '네더 석영 광석', nether_gold_ore: '네더 금 광석', undyed_shulker_box: '셜커 상자', bedrock: '기반암', portal: '지옥문', soul_soil: '영혼 흙', soul_sand: '영혼 모래', magma: '마그마 블록', bone_block: '뼈 블록', gold_block: '금 블록', crying_obsidian: '우는 흑요석', obsidian: '흑요석', glowstone: '발광석', polished_basalt: '윤나는 현무암', basalt: '현무암', cracked_polished_blackstone_bricks: '금 간 윤나는 흑암 벽돌', polished_blackstone_bricks: '윤나는 흑암 벽돌', gilded_blackstone: '금 박힌 흑암', blackstone: '흑암', nether_brick_stairs: '네더 벽돌 계단', nether_brick_fence: '네더 벽돌 울타리', red_nether_brick: '붉은 네더 벽돌', nether_brick: '네더 벽돌', netherrack: '네더랙', fishing_rod: '낚싯대', waterlily: '수련잎', name_tag: '이름표', nautilus_shell: '앵무조개 껍데기', tripwire_hook: '철사 덫 갈고리', lily_pad: '수련잎', enchanted_book: '마법이 부여된 책', glass_bottle: '유리병', ink_sac: '먹물 주머니', leather_boots: '가죽 부츠', potion: '물약', bowl: '그릇', shears: '가위', bow: '활', arrow: '화살', shield: '방패', crossbow: '쇠뇌', carrot_on_a_stick: '당근 낚싯대', warped_fungus_on_a_stick: '뒤틀린 균 낚싯대', saddle: '안장', leather: '가죽', feather: '깃털', wool: '양털', white_wool: '흰색 양털', rabbit_hide: '토끼 가죽', rotten_flesh: '썩은 살점', bone: '뼈', arrow: '화살', gunpowder: '화약', string: '실', spider_eye: '거미 눈', diamond: '다이아몬드', emerald: '에메랄드', iron_ingot: '철 주괴', gold_ingot: '금 주괴', dirt: '흙', cobblestone: '조약돌', egg: '달걀', wheat_seeds: '밀 씨앗', torch: '횃불', stick: '막대기', coal: '석탄', oak_planks: '참나무 판자', oak_log: '참나무 원목', wheat: '밀', pumpkin: '호박', melon_block: '수박', glistering_melon_slice: '반짝이는 수박 조각', cake: '케이크', campfire: '모닥불', cod_bucket: '대구가 담긴 양동이', black_dye: '검은색 염료', gray_dye: '회색 염료', lime_dye: '연두색 염료', light_blue_dye: '하늘색 염료', white_dye: '하얀색 염료', yellow_dye: '노란색 염료', red_dye: '빨간색 염료', painting: '그림', dried_kelp_block: '말린 켈프 블록', paper: '종이', glass_pane: '유리판', compass: '나침반', empty_map: '빈 지도', frame: '아이템 액자', rabbit_foot: '토끼발', turtle_scute: '거북 인갑', nether_wart: '네더 사마귀', redstone: '레드스톤 가루', lapis_lazuli: '청금석', ender_pearl: '엔더 진주', experience_bottle: '경험치 병', lava_bucket: '용암 양동이', bell: '종', book: '책', writable_book: '책과 깃펜', bookshelf: '책장', lantern: '랜턴', glass: '유리', clock: '시계', yellow_candle: '노란색 양초', red_candle: '빨간색 양초', clay_ball: '점토 덩이', stone: '돌', granite: '화강암', andesite: '안산암', diorite: '섬록암', polished_andesite: '윤나는 안산암', quartz: '네더 석영', brick: '벽돌', chiseled_stone_bricks: '조각된 석재 벽돌', quartz_block: '석영 블록', dripstone_block: '점적석 블록' }
 const itemLabel = id => FOOD.get(id)?.ko || armorLabel(id) || ITEM_KO[id] || (/(^|_)bed$/.test(id || '') ? '침대' : id)
 // Korean words for common blocks → search term for World.matchNames (which matches every id containing it)
 const BLOCK_ALIASES = {
@@ -644,8 +650,38 @@ function itemEnglish (id) {
   return itemEnNames[id] || ''
 }
 // '철 삽' → '철 삽으로', '돌 곡괭이' → '돌 곡괭이로' (a final consonant other than ㄹ takes 으로)
-const { withI, withEul, withRo } = require('./korean') // '좀비' → '좀비가', '다이아몬드 검' → '다이아몬드 검을', '집' → '집으로'
+const { withI, withEul, withEun, withRo } = require('./korean') // '좀비' → '좀비가', '다이아몬드 검' → '다이아몬드 검을', '집' → '집으로'
+const TRADE_PROFS = require('./tasks/trade').PROFS
 const cleanItemKey = t => String(t || '').trim().toLowerCase().replace(/^minecraft:/, '').replace(/\s+/g, '_').slice(0, 40)
+// the item a player means by an id, a Korean or an English name (null: no such item)
+function itemIdOf (text) {
+  const norm = x => String(x || '').toLowerCase().replace(/^minecraft:/, '').replace(/[\s_]+/g, ''); const q = norm(text)
+  return (q && itemChoices().find(o => [o.id, o.ko, o.en].some(n => n && norm(n) === q))?.id) || null
+}
+// the villager trades to make (tasks/trade.js), checked: throws with the words to show
+function cleanDeals (deals) {
+  const had = (data.settings.trade?.deals || []).flatMap(d => d.from || []) // (another world's chest stays as it is)
+  if (!Array.isArray(deals) || deals.length > 20) throw new Error('거래는 20개까지 정할 수 있어요')
+  const seen = new Set()
+  return deals.map((d, i) => {
+    const at = `${i + 1}번째 거래: `
+    if (!Object.hasOwn(TRADE_PROFS, d?.prof)) throw new Error(`${at}'${d?.prof ?? ''}' 직업을 몰라요 (${Object.values(TRADE_PROFS).join(', ')})`)
+    const [give, get] = [d.give, d.get].map((t, j) => { const id = itemIdOf(t); if (!id) throw new Error(`${at}${t ? `'${t}' 이름의 아이템이 없어요` : `${j ? '받을 것' : '줄 것'}을 적어 주세요`}`); return id })
+    const count = d.count === 'max' ? 'max' : Number(d.count)
+    if (count !== 'max' && (!Number.isInteger(count) || count < 1 || count > 2304)) throw new Error(`${at}개수는 1~2304 사이의 정수로 적어 주세요`)
+    if (give === get) throw new Error(`${at}줄 것과 받을 것이 같아요`)
+    const key = `${d.prof} ${give} ${get}`; if (seen.has(key)) throw new Error(`${at}같은 거래가 이미 있어요`)
+    seen.add(key)
+    if (d.from !== undefined && !Array.isArray(d.from)) throw new Error(`${at}재료 상자는 목록으로 보내 주세요`)
+    const from = [...new Set((d.from || []).map(n => { const real = findChestName(n) || (had.includes(n) && n); if (!real) throw new Error(`${at}'${n}' 상자가 이 월드에 없어요`); return real }))]
+    return { prof: d.prof, give, get, count, from }
+  })
+}
+// chests renamed (here or by another bot; before: as they were): the trades that take from them follow, by where they are
+function followChests (before) {
+  const at = c => `${c.x},${c.y},${c.z},${c.dim || 'overworld'}`
+  for (const d of data.settings.trade?.deals || []) if (d.from) d.from = d.from.map(n => (!data.chests[n] && before[n] && Object.keys(data.chests).find(k => at(data.chests[k]) === at(before[n]))) || n)
+}
 function chestsChanged () {
   data.chestsVersion++
   if (shared.worldKey) data.chestWorlds[shared.worldKey] = data.chests
@@ -656,12 +692,34 @@ function findChestName (text) {
   const t = String(text || '').trim().replace(/\s+/g, ' ').toLowerCase()
   return Object.keys(data.chests).find(n => n.toLowerCase() === t) || null
 }
-// a wither supply chest was given another name (here, or by another bot): ours still, by where it is
-function followWitherChests (before) {
-  data.settings.combat.witherChests = [...new Set(data.settings.combat.witherChests.map(name => {
-    const c = before[name]; if (!c || data.chests[name]) return name
-    return Object.keys(data.chests).find(n => { const o = data.chests[n]; return o.x === c.x && o.y === c.y && o.z === c.z && (o.dim || 'overworld') === (c.dim || 'overworld') }) || name
-  }))]
+// each job's supply chests, the same for every bot of the world: kept on the chest itself (jobs: { mine: 1 }, the number
+// is the order they're gone to), so they're shared, renamed and deleted with it
+const JOB_CHESTS = ['road', 'mine', 'tradeFrom', 'tradeTo', 'wither']
+const jobChests = job => Object.entries(data.chests).filter(([, c]) => c.jobs?.[job]).sort((a, b) => a[1].jobs[job] - b[1].jobs[job]).map(([n]) => n)
+function setJobChests (job, names, by) {
+  chestsReady()
+  if (!JOB_CHESTS.includes(job)) throw new Error('보급 상자를 정할 수 없는 작업이에요')
+  for (const [n, c] of Object.entries(data.chests)) {
+    const { [job]: _, ...jobs } = c.jobs || {}; const i = names.indexOf(n)
+    if (i >= 0) jobs[job] = i + 1
+    if (Object.keys(jobs).length) c.jobs = jobs; else delete c.jobs
+  }
+  chestsChanged()
+  log('info', `작업 보급 상자 (${by}): ${job} [${jobChests(job).join(', ')}]`)
+}
+// the lists each bot kept for itself until 2026-12-29: the names this world has become the world's (the rest wait for theirs)
+function moveOldJobChests () {
+  const t = data.settings.trade || {}
+  const old = { road: data.roadChests, mine: data.mineChests, tradeFrom: String(t.source || '').split(','), tradeTo: [t.dest], wither: data.settings.combat.witherChests }
+  const left = {}
+  for (const job of JOB_CHESTS) {
+    const names = (old[job] || []).filter(Boolean); const here = names.map(findChestName).filter(Boolean)
+    left[job] = names.filter(n => !findChestName(n)); if (!here.length) continue
+    setJobChests(job, [...new Set([...jobChests(job), ...here])], '예전 설정')
+  }
+  data.roadChests = left.road; data.mineChests = left.mine; data.settings.combat.witherChests = left.wither
+  if (data.settings.trade) { t.source = left.tradeFrom.join(','); t.dest = left.tradeTo[0] || '' }
+  saveData()
 }
 const chestsReady = () => { if (!shared.worldKey) throw new Error('월드에 들어간 뒤에 상자를 정할 수 있어요 (상자는 월드마다 따로예요)') }
 const chests = {
@@ -675,7 +733,7 @@ const chests = {
     const old = existing ? data.chests[existing] : null
     if (existing && existing !== name) delete data.chests[existing]
     const dim = ['overworld', 'nether', 'end'].includes(pos?.dim) ? pos.dim : old?.dim
-    data.chests[name] = { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z), ...(dim ? { dim } : {}), put: old?.put || [], take: old?.take || {} }
+    data.chests[name] = { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z), ...(dim ? { dim } : {}), put: old?.put || [], take: old?.take || {}, ...(old?.jobs ? { jobs: old.jobs } : {}) }
     chestsChanged()
     log('info', `상자 ${old ? '위치 바꿈' : '저장'} (${by}): ${name} = ${data.chests[name].x}, ${data.chests[name].y}, ${data.chests[name].z}`)
     return { name, chest: data.chests[name], overwritten: !!old }
@@ -698,7 +756,7 @@ const chests = {
     const clash = findChestName(newName)
     if (clash && clash !== real) throw new Error(`'${clash}' 이름의 상자가 벌써 있어요`)
     const before = { ...data.chests }; const c = data.chests[real]; delete data.chests[real]; data.chests[newName] = c
-    followWitherChests(before); chestsChanged()
+    followChests(before); chestsChanged()
     log('info', `상자 이름 변경 (${by}): ${real} → ${newName}`)
     return { from: real, to: newName }
   },
@@ -892,6 +950,7 @@ async function start () {
     get chests () { return chests },
     get chestStandCell () { return chestStandCell },
     get cleanItemKey () { return cleanItemKey },
+    get cleanDeals () { return cleanDeals },
     get clickBlock () { return clickBlock },
     get client () { return client },
     get closeInvScreen () { return closeInvScreen },
@@ -906,6 +965,34 @@ async function start () {
     get digFace () { return digFace },
     get digSec () { return digSec },
     get digWalkTo () { return digWalkTo },
+    get debrisInSight () { return debrisInSight },
+    get debrisItemNear () { return debrisItemNear },
+    get hurtFloor () { return hurtFloor },
+    get lavaToSeal () { return lavaToSeal },
+    get placeable () { return placeable },
+    get reach () { return reach },
+    get roadBusy () { return roadBusy },
+    get roadFree () { return roadFree },
+    get roadSay () { return roadSay },
+    get roadTrip () { return roadTrip },
+    get cobbleCount () { return cobbleCount },
+    get roadCell () { return roadCell },
+    get trailRoute () { return trailRoute },
+    get workData () { return workData },
+    get workHere () { return workHere },
+    get workName () { return workName },
+    get goHome () { return goHome },
+    get leaveMine () { return leaveMine },
+    get mayMine () { return mayMine },
+    get mineChests () { return mineChests },
+    get mineCommand () { return mineCommand },
+    get mineGot () { return mineGot },
+    get mineHere () { return mineHere },
+    get mineHoming () { return mineHoming },
+    get mineNext () { return mineNext },
+    get mineProgress () { return mineProgress },
+    get nextLeg () { return nextLeg },
+    get noteMinePlaced () { return noteMinePlaced },
     get DIM_KO () { return DIM_KO },
     get DIRS4 () { return DIRS4 },
     get dist2d () { return dist2d },
@@ -919,6 +1006,8 @@ async function start () {
     get faceSpeaker () { return faceSpeaker },
     get feetCell () { return feetCell },
     get findChestName () { return findChestName },
+    get jobChests () { return jobChests },
+    get setJobChests () { return setJobChests },
     get findPlaceName () { return findPlaceName },
     get findPlayer () { return findPlayer },
     get findVisible () { return findVisible },
@@ -937,6 +1026,7 @@ async function start () {
     get formatDuration () { return formatDuration },
     get gameClock () { return gameClock },
     get gameDay () { return gameDay },
+    get handleDoor () { return handleDoor },
     get gotoTarget () { return gotoTarget }, set gotoTarget (v) { gotoTarget = v },
     get guardRange () { return guardRange },
     get hasBow () { return hasBow },
@@ -964,6 +1054,7 @@ async function start () {
     get lull () { return lull },
     get resupplyAfterDeath () { return resupplyAfterDeath }, // (test/chest-test.js)
     get mobOnUs () { return mobOnUs },
+    get offLevel () { return offLevel },
     get skullComing () { return skullComing },
     get moveSummary () { return moveSummary },
     get multiBotHelp () { return multiBotHelp },
@@ -1003,7 +1094,18 @@ async function start () {
     get RECOVER_DEFAULT () { return RECOVER_DEFAULT },
     get RecoverJob () { return RecoverJob },
     get resolveMob () { return resolveMob },
-    get ROAD_JUNK () { return ROAD_JUNK },
+    get isJunk () { return isJunk },
+    get isOreItem () { return isOreItem },
+    get workDim () { return workDim },
+    get aboveMine () { return aboveMine },
+    get floorAt () { return floorAt },
+    get inTunnels () { return inTunnels },
+    get onOurWay () { return onOurWay },
+    get kindOf () { return kindOf },
+    get mineApproach () { return mineApproach },
+    get mineEntry () { return mineEntry },
+    get mineReturn () { return mineReturn },
+    get shapeOf () { return shapeOf },
     get roadHere () { return roadHere },
     get roadHereActive () { return roadHereActive },
     get roadStatus () { return roadStatus },
@@ -1043,6 +1145,7 @@ async function start () {
     get toolLeft () { return toolLeft },
     get tradeLook () { return tradeLook },
     get tradeSettings () { return tradeSettings },
+    get dealText () { return dealText },
     get trappedHere () { return trappedHere },
     get startEscape () { return startEscape },
     get travelDim () { return travelDim },
@@ -1476,9 +1579,11 @@ async function start () {
     if (it && who === '봇') addPickedUp(it)
     // ancient debris picked up while on the nether road (whichever way: dug and walked over, or gone to fetch): tell
     // everyone in the game chat (and Discord) — asked for
-    if (it && who === '봇' && it.name === 'ancient_debris' && data.road?.active && data.road.worldKey === shared.worldKey) {
-      const D = data.road; D.stats.debrisPicked = (D.stats.debrisPicked || 0) + it.count; saveData()
-      say(`고대의 잔해를 주웠어요! (지금까지 ${D.stats.debrisPicked}개)`)
+    if (it && who === '봇' && isOreItem(it.name) && workData()?.active && workHere()) {
+      const D = workData(); const ko = D.kind ? kindOf(D).ko : '고대의 잔해'
+      D.stats.debrisPicked = (D.stats.debrisPicked || 0) + it.count; saveData()
+      const tell = D.kind === 'diamond' ? roadSay : say // (diamonds come by the dozen: Discord only)
+      tell(`${withEul(ko)} 주웠어요! (${D.kind ? `${mineGot(D)}/${D.want}개` : `지금까지 ${D.stats.debrisPicked}개`})`)
     }
   })
   // This server doesn't always send the slot update when we pick something up (seen: none for 2+ minutes), so
@@ -1572,13 +1677,13 @@ async function start () {
   // We count as alive again once the health goes back above 0; if that doesn't happen we ask again every 5s.
   state.dead = false
   function onDeath (cause, messages) {
-    if (!state.dead && state.road && data.road) { // the road carries on after the respawn — unless we keep dying
-      const D = data.road
+    if (!state.dead && state.road && workData()) { // the road carries on after the respawn — unless we keep dying
+      const D = workData(); const mine = !!D.kind
       D.stats.deaths = (D.stats.deaths || 0) + 1
       D.deathTimes = [...(D.deathTimes || []).filter(t => Date.now() - t < 10 * 60000), Date.now()]
       state.road = null
       // (live: 3 deaths in 2 minutes on the way to the start, each one losing a chest's worth of cobblestone)
-      if (D.deathTimes.length >= 3) { D.active = false; D.deathTimes = []; notify(`지옥 도로: 10분 안에 3번 죽어서 작업을 멈췄어요 (${D.done}/${D.len}블록). 위험한 곳인지 확인한 뒤 ${PREFIX}road 로 이어서 해요`) }
+      if (D.deathTimes.length >= 3) { D.active = false; D.deathTimes = []; notify(`${workName()}: 10분 안에 3번 죽어서 작업을 멈췄어요 (${mine ? mineProgress(D) : `${D.done}/${D.len}블록`}). 위험한 곳인지 확인한 뒤 ${PREFIX}${mine ? 'mine' : 'road'} 로 이어서 해요`) }
       saveData()
     }
     if (state.dead) { if (cause && state.deathLoot && !state.deathLoot.cause) state.deathLoot.cause = cause; return } // the reason came after the health hit 0
@@ -1644,7 +1749,7 @@ async function start () {
       const ej = state.explore?.dead ? state.explore.job : null // (exploring, waiting for us to come back)
       // died working on the nether road with nothing left to work or fight with: the supply chests first, then back
       // for our things (asked for) — the road's own loop does the supplying and starts the recovery after it
-      if (state.deathLoot && data.road?.active && data.road.worldKey === shared.worldKey && roadNeeds().length) {
+      if (state.deathLoot && workData()?.active && workHere() && roadNeeds().length) {
         state.recoverAfterSupply = true
         log('info', '보급품부터 챙기고 죽은 자리로 아이템을 찾으러 갈게요')
         return
@@ -1701,13 +1806,16 @@ async function start () {
       const before = shortName(world.blockAt(p.position.x, p.position.y, p.position.z)?.name || '')
       world.handleUpdateBlock(p)
       const after = shortName(world.blockAt(p.position.x, p.position.y, p.position.z)?.name || '')
-      if (before === 'cobblestone' && after !== 'cobblestone') log('warn', `[지옥 도로] 조약돌이 사라졌어요: (${p.position.x}, ${p.position.y}, ${p.position.z}) → ${after}, 캐는 중: ${state.dig ? `${state.dig.name} (${state.dig.pos.x}, ${state.dig.pos.y}, ${state.dig.pos.z}) ${state.dig.phase}` : '없음'}, 내 위치 ${fmt(toFeet(state.me.pos))}`)
+      if (before === 'cobblestone' && after !== 'cobblestone' && !workData()?.kind) log('warn', `[${workName()}] 조약돌이 사라졌어요: (${p.position.x}, ${p.position.y}, ${p.position.z}) → ${after}, 캐는 중: ${state.dig ? `${state.dig.name} (${state.dig.pos.x}, ${state.dig.pos.y}, ${state.dig.pos.z}) ${state.dig.phase}` : '없음'}, 내 위치 ${fmt(toFeet(state.me.pos))}`)
       return
     }
     world.handleUpdateBlock(p)
     if ((p.layer || 0) === 0 && state.me.pos) blockPlacedNear(p.position) // (someone walling us in: step away)
   })
   client.on('update_subchunk_blocks', p => world.handleUpdateSubchunkBlocks(p))
+  // gravel and sand: gone from where it was as it starts to fall, and there again where it lands (live: neither comes as
+  // update_block — the bot thought the cell was empty and kept trying to step into landed gravel)
+  client.on('update_block_synced', p => world.handleUpdateBlock(p))
   client.on('block_entity_data', p => world.handleBlockEntity(p))
   client.on('network_chunk_publisher_update', p => world.handlePublisherUpdate(p))
   client.on('biome_definition_list', p => { try { world.handleBiomeDefinitions(p) } catch (err) { log('warn', `바이옴 목록 해석 실패: ${err.message}`) } })
@@ -1792,9 +1900,11 @@ async function start () {
     state.moveDiag.lastServer = { pos: { ...pos }, at: Date.now(), off }
     if (kind === 'correction') state.moveDiag.corrections++; else state.moveDiag.serverMoves++
     // a big correction while walking: we weren't where we thought (that's how we slip off edges). Stand still a
-    // moment and plan again from where the server says we are
+    // moment and plan again from where the server says we are (back on our path in a straight line: keep walking it)
     if (kind === 'correction' && off >= 1.5 && (gotoTarget || followTarget) && !state.place) {
-      state.nav = null; state.holdUntil = Date.now() + (state.boss ? 100 : 500) // (a wither's blasts throw us about: on at once)
+      const kept = keepPath(toFeet(pos))
+      if (!kept) state.nav = null
+      state.holdUntil = Date.now() + (kept || state.boss ? 100 : 500) // (a wither's blasts throw us about: on at once)
     }
     // small corrections are normal while walking (server physics vs our estimate); only log big jumps
     if (off >= 2 && Date.now() - state.moveDiag.lastLogAt > 3000) {
@@ -2111,7 +2221,7 @@ async function start () {
   //  even hit back: live, bot_2 died to magma cubes on the way back for its things.)
   const brain = new Brain({ log: msg => log('brain', msg) })
   const idleText = d => (d === '쉬는 중' ? '대기 중' : d) // (nothing going on)
-  const roadHereActive = () => !!(state.road || (data.road?.active && data.road.worldKey === shared.worldKey))
+  const roadHereActive = () => !!(state.road || (workData()?.active && workHere())) // (the road, or the mine: tasks/mine.js)
   for (const [name, o] of [
     ['탐험', { show: 'hidden', active: () => state.explore, tags: ['holdsShield', 'work'] }], // (shown by the ExploreJob)
     ['경로 이동', { show: 'hidden', active: () => state.route, tags: ['holdsShield', 'work'] }], // (shown by the RouteJob)
@@ -2131,6 +2241,7 @@ async function start () {
     ['좌표로 이동', { order: 13, text: () => (gotoTarget.hunt ? '몹에게 가는 중' : `(${Math.round(gotoTarget.x)}, ${Math.round(gotoTarget.z)}) 로 이동 중`), active: () => gotoTarget, tags: ['roadStallOk', 'roadWaits', 'work'] }],
     ['걸어서 이동', { show: 'hidden', active: () => gotoTarget && !gotoTarget.hunt, tags: ['holdsShield'] }], // (walking after a mob doesn't lower the shield)
     ['따라가기', { order: 11, text: () => `${followTarget} 님 따라가는 중`, active: () => followTarget, tags: ['holdsShield'] }],
+    ['직접 조종', { show: 'reflex', text: () => '웹에서 직접 조종하는 중', active: () => driving(), tags: ['holdsHunt'], priority: 95 }],
     ['죽음', { show: 'reflex', text: () => '죽음 · 리스폰 기다리는 중', active: () => state.dead, tags: ['holdsHunt'], priority: 100 }],
     ['자는 중', { show: 'reflex', text: () => '침대에서 자는 중', active: () => state.sleeping, tags: ['holdsHunt', 'holdsShield'] }],
     ['침대로 가기', { show: 'hidden', active: () => state.sleepTask, tags: ['holdsHunt', 'holdsShield'] }], // (shown by the SleepJob)
@@ -2156,7 +2267,7 @@ async function start () {
   state.roam = null // { anchor, nextAt }
   function combatOn () { return !!data.settings.combat?.enabled }
 
-  const { arrowCount, bowSlot, closeInvScreen, finishOffhand, finishWeaponMove, fireballTick, guardRange, guardTick, hasBow, hasShieldOff, hitEntity, holdWeapon, hopTick, huntOrderText, huntRadius, lull, mobOnUs, onMobGone, onMobHurt, resupplyAfterDeath, shieldTick, skullComing, startHuntOrder, strafeTick, witherReady } = require('./tasks/combat')(bot)
+  const { arrowCount, bowSlot, closeInvScreen, finishOffhand, finishWeaponMove, fireballTick, guardRange, guardTick, hasBow, hasShieldOff, hitEntity, holdWeapon, hopTick, huntOrderText, huntRadius, lull, mobOnUs, offLevel, onMobGone, onMobHurt, resupplyAfterDeath, shieldTick, skullComing, startHuntOrder, strafeTick, witherReady } = require('./tasks/combat')(bot)
 
   const { RecoverJob, lootText, noteDeathLoot, noteValuables, recoverDied, startRecover } = require('./tasks/recover')(bot)
 
@@ -2194,7 +2305,7 @@ async function start () {
 
   const { nextToWalkable, onBedMessage, onSleepingFlag, startSleep, wake, walkableArea } = require('./tasks/sleep')(bot)
 
-  const { aimAt, airBubbles, airText, biomeOf, checkBiomes, checkFlee, checkStuck, closeDoorsBehind, endGoto, handleDoor, navigate, noteDoorsWeAreIn, startGoto, underWaterByServer, watchAir, waterWayOut } = require('./core/movement')(bot)
+  const { aimAt, airBubbles, airText, biomeOf, checkBiomes, checkFlee, checkStuck, closeDoorsBehind, endGoto, handleDoor, keepPath, navigate, noteDoorsWeAreIn, startGoto, underWaterByServer, watchAir, waterWayOut } = require('./core/movement')(bot)
 
   const { DIRS4, FACE_DIRS, NATURAL, bestToolFor, blockInfo, canSeeBlock, canSeeMob, checkDig, checkPlace, clearLine, clearShot, clickBlock, digBlock, digFace, digSec, digTick, feetCell, findVisible, placeAt, placeTick, placeUnderFeet, placeableSlot, selectSlot, toolLeft } = require('./core/blocks')(bot)
 
@@ -2202,12 +2313,15 @@ async function start () {
 
   const { escapeMoveTick, escapeThenResume, trappedHere, startEscape, idleTrapCheck, blockPlacedNear } = require('./tasks/escape')(bot)
 
+  const { driveOrder, driveTick, driving } = require('./tasks/drive')(bot)
+
   const { TravelJob, nearestPortal, onDimensionArrived, otherDim, sendStillInput, stepInTick, travelDim, walkOnto } = require('./tasks/portal')(bot)
 
-  const { ROAD_JUNK, cobbleCount, digWalkTo, inRoad, noteTrail, roadCell, roadHere, roadNeeds, roadStatus, setupRoad, stopRoad } = require('./tasks/road')(bot)
+  const { cobbleCount, debrisInSight, debrisItemNear, digWalkTo, hurtFloor, inRoad, isJunk, isOreItem, lavaToSeal, noteTrail, placeable, reach, roadBusy, roadCell, roadFree, roadHere, roadNeeds, roadSay, roadStatus, roadTrip, setupRoad, stopRoad, trailRoute, workData, workDim, workHere, workName } = require('./tasks/road')(bot)
+  const { aboveMine, floorAt, goHome, inTunnels, kindOf, leaveMine, mayMine, mineApproach, mineChests, mineCommand, mineEntry, mineGot, mineHere, mineHoming, mineNext, mineProgress, mineReturn, mineStatus, nextLeg, noteMinePlaced, onOurWay, shapeOf } = require('./tasks/mine')(bot)
 
   const { deadlyDrop, startSuicide, suicidePlan, suicideTick } = require('./tasks/suicide')(bot)
-  const { PROFS, craftCommand, finishTradeRequest, listVillagers, startTradeRun, tradeLook, tradeSchedule, tradeSettings } = require('./tasks/trade')(bot)
+  const { PROFS, craftCommand, dealText, finishTradeRequest, listVillagers, startTradeRun, tradeLook, tradeSchedule, tradeSettings } = require('./tasks/trade')(bot)
   const { mapTick, worldMapRequest } = require('./tasks/mapper')(bot)
   const { fishCommand, fishStatus, fishHookAdded, fishEvent } = require('./tasks/fish')(bot)
 
@@ -2348,6 +2462,7 @@ async function start () {
   // (digging waits while we eat or drink: it would switch back to the pickaxe mid-bite — live: withered in the tunnel
   //  we dug, never healed)
   const BODY = [
+    { name: '직접 조종', wants: () => driving(), step: driveTick }, // (tasks/drive.js: someone at the web page's 3D map has the wheel)
     { name: '블록 캐기', wants: () => state.dig && !state.eat, step: (inputs, out) => { out.blockActions = digTick(state.dig); if (out.blockActions) inputs.push('block_action'); checkDig() } },
     { name: '구덩이 탈출', wants: () => state.escape?.move, step: (inputs, out) => { if (escapeMoveTick(state.escape, inputs)) out.forward = true } },
     { name: '스스로 죽기', wants: () => state.suicide && ['drown', 'fall', 'wait'].includes(state.suicide.phase), step: (inputs, out) => { if (suicideTick(state.suicide, inputs)) out.forward = true } },
@@ -2372,8 +2487,8 @@ async function start () {
   const TASK_TICKS = [
     [20n, 5n, () => watchAir()],
     [60n, 7n, () => { if (state.spawned) armorTick() }],
-    [1n, 0n, () => brain.tick({}, state.tick)], // the Brain's jobs, each at its old cadence: hunting (5) alongside, then the main job (chest 5, portal 10, sleep 1 / bed 5 …), then the shield (4)
-    [4n, 1n, () => noteTrail()]
+    [1n, 0n, () => { if (!driving()) brain.tick({}, state.tick) }], // the Brain's jobs, each at its old cadence: hunting (5) alongside, then the main job (chest 5, portal 10, sleep 1 / bed 5 …), then the shield (4)
+    [1n, 0n, () => noteTrail()] // (every tick: every 4th, sprinting, it missed cells and the way back was cut off)
   ]
   const runEvery = list => { for (const [n, at, fn] of list) if (state.tick % n === at) fn() }
 
@@ -2415,11 +2530,12 @@ async function start () {
     let stopDistance = config.followDistance || 3
     if (gotoTarget) {
       target = { pos: { x: gotoTarget.x, y: gotoTarget.y != null ? gotoTarget.y + EYE_HEIGHT : me.pos.y, z: gotoTarget.z } }
-      stopDistance = 1
+      const within = gotoTarget.within ?? 1
+      stopDistance = within
       // arrived: horizontally close and, when the target has a height, at about that height (not on a roof above it)
       const levelOk = gotoTarget.y == null || Math.abs(toFeet(me.pos).y - gotoTarget.y) <= (gotoTarget.yTol ?? 0.5)
       if (!levelOk && dist2d(me.pos, target.pos) <= stopDistance) stopDistance = 0.2 // keep navigating to the right level
-      if (levelOk && dist2d(me.pos, target.pos) <= 1) {
+      if (levelOk && dist2d(me.pos, target.pos) <= within) {
         if (!gotoTarget.silent) say(`도착했어요: ${fmt(toFeet(me.pos))}`)
         log('info', `좌표 도착: ${fmt(toFeet(me.pos))}`)
         endGoto('arrived')
@@ -2451,7 +2567,7 @@ async function start () {
     if (state.dead) { state.dig = null; state.place = null }
     // a creeper close by: run away from it first (whatever we were doing carries on afterwards) — a step aside under way
     // stops: both at once walked twice in one tick
-    const flee = !state.dead && !state.sleeping ? checkFlee() : null
+    const flee = !state.dead && !state.sleeping && !driving() ? checkFlee() : null
     if (flee) state.stepIn = null
     // the body: the first BODY row that wants it (digging, getting out of a pit, …) — walking waits
     const out = { forward: false, blockActions: undefined, placeJump: false }
@@ -2496,7 +2612,7 @@ async function start () {
       const exact = gotoTarget && !flee
       const goalY = flee ? undefined : onRoute ? onRoute.y : gotoTarget ? gotoTarget.y : target.pos.y - EYE_HEIGHT // feet height of the goal (players: eye - 1.62)
       // following a player: any spot near them is fine, height can differ more (they may be on a slab, jumping...)
-      const nav = navInfo = navigate({ x: target.pos.x, y: goalY ?? undefined, z: target.pos.z, yTolerance: onRoute ? 1.5 : exact ? (gotoTarget.yTol ?? 0.5) : 1.6 }, exact ? 0.8 : flee ? 2 : Math.max(1, stopDistance - 1), me)
+      const nav = navInfo = navigate({ x: target.pos.x, y: goalY ?? undefined, z: target.pos.z, yTolerance: onRoute ? 1.5 : exact ? (gotoTarget.yTol ?? 0.5) : 1.6 }, exact ? Math.min(0.8, gotoTarget.within ?? 1) : flee ? 2 : Math.max(1, stopDistance - 1), me)
       if (!nav) { // no terrain data here: old behaviour (straight line, jump when not making progress)
         aim = target.pos
         const now = Date.now(); const lp = state.lastProgress
@@ -2535,7 +2651,7 @@ async function start () {
         state.nav = null
       }
       // (pathEnd of a partial path / blocked: stand still this tick; the next tick plans again)
-    } else state.nav = null
+    } else if (!(state.holdUntil > Date.now())) state.nav = null // (held for a moment: the path is still good)
 
     if (climb) {
       // stay centred on the ladder column; up: push toward the ladder's wall + jump; down: no input, slide down
@@ -2562,7 +2678,7 @@ async function start () {
       // the server's word counts too — our head is under water (not breathing), or its last correction put us in water
       const inWater = !!navInfo?.swim || !!state.pf?.isWater(Math.floor(me.pos.x), Math.floor(feetY + 0.05), Math.floor(me.pos.z)) || underWaterByServer()
       const far = navInfo ? navInfo.left >= 2 : dist2d(me.pos, target.pos) > stopDistance + 2 // sprint until the last steps
-      const canSprint = data.settings.move.sprint && far && !navInfo?.door && (state.me.hunger == null || state.me.hunger > 3)
+      const canSprint = data.settings.move.sprint && far && !navInfo?.door && (state.me.hunger == null || state.me.hunger > 6) // (6 or less: the server doesn't let us sprint, we'd run ahead of it and be put back)
       // fast swimming (sprint in water) on long stretches of water; come up when we've been under for 5s
       const wpUp = inWater && navInfo?.point && navInfo.point.y - EYE_HEIGHT > feetY + 0.3
       const outOfAir = state.me.breathing === false && Date.now() - (state.me.airLostAt || 0) > 2000
@@ -2851,6 +2967,7 @@ async function start () {
       }
     },
     dimension: () => state.world.dimension,
+    driveOrder,
     dropSlot: (slot, count) => new Promise(resolve => {
       const it = state.inventory[slot]
       if (state.dead) return resolve({ ok: false, message: '죽어 있어서 못 버려요' })
@@ -2916,6 +3033,11 @@ async function start () {
       follow: followTarget || null,
       goto: gotoTarget,
       dimension: state.world.dimension,
+      works: { // (the web page's 시킬 일: how each job stands; can: there's one to go on with)
+        road: { text: roadStatus(), on: !!(roadHere() && data.road.active), can: !!(roadHere() && !data.road.finishedAt) },
+        mine: { text: mineStatus(), on: !!(mineHere() && data.mine.active), can: !!(mineHere() && !data.mine.finishedAt) },
+        trade: (() => { const t = tradeSettings(); return { text: `${state.tradeRun ? '거래하는 중' : '지금은 거래하고 있지 않아요'} · 자동 거래 ${t.enabled ? `켜짐 (게임 시간 ${t.times.join(', ')})` : '꺼짐'} · 상점 '${t.area}' (반경 ${t.radius}블록)`, on: !!state.tradeRun, can: true, auto: t.enabled, profs: PROFS } })()
+      },
       road: data.road && roadHere() ? { done: data.road.done, len: data.road.len, active: !!data.road.active, finished: !!data.road.finishedAt, start: roadCell(data.road, 0, 0, data.road.y), end: roadCell(data.road, data.road.len - 1, 0, data.road.y), cobble: cobbleCount(), debris: data.road.stats?.debrisPicked || 0, waiting: !!(state.road?.waitUntil > Date.now()), doing: state.road?.why || null, chests: data.roadChests || [] } : null
     })
   }
@@ -3072,7 +3194,7 @@ function onDiscordMessage ({ author, content }) {
     if (['web', '웹'].includes(cmd)) { // the web page address, here only (not in the game chat)
       const t = tunnel?.info()
       if (t?.state === 'on' && t.url) return discordOut('reply', `🌐 웹 페이지 주소: ${t.url} (비밀번호로 로그인)`) // unescaped: keep the link clickable
-      return reply(`지금은 외부 접속 주소가 없어요 (터널 ${t?.state === 'starting' ? '켜는 중' : '꺼짐'})`)
+      return reply(`지금은 외부 접속 주소가 없어요 (터널 ${STATE_KO[t?.state] || '꺼짐'})`)
     }
     if (['webpass', 'tunnel', 'webapp', 'discord'].includes(cmd)) return reply('이 명령어는 봇을 켠 PC 의 터미널에서만 돼요')
     if (!current) {
@@ -3142,7 +3264,7 @@ function joinedWorld () {
   // this world's chests (the manager sends its list in a moment when managed)
   data.chests = data.chestWorlds[shared.worldKey] || {}; data.chestsVersion++
   delete synced.places; delete synced.chests // (another world's)
-  if (!MANAGED) return
+  if (!MANAGED) return moveOldJobChests()
   // the first time, the places this bot saved before (one bot, one data.json) become the world's places
   const seed = !data.placesSeeded && Object.keys(data.bookmarks || {}).length ? data.bookmarks : null
   ipcSend({ t: 'join', worldKey: shared.worldKey, world: shared.world, host: shared.host, seed, chestSeed: Object.keys(data.chests).length ? data.chests : null })
@@ -3155,8 +3277,8 @@ if (MANAGED) {
       else if (msg?.t === 'places' && msg.worldKey === shared.worldKey) {
         data.bookmarks = msg.places || {}; noteSynced('places', data.bookmarks); data.placesVersion++; saveData()
       } else if (msg?.t === 'chests' && msg.worldKey === shared.worldKey) {
-        const before = data.chests; data.chests = msg.chests || {}; noteSynced('chests', data.chests); followWitherChests(before)
-        data.chestWorlds[shared.worldKey] = data.chests; data.chestsVersion++; saveData()
+        const before = data.chests; data.chests = msg.chests || {}; followChests(before); noteSynced('chests', data.chests)
+        data.chestWorlds[shared.worldKey] = data.chests; data.chestsVersion++; moveOldJobChests()
       } else if (msg?.t === 'discordIn') onDiscordMessage({ author: String(msg.author || '?'), content: String(msg.content || '') })
       else if (msg?.t === 'console') terminalLine(String(msg.line || ''), text => ipcSend({ t: 'console', id: msg.id, text: String(text) }))
       else if (msg?.t === 'common') { commonSettings = msg.settings || null; applyCommon() }
@@ -3312,6 +3434,17 @@ if (config.webPort !== 0 || MANAGED) {
       const r = current.findBlocks(term, radius)
       if (!r.names.length) return json(400, { error: `'${term}' 이름의 블록을 모르겠어요 (영어 ID로 써보세요, 예: iron_ore)` })
       return json(200, { term, radius, names: r.names.slice(0, 20), results: r.results.map(f => ({ ...f, distance: +f.distance.toFixed(1) })) })
+    } else if (req.url === '/api/drive' && req.method === 'POST') { // the 3D map's WASD / joystick: tasks/drive.js
+      if (!String(req.headers['content-type'] || '').startsWith('application/json')) return sendJson(415, { error: 'JSON 으로 보내주세요' })
+      let body = ''
+      req.on('data', c => { body += c; if (body.length > 500) req.destroy() })
+      req.on('end', () => {
+        try {
+          if (!current) return sendJson(503, { error: '봇이 월드에 없어요' })
+          const r = current.driveOrder(JSON.parse(body || '{}') || {})
+          sendJson(r.error ? 409 : 200, r)
+        } catch (err) { sendJson(400, { error: err.message }) }
+      })
     } else if (req.url === '/api/drop' && req.method === 'POST') {
       const json = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(obj)) }
       if (!String(req.headers['content-type'] || '').startsWith('application/json')) return json(415, { error: 'JSON 으로 보내주세요' })
@@ -3351,6 +3484,12 @@ if (config.webPort !== 0 || MANAGED) {
           }
           case 'remove': return { ok: true, message: `'${chests.remove(name, '웹')}' 상자를 지웠어요` }
           case 'rename': { const r = chests.rename(name, body.newName, '웹'); return { ok: true, message: `상자 이름: '${r.from}' → '${r.to}'` } }
+          case 'job': { // { job, name, on }: a job's supply chest, or no longer
+            const real = findChestName(name); if (!real) throw new Error(`'${name}' 상자가 이 월드에 없어요`)
+            const rest = jobChests(body.job).filter(n => n !== real)
+            setJobChests(body.job, body.on ? [...rest, real] : rest, '웹')
+            return { ok: true, message: body.on ? `${withEul(`'${real}' 상자`)} 추가했어요` : `${withEul(`'${real}' 상자`)} 뺐어요` }
+          }
           case 'rules': { const r = chests.rules(name, { put, take }, '웹'); return { ok: true, message: `'${r.name}' 규칙을 저장했어요` } }
           case 'go': {
             if (!current) throw new Error('봇이 월드에 없어요')
@@ -3438,8 +3577,8 @@ if (config.webPort !== 0 || MANAGED) {
           const b = JSON.parse(body)
           if (b.useCommon) { useCommonSettings(); return json(200, { ok: true, settings: data.settings }) } // (back to the shared alerts / chat)
           if (b.ownConfig) { const own = setOwnConfig(b.ownConfig); return json(200, { ok: true, own }) } // (this bot's own config values)
-          const { alertMobs, alertRadius, weatherAlerts, autoEat, biomeAlerts, move, combat, autoArmor, recover, chat } = b
-          updateSettings({ alertMobs, alertRadius, weatherAlerts, autoEat, biomeAlerts, move, combat, autoArmor, recover, chat }, '웹')
+          const { alertMobs, alertRadius, weatherAlerts, autoEat, biomeAlerts, move, combat, autoArmor, recover, chat, trade } = b
+          updateSettings({ alertMobs, alertRadius, weatherAlerts, autoEat, biomeAlerts, move, combat, autoArmor, recover, chat, trade }, '웹')
           json(200, { ok: true, settings: data.settings })
         } catch (err) { json(400, { error: err.message }) }
       })

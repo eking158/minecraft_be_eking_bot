@@ -214,6 +214,8 @@ const blocks = d => {
   {
     const res = await get1(`mc/model/block/${encodeURIComponent('grass_block[snowy=false]')}.json`); const q = res.body && JSON.parse(res.body)
     check('… served: a grass block\'s quads, the top tinted green, the sides not', res.status === 200 && q.some(x => /grass_block_top/.test(x.t) && x.c === 0x91bd59) && q.some(x => /grass_block_side\.png/.test(x.t) && !x.c), `${res.status} ${q?.length}`)
+    const leaf = JSON.parse((await get1(`mc/model/block/${encodeURIComponent('leaf_litter[facing=north,segment_amount=4]')}.json`)).body)
+    check('… fallen leaves are brown, not the picture\'s own grey', leaf.length > 0 && leaf.every(x => x.c === 0xa37546), leaf[0] && leaf[0].c.toString(16))
   }
   {
     const mobs = ['leash_knot', 'tnt', 'squid', 'zombie', 'cow', 'sheep', 'pig', 'player', 'creeper', 'skeleton', 'spider', 'villager_v2', 'horse', 'wolf', 'cat', 'chicken', 'enderman', 'iron_golem', 'wither', 'minecart', 'boat', 'armor_stand', 'arrow']
@@ -254,6 +256,31 @@ const blocks = d => {
     check('… back and missing again: counted anew', again[0] === '2 ab' && again[1] === '2 ab', again.join(' / '))
     const gone = await after(2000, 'a')
     check('… missing for 10 s: its blocks are taken away', gone === '1 a', gone)
+  }
+  { // a click on a block, the ray's hits made up (nearest first): which block, where one stands there, a double chest's other half
+    const html = fs.readFileSync(path.join(__dirname, '..', 'status.html'), 'utf8')
+    const from = html.indexOf('function v3dBlockAt (e)'); const src = html.slice(from, html.indexOf('function v3dPickClose', from))
+    let hits = []; let ground = []
+    const full = { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } }; const flat = { ...full, max: { x: 1, y: 0.06, z: 1 } }
+    const hit = (state, at, instanceId = 0, boundingBox = full, distance = 5) => ({ instanceId, distance, object: { userData: { state, at }, geometry: { boundingBox } } })
+    const land = (x, y, z, distance) => ({ distance, point: { x, y, z }, face: { normal: { x: 0, y: 1, z: 0 } } })
+    const v3d = { origin: { x: 100, y: 60, z: -100 }, blocks: { group: { children: [] } }, three: { ground: {}, cut: { min: { value: [{ x: -8, y: -8, z: -8 }] }, max: { value: [{ x: 8, y: 8, z: 8 }] } }, renderer: { domElement: { getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }) } }, THREE: { Raycaster: class { setFromCamera () {} intersectObject (o) { return o === v3d.three.ground ? ground : hits } }, Vector2: class {} } } }
+    const { clicked, portalOf } = new Function('v3d', `${src}; return { clicked: v3dBlockAt, portalOf: v3dPortalOf }`)(v3d); const on = (...h) => { hits = h; return clicked({ clientX: 5, clientY: 5 }) }
+    const at = c => c && `${c.name} ${c.x},${c.y},${c.z} ^${c.stand}`
+    const barrel = on(hit('water', [0, 0, 0]), hit('red_stained_glass', [0, 0, 1]), hit('barrel[facing=up]', [1, 2, 3, 4, 5, 6], 1))
+    check('3D page: a click on a barrel, through water and glass: where it is', at(barrel) === 'barrel 4,5,6 ^6', at(barrel))
+    check('… a block in front of a chest: the block; nothing there: nothing', at(on(hit('stone', [0, 7, 0]), hit('chest', [1, 1, 1]))) === 'stone 0,7,0 ^8' && at(on(hit('water', [0, 1, 0]), hit('sand', [0, 0, 0]))) === 'water 0,1,0 ^2' && on() === null)
+    check('… on a carpet one stands in its own cell', on(hit('red_carpet', [0, 7, 0], 0, flat)).stand === 7)
+    ground = [land(0, 3, 0, 2), land(20.4, 5, 30.7, 9)]
+    const far = on()
+    check('… the terrain further off, not where the real blocks are drawn instead of it', far.land && at(far) === ' 120,64,-70 ^65', at(far))
+    check('… whichever is nearer', at(on(hit('stone', [0, 7, 0]))) === 'stone 0,7,0 ^8'); ground = []
+    v3d.blocks.group.children = [{ userData: { state: 'nether_portal[axis=x]', at: [5, 66, 5, 5, 65, 5, 6, 65, 5, 5, 64, 5, 50, 64, 5] } }]
+    const lowest = c => { const l = portalOf(c); return `${l.length} ${l[0] && [l[0].x, l[0].y, l[0].z]}` }
+    check('… a portal, or its frame: its lowest block, not another portal\'s', lowest({ name: 'nether_portal', x: 5, y: 66, z: 5 }) === '4 5,64,5' && lowest({ name: 'obsidian', x: 5, y: 63, z: 5 }) === '4 5,64,5' && portalOf({ name: 'stone', x: 5, y: 63, z: 5 }).length === 0, lowest({ name: 'obsidian', x: 5, y: 63, z: 5 }))
+    // (the two halves as the bot really sends them: x 10 and 11, z 4)
+    const { state } = blocks((await get('?r=24')).d); const half = x => on(hit(state.get(`${x},64,4`), [x, 64, 4])).other
+    check('… a double chest: each half knows the other', half(10)?.x === 11 && half(10).z === 4 && half(11)?.x === 10 && half(11).z === 4, JSON.stringify([half(10), half(11)]))
   }
 
   m.cleanup()

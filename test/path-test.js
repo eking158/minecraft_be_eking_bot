@@ -173,6 +173,29 @@ const onPath = (r, pred) => r.path.some(pred)
   const down = ph.find({ x: 2.5, y: 68, z: 0.5 }, { x: 3.5, y: 64, z: 3.5 }, { radius: 0.5 })
   check('hatch: goes down through it too', down.complete && down.path.some(n => n.door && n.door.y === 67 && n.climb === 'down'))
 }
+{ // a tower with two ladders: the one up its outer wall passes right by a middle floor with no way off, the one inside leads to it
+  const w = makeWorld(set => {
+    for (let y = 64; y <= 84; y++) for (let x = 0; x <= 12; x++) for (let z = 0; z <= 12; z++) if (x === 0 || x === 12 || z === 0 || z === 12 || y === 70 || y === 76 || y === 82) set(x, y, z, 'stone')
+    for (const y of [64, 65]) set(6, y, 12, 'air')
+    for (let y = 64; y <= 82; y++) { set(-1, y, 6, 'ladder', { facing_direction: 4 }); if (y <= 76) { set(9, y, 3, 'ladder', { facing_direction: 5 }); set(8, y, 3, 'stone') } }
+    for (const y of [77, 78]) for (let x = 1; x <= 3; x++) for (const z of [5, 7]) set(x, y, z, 'stone') // a stall by the outer wall …
+    for (const y of [77, 78]) set(3, y, 6, y === 77 ? 'stone' : 'oak_fence') // … shut by a counter
+    for (let x = 1; x <= 3; x++) for (let z = 5; z <= 7; z++) set(x, 79, z, 'stone')
+  })
+  const pf = new Pathfinder(w); const from = feet(-3, 9)
+  const onOuter = n => n.x === -1 && n.climb
+  const r = pf.find(from, { x: 4.5, y: 77, z: 6.5 }, { radius: 0.5, maxNodes: 80000 })
+  check('two ladders: up the one that leads to the floor', r.complete && !r.path.some(onOuter) && r.path.some(n => n.x === 9 && n.climb === 'up'))
+  const stall = { x: 1.5, y: 77, z: 6.5 }
+  const s = pf.find(from, stall, { radius: 0.5, maxNodes: 80000 })
+  check('goal shut in: to the floor in front of it, not up the ladder behind its wall', !s.complete && !s.path.some(onOuter) && s.path.at(-1)?.F === 77, JSON.stringify(s.path.at(-1)))
+  const again = pf.find({ x: s.path.at(-1).x + 0.5, y: 77, z: s.path.at(-1).z + 0.5 }, stall, { radius: 0.5, maxNodes: 80000 })
+  check('goal shut in: once there, it stays', again.path.length === 0 && !again.complete)
+  check('goal shut in: stops searching early', s.expanded <= 8000, `${s.expanded}`)
+  check('goal shut in: from halfway up the outer ladder too', !(p => p && p.x === -1)(pf.find({ x: -0.5, y: 77, z: 6.5 }, stall, { radius: 0.5, maxNodes: 80000 }).path.at(-1)))
+  check('shutIn: the stall yes, the floor in front / a spot reached by a drop / unloaded land no', pf.shutIn(stall, 0.5) && !pf.shutIn({ x: 4.5, y: 77, z: 6.5 }, 0.5) && !pf.shutIn({ x: 200.5, y: 64, z: 0.5 }) &&
+    !new Pathfinder(makeWorld(set => { for (let x = -30; x <= 30; x++) for (let z = -30; z <= 30; z++) for (let y = 64; y <= 66; y++) if (Math.max(Math.abs(x), Math.abs(z)) > 0) set(x, y, z, 'stone') })).shutIn(feet(0, 0), 0.5))
+}
 { // unloaded land and speed
   const r = new Pathfinder(makeWorld(() => {})).find(feet(0, 0), { x: 200.5, y: 64, z: 0.5 })
   check('goal beyond loaded chunks: partial path toward it', !r.complete && r.path.at(-1).x >= 29)

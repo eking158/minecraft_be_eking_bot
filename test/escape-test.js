@@ -371,8 +371,9 @@ const waitSaid = (n, words, ms) => m.waitFor(() => saidSince(n).find(c => words.
     check('pathfinder: nearCliff', pf.nearCliff(2, 64, 5) && !pf.nearCliff(0, 64, 5))
   }
 
-  { // 7. a big server correction while walking: stand still a moment, then go on from there
-    await m.sendTerrain(-1, -1, 1, 1, () => [{ y: 63, name: 'grass_block' }])
+  { // 7. a big server correction while walking, to the edge of a trench: stand still a moment, then go on from there
+    // (on open ground it walks straight on: pullback-test.js)
+    await m.sendTerrain(-1, -1, 1, 1, (x, z) => z === 4 ? [{ y: 40, name: 'stone' }] : [{ y: 63, name: 'grass_block' }])
     m.client.emit('move_player', { runtime_id: 1n, position: { x: 0.5, y: 65.62, z: 0.5 }, mode: 'teleport' })
     await m.wait(100)
     const n = say('!goto 20 64 0')

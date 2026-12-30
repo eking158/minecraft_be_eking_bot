@@ -18,7 +18,7 @@ const crypto = require('crypto')
 const readline = require('readline')
 const zlib = require('zlib')
 const { fork } = require('child_process')
-const { WebGuard, Tunnel, sendJson: sendJsonTo, readJson: readJsonFrom, guardRequest, webSetup } = require('./webguard')
+const { WebGuard, Tunnel, STATE_KO, sendJson: sendJsonTo, readJson: readJsonFrom, guardRequest, webSetup } = require('./webguard')
 const { CONFIG_KEYS, cleanConfig } = require('./configkeys')
 const WebAssets = require('./webassets')
 const WorldMaps = require('./worldmap')
@@ -56,7 +56,7 @@ const LEGACY_DIR = path.resolve(process.env.MANAGER_LEGACY_DIR || ROOT) // where
 const RESERVED = new Set(('all 모두 bots 봇 host 월드 use web 웹 webpass tunnel webapp discord worlds connect disconnect help 상태 내리기 add air autoeat chat 채팅 ' +
   'biome block boat del delplace drop eat explore find follow go goto health inv leave list mobs move none off on place places players ' +
   'pos range remind reminders remove rename ride route save sleep status stay stop take time timeout tp unstay wake weather where world say ' +
-  'chest 상자 combat armor recover suicide road 도로 지옥도로 portal 지옥문 포탈').split(' '))
+  'chest 상자 combat armor recover suicide road 도로 지옥도로 mine 광물 채굴 portal 지옥문 포탈').split(' '))
 const ALIAS_RE = /^[A-Za-z0-9가-힣_-]{1,16}$/
 
 // ---------- logging ----------
@@ -221,7 +221,7 @@ function cleanPlaces (places) {
   return out
 }
 
-// a world's chests: { name: { x, y, z, dim?, put: [item], take: { item: count } } }
+// a world's chests: { name: { x, y, z, dim?, put: [item], take: { item: count }, jobs?: { road|mine|tradeFrom|tradeTo|wither: order } } }
 function cleanChests (chests) {
   const out = {}
   if (!chests || typeof chests !== 'object') return out
@@ -232,7 +232,8 @@ function cleanChests (chests) {
     const take = {}
     for (const [k, v] of Object.entries(c.take || {}).slice(0, 50)) if (k && k.length <= 40 && Number.isFinite(v) && v > 0) take[k] = Math.min(2304, Math.round(v))
     const dim = ['overworld', 'nether', 'end'].includes(c.dim) ? c.dim : undefined // which dimension it's in
-    out[name] = { x: Math.floor(c.x), y: Math.floor(c.y), z: Math.floor(c.z), ...(dim ? { dim } : {}), put, take }
+    const jobs = Object.fromEntries(['road', 'mine', 'tradeFrom', 'tradeTo', 'wither'].filter(k => Number.isInteger(c.jobs?.[k]) && c.jobs[k] > 0).map(k => [k, c.jobs[k]])) // whose supply chest it is
+    out[name] = { x: Math.floor(c.x), y: Math.floor(c.y), z: Math.floor(c.z), ...(dim ? { dim } : {}), put, take, ...(Object.keys(jobs).length ? { jobs } : {}) }
   }
   return out
 }
@@ -374,7 +375,7 @@ function onDiscordMessage ({ author, content }) {
     if (['web', '웹'].includes(cmd)) {
       const t = tunnel?.info()
       if (t?.state === 'on' && t.url) return discord.send(`🌐 웹 페이지 주소: ${t.url} (비밀번호로 로그인)`)
-      return reply(`지금은 외부 접속 주소가 없어요 (터널 ${t?.state === 'starting' ? '켜는 중' : '꺼짐'})`)
+      return reply(`지금은 외부 접속 주소가 없어요 (터널 ${STATE_KO[t?.state] || '꺼짐'})`)
     }
     if (['webpass', 'tunnel', 'webapp', 'discord'].includes(cmd)) return reply('이 명령어는 관리자 프로그램을 켠 PC 의 터미널에서만 돼요')
     const { targets, line, named } = parseTarget(whole)
@@ -626,7 +627,7 @@ function startWeb () {
         sendJson(503, { error: '아이템 목록을 알려 줄 봇이 없어요' })
       })()
     }
-    if ((url.pathname === '/map/api/places' || url.pathname === '/map/api/chests' || url.pathname === '/map/api/goto') && req.method === 'POST') return mapEdit(req, url.pathname.slice(4), sendJson)
+    if ((url.pathname === '/map/api/places' || url.pathname === '/map/api/chests' || url.pathname === '/map/api/goto' || url.pathname === '/map/api/mine') && req.method === 'POST') return mapEdit(req, url.pathname.slice(4), sendJson)
     // the map tab's shared settings: alerts & chat for every bot, the shared config.json, Discord, the web password, the tunnel
     if (url.pathname === '/map/api/common' && req.method === 'GET') return commonInfo(req, sendJson)
     if (url.pathname === '/map/api/common' && req.method === 'POST') return readJson(b => commonSet(b, req))
@@ -827,6 +828,14 @@ function mapEdit (req, target, sendJson) {
       if (!Number.isFinite(x) || !Number.isFinite(z) || (y !== null && !Number.isFinite(y))) return sendJson(400, { error: '좌표가 이상해요' })
       if (rest.dim && b.mapPos?.dim && rest.dim !== b.mapPos.dim) return sendJson(409, { error: `'${b.alias}' 봇은 지금 다른 차원(${b.mapPos.dim})에 있어요` })
       line = y === null ? `!goto ${x} ${z}` : `!goto ${x} ${y} ${z}`
+    }
+    // a click on the map → gather from there: !mine, ancient debris in the nether, diamonds in the overworld (y: the tunnels'
+    // height; the bot checks the numbers; from another dimension it goes through the portal first)
+    if (target === '/api/mine') {
+      const n = ['want', 'len', 'x', 'y', 'z'].map(k => Math.floor(Number(rest[k] ?? NaN)))
+      if (!n.every(Number.isFinite) || !['left', 'right'].includes(rest.side) || !['east', 'west', 'south', 'north'].includes(rest.dir) || !['debris', 'diamond'].includes(rest.ore || 'debris')) return sendJson(400, { error: '개수·칸수·좌표를 확인해 주세요' })
+      const r = await postBot(b, '/api/console', { line: `!mine ${rest.ore || 'debris'} ${n[0]} ${n[1]} ${rest.side} ${rest.dir} ${n[2]} ${n[4]} 높이 ${n[3]}` })
+      return sendJson(r.status, { ok: r.status === 200, message: `[${b.alias}] ${(r.body?.replies || []).join(' ') || '보냈어요'}` })
     }
     if (line || (target === '/api/places' && ['go', 'tp', 'through'].includes(rest.action))) {
       const now = await askBot(b, '/api/map?r=8&t=0') // (staying? it would walk straight back: unstay first)

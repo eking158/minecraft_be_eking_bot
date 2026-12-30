@@ -147,6 +147,13 @@ const term = line => { const out = []; M.terminalLine(line, x => out.push(x)); r
     check('map tab: click → move 봇2 there: !goto x z sent to it', rr.status === 200 && /봇2/.test(went.message) && (await received('봇2', 'consoleApi')).some(x => x.line === '!goto 12 -31'), JSON.stringify(went))
     rr = await req('/map/api/goto', { body: { world: meta.current, bot: '봇2', dim: 'overworld', x: 5, y: 70, z: 6 } })
     check('… with a height typed: !goto x y z', rr.status === 200 && (await received('봇2', 'consoleApi')).some(x => x.line === '!goto 5 70 6'))
+    // gather ancient debris from the clicked spot: !mine with what was typed in the form
+    rr = await req('/map/api/mine', { body: { world: meta.current, bot: '봇2', want: '10', len: '100', side: 'right', dir: 'south', x: 40, y: '14', z: -8 } })
+    check('map tab: click → gather debris from there: !mine sent to 봇2', rr.status === 200 && (await received('봇2', 'consoleApi')).some(x => x.line === '!mine debris 10 100 right south 40 -8 높이 14'))
+    rr = await req('/map/api/mine', { body: { world: meta.current, bot: '봇2', ore: 'diamond', want: 10, len: 100, side: 'left', dir: 'east', x: 40, y: -53, z: -8 } })
+    check('map tab: click in the overworld → diamonds', rr.status === 200 && (await received('봇2', 'consoleApi')).some(x => x.line === '!mine diamond 10 100 left east 40 -8 높이 -53'))
+    rr = await req('/map/api/mine', { body: { world: meta.current, bot: '봇2', want: 10, len: 100, side: 'left; !stop', dir: 'south', x: 40, y: 14, z: -8 } })
+    check('… something odd in it: refused', rr.status === 400)
     rr = await req('/map/api/goto', { body: { world: meta.current, bot: '봇2', dim: 'nether', x: 5, z: 6 } })
     check('… a spot in another dimension than the bot: refused', rr.status === 409)
     rr = await req('/map/api/goto', { body: { world: meta.current, bot: '봇2', x: 'a', z: 6 } })
@@ -287,6 +294,9 @@ const term = line => { const out = []; M.terminalLine(line, x => out.push(x)); r
   check('chests: added by two bots at once → both kept', await waitFor(() => both(M.mgr.chests['host|w1'])), JSON.stringify(M.mgr.chests['host|w1']))
   check('… and both bots have both', await waitFor(async () => both((await received('bot1', 'chests')).at(-1)?.chests) && both((await received('봇2', 'chests')).at(-1)?.chests)))
   fromDiscord('!봇2 delchest 철'); check('… one taken out: only that one', await waitFor(() => !M.mgr.chests['host|w1'].철 && M.mgr.chests['host|w1'].금))
+
+  fromDiscord('!bot1 addchest 은 3 wither')
+  check("chests: a job's supply chest reaches the other bot too, anything unknown dropped", await waitFor(async () => JSON.stringify((await received('봇2', 'chests')).at(-1)?.chests?.은?.jobs) === '{"wither":1}'), JSON.stringify(M.mgr.chests['host|w1'].은))
 
   // terminal
   const b1before = (await received('bot1', 'console')).length // (the map's sendmap above went to it)

@@ -53,7 +53,7 @@ process.on('message', msg => {
     send({ t: 'worldmap', worldKey, name: `${host} · ${world}`, pos: { ...mapAt, dim: 'overworld' }, records: [{ d: 0, x: mapAt.x >> 4, z: mapAt.z >> 4, p: ['grass_block'], b: Buffer.alloc(512, 0).toString('base64') }] })
   }
   if (cmd === '!away3d') away = rest[0] !== 'off' // (left the world, as far as the 3D view goes)
-  if (cmd === '!addchest') { const c = { x: Number(rest[1]), y: 64, z: 0, put: [], take: {} }; send({ t: 'chestsSet', worldKey, chests: { [rest[0]]: c }, set: { [rest[0]]: c }, del: [] }) } // (its own list: only this one)
+  if (cmd === '!addchest') { const c = { x: Number(rest[1]), y: 64, z: 0, put: [], take: {}, ...(rest[2] ? { jobs: { [rest[2]]: 1, junk: 1 } } : {}) }; send({ t: 'chestsSet', worldKey, chests: { [rest[0]]: c }, set: { [rest[0]]: c }, del: [] }) } // (its own list: only this one)
   if (cmd === '!delchest') send({ t: 'chestsSet', worldKey, chests: {}, set: {}, del: [rest[0]] })
   if (cmd === '!crash') process.exit(3)
 })

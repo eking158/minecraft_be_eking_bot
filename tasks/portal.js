@@ -184,6 +184,9 @@ module.exports = function install (bot) {
     let feetY = me.pos.y - bot.EYE_HEIGHT
     if (st.y0 == null) st.y0 = feetY
     // a step up: our own jump arc, capped at the step's top (as in escapeMoveTick)
+    // (put back on the ground by the server after the jump: jump again. Live: every fourth step up the mine's stairs it stood
+    // there until the 5s were over)
+    if (st.jumped && st.vy == null && feetY <= st.y0 + 0.01 && st.to.y > feetY + 0.4) st.jumped = false
     if (st.to.y > feetY + 0.05 && st.vy == null && !st.jumped) { st.vy = 0.42; st.jumped = true; inputs.push('start_jumping') }
     if (st.vy != null) {
       inputs.push('jump_down', 'jumping', 'want_up')
@@ -234,6 +237,7 @@ module.exports = function install (bot) {
     job.begin()
     return null
   }
+  const cellOf = p => ({ x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) })
   // walk (to a portal we've used, when none is close) → the portal trip on top → done
   class TravelJob extends Job {
     constructor (dim) {
@@ -245,6 +249,7 @@ module.exports = function install (bot) {
       if (this.result) return
       if (bot.state.dimChange) { this.phase = 'loading'; return } // still loading in: tick tries again
       if (bot.state.world.dimension === this.dim) return this.end('done')
+      if (!this.trailed && this.mining() && knownPortal() && bot.trailRoute(cellOf(knownPortal()))) { this.trailed = true; if (this.digBack()) return }
       if (portalEntries().length) {
         this.phase = 'portal'
         const r = startPortalTrip(this.dim, null, { task: true, parent: this })
@@ -265,9 +270,22 @@ module.exports = function install (bot) {
         onDone: r => {
           if (!bot.brain.isRunning(this) || this.phase !== 'walk') return
           if (r === 'arrived' || bot.dist3d(known, bot.toFeet(bot.state.me.pos)) < 30) return this.begin(true) // (a portal within 48 now)
+          if (this.digBack()) return
           this.end('failed', `지옥문까지 못 갔어요 (${r})`)
         }
       })
+    }
+
+    // from down in the mine: our own trail back to the portal, else dig our way (live: no path out of the stairs it had
+    // come down by). Only what the mine may break. false: not mining
+    mining () { const D = bot.workData(); return !!(D?.kind && D.active && bot.state.road && bot.workDim() === 'nether' && bot.state.world.dimension === 'nether') }
+    digBack () {
+      const known = knownPortal()
+      if (!known || !this.mining() || (this.digs = (this.digs || 0) + 1) > 2) return false
+      this.phase = 'dig'; this.known = known
+      const on = () => bot.brain.isRunning(this) && this.phase === 'dig'
+      bot.digWalkTo(cellOf(known), () => { if (on()) this.begin(true) }, { keepOn: on })
+      return true
     }
 
     end (result, why = null) { this.result = result; this.why = why; bot.brain.end(this, result, why || undefined) }
@@ -286,6 +304,7 @@ module.exports = function install (bot) {
 
     resume (ctx, child) { // the portal trip on top of us ended
       if (!(child?.job instanceof PortalJob) || this.result) return
+      if (child.result === 'failed' && this.digBack()) return
       this.end(child.result === 'done' ? 'done' : 'failed', child.result === 'done' ? null : child.why || child.result)
     }
 

@@ -1,0 +1,260 @@
+// !mine against a fake nether: ancient debris in the tunnel, in its wall and in the next lane's wall (ㄹ: there, across,
+// back), a lava pocket sealed, a hole in the floor bridged, glowstone left alone, the supply chest, coming back to it and
+// reporting; then something built in the way: never broken, the lane ends in front of it; and diamonds in the overworld (stairs
+// down, any stone for floors and seals, water shut out). Run: node test/mine-test.js
+const { loadBot, tester } = require('./mock')
+const GUARD = process.env.MINE_SCENE === 'guard' // (test/mine-guard-test.js: the second half, at the same time)
+const DIAMOND = process.env.MINE_SCENE === 'diamond' // (test/mine-diamond-test.js)
+const m = loadBot({ port: GUARD ? 18314 : DIAMOND ? 18315 : 18313 })
+const { check, done } = tester(m.print)
+const EMPTY = { network_id: 0 }
+const IDS = { cobblestone: 601, diamond_pickaxe: 602, bread: 603, iron_helmet: 604, iron_chestplate: 605, iron_leggings: 606, iron_boots: 607, ancient_debris: 608, diamond_sword: 609, diamond: 610, cobbled_deepslate: 611, coal: 612, dirt: 613, diamond_shovel: 614 }
+let stackId = 900
+const item = (name, count) => ({ network_id: IDS[name], count, metadata: 0, has_stack_id: true, stack_id: stackId++, block_runtime_id: 0, extra: { has_nbt: false, can_place_on: [], can_destroy: [] } })
+const nameOf = it => Object.entries(IDS).find(([, id]) => id === it?.network_id)?.[0]
+const count = (arr, n) => arr.reduce((a, it) => a + (nameOf(it) === n ? it.count : 0), 0)
+let inv = Array(36).fill(EMPTY)
+let box = Array(27).fill(EMPTY)
+const WIN = 2
+const send = () => m.client.emit('inventory_content', { window_id: 'inventory', input: inv })
+const sendBox = () => m.client.emit('inventory_content', { window_id: WIN, input: box })
+// the room we start in: x -5..0, z -3..3, y 64..68 open. The first lane goes east from it at floor y 64
+const CHEST = DIAMOND ? { x: -3, y: 16, z: 2 } : { x: -5, y: 64, z: 3 }
+const DEBRIS = [[5, 67, -1], [3, 64, 3], [2, 64, -4]] // in the first lane, in its wall, in the second lane's wall
+const LAVA = [7, 66, 0]; const HOLE = [4, 63, 0]; const GLOW = [4, 68, 2]
+const nameAt = (x, y, z) => m.botState().world.blockAt(x, y, z)?.name?.replace('minecraft:', '')
+const broken = []; const at = [] // every block the bot broke
+const lying = new Map(); let entity = 500n
+const ORE = DIAMOND ? 'diamond' : 'ancient_debris'
+function give (n) {
+  const i = inv.findIndex(x => nameOf(x) === n && x.count < 64)
+  if (i >= 0) inv[i] = { ...inv[i], count: inv[i].count + 1 }; else inv[inv.findIndex(x => !x.network_id)] = item(n, 1)
+  send()
+}
+function drop (x, y, z) {
+  const id = entity++; lying.set(id, { x: x + 0.5, y, z: z + 0.5 })
+  m.client.emit('add_item_entity', { entity_id_self: id, runtime_entity_id: id, item: item(ORE, 1), position: { x: x + 0.5, y, z: z + 0.5 }, velocity: { x: 0, y: 0, z: 0 }, metadata: [], is_from_fishing: false })
+}
+setInterval(() => { // it falls once there's nothing under it; walked over: picked up
+  const p = m.botState()?.me.pos; if (!p) return
+  for (const [id, it] of lying) {
+    if (nameAt(Math.floor(it.x), it.y - 1, Math.floor(it.z)) === 'air') {
+      it.y--; m.client.emit('move_entity', { runtime_entity_id: id, flags: { value: 0 }, position: { x: it.x, y: it.y, z: it.z }, rotation: { yaw: 0, pitch: 0, head_yaw: 0 } })
+    }
+    if (Math.hypot(p.x - it.x, p.z - it.z) > 1.4 || it.y - (p.y - 1.62) > 1.5 || p.y - 1.62 - it.y > 0.8) continue // (as live: from the edge of a hole a block deep it's out of reach)
+    lying.delete(id)
+    m.client.emit('take_item_entity', { runtime_entity_id: id, target: 1n }); m.client.emit('remove_entity', { entity_id_self: id })
+    give(ORE)
+  }
+}, 100).unref()
+const STONES = { grass_block: 'dirt', dirt: 'dirt', stone: 'cobblestone', cobblestone: 'cobblestone', deepslate: 'cobbled_deepslate', cobbled_deepslate: 'cobbled_deepslate' }
+const placed = []
+let digs = 0; let places = 0; let opens = 0
+m.hooks.push((name, p) => {
+  if (name === 'player_auth_input') {
+    for (const a of p.block_action || []) {
+      if (a.action !== 'predict_break') continue
+      const { x, y, z } = a.position
+      digs++
+      const was = nameAt(x, y, z); broken.push(was); at.push([x, y, z])
+      setTimeout(() => { m.put(x, y, z, 'air'); if (was === 'ancient_debris' || was === 'diamond_ore') drop(x, y, z); if (DIAMOND && STONES[was]) give(STONES[was]) }, 30) // (the rest: no drop, keeps the test simple)
+    }
+  }
+  if (name === 'inventory_transaction' && p.transaction.transaction_type === 'item_use' && p.transaction.transaction_data.action_type === 'click_block') {
+    const d = p.transaction.transaction_data; const b = d.block_position
+    if (b.x === CHEST.x && b.y === CHEST.y && b.z === CHEST.z) {
+      opens++
+      setTimeout(() => { m.client.emit('container_open', { window_id: WIN, window_type: 'container', coordinates: { ...CHEST }, runtime_entity_id: -1n }); sendBox() }, 30)
+      return
+    }
+    const held = inv[d.hotbar_slot]
+    const block = nameOf(held); if (!/^(cobble|dirt)/.test(block || '')) return
+    const [dx, dy, dz] = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]][d.face ?? 1]
+    places++
+    inv[d.hotbar_slot] = held.count > 1 ? { ...held, count: held.count - 1 } : EMPTY
+    const to = { x: b.x + dx, y: b.y + dy, z: b.z + dz }; placed.push(to)
+    setTimeout(() => { m.put(to.x, to.y, to.z, block); send() }, 30)
+  }
+  if (name === 'item_stack_request') {
+    for (const r of p.requests) {
+      const a = r.actions[0]
+      const arr = side => (side.slot_type.container_id === 'container' ? box : inv)
+      const src = arr(a.source); const dst = arr(a.destination)
+      const s = src[a.source.slot]; const dd = dst[a.destination.slot]
+      let ok = false
+      if (a.type_id === 'swap') { dst[a.destination.slot] = s; src[a.source.slot] = dd; ok = true } else if (a.type_id === 'place' && s?.network_id && s.count >= a.count && (!dd?.network_id || dd.network_id === s.network_id)) {
+        dst[a.destination.slot] = dd?.network_id ? { ...dd, count: dd.count + a.count } : { ...s, count: a.count, stack_id: stackId++ }
+        src[a.source.slot] = s.count - a.count > 0 ? { ...s, count: s.count - a.count } : EMPTY
+        ok = true
+      }
+      const slotInfo = (side, slot, arrx) => ({ slot_type: { container_id: side.slot_type.container_id }, slots: [{ slot, hotbar_slot: slot, count: arrx[slot]?.count || 0, item_stack_id: arrx[slot]?.stack_id || 0, custom_name: '', filtered_custom_name: '', durability_correction: 0 }] })
+      setTimeout(() => {
+        m.client.emit('item_stack_response', { responses: [{ status: ok ? 'ok' : 'error', request_id: r.request_id, containers: ok ? [slotInfo(a.source, a.source.slot, src), slotInfo(a.destination, a.destination.slot, dst)] : [] }] })
+        if (ok && a.type_id === 'swap') send()
+      }, 20)
+    }
+  }
+})
+const ask = async (cmd, words, ms = 5000) => { const n = m.chats().length; m.say('Eking The God', cmd); return (await m.waitFor(() => m.chats().slice(n).find(c => words.some(w => c.includes(w))), ms)) || '(답 없음)' }
+const saved = () => JSON.parse(require('fs').readFileSync(require('path').join(m.tmp, 'data.json'), 'utf8'))
+
+;(async () => {
+  await m.spawn()
+  await m.chatAll()
+  m.client.emit('item_registry', { itemstates: Object.entries(IDS).map(([name, id]) => ({ runtime_id: id, name: `minecraft:${name}`, component_based: false, version: 0, nbt: { type: 'compound', name: '', value: {} } })) })
+  m.client.opts.world.pickSession([{ customProperties: { hostName: 'Host', worldName: 'World' } }])
+  m.say('Eking The God', '!armor off'); await m.wait(200)
+  if (DIAMOND) { await diamonds(); m.cleanup(); process.exit(done() ? 1 : 0) }
+  { const r = await ask('!mine 잔해 3 8', ['좌표가 필요해요', '모을게요', '사용법']); check('!mine in the overworld without coordinates: asks for them', r.includes('좌표가 필요해요'), r) }
+  m.client.emit('change_dimension', { dimension: 1, position: { x: -2.5, y: 64, z: 0.5 }, respawn: false, loading_screen_id: 3 })
+  await m.sendTerrain(-1, -2, 1, 1, (x, z) => {
+    const col = []; const is = (c, y) => c[0] === x && c[1] === y && c[2] === z
+    for (let y = 58; y <= 74; y++) {
+      if (x >= -5 && x <= 0 && Math.abs(z) <= 3 && y >= 64 && y <= 68) continue
+      if (x >= 4 && x <= 8 && z <= -4 && z >= -9 && y >= 64 && y <= 68) continue // (most of the way across is a cave: quicker)
+      if (is(HOLE, y) || (is([HOLE[0], HOLE[1] - 1, HOLE[2]], y))) continue
+      col.push({ y, name: DEBRIS.some(d => is(d, y)) ? 'ancient_debris' : is(LAVA, y) ? 'lava' : is(GLOW, y) ? 'glowstone' : z === 12 ? 'nether_brick' : z === 11 || (x === -7 && z === 4 && (y === 62 || y === 66)) ? 'blackstone' : 'netherrack' })
+    }
+    if (x === CHEST.x && z === CHEST.z) col.push({ y: CHEST.y, name: 'chest' })
+    return col
+  })
+  await m.waitFor(() => !m.botState().dimChange, 10000)
+  m.client.emit('move_player', { runtime_id: 1n, position: { x: -2.5, y: 64 + 1.62, z: 0.5 }, mode: 'teleport' }); await m.wait(300)
+  inv[0] = item('diamond_pickaxe', 1); inv[1] = item('cobblestone', 20); inv[2] = item('bread', 20); inv[3] = item('diamond_sword', 1)
+  inv[9] = item('iron_helmet', 1); inv[10] = item('iron_chestplate', 1); inv[11] = item('iron_leggings', 1); inv[12] = item('iron_boots', 1)
+  box[0] = item('cobblestone', 64); box[1] = item('cobblestone', 64)
+  send(); await m.wait(300)
+
+  await ask('!chest add 보급 -5 64 3', ['정했어요', '없어요'])
+  if (!GUARD) await gathers(); else await guards()
+  m.cleanup()
+  process.exit(done() ? 1 : 0)
+})().catch(e => { m.print(e); process.exit(1) })
+
+async function gathers () {
+  { // falling gravel: the server tells it with a packet of its own
+    const f = m.botState().me.pos; const c = { x: Math.floor(f.x) + 3, y: Math.floor(f.y) + 4, z: Math.floor(f.z) }
+    const at = y => m.botState().world.blockAt(c.x, y, c.z)?.name.replace('minecraft:', '')
+    const synced = (y, name, transition_type) => m.client.emit('update_block_synced', { position: { ...c, y }, block_runtime_id: m.sid(name), flags: {}, layer: 0, entity_unique_id: 1n, transition_type })
+    const was = at(c.y - 1)
+    m.put(c.x, c.y, c.z, 'gravel'); synced(c.y, 'air', 'create'); synced(c.y - 1, 'gravel', 'destroy')
+    check('gravel that fell: gone from where it was, there where it landed', at(c.y) === 'air' && at(c.y - 1) === 'gravel', `${at(c.y)} ${at(c.y - 1)}`)
+    m.put(c.x, c.y - 1, c.z, was || 'air')
+  }
+  { // the order
+    let r = await ask('!mine 잔해 3', ['사용법']); check('!mine with a number missing: how to use it', r.includes('사용법'), r)
+    r = await ask('!mine 잔해 3 8 윗쪽', ['사용법', '모을게요']); check('… a word it does not know: the same', r.includes('사용법'), r)
+    r = await ask('!mine chest 보급', ['보급 상자:', '없는 상자']); check('!mine chest: the supply chest', r.includes('보급(지옥)'), r)
+    r = await ask('!mine 고대의 잔해 3 8 동 0 64 0', ['모을게요', '사용법'])
+    check('!mine: east, to the left (north) by default', r.includes('동쪽으로 8칸') && r.includes('왼쪽(북쪽)'), r)
+    const D = saved().mine
+    check('… first lane x 1..8, the next one 7 north', D.axis === 'x' && D.dir === 1 && D.sx === 1 && D.len === 8 && D.ls === -1, JSON.stringify(D))
+  }
+  { // the ㄹ, worked out on its own (nothing in the way): there, across at the end, back, across at the start, there …
+    const D = { ...saved().mine }; const legs = []
+    for (let i = 0; i < 6; i++) { D.done = D.len; global.__botMine.nextLeg(D); legs.push(`${D.turn ? '옆' : D.lane}:${D.axis}${D.dir > 0 ? '+' : '-'}${D.axis === 'x' ? D.sx : D.sz}@${D.lat}x${D.len}`) }
+    check('ㄹ: lanes 7 apart, there and back between the two ends', legs.join(' ') === '옆:z--3@6x7 2:x-3@-7x3 옆:z--10@3x7 3:x+6@-14x3 옆:z--17@6x7 4:x-3@-21x3', legs.join(' '))
+  }
+  { // the work
+    const end = await m.waitFor(() => m.chats().find(c => c.includes('분 동안')), 120000)
+    check('3 debris gathered and reported', !!end && end.includes('3개'), end || m.logs.filter(l => /모으기|brain|dig/.test(l)).slice(-15).join('\n'))
+    check('… back at the supply chest', !!end && end.includes('보급 상자 앞') && Math.hypot(m.botState().me.pos.x + 4.5, m.botState().me.pos.z - 3.5) < 6, JSON.stringify(m.botState().me.pos))
+    check('… it took cobblestone out of the chest first (it had 20)', opens >= 1 && count(box, 'cobblestone') < 128)
+    check('… in the second lane too', saved().mine.lane === 2, saved().mine.lane)
+    check('… the lava pocket sealed', !/lava/.test(nameAt(...LAVA) || ''), nameAt(...LAVA))
+    check('… the hole in the floor bridged with cobblestone', nameAt(...HOLE) === 'cobblestone', nameAt(...HOLE))
+    check('… the walls left as they are (cobblestone only for lava and floor)', placed.length <= 6, JSON.stringify(placed))
+    check('… only netherrack, debris and its own cobblestone broken, the glowstone still there', broken.every(n => ['netherrack', 'ancient_debris', 'cobblestone', 'air'].includes(n)) && nameAt(...GLOW) === 'glowstone', [...new Set(broken)].join(', '))
+    check('… nothing left running', !m.botState().road && !saved().mine.active)
+    const st = await ask('!mine status', ['잔해']); check('!mine status: done', st.includes('완료'), st)
+  }
+}
+
+async function guards () {
+  { // nether bricks at z 12 with blackstone in front of them: neither is touched
+    const n0 = at.length; const l0 = m.logs.length
+    m.client.emit('move_player', { runtime_id: 1n, position: { x: -2.5, y: 65.62, z: 0.5 }, mode: 'teleport' }); await m.wait(300)
+    await ask('!mine chest 보급', ['보급 상자:'])
+    const r = await ask('!mine 잔해 9 20 남 오른쪽 -2 64 3', ['모을게요', '사용법'])
+    check('!mine south, over to the right (west)', r.includes('오른쪽(서쪽)'), r)
+    // natural blackstone beside the supply chest (live, 2026-12-29: it ended the job at once); beside anyone else's chest it stays
+    check('blackstone beside our own supply chest may be broken, the chest not', global.__botMine.mayMine({ x: -7, y: 66, z: 4 }) && !global.__botMine.mayMine(CHEST))
+    await ask('!mine chest none', ['지웠어요']); check('… beside a chest that is not ours: not', !global.__botMine.mayMine({ x: -7, y: 62, z: 4 })); await ask('!mine chest 보급', ['보급 상자:'])
+    const turned = await m.waitFor(() => saved().mine.turn, 90000)
+    check('something built ahead: the lane ends there, over to the side', !!turned && m.logs.slice(l0).some(l => l.includes('이 줄은 여기까지만')), m.logs.slice(l0).filter(l => l.includes('모으기')).slice(-5).join('\n'))
+    await m.wait(3000)
+    check('… no nether brick or blackstone broken, a block left in front', at.slice(n0).every(c => c[2] <= 9) && !broken.slice(n0).some(n => /brick|blackstone/.test(n)), `furthest z ${Math.max(...at.slice(n0).map(c => c[2]))}`)
+    const s = await ask('!stop', ['멈췄어요']); await m.wait(500)
+    check('!stop: paused, kept', s.includes('멈췄어요') && !m.botState().road && !saved().mine.active && saved().mine.want === 9, s)
+    const go = await ask('!mine', ['이어서', '사용법']); check('!mine: carries on', go.includes('이어서') && saved().mine.active, go)
+    const c = await ask('!mine cancel', ['지웠어요']); check('!mine cancel: gone', c.includes('지웠어요') && !saved().mine, c)
+  }
+}
+
+// the ground at y 15, the tunnels asked for at floor 9: stairs x 1..7, the first lane from x 8 east, the next one north of it
+async function diamonds () {
+  const ORES = [[3, 14, -1], [9, 8, -1], [9, 9, 3], [8, 9, -4]] // beside the stairs, in the lane's floor, in its wall, in the second lane's wall
+  const WATER = [9, 14, 0]; const LAVA2 = [15, 11, 1]; const BUILT = [-8, 13, 0]
+  const is = (c, x, y, z) => c[0] === x && c[1] === y && c[2] === z
+  await m.sendTerrain(-3, -2, 1, 1, (x, z) => {
+    const col = []
+    for (let y = 0; y <= 15; y++) {
+      if (x >= 4 && x <= 5 && z >= -1 && z <= 2 && y >= 7 && y <= 12) continue // a cave across the stairs
+      if (x === 13 && Math.abs(z) <= 2 && (y === 7 || y === 8)) continue // a hole under the lane
+      if (y >= 9 && y <= 13 && (x >= 10 && x <= 14 && z >= -2 && z <= 2)) continue // (much of the lane and of the way across is open: quicker)
+      if (y >= 9 && y <= 13 && x >= 10 && x <= 16 && z >= -9 && z <= -3) continue
+      col.push({ y, name: ORES.some(o => is(o, x, y, z)) ? 'diamond_ore' : is(WATER, x, y, z) ? 'water' : is(LAVA2, x, y, z) ? 'lava' : is(BUILT, x, y, z) ? 'oak_planks' : y === 15 ? 'grass_block' : y >= 14 ? 'dirt' : y >= 10 ? 'stone' : 'deepslate' })
+    }
+    if (x === CHEST.x && z === CHEST.z) col.push({ y: CHEST.y, name: 'chest' })
+    return col
+  })
+  const to = async (x, z) => { m.client.emit('move_player', { runtime_id: 1n, position: { x: x + 0.5, y: 16 + 1.62, z: z + 0.5 }, mode: 'teleport' }); await m.wait(300) }
+  await to(0, 0)
+  inv[0] = item('diamond_pickaxe', 1); inv[2] = item('bread', 20); inv[3] = item('diamond_sword', 1); inv[4] = item('diamond', 2); inv[5] = item('diamond_shovel', 1)
+  inv[9] = item('iron_helmet', 1); inv[10] = item('iron_chestplate', 1); inv[11] = item('iron_leggings', 1); inv[12] = item('iron_boots', 1)
+  send(); await m.wait(300)
+  await ask('!chest add 보급 -3 16 2', ['정했어요', '없어요']); await ask('!mine chest 보급', ['보급 상자:'])
+  let r = await ask('!mine 다이아 4 8 동 높이 40', ['사이에서', '모을게요', '사용법']); check('!mine diamonds, tunnels too high: refused', r.includes('-59~14'), r)
+  r = await ask('!mine 다이아 4 8 동 높이', ['사용법', '모을게요']); check('… a height without its number: how to use it', r.includes('사용법'), r)
+  r = await ask('!mine 다이아몬드 4 8 동 0 0 높이 9', ['모을게요', '사용법'])
+  check('!mine diamonds: stairs to that height, then lanes', r.includes('다이아몬드 4개') && r.includes('높이 9까지 계단') && r.includes('왼쪽(북쪽)'), r)
+  // zombies down in the cave the stairs bridge (live: it stood there 'fighting' them for minutes)
+  for (let i = 0; i < 3; i++) m.client.emit('add_entity', { runtime_id: 980n + BigInt(i), unique_id: -980n - BigInt(i), entity_type: 'minecraft:zombie', position: { x: 4.5 + i * 0.5, y: 7, z: 1.9 }, metadata: [] })
+  const end = await m.waitFor(() => m.chats().find(c => c.includes('분 동안')), 170000)
+  check('4 diamonds gathered and reported (the 2 it had not counted)', !!end && end.includes('다이아몬드 4개') && count(inv, 'diamond') === 6, end || m.logs.filter(l => /모으기|brain|dig|move/.test(l)).slice(-25).join('\n'))
+  check('… back at the supply chest', !!end && end.includes('보급 상자 앞'), JSON.stringify(m.botState().me.pos))
+  const solid = (x, y, z) => !['air', undefined].includes(nameAt(x, y, z))
+  const steps = [...Array(7).keys()].map(i => ({ x: i + 1, y: 15 - i }))
+  const bad = steps.flatMap(s => [0, 1].flatMap(z => [!solid(s.x, s.y - 1, z) && `${s.x},${s.y - 1},${z} 바닥 없음`, ...[0, 1, 2, 3].map(h => solid(s.x, s.y + h, z) && `${s.x},${s.y + h},${z} ${nameAt(s.x, s.y + h, z)}`)])).filter(Boolean)
+  check('stairs: 2 wide, a step a block, 3 free above every step (over the cave too)', !bad.length, bad.join(' / '))
+  const beside = steps.slice(5).filter(s => !solid(s.x, s.y + 1, 2) || !solid(s.x, s.y + 1, -1)); check('… not wider', !beside.length, JSON.stringify(beside))
+  check('… floors laid out of the stone it dug (dirt before there was any)', placed.length > 3 && placed.every(c => ['dirt', 'cobblestone', 'cobbled_deepslate', 'air'].includes(nameAt(c.x, c.y, c.z))) && ['cobblestone', 'cobbled_deepslate'].includes(nameAt(13, 8, 0)), nameAt(13, 8, 0))
+  check('water and lava shut out', nameAt(...WATER) !== 'water' && nameAt(...LAVA2) !== 'lava', `${nameAt(...WATER)} ${nameAt(...LAVA2)}`)
+  check('… nothing asked from the chest for that', opens === 0, opens)
+  const last = saved().mine; check('… the second lane at the same height, 7 north', last.lane === 2 && last.y === 9 && last.laneLat === -7, JSON.stringify([last.lane, last.y, last.laneLat]))
+
+  { // a new job from the same start: its own cobblestone in the stairs isn't someone's (live)
+    await to(0, 0); const l0 = m.logs.length; await ask('!mine 다이아 4 8 동 높이 9', ['모을게요', '사용법'])
+    const l = await m.waitFor(() => m.logs.slice(l0).find(l => l.includes('계단')), 15000); check('a second job down the same stairs: not stopped by its own cobblestone', !!l && l.includes('만들게요'), l || m.logs.slice(-6).join('\n'))
+    await ask('!mine cancel', ['지웠어요']); await m.wait(300)
+  }
+  // planks in the way of the stairs, or the sea: it says so before a block is dug, and which ways are free
+  await to(-4, 0); const n0 = at.length; const l0 = m.logs.length
+  r = await ask('!mine 다이아 4 8 서 높이 9', ['모을게요', '사용법']); check('!mine diamonds from where it stands', r.includes('(-4, 16, 0)'), r)
+  const stop = await m.waitFor(() => m.logs.slice(l0).find(l => l.includes('계단을 못 만들어요')), 15000)
+  check('planks in the way of the stairs: refused, with the ways that are free', !!stop && stop.includes('판자') && /비어 있으니/.test(stop), stop || m.logs.slice(-12).join('\n'))
+  await m.wait(500)
+  for (let x = -5; x >= -9; x--) for (let y = 8; y <= 15; y++) for (const z of [0, 1]) m.put(x, y, z, 'water')
+  const l1 = m.logs.length; await ask('!mine', ['이어서', '사용법'])
+  const sea = await m.waitFor(() => m.logs.slice(l1).find(l => l.includes('계단을 못 만들어요')), 15000)
+  check('… and into deep water', !!sea && sea.includes('넓은 물'), sea || m.logs.slice(-8).join('\n'))
+  check('… not broken', at.length === n0, at.length - n0)
+  check('… nothing left running', !m.botState().road && !saved().mine.active)
+  // a lava lake where the first lane would start: as good as in the way of the stairs (it would end the job at their foot)
+  for (let x = -14; x <= -10; x++) for (let z = 8; z <= 12; z++) for (let y = 9; y <= 13; y++) m.put(x, y, z, 'lava')
+  await ask('!mine cancel', ['지웠어요']); await to(-12, 0); const l2 = m.logs.length; await ask('!mine 다이아 4 8 남 높이 9', ['모을게요', '사용법'])
+  const lake = await m.waitFor(() => m.logs.slice(l2).find(l => l.includes('계단')), 15000)
+  check('… and onto a lava lake at their foot', !!lake && lake.includes('못 만들어요') && lake.includes('넓은 용암'), lake || m.logs.slice(-8).join('\n'))
+  await ask('!mine cancel', ['지웠어요']); r = await ask('!mine 다이아 4 8 동', ['모을게요', '사용법']); check('no height told: -58', r.includes('높이 -58까지'), r)
+  await ask('!mine cancel', ['지웠어요'])
+}

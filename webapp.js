@@ -46,7 +46,7 @@ async function publish (repo, payload) {
 
 // A new quick tunnel's name takes a while to resolve. Wait before handing it out, and ask a public resolver so
 // this PC doesn't remember "no such name". false = given up, or stale() said so.
-async function waitForName (host, stale, { resolver, every = 5000, tries = 120 } = {}) {
+async function waitForName (host, stale, { resolver, every = 5000, tries = 240 } = {}) {
   if (!resolver) { resolver = new Resolver(); resolver.setServers(['1.1.1.1']) }
   for (let i = 0; i < tries && !stale(); i++) {
     try { await resolver.resolve4(host); return true } catch {}
