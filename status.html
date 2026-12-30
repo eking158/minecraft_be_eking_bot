@@ -454,7 +454,7 @@
       </div>
       <div class="workPane" data-work="trade" hidden>
         <div id="tradeState">–</div>
-        <div class="workBtns"><button type="button" id="tradeGo" title="!trade now">지금 거래하러 가기</button><button type="button" id="tradeStop" title="!stop">멈추기</button><button type="button" id="tradeAuto" title="정한 게임 시간마다 스스로 거래하러 가요 (!trade on / off)">자동 거래 켜기</button></div>
+        <div class="workBtns"><button type="button" id="tradeGo" title="아래 거래를 모두 하러 가요 (!trade now)">모든 거래 하러 가기</button><button type="button" id="tradeStop" title="!stop">멈추기</button><button type="button" id="tradeAuto" title="정한 게임 시간마다 스스로 거래하러 가요 (!trade on / off)">자동 거래 켜기</button></div>
         <form id="tradeForm" class="picksave" autocomplete="off">
           <span>거래 설정 <span class="sub">(이 봇만)</span></span>
           <label class="sub" title="주민이 있는 곳 (저장된 장소, !trade area)">상점 위치 <select name="area" required></select></label>
@@ -1479,6 +1479,7 @@ function renderWork (d) {
     if (s !== workChests[k]) { workChests[k] = s; $(`${k}Chests`).replaceChildren(...jobChestTiles(d, all, WORKS.find(([id]) => id === k)[1], $('workMsg')), el('div', 'sub', `${k === 'trade' ? '받은 물건 ' : ''}상자는 같은 월드의 봇이 모두 같이 써요.${k === 'wither' ? '' : ' 여러 개를 고르면 번호 순서대로 들러요.'}`)) }
   }
   renderTradeForm(d)
+  for (const b of document.querySelectorAll('#tradeDeals .go')) b.disabled = !d.connected || !!w.trade?.on
   $('tradeAuto').textContent = `자동 거래 ${w.trade?.auto ? '끄기' : '켜기'}`; $('tradeAuto').disabled = !d.connected
 }
 $('roadGo').onclick = () => workCmd('!road'); $('roadStop').onclick = () => workCmd('!road stop')
@@ -1527,8 +1528,14 @@ function tradeRow (D) {
   const count = el('input'); count.type = 'number'; count.name = 'count'; count.min = 1; count.max = 2304; count.step = 1; count.required = true; count.value = D.count === 'max' ? 64 : D.count; count.setAttribute('aria-label', '개수')
   const full = el('input'); full.type = 'checkbox'; full.name = 'full'; full.checked = D.count === 'max'; full.onchange = () => { count.disabled = full.checked }; full.onchange()
   const fullL = el('label', 'sub'); fullL.title = '가방에 들어가는 만큼 가득 챙겨 가요'; fullL.append(full, ' 가득')
+  const go = el('button', 'go', '이 거래만 하러 가기'); go.type = 'button'; go.title = '다른 거래는 빼고 이 거래만 지금 하러 가요 (!trade now <번호>)'; go.disabled = !last?.connected || !!last?.bot?.works?.trade?.on
+  go.onclick = async () => { // (by its place in the bot's list: what's typed here is saved first)
+    const no = [...$('tradeDeals').children].indexOf(row) + 1
+    if (tradeDirty && !($('tradeForm').reportValidity() && await saveTrade())) return
+    workCmd(`!trade now ${no}`)
+  }
   const del = el('button', '', '삭제'); del.type = 'button'; del.onclick = () => { row.remove(); tradeDirty = true }
-  row.append(prof, el('span', 'sub', '에게'), ...item('give', '줄 것'), count, el('span', 'sub', '개'), fullL, el('span', 'sub', '→'), ...item('get', '받을 것'), del, tradeChests(row, D.from || []))
+  row.append(prof, el('span', 'sub', '에게'), ...item('give', '줄 것'), count, el('span', 'sub', '개'), fullL, el('span', 'sub', '→'), ...item('get', '받을 것'), go, del, tradeChests(row, D.from || []))
   return row
 }
 // a trade's source chests (row.from), in the order to go round them: folded away, a tile per chest inside, a click takes it in or out
@@ -1549,8 +1556,9 @@ function tradeChests (row, from) {
 }
 $('tradeAdd').onclick = () => { $('tradeDeals').append(tradeRow({ prof: 'cleric', give: '', get: 'emerald', count: 64 })); tradeDirty = true }
 $('tradeForm').oninput = () => { tradeDirty = true }
-$('tradeForm').onsubmit = async ev => {
-  ev.preventDefault(); const f = ev.target.elements; const msg = $('workMsg'); document.activeElement?.blur(); msg.className = 'sub'; msg.textContent = '저장 중…'
+$('tradeForm').onsubmit = ev => { ev.preventDefault(); saveTrade() }
+async function saveTrade () { // (true: saved)
+  const f = $('tradeForm').elements; const msg = $('workMsg'); document.activeElement?.blur(); msg.className = 'sub'; msg.textContent = '저장 중…'
   const trade = { area: f.area.value, times: f.times.value.trim().split(/[\s,]+/).map(Number) }; for (const k of ['radius', 'height']) trade[k] = Number(f[k].value)
   try {
     trade.deals = [...$('tradeDeals').children].map(row => {
@@ -1558,8 +1566,7 @@ $('tradeForm').onsubmit = async ev => {
       for (const k of ['give', 'get']) { const r = resolveItem(D[k]); if (r.error) throw new Error(r.error); D[k] = r.id }
       return D
     })
-    await post('api/settings', { trade }); tradeDirty = false; tradeShown = null; msg.textContent = '거래 설정을 저장했어요' } catch (err) { msg.className = 'err'; msg.textContent = err.message }
-  refresh()
+    await post('api/settings', { trade }); tradeDirty = false; tradeShown = null; msg.textContent = '거래 설정을 저장했어요'; return true } catch (err) { msg.className = 'err'; msg.textContent = err.message } finally { refresh() }
 }
 $('roadForm').onsubmit = ev => {
   ev.preventDefault(); const f = ev.target.elements

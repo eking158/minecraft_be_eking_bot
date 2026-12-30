@@ -136,6 +136,14 @@ m.hooks.push((name, p) => {
     check('… 45 wheat at most (2 × 20), 1 emerald spent, nothing off the list', count('wheat') === 24 && count('emerald') === 1 && count('iron_axe') === 2 && count('coal') === 64 && count('bread') === 0, `${end} / wheat ${count('wheat')} emerald ${count('emerald')} axe ${count('iron_axe')}`)
     check('… says both', !!end && end.includes('농부 1명·도구 대장장이 1명') && end.includes('에메랄드 2개') && end.includes('철 도끼 1개'), `${end}`)
     check("… into the chest: emeralds and the axe it bought, not its own", !!job?.exact && job.put.join() === 'emerald' && job.putSlots.length === 1 && job.putSlots[0] !== 1, JSON.stringify(job))
+    { // one trade of the list by itself: only its profession, only its goods; a number that isn't there: refused
+      const no = await ask('!trade now 3'); check('!trade now 3 of 2: refused, nothing started', no.includes('3번 거래가 없어요') && !m.botState().tradeRun, no)
+      inv = Array(36).fill(EMPTY); inv[0] = item('wheat', 64); inv[1] = item('emerald', 5); send(); opened.length = 0; await m.wait(200)
+      const n1 = m.chats().length; m.say('Eking The God', '!trade now 2')
+      const end1 = await m.waitFor(() => m.chats().slice(n1).find(c => c.includes('주민 거래 끝') || c.includes('실패')), 60000)
+      check('!trade now 2: the smith only, the wheat kept', opened.join() === String(smith) && count('wheat') === 64 && count('iron_axe') === 1 && count('emerald') === 4, `${end1} / ${opened.join()}`)
+      check('… the list itself unchanged', (await ask('!trade')).includes('2) 도구 대장장이'))
+    }
     // as much as the bag holds: 36 slots, 2 taken (one of them 10 rotten flesh), 1 for emeralds, 1 to spare, 5 for the 320 wheat → 27 more
     // stacks of flesh; with gold blocks as well: 13 each, and 13 slots of ingots are 92 blocks
     await ask('!trade del 2'); await ask('!trade add 농부 밀 에메랄드 320'); await ask('!trade add 성직자 썩은살점 에메랄드 가득'); await ask('!trade from 1 함1'); await ask('!trade from 2 함1')
