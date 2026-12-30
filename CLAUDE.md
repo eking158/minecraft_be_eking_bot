@@ -74,6 +74,7 @@ There is no build step and no linter. Run the tests of what you changed and of w
   - Particles must match the word, so use `withEul(word)`, `withI(word)`, `withRo(word)` (`bot.*` in the kit; they live in `korean.js`, with `withEun` and `onoff`).
 - Game chat carries only command answers, item requests, morning and night notices and `!remind`. Everything else goes to Discord (`!chat quiet|all`).
 - "No x-ray": the bot acts only on mobs and blocks it can see. The exception is movement, which uses the whole received map.
+- Before any UI work (`status.html`, the login page in `webguard.js`, `webapp/index.html`), read `DESIGN.md` and follow it.
 - New abilities: follow the `bot-feature` skill (`.claude/skills/bot-feature`). Checking changes on the real server: use the `bot-live-test` skill (`.claude/skills/bot-live-test/scripts/botctl.sh`).
 - Live tests run in the hosted `bot_test` world with bot_2, bot_3 and bot_4; bot_3 gives the cheats (`/give`, `/tp`, `/summon` …). Every selector must be scoped (`@e[type=…,x=…,r=…]`). bot_1 and bot_main are in a world with real players: never drive them for tests, and never use cheats there. A bot can be in either world, so check `world` in its status first.
 - `TODO.md` holds open work, dated. Remove finished items and append new ones.
