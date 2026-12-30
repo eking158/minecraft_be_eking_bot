@@ -256,6 +256,7 @@
   .workBtns { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 8px 0; }
   .workPane input[type=number] { width: 5.5em; }
   .workPane .picksave { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 10px 0; } .workPane .picksave > span:first-child { width: 100%; }
+  #tradeDeals { width: 100%; display: grid; gap: 8px; } #tradeDeals > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; } #tradeDeals > div + div { border-top: 1px solid #0003; padding-top: 8px; } #tradeDeals input[list] { width: 11em; }
   .workPane .picksave .xz { display: flex; gap: 8px; }
   #roadChests, #mineChests, #tradeChests, #witherChests { margin-top: 14px; }
   @media (min-width: 880px) { #workCard { grid-column: span 2; } }
@@ -455,13 +456,14 @@
         <div class="workBtns"><button type="button" id="tradeGo" title="!trade now">지금 거래하러 가기</button><button type="button" id="tradeStop" title="!stop">멈추기</button><button type="button" id="tradeAuto" title="정한 게임 시간마다 스스로 거래하러 가요 (!trade on / off)">자동 거래 켜기</button></div>
         <form id="tradeForm" class="picksave" autocomplete="off">
           <span>거래 설정 <span class="sub">(이 봇만)</span></span>
-          <label class="sub" title="성직자가 있는 곳 (저장된 장소, !trade area)">상점 위치 <select name="area" required></select></label>
-          <label class="sub" title="상점 위치에서 옆으로 이만큼 안의 성직자를 찾아요">반경 <input type="number" name="radius" min="4" max="96" step="1" required></label>
-          <label class="sub" title="상점 위치에서 위아래로 이만큼 안의 성직자를 찾아요">위아래 <input type="number" name="height" min="2" max="128" step="1" required></label>
+          <label class="sub" title="주민이 있는 곳 (저장된 장소, !trade area)">상점 위치 <select name="area" required></select></label>
+          <label class="sub" title="상점 위치에서 옆으로 이만큼 안의 주민을 찾아요">반경 <input type="number" name="radius" min="4" max="96" step="1" required></label>
+          <label class="sub" title="상점 위치에서 위아래로 이만큼 안의 주민을 찾아요">위아래 <input type="number" name="height" min="2" max="128" step="1" required></label>
           <label class="sub" title="자동 거래를 하러 갈 게임 시간 (!trade times)">시간 <input name="times" inputmode="text" pattern="\s*\d{1,5}(\s*[, ]\s*\d{1,5}){0,3}\s*" required></label>
-          <label class="sub" title="한 번에 꺼내 갈 개수 (!trade carry)">썩은 살점 <input type="number" name="flesh" min="0" max="1600" step="1" required></label>
-          <label class="sub" title="한 번에 꺼내 갈 개수 (!trade carry)">금 블록 <input type="number" name="goldBlocks" min="0" max="256" step="1" required></label>
+          <div id="tradeDeals"></div>
+          <button type="button" id="tradeAdd">+ 거래 추가</button>
           <button type="submit" class="primary">저장</button>
+          <span class="sub">개수는 한 번 갈 때 재료 상자에서 챙겨 가서 쓰는 최대 양이에요. 가득을 켜면 받을 물건 자리만 남기고 가방에 들어가는 만큼 챙겨 가요 (여러 개를 켜면 빈칸을 똑같이 나눠요). 금 블록은 금 주괴로 만들어서 줘요. 받을 물건은 봇이 원래 가진 것까지 상자에 넣어요 (도구·갑옷은 새로 산 것만). 에메랄드에 다른 물건을 더 얹어 주는 거래(마법 책 등)는 아직 못 해요.</span>
           <span class="sub">시간은 게임 시간 0~23999 (아침 0 · 정오 6000 · 해 질 녘 12000), 쉼표로 4개까지. 반경과 위아래는 블록 수예요.</span>
         </form>
         <div id="tradeChests"></div>
@@ -1395,8 +1397,8 @@ function renderChests (d, force) {
 const JOBS = [ // (the jobs of one tab at a time: tab, job, what it is, what it does there)
   ['지옥 도로', 'road', '보급 상자', '조약돌·곡괭이·음식·무기·방어구를 꺼내 와요 (!road chest)'],
   ['광물 모으기', 'mine', '보급 상자 (잔해·다이아)', '곡괭이·음식·무기·방어구를 꺼내 오고, 다 모으면 첫 상자로 돌아와요. 안 고르면 지옥 도로 상자를 써요 (!mine chest)'],
-  ['주민 거래', 'tradeFrom', '재료 상자', '썩은 살점·금 블록을 꺼내요 (!trade from)'],
-  ['주민 거래', 'tradeTo', '에메랄드 상자', '받은 에메랄드를 넣어요. 상자가 가득 차면 다음 상자로 가요 (!trade to)'],
+  ['주민 거래', 'tradeFrom', '재료 상자', '거래에 줄 물건을 꺼내요 (!trade from)'],
+  ['주민 거래', 'tradeTo', '받은 물건 상자', '에메랄드 등 받은 물건을 넣어요. 상자가 가득 차면 다음 상자로 가요 (!trade to)'],
   ['위더 전투', 'wither', '보급 상자', '혼자 싸우다 우유·황금 사과·화살이 모자라거나 죽으면 챙겨요. 200블록 안에서 가까운 상자부터 가요. 꺼낼 것을 정하지 않은 상자에서는 황금 사과 64, 우유 24, 화살 192, 익힌 음식 16, 없는 장비를 꺼내요 (!combat wither chest)']
 ]
 // the tiles of one tab's jobs (all: the world's chests, by name)
@@ -1478,16 +1480,60 @@ $('tradeAuto').onclick = () => workCmd(`!trade ${last?.bot?.works?.trade?.auto ?
 let tradeShown = null; let tradeDirty = false
 function renderTradeForm (d) {
   const f = $('tradeForm').elements; const t = d.settings?.trade; const names = Object.keys(d.places || {}).sort((a, b) => a.localeCompare(b, 'ko'))
-  const sig = JSON.stringify([t, names]); if (!t || tradeDirty || sig === tradeShown) return
+  const sig = JSON.stringify([t, names, itemOpts.length]); if (!t || tradeDirty || sig === tradeShown) return
   tradeShown = sig
   f.area.replaceChildren(...[...(names.includes(t.area) ? [] : [t.area]), ...names].map(n => { const o = el('option', null, names.includes(n) ? n : `${n} (이 월드에 없음)`); o.value = n; return o }))
-  f.area.value = t.area; f.times.value = t.times.join(', '); for (const k of ['radius', 'height', 'flesh', 'goldBlocks']) f[k].value = t[k]
+  f.area.value = t.area; f.times.value = t.times.join(', '); for (const k of ['radius', 'height']) f[k].value = t[k]
+  $('tradeDeals').replaceChildren(...(t.deals || []).map(tradeRow))
 }
+// what each profession buys (give) and sells (get) for one kind of item: suggestions only, anything else can be typed too
+const TRADE_TIPS = {
+  cleric: ['rotten_flesh gold_block gold_ingot rabbit_foot turtle_scute glass_bottle nether_wart', 'redstone lapis_lazuli glowstone ender_pearl experience_bottle'],
+  librarian: ['paper book ink_sac writable_book', 'bookshelf lantern glass clock compass name_tag yellow_candle red_candle'],
+  farmer: ['wheat potato carrot beetroot pumpkin melon_block', 'bread pumpkin_pie apple cookie cake golden_carrot glistering_melon_slice'],
+  fisherman: ['string coal cod salmon tropical_fish pufferfish', 'cod_bucket campfire'],
+  fletcher: ['stick flint string feather tripwire_hook', 'arrow bow crossbow'],
+  shepherd: ['white_wool black_dye gray_dye lime_dye light_blue_dye white_dye yellow_dye red_dye', 'shears white_wool painting'],
+  butcher: ['chicken porkchop rabbit mutton beef dried_kelp_block sweet_berries', 'rabbit_stew cooked_porkchop cooked_chicken'],
+  cartographer: ['paper glass_pane compass', 'empty_map frame'],
+  armorer: ['coal iron_ingot lava_bucket diamond', 'shield bell iron_helmet iron_chestplate iron_leggings iron_boots diamond_helmet diamond_chestplate diamond_leggings diamond_boots'],
+  toolsmith: ['coal iron_ingot flint diamond', 'bell stone_axe stone_pickaxe iron_axe iron_shovel iron_pickaxe diamond_hoe diamond_axe diamond_shovel diamond_pickaxe'],
+  weaponsmith: ['coal iron_ingot flint diamond', 'bell iron_axe iron_sword diamond_axe diamond_sword'],
+  leatherworker: ['leather flint rabbit_hide turtle_scute', 'saddle leather_helmet leather_chestplate leather_leggings leather_boots'],
+  mason: ['clay_ball stone granite andesite diorite quartz', 'brick chiseled_stone_bricks polished_andesite dripstone_block quartz_block']
+}
+let tradeRows = 0
+const tradeItem = id => cdName(id) === id ? id : `${cdName(id)} (${id})` // (not itemText: 'emerald' there is everything made of it)
+function tradeRow (D) {
+  const row = el('div'); const n = ++tradeRows
+  const prof = el('select'); prof.name = 'prof'; prof.setAttribute('aria-label', '직업'); prof.append(...Object.entries(last?.bot?.works?.trade?.profs || { cleric: '성직자' }).map(([k, ko]) => { const o = el('option', null, k === 'any' ? '아무 주민' : ko); o.value = k; return o })); prof.value = D.prof
+  const item = (k, ph) => {
+    const x = el('input'); const L = el('datalist'); L.id = `tradeTip${n}${k}`; x.name = k; x.required = true; x.placeholder = ph; x.setAttribute('aria-label', ph); x.setAttribute('list', L.id); x.value = D[k] ? tradeItem(D[k]) : ''
+    x.onfocus = () => { // (a picked item hides the others from the list: select it all so typing replaces it)
+      const tips = Object.entries(TRADE_TIPS).filter(([p]) => prof.value === 'any' || p === prof.value).flatMap(([, t]) => t[k === 'give' ? 0 : 1].split(' '))
+      L.replaceChildren(...[...new Set(k === 'get' ? ['emerald', ...tips] : [...tips, 'emerald'])].map(tradeItem).map(v => { const o = el('option'); o.value = v; return o })); x.select()
+    }
+    return [x, L]
+  }
+  const count = el('input'); count.type = 'number'; count.name = 'count'; count.min = 1; count.max = 2304; count.step = 1; count.required = true; count.value = D.count === 'max' ? 64 : D.count; count.setAttribute('aria-label', '개수')
+  const full = el('input'); full.type = 'checkbox'; full.name = 'full'; full.checked = D.count === 'max'; full.onchange = () => { count.disabled = full.checked }; full.onchange()
+  const fullL = el('label', 'sub'); fullL.title = '가방에 들어가는 만큼 가득 챙겨 가요'; fullL.append(full, ' 가득')
+  const del = el('button', '', '삭제'); del.type = 'button'; del.onclick = () => { row.remove(); tradeDirty = true }
+  row.append(prof, el('span', 'sub', '에게'), ...item('give', '줄 것'), count, el('span', 'sub', '개'), fullL, el('span', 'sub', '→'), ...item('get', '받을 것'), del)
+  return row
+}
+$('tradeAdd').onclick = () => { $('tradeDeals').append(tradeRow({ prof: 'cleric', give: '', get: 'emerald', count: 64 })); tradeDirty = true }
 $('tradeForm').oninput = () => { tradeDirty = true }
 $('tradeForm').onsubmit = async ev => {
   ev.preventDefault(); const f = ev.target.elements; const msg = $('workMsg'); document.activeElement?.blur(); msg.className = 'sub'; msg.textContent = '저장 중…'
-  const trade = { area: f.area.value, times: f.times.value.trim().split(/[\s,]+/).map(Number) }; for (const k of ['radius', 'height', 'flesh', 'goldBlocks']) trade[k] = Number(f[k].value)
-  try { await post('api/settings', { trade }); tradeDirty = false; tradeShown = null; msg.textContent = '거래 설정을 저장했어요' } catch (err) { msg.className = 'err'; msg.textContent = err.message }
+  const trade = { area: f.area.value, times: f.times.value.trim().split(/[\s,]+/).map(Number) }; for (const k of ['radius', 'height']) trade[k] = Number(f[k].value)
+  try {
+    trade.deals = [...$('tradeDeals').children].map(row => {
+      const D = Object.fromEntries([...row.querySelectorAll('[name]')].map(x => [x.name, x.type === 'checkbox' ? x.checked : x.value])); D.count = D.full ? 'max' : Number(D.count); delete D.full
+      for (const k of ['give', 'get']) { const r = resolveItem(D[k]); if (r.error) throw new Error(r.error); D[k] = r.id }
+      return D
+    })
+    await post('api/settings', { trade }); tradeDirty = false; tradeShown = null; msg.textContent = '거래 설정을 저장했어요' } catch (err) { msg.className = 'err'; msg.textContent = err.message }
   refresh()
 }
 $('roadForm').onsubmit = ev => {

@@ -597,10 +597,10 @@ module.exports = function install (bot) {
         break
 
       // !suicide: explains how it would die; !suicide yes: does it
-      case 'trade': case '거래': { // !trade: villager trading (twice a day: rotten flesh/gold → clerics → emeralds)
+      case 'trade': case '거래': { // !trade: villager trading (twice a day: the trades of its list, with the professions in it)
         const a = (args[0] || '').toLowerCase(); const t = bot.tradeSettings()
         const chestOk = n => !!bot.findChestName(n)
-        const show = () => `주민 거래 ${t.enabled ? '켜짐' : '꺼짐'} · 재료 상자 '${bot.jobChests('tradeFrom').join(', ') || '-'}' · 에메랄드 상자 '${bot.jobChests('tradeTo').join(', ') || '-'}' · 상점 '${t.area}' (반경 ${t.radius}, 높이 ±${t.height}) · 시간 ${t.times.join(', ')} · 한 번에 썩은 살점 ${t.flesh}개, 금 블록 ${t.goldBlocks}개`
+        const show = () => `주민 거래 ${t.enabled ? '켜짐' : '꺼짐'} · 재료 상자 '${bot.jobChests('tradeFrom').join(', ') || '-'}' · 받은 물건 상자 '${bot.jobChests('tradeTo').join(', ') || '-'}' · 상점 '${t.area}' (반경 ${t.radius}, 높이 ±${t.height}) · 시간 ${t.times.join(', ')} · 거래 ${t.deals.map((D, i) => `${i + 1}) ${bot.dealText(D)}`).join(', ') || '없음'}`
         if (a === 'look' || a === '보기') { bot.tradeLook(reply); break }
         if (a === 'villagers' || a === '주민') { bot.listVillagers(reply); break }
         if (a === 'now' || a === '지금') { bot.startTradeRun(reply); break }
@@ -608,32 +608,45 @@ module.exports = function install (bot) {
         if (a === 'from' || a === '재료') { // !trade from <상자> [상자…]: one or more (flesh and gold may be in different ones)
           const names = args.slice(1); const bad = names.filter(n => !chestOk(n))
           if (!names.length || bad.length) { reply(`${bad.length ? `'${bad.join("', '")}' 상자가 없어요. 상자 앞에서 ${bot.PREFIX}chest add <이름> 으로 먼저 저장해 주세요` : `사용법: ${bot.PREFIX}trade from <상자> [상자…]`}`); break }
-          bot.setJobChests('tradeFrom', names.map(n => bot.findChestName(n)), from || '터미널'); reply(`재료(썩은 살점, 금 블록)는 '${bot.jobChests('tradeFrom').join("', '")}' 상자에서 꺼낼게요`); break
+          bot.setJobChests('tradeFrom', names.map(n => bot.findChestName(n)), from || '터미널'); reply(`재료는 '${bot.jobChests('tradeFrom').join("', '")}' 상자에서 꺼낼게요`); break
         }
         if (a === 'to' || a === '에메랄드') { // !trade to <상자> [상자…]: the next one when one is full (a single name may have spaces)
           const whole = args.slice(1).join(' '); const names = chestOk(whole) ? [whole] : args.slice(1); const bad = names.filter(n => !chestOk(n))
           if (!names.length || bad.length) { reply(`${bad.length ? `'${bad.join("', '")}' 상자가 없어요. 상자 앞에서 ${bot.PREFIX}chest add <이름> 으로 먼저 저장해 주세요` : `사용법: ${bot.PREFIX}trade to <상자> [상자…]`}`); break }
-          bot.setJobChests('tradeTo', names.map(n => bot.findChestName(n)), from || '터미널'); reply(`에메랄드는 '${bot.jobChests('tradeTo').join("', '")}' 상자에 넣을게요`); break
+          bot.setJobChests('tradeTo', names.map(n => bot.findChestName(n)), from || '터미널'); reply(`받은 물건은 '${bot.jobChests('tradeTo').join("', '")}' 상자에 넣을게요`); break
         }
         if (a === 'area' || a === '상점') {
           const n = args[1] || ''; const r = Number(args[2]); const h = Number(args[3])
           if (!n || !bot.findPlaceName(n)) { reply(`'${n}' 장소가 없어요 (${bot.PREFIX}places). 사용법: ${bot.PREFIX}trade area <장소> [반경] [높이]`); break }
           t.area = bot.findPlaceName(n); if (Number.isFinite(r) && r >= 4 && r <= 96) t.radius = r; if (Number.isFinite(h) && h >= 2 && h <= 128) t.height = h
-          bot.saveData(); reply(`'${t.area}' 에서 반경 ${t.radius}블록, 위아래 ${t.height}블록 안의 성직자와 거래할게요`); break
+          bot.saveData(); reply(`'${t.area}' 에서 반경 ${t.radius}블록, 위아래 ${t.height}블록 안의 주민과 거래할게요`); break
         }
         if (a === 'times' || a === '시간') {
           const ts = args.slice(1).map(Number).filter(x => Number.isFinite(x) && x >= 0 && x < 24000)
           if (!ts.length) { reply(`사용법: ${bot.PREFIX}trade times <게임 시간> [게임 시간] (0~23999, 아침 0 · 정오 6000) · 지금: ${t.times.join(', ')}`); break }
           t.times = ts.slice(0, 4).sort((x, y) => x - y); bot.saveData(); reply(`하루 ${t.times.length}번, 게임 시간 ${t.times.join(', ')}에 거래하러 갈게요`); break
         }
-        if (a === 'carry' || a === '양') {
-          const f = Number(args[1]); const g = Number(args[2])
-          if (!Number.isFinite(f) || !Number.isFinite(g) || f < 0 || g < 0) { reply(`사용법: ${bot.PREFIX}trade carry <썩은 살점 개수> <금 블록 개수> · 지금: ${t.flesh}, ${t.goldBlocks}`); break }
-          t.flesh = Math.min(1600, Math.round(f)); t.goldBlocks = Math.min(256, Math.round(g)); bot.saveData(); reply(`한 번에 썩은 살점 ${t.flesh}개, 금 블록 ${t.goldBlocks}개를 꺼내 갈게요`); break
+        if (a === 'add' || a === '추가') { // !trade add <직업> <줄 것> <받을 것> [개수] (the same trade again: its count changed)
+          const profs = Object.entries(bot.PROFS); const word = String(args[1] || '').toLowerCase()
+          const prof = profs.find(([k, ko]) => k === word || ko.replace(/ /g, '') === word)?.[0]
+          if (args.length < 4 || !prof) { reply(`${args[1] && !prof ? `'${args[1]}' 직업을 몰라요. ` : ''}사용법: ${bot.PREFIX}trade add <직업> <줄 것> <받을 것> [개수|가득] (예: ${bot.PREFIX}trade add 농부 밀 에메랄드 320, 띄어쓰기 없이). 직업: ${profs.map(([, ko]) => ko.replace(/ /g, '')).join(', ')}`); break }
+          try {
+            const [D] = bot.cleanDeals([{ prof, give: args[2], get: args[3], count: /^(max|가득|최대)$/i.test(args[4]) ? 'max' : args[4] ?? 64 }])
+            const at = t.deals.findIndex(x => x.prof === D.prof && x.give === D.give && x.get === D.get)
+            if (at < 0 && t.deals.length >= 20) { reply('거래는 20개까지 정할 수 있어요'); break }
+            t.deals = at < 0 ? [...t.deals, D] : t.deals.map((x, i) => i === at ? D : x); bot.saveData()
+            reply(`거래 ${at < 0 ? '추가' : '바꿈'}: ${bot.dealText(D)}`)
+          } catch (err) { reply(err.message) }
+          break
+        }
+        if (a === 'del' || a === '삭제') {
+          const D = t.deals[Number(args[1]) - 1]
+          if (!D) { reply(`사용법: ${bot.PREFIX}trade del <번호> · 지금: ${t.deals.map((x, i) => `${i + 1}) ${bot.dealText(x)}`).join(', ') || '없음'}`); break }
+          t.deals = t.deals.filter(x => x !== D); bot.saveData(); reply(`거래 삭제: ${bot.dealText(D)}`); break
         }
         if (['on', '켬', '켜기'].includes(a)) { t.enabled = true; bot.saveData(); reply(`주민 거래를 켰어요. ${show()}`); break }
         if (['off', '끔', '끄기'].includes(a)) { t.enabled = false; bot.saveData(); reply('주민 거래를 껐어요'); break }
-        reply(`${show()}\n명령: ${bot.PREFIX}trade on|off|now|look · from <상자> · to <상자…> · area <장소> [반경] [높이] · times <시간…> · carry <살점> <금 블록>`); break
+        reply(`${show()}\n명령: ${bot.PREFIX}trade on|off|now|look · from <상자> · to <상자…> · area <장소> [반경] [높이] · times <시간…> · add <직업> <줄 것> <받을 것> [개수|가득] · del <번호>`); break
       }
       case 'suicide': case '자살': {
         if (!/^(yes|네|응|확인)$/i.test(args[0] || '')) {

@@ -19,6 +19,8 @@ module.exports = function install (bot) {
     if (k === '인챈트') return false
     return name === k || name.includes(k) || bot.itemLabel(name).replace(/\s+/g, '').includes(key.replace(/_/g, ''))
   }
+  // (a job with c.exact names whole ids: a trade's 'coal' isn't charcoal, 'diamond' isn't a diamond sword)
+  const jobMatches = (c, name, key) => c.exact ? name === key : itemMatches(name, key)
   bot.state.chestTask = null
   bot.client.on('container_open', p => {
     if (p.window_type === 'inventory') { bot.state.invScreen = p.window_id; bot.log('inv', `인벤토리 화면 열림 (창 ${p.window_id})`); return }
@@ -150,7 +152,7 @@ module.exports = function install (bot) {
     // put in
     for (let i = 0; i < 36; i++) {
       const it = inv[i]
-      if (!it || T.skip.has(`inv:${i}`) || !(T.c.put.some(k => itemMatches(it.name, k)) || T.putSlots.get(i) === it.name)) continue // (still what it was when we set off: a milk had moved into a bucket's slot, live 2026-12-28)
+      if (!it || T.skip.has(`inv:${i}`) || !(T.c.put.some(k => jobMatches(T.c, it.name, k)) || T.putSlots.get(i) === it.name)) continue // (still what it was when we set off: a milk had moved into a bucket's slot, live 2026-12-28)
       const r = room(box, it, boxRange)
       if (!r) { T.full = true; break }
       return { from: 'inv', slot: i, to: r.i, n: Math.min(it.count, r.space), name: it.name }
@@ -160,11 +162,11 @@ module.exports = function install (bot) {
     const worn = [...(bot.state.windows.armor || []), ...(bot.state.windows.offhand || [])]
     for (const [k, want] of Object.entries(T.c.take)) {
       const tired = it => bot.toolLeft(it) != null && bot.toolLeft(it) <= 0.10 // nearly broken tools don't count, and aren't taken
-      const have = [...inv, ...worn].reduce((n, it) => n + (it && itemMatches(it.name, k) && !tired(it) && (!k.startsWith('_') || goodEnough(k, it.name)) ? it.count : 0), 0)
+      const have = [...inv, ...worn].reduce((n, it) => n + (it && jobMatches(T.c, it.name, k) && !tired(it) && (!k.startsWith('_') || goodEnough(k, it.name)) ? it.count : 0), 0)
       if (have >= want) continue
       for (let j = 0; j < box.length; j++) {
         const it = box[j]
-        if (!it || T.skip.has(`chest:${j}`) || !itemMatches(it.name, k) || tired(it)) continue
+        if (!it || T.skip.has(`chest:${j}`) || !jobMatches(T.c, it.name, k) || tired(it)) continue
         if (k.startsWith('_') && !goodEnough(k, it.name)) continue // '_helmet': iron or better; '_sword'/'_pickaxe': diamond or better
         const r = room(inv, it, invRange)
         if (!r) { // (the bag full and the chest too: straight for something we're leaving here — live 2026-12-28, ten empty buckets, no milk)
@@ -248,7 +250,7 @@ module.exports = function install (bot) {
     if (T.full) parts.push('상자가 꽉 찼어요')
     if (T.invFull) parts.push('봇 인벤토리가 꽉 찼어요')
     if (T.refused && (Object.keys(T.put).length || Object.keys(T.took).length)) parts.push(`서버가 거절한 옮기기 ${T.refused}번`)
-    const missing = Object.entries(T.c.take).filter(([k, want]) => [...bot.state.inventory, ...(bot.state.windows.armor || []), ...(bot.state.windows.offhand || [])].reduce((n, it) => n + (it && itemMatches(it.name, k) ? it.count : 0), 0) < want).map(([k]) => k)
+    const missing = Object.entries(T.c.take).filter(([k, want]) => [...bot.state.inventory, ...(bot.state.windows.armor || []), ...(bot.state.windows.offhand || [])].reduce((n, it) => n + (it && jobMatches(T.c, it.name, k) ? it.count : 0), 0) < want).map(([k]) => k)
     if (!why && missing.length) parts.push(`상자에 모자란 것: ${missing.join(', ')}`)
     const text = `'${T.name}' 상자 ${why ? `정리 실패: ${why}` : '정리 끝'}${parts.length ? ` / ${parts.join(' / ')}` : (why ? '' : ' (옮길 게 없었어요)')}`
     bot.log(why ? 'warn' : 'info', text)
