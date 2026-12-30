@@ -1406,7 +1406,7 @@ function jobChestTiles (d, all, which, msg) {
     return [el('div', null, ko), el('div', 'sub', how), tiles]
   })
 }
-const JOB_TAB_ICONS = { '지옥 도로': 'mc/item/netherrack.png', '광물 모으기': 'mc/item/diamond_pickaxe.png', '주민 거래': 'mc/item/emerald.png' }
+const JOB_TAB_ICONS = { '지옥 도로': 'mc/item/netherrack.png', '광물 모으기': 'mc/item/diamond_pickaxe.png', '주민 거래': 'mc/item/emerald.png', '위더 전투': 'mc/item/nether_star.png' }
 let jobChestsShown = null; let jobTab = '지옥 도로'
 function renderJobChests (d) {
   const all = Object.entries(d.chests || {}).sort((a, b) => a[0].localeCompare(b[0], 'ko'))
