@@ -200,21 +200,21 @@ module.exports = function install (bot) {
         if (a === 'wither' || a === '위더') { // !combat wither chest …: its supply chests
           if (/^(chest|상자|보급)$/.test(b)) { // !combat wither chest <이름>|none: where we fetch apples, milk and arrows in the fight
             const nm = args.slice(2).join(' ')
-            const now = () => c.witherChests.join(', ') || '없음'
-            if (/^(none|없음)$/i.test(nm)) { c.witherChests = []; bot.saveData(); reply('위더 보급 상자를 모두 지웠어요'); break }
+            const list = () => bot.jobChests('wither'); const now = () => list().join(', ') || '없음'; const set = names => bot.setJobChests('wither', names, from || '터미널')
+            if (/^(none|없음)$/i.test(nm)) { set([]); reply('위더 보급 상자를 모두 지웠어요'); break }
             const del = /^(?:del|remove|삭제|빼기)\s+(.+)$/i.exec(nm)
-            if (del) { try { bot.updateSettings({ combat: { witherChestDel: del[1] } }, from || '터미널'); reply(`'${del[1]}' 상자를 위더 보급 상자에서 뺐어요 · 지금: ${now()}`) } catch (err) { reply(err.message) } break }
+            if (del) { const real = bot.findChestName(del[1]); if (!list().includes(real)) { reply(`'${del[1]}' 상자는 위더 보급 상자가 아니에요`); break } set(list().filter(n => n !== real)); reply(`'${real}' 상자를 위더 보급 상자에서 뺐어요 · 지금: ${now()}`); break }
             const real = nm && bot.findChestName(nm)
             if (!real) { reply(nm ? `'${nm}' 상자가 없어요 (${bot.PREFIX}chest list)` : `사용법: ${bot.PREFIX}combat wither chest <상자 이름> (추가) | del <상자 이름> | none · 지금: ${now()}`); break }
-            bot.updateSettings({ combat: { witherChestAdd: real } }, from || '터미널')
+            set([...new Set([...list(), real])])
             const take = Object.entries(bot.data.chests[real].take)
-            reply(`위더와 싸우다 황금 사과나 화살이 떨어지면 '${real}' 상자에서 챙겨 올게요 (${take.length ? take.map(([k, v]) => `${k} ${v}개`).join(', ') : `기본: 황금 사과·우유·화살·음식·검·방어구·방패. 바꾸기: ${bot.PREFIX}chest take ${real} <아이템> <개수>`}). 위더가 못 알아채게 싸울 곳에서 80~120블록 떨어진 상자가 좋아요${c.witherChests.length > 1 ? ` · 지금: ${now()} (가까운 상자부터 가고, 모자라면 다음 상자로 가요)` : ''}`); break
+            reply(`위더와 싸우다 황금 사과나 화살이 떨어지면 '${real}' 상자에서 챙겨 올게요 (${take.length ? take.map(([k, v]) => `${k} ${v}개`).join(', ') : `기본: 황금 사과·우유·화살·음식·검·방어구·방패. 바꾸기: ${bot.PREFIX}chest take ${real} <아이템> <개수>`}). 위더가 못 알아채게 싸울 곳에서 80~120블록 떨어진 상자가 좋아요${list().length > 1 ? ` · 지금: ${now()} (가까운 상자부터 가고, 모자라면 다음 상자로 가요)` : ''}`); break
           }
           if (/^(check|ready|준비|확인)$/i.test(b || 'check')) { // !combat wither [check]: fit to fight one, here and now?
             const L = bot.witherReady(); const bad = L.filter(x => !x.ok)
             reply(`위더와 싸울 준비: ${bad.length ? `${bad.length}가지가 모자라요 — ${bad.map(x => `✗ ${x.text}`).join(' / ')}` : '다 됐어요'} · ✓ ${L.filter(x => x.ok).map(x => x.text).join(', ') || '없음'}`); break
           }
-          reply(`위더와는 트인 곳에서 싸워요 (거리를 두고 활, 절반 아래는 검). 준비 확인: ${bot.PREFIX}combat wither check · 보급 상자: ${bot.PREFIX}combat wither chest <상자 이름> | del <상자 이름> | none · 지금: ${c.witherChests.join(', ') || '없음'}`); break
+          reply(`위더와는 트인 곳에서 싸워요 (거리를 두고 활, 절반 아래는 검). 준비 확인: ${bot.PREFIX}combat wither check · 보급 상자: ${bot.PREFIX}combat wither chest <상자 이름> | del <상자 이름> | none · 지금: ${bot.jobChests('wither').join(', ') || '없음'}`); break
         }
         if (a === 'range' || a === '범위') { // !combat range <blocks>: only mobs this close are dealt with
           const n = Number(b)

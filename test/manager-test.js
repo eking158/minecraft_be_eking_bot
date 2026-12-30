@@ -295,8 +295,8 @@ const term = line => { const out = []; M.terminalLine(line, x => out.push(x)); r
   check('… and both bots have both', await waitFor(async () => both((await received('bot1', 'chests')).at(-1)?.chests) && both((await received('봇2', 'chests')).at(-1)?.chests)))
   fromDiscord('!봇2 delchest 철'); check('… one taken out: only that one', await waitFor(() => !M.mgr.chests['host|w1'].철 && M.mgr.chests['host|w1'].금))
 
-  fromDiscord('!bot1 addchest 은 3 mine')
-  check("chests: a job's supply chest reaches the other bot too, anything unknown dropped", await waitFor(async () => JSON.stringify((await received('봇2', 'chests')).at(-1)?.chests?.은?.jobs) === '{"mine":1}'), JSON.stringify(M.mgr.chests['host|w1'].은))
+  fromDiscord('!bot1 addchest 은 3 wither')
+  check("chests: a job's supply chest reaches the other bot too, anything unknown dropped", await waitFor(async () => JSON.stringify((await received('봇2', 'chests')).at(-1)?.chests?.은?.jobs) === '{"wither":1}'), JSON.stringify(M.mgr.chests['host|w1'].은))
 
   // terminal
   const b1before = (await received('bot1', 'console')).length // (the map's sendmap above went to it)

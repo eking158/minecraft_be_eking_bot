@@ -249,10 +249,6 @@
   .chestTile > span:last-child { min-width: 0; display: grid; gap: 2px; }
   .chestTile .cn { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chestTile .cc { font-size: 12px; color: #4f4f4f; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .wfRow { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
-  .wfRow > :first-child { flex: 1; min-width: 0; }
-  .wfRow > span:first-child > * { display: block; overflow-wrap: anywhere; }
-  .wfRow button { flex: none; min-width: 34px; }
   #jobTabs { margin: 0 0 10px; }
   #workTabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); margin: 0 0 12px; }
   #workTabs button { padding: 6px 2px; } #workTabs .tabIco { display: block; margin: 0 auto 3px; }
@@ -261,7 +257,7 @@
   .workPane input[type=number] { width: 5.5em; }
   .workPane .picksave { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 10px 0; } .workPane .picksave > span:first-child { width: 100%; }
   .workPane .picksave .xz { display: flex; gap: 8px; }
-  #roadChests, #mineChests, #tradeChests { margin-top: 14px; }
+  #roadChests, #mineChests, #tradeChests, #witherChests { margin-top: 14px; }
   @media (min-width: 880px) { #workCard { grid-column: span 2; } }
   @media (max-width: 520px) { #jobTabs button { flex: 1; padding: 6px 2px; } #jobTabs .tabIco { display: block; margin: 0 auto 3px; } }
   .jobTiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; margin: 6px 0 16px; }
@@ -428,13 +424,10 @@
         <div id="wfState">–</div>
         <div class="sub" id="wfKit"></div>
         <button type="button" id="wfOn" hidden title="전투 모드가 켜져 있어야 위더와 싸워요 (!combat on)" style="margin-top:8px">전투 모드 켜기</button>
-        <div style="margin-top:8px" title="혼자 싸우다 우유·황금 사과·화살이 모자라거나 죽으면 이 상자들에서 챙겨요 (!combat wither chest)">보급 상자</div>
-        <div id="wfChests"></div>
-        <div class="wfRow"><select id="wfChest" aria-label="추가할 보급 상자"></select><button type="button" id="wfAdd" title="고른 상자를 위더 보급 상자로 추가" aria-label="고른 상자를 위더 보급 상자로 추가">+</button></div>
-        <div class="sub" id="wfChestNote"></div>
         <button type="button" id="wfCheck" style="margin-top:8px" title="장비·우유·상자·시간·장소를 봐요. 위더를 만들기 전에 싸울 곳에 봇을 세워 두고 눌러요 (!combat wither check)">싸울 준비 확인</button>
         <div id="wfReady" class="sub"></div>
         <div class="sub" id="wfMsg" role="status"></div>
+        <div id="witherChests"></div>
       </div>
       <div class="workPane" data-work="road" hidden>
         <div id="roadState">–</div>
@@ -1388,12 +1381,13 @@ function renderChests (d, force) {
 }
 
 // 작업 보급 상자 (the map tab, for the world chosen there; on a bot's tab under each job, renderWork): which of the world's chests each job uses, for
-// all its bots (the lists of !road chest, !mine chest, !trade from / to). A tile per chest: a click puts it in or takes it out
+// all its bots (the lists of !road chest, !mine chest, !trade from / to, !combat wither chest). A tile per chest: a click puts it in or takes it out
 const JOBS = [ // (the jobs of one tab at a time: tab, job, what it is, what it does there)
   ['지옥 도로', 'road', '보급 상자', '조약돌·곡괭이·음식·무기·방어구를 꺼내 와요 (!road chest)'],
   ['광물 모으기', 'mine', '보급 상자 (잔해·다이아)', '곡괭이·음식·무기·방어구를 꺼내 오고, 다 모으면 첫 상자로 돌아와요. 안 고르면 지옥 도로 상자를 써요 (!mine chest)'],
   ['주민 거래', 'tradeFrom', '재료 상자', '썩은 살점·금 블록을 꺼내요 (!trade from)'],
-  ['주민 거래', 'tradeTo', '에메랄드 상자', '받은 에메랄드를 넣어요. 상자가 가득 차면 다음 상자로 가요 (!trade to)']
+  ['주민 거래', 'tradeTo', '에메랄드 상자', '받은 에메랄드를 넣어요. 상자가 가득 차면 다음 상자로 가요 (!trade to)'],
+  ['위더 전투', 'wither', '보급 상자', '혼자 싸우다 우유·황금 사과·화살이 모자라거나 죽으면 챙겨요. 200블록 안에서 가까운 상자부터 가요. 꺼낼 것을 정하지 않은 상자에서는 황금 사과 64, 우유 24, 화살 192, 익힌 음식 16, 없는 장비를 꺼내요 (!combat wither chest)']
 ]
 // the tiles of one tab's jobs (all: the world's chests, by name)
 function jobChestTiles (d, all, which, msg) {
@@ -1405,7 +1399,7 @@ function jobChestTiles (d, all, which, msg) {
     tiles.append(...[...picked, ...rest].map(([name, c], i) => {
       const on = i < picked.length
       const t = el('button', 'chestTile'); t.type = 'button'; t.setAttribute('aria-pressed', String(on)); t.title = `${name}: ${on ? '누르면 이 작업에서 빼요 (상자는 그대로 있어요)' : '누르면 이 작업에 써요'}`
-      const txt = el('span'); txt.append(el('span', 'cn', on ? `${i + 1}. ${name}` : name), el('span', 'cc', `${c.x}, ${c.y}, ${c.z}${dimOf(c) === 'overworld' ? '' : dimOf(c) === 'nether' ? ' · 지옥' : ' · 엔드'}`))
+      const txt = el('span'); txt.append(el('span', 'cn', on && job !== 'wither' ? `${i + 1}. ${name}` : name), el('span', 'cc', `${c.x}, ${c.y}, ${c.z}${dimOf(c) === 'overworld' ? '' : dimOf(c) === 'nether' ? ' · 지옥' : ' · 엔드'}`))
       t.append(chestIcon(), txt); t.onclick = () => chestApi({ action: 'job', job, name, on: !on }, msg)
       return t
     }))
@@ -1458,8 +1452,10 @@ function renderWork (d) {
   for (const k of ['road', 'mine', 'trade']) {
     $(`${k}State`).textContent = w[k]?.text || '–'
     $(`${k}Go`).disabled = !d.connected || !!w[k]?.on || !w[k]?.can; $(`${k}Stop`).disabled = !w[k]?.on
-    const all = Object.entries(d.chests || {}).sort((a, b) => a[0].localeCompare(b[0], 'ko')); const s = JSON.stringify(all)
-    if (s !== workChests[k]) { workChests[k] = s; $(`${k}Chests`).replaceChildren(...jobChestTiles(d, all, WORKS.find(([id]) => id === k)[1], $('workMsg')), el('div', 'sub', '상자는 같은 월드의 봇이 모두 같이 써요. 여러 개를 고르면 번호 순서대로 들러요.')) }
+  }
+  const all = Object.entries(d.chests || {}).sort((a, b) => a[0].localeCompare(b[0], 'ko')); const s = JSON.stringify(all)
+  for (const k of ['road', 'mine', 'trade', 'wither']) {
+    if (s !== workChests[k]) { workChests[k] = s; $(`${k}Chests`).replaceChildren(...jobChestTiles(d, all, WORKS.find(([id]) => id === k)[1], $('workMsg')), el('div', 'sub', `상자는 같은 월드의 봇이 모두 같이 써요.${k === 'wither' ? '' : ' 여러 개를 고르면 번호 순서대로 들러요.'}`)) }
   }
   $('tradeAuto').textContent = `자동 거래 ${w.trade?.auto ? '끄기' : '켜기'}`; $('tradeAuto').disabled = !d.connected
 }
@@ -1482,38 +1478,12 @@ function mineOre (dim) {
 }
 setTimeout(() => mineOre('overworld')) // (ORES is further down)
 
-// each bot's tab, 위더 전투: how it fights one, and which of this world's chests it fetches its supplies from
-let wfShown = null
+// each bot's tab, 위더 전투: how it fights one
 function renderWither (d) {
   const st = d.settings?.combat || {}; const b = d.bot; const cb = b?.combat; const w = cb?.wither
   $('wfState').textContent = w ? `싸우는 중 · 위더 체력 ${w.health == null ? '?' : Math.round(w.health)}${w.max ? `/${Math.round(w.max)}` : ''} · ${w.distance}블록${w.alone ? ' · 혼자' : ''}${w.supply ? ' · 보급하러 가는 중' : ''}` : !st.enabled ? '전투 모드가 꺼져 있어서 위더와 싸우지 않아요' : '지금은 위더와 싸우고 있지 않아요'
   $('wfOn').hidden = !!st.enabled
   $('wfKit').textContent = cb ? `가진 것: 우유 ${cb.milk}개 · 황금 사과 ${cb.apples}개 · 화살 ${cb.arrows}개` : ''
-  const mine = st.witherChests || []
-  const at = o => `${o.x}, ${o.y}, ${o.z}${dimOf(o) === 'overworld' ? '' : dimOf(o) === 'nether' ? ' · 지옥' : ' · 엔드'}`
-  const left = Object.entries(d.chests || {}).filter(([n]) => !mine.includes(n)).sort((x, y) => x[0].localeCompare(y[0], 'ko'))
-  const rows = mine.map(n => {
-    const c = d.chests?.[n]; if (!c) return [n, '이 월드에 없음']
-    const here = dimOf(c) === (b?.world?.dimension || 'overworld'); const far = b?.pos && here ? Math.round(Math.hypot(b.pos.x - c.x - 0.5, b.pos.z - c.z - 0.5)) : null
-    const take = Object.entries(c.take || {})
-    return [n, `${at(c)}${b && !here ? ' · 다른 차원이라 지금은 못 가요' : far == null ? '' : ` · ${far}블록${far > 200 ? ' (200블록 밖이라 안 가요)' : ''}`} · 꺼낼 것: ${take.length ? take.map(([k, q]) => `${itemOpts.find(o => o.id === k)?.ko || k} ${q}개`).join(', ') : '기본'}`]
-  })
-  const sig = JSON.stringify([rows.map(r => r[0]), left])
-  if (sig !== wfShown) { // (the rows and the list only when they change: a button under the finger stays put)
-    wfShown = sig; const was = $('wfChest').value
-    $('wfChests').replaceChildren(...rows.map(([n]) => {
-      const r = el('div', 'wfRow'); const t = el('span'); t.append(el('b', null, n), el('span', 'sub'))
-      const x = el('button', null, '−'); x.type = 'button'; x.title = `'${n}' 상자를 위더 보급 상자에서 빼기 (상자는 그대로 있어요)`; x.setAttribute('aria-label', x.title)
-      x.onclick = () => wfSave({ witherChestDel: n }, `'${n}' 상자를 뺐어요.`)
-      r.append(t, x); return r
-    }))
-    $('wfChest').replaceChildren(...(left.length ? left.map(([n, c]) => { const o = el('option', null, `${n} (${at(c)})`); o.value = n; return o }) : [Object.assign(el('option', null, mine.length ? '더 추가할 상자가 없어요' : '이 월드에 등록된 상자가 없어요'), { value: '' })]))
-    if (left.some(([n]) => n === was)) $('wfChest').value = was
-    $('wfChest').disabled = $('wfAdd').disabled = !left.length
-  }
-  rows.forEach(([, text], i) => { $('wfChests').children[i].querySelector('.sub').textContent = text })
-  const plain = mine.some(n => d.chests?.[n] && !Object.keys(d.chests[n].take || {}).length)
-  $('wfChestNote').textContent = mine.length ? [mine.length > 1 && '가까운 상자부터 가고, 모자란 것이 있으면 다음 상자로 가요.', plain && '기본: 황금 사과 64, 우유 24, 화살 192, 익힌 음식 16, 없는 장비'].filter(Boolean).join(' · ') : left.length ? '상자를 고르고 +를 누르면 싸우다 모자란 것을 챙겨 와요.' : `상자는 ${d.managed ? '지도 탭의 상자 목록' : '아래 상자 칸'}이나 게임에서 !chest add 로 등록해요.`
 }
 const wfSave = async (combat, done) => {
   const msg = $('wfMsg'); document.activeElement?.blur(); msg.textContent = '저장 중…'
@@ -1528,7 +1498,6 @@ $('wfCheck').addEventListener('click', async () => {
     box.replaceChildren(...[...L].sort((a, b) => a.ok - b.ok).map(x => el('div', x.ok ? '' : 'err', `${x.ok ? '✓' : '✗'} ${x.text}`)))
   } catch (err) { box.replaceChildren(err.message) }
 })
-$('wfAdd').addEventListener('click', () => { const n = $('wfChest').value; if (n) wfSave({ witherChestAdd: n }, `'${n}' 상자를 추가했어요.`) })
 // the editor: the rules of one chest. put: [id], take: [[id, count]]; tab 'put' | 'take'; the item grid below adds to
 // the tab shown (a click on a chosen one: put → out of the list, take → its count)
 const CD = { name: null, chest: null, put: [], take: [], tab: 'put', cat: 'all', sel: null, dirty: false }

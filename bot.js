@@ -367,7 +367,7 @@ if (!['melee', 'ranged'].includes(data.settings.combat.style)) data.settings.com
 if (!Number.isFinite(data.settings.combat.range)) data.settings.combat.range = 4 // only mobs this close are dealt with (asked for: never gone after)
 if (!Number.isFinite(data.settings.combat.huntRadius)) data.settings.combat.huntRadius = 32 // !hunt: round the spot it was given
 delete data.settings.combat.witherTactic; delete data.settings.combat.witherOpen // (how to fight a wither, until 2026-12-28: always in the open now)
-if (!Array.isArray(data.settings.combat.witherChests)) data.settings.combat.witherChests = data.settings.combat.witherChest ? [data.settings.combat.witherChest] : [] // (one name until 2026-12-28)
+if (!Array.isArray(data.settings.combat.witherChests)) data.settings.combat.witherChests = data.settings.combat.witherChest ? [data.settings.combat.witherChest] : [] // (one name until 2026-12-28; the world's since 2026-12-30: moveOldJobChests)
 delete data.settings.combat.witherChest
 if (data.settings.combat.shieldHit === undefined) data.settings.combat.shieldHit = true // keep the shield up while hitting (live: 3 hits instead of 5 against 12 mobs, the hits still land)
 if (data.settings.combat.shield === undefined) data.settings.combat.shield = true // hold a shield in the left hand and block // hunt animals only with this much food or less
@@ -417,16 +417,6 @@ function updateSettings ({ alertMobs, alertRadius, weatherAlerts, autoEat, biome
       s.combat.style = combat.style
     }
     if (combat.shield !== undefined) s.combat.shield = !!combat.shield
-    if (combat.witherChestAdd !== undefined) { // (one of this world's chests)
-      const real = findChestName(combat.witherChestAdd)
-      if (!real) throw new Error(`'${combat.witherChestAdd}' 상자가 이 월드에 없어요`)
-      if (!s.combat.witherChests.includes(real)) s.combat.witherChests.push(real)
-    }
-    if (combat.witherChestDel !== undefined) { // (gone from this world, or another world's: can go too)
-      const t = String(combat.witherChestDel).toLowerCase(); const left = s.combat.witherChests.filter(n => n.toLowerCase() !== t)
-      if (left.length === s.combat.witherChests.length) throw new Error(`'${combat.witherChestDel}' 상자는 위더 보급 상자가 아니에요`)
-      s.combat.witherChests = left
-    }
     if (combat.huntBelow !== undefined) {
       const n = Number(combat.huntBelow)
       if (!Number.isFinite(n) || n < 0 || n > 256) throw new Error('사냥 기준 음식 개수는 0~256 이어야 해요')
@@ -658,7 +648,7 @@ function findChestName (text) {
 }
 // each job's supply chests, the same for every bot of the world: kept on the chest itself (jobs: { mine: 1 }, the number
 // is the order they're gone to), so they're shared, renamed and deleted with it
-const JOB_CHESTS = ['road', 'mine', 'tradeFrom', 'tradeTo']
+const JOB_CHESTS = ['road', 'mine', 'tradeFrom', 'tradeTo', 'wither']
 const jobChests = job => Object.entries(data.chests).filter(([, c]) => c.jobs?.[job]).sort((a, b) => a[1].jobs[job] - b[1].jobs[job]).map(([n]) => n)
 function setJobChests (job, names, by) {
   chestsReady()
@@ -674,23 +664,16 @@ function setJobChests (job, names, by) {
 // the lists each bot kept for itself until 2026-12-29: the names this world has become the world's (the rest wait for theirs)
 function moveOldJobChests () {
   const t = data.settings.trade || {}
-  const old = { road: data.roadChests, mine: data.mineChests, tradeFrom: String(t.source || '').split(','), tradeTo: [t.dest] }
+  const old = { road: data.roadChests, mine: data.mineChests, tradeFrom: String(t.source || '').split(','), tradeTo: [t.dest], wither: data.settings.combat.witherChests }
   const left = {}
   for (const job of JOB_CHESTS) {
     const names = (old[job] || []).filter(Boolean); const here = names.map(findChestName).filter(Boolean)
     left[job] = names.filter(n => !findChestName(n)); if (!here.length) continue
     setJobChests(job, [...new Set([...jobChests(job), ...here])], '예전 설정')
   }
-  data.roadChests = left.road; data.mineChests = left.mine
+  data.roadChests = left.road; data.mineChests = left.mine; data.settings.combat.witherChests = left.wither
   if (data.settings.trade) { t.source = left.tradeFrom.join(','); t.dest = left.tradeTo[0] || '' }
   saveData()
-}
-// a wither supply chest was given another name (here, or by another bot): ours still, by where it is
-function followWitherChests (before) {
-  data.settings.combat.witherChests = [...new Set(data.settings.combat.witherChests.map(name => {
-    const c = before[name]; if (!c || data.chests[name]) return name
-    return Object.keys(data.chests).find(n => { const o = data.chests[n]; return o.x === c.x && o.y === c.y && o.z === c.z && (o.dim || 'overworld') === (c.dim || 'overworld') }) || name
-  }))]
 }
 const chestsReady = () => { if (!shared.worldKey) throw new Error('월드에 들어간 뒤에 상자를 정할 수 있어요 (상자는 월드마다 따로예요)') }
 const chests = {
@@ -726,8 +709,8 @@ const chests = {
     if (newName.length > 30) throw new Error('상자 이름은 30자까지 돼요')
     const clash = findChestName(newName)
     if (clash && clash !== real) throw new Error(`'${clash}' 이름의 상자가 벌써 있어요`)
-    const before = { ...data.chests }; const c = data.chests[real]; delete data.chests[real]; data.chests[newName] = c
-    followWitherChests(before); chestsChanged()
+    const c = data.chests[real]; delete data.chests[real]; data.chests[newName] = c
+    chestsChanged()
     log('info', `상자 이름 변경 (${by}): ${real} → ${newName}`)
     return { from: real, to: newName }
   },
@@ -3245,7 +3228,7 @@ if (MANAGED) {
       else if (msg?.t === 'places' && msg.worldKey === shared.worldKey) {
         data.bookmarks = msg.places || {}; noteSynced('places', data.bookmarks); data.placesVersion++; saveData()
       } else if (msg?.t === 'chests' && msg.worldKey === shared.worldKey) {
-        const before = data.chests; data.chests = msg.chests || {}; noteSynced('chests', data.chests); followWitherChests(before)
+        data.chests = msg.chests || {}; noteSynced('chests', data.chests)
         data.chestWorlds[shared.worldKey] = data.chests; data.chestsVersion++; moveOldJobChests()
       } else if (msg?.t === 'discordIn') onDiscordMessage({ author: String(msg.author || '?'), content: String(msg.content || '') })
       else if (msg?.t === 'console') terminalLine(String(msg.line || ''), text => ipcSend({ t: 'console', id: msg.id, text: String(text) }))
