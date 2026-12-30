@@ -218,7 +218,20 @@ function specialQuads (name, props) {
     if (props.facing === 'up' || props.facing === 'down') return quads.map(q => { const p = []; for (let i = 0; i < 12; i += 3) p.push(...turn([q.p[i], q.p[i + 1], q.p[i + 2]], 'x', props.facing === 'up' ? 90 : -90, [0.5, 0.5, 0.5]).map(round)); return { ...q, p } })
     return faceTo(quads, FACING[props.facing] || 0)
   }
-  if (/^(water|lava)$/.test(name)) return box([0, 0, 0], [16, props.under === 'true' ? 16 : 14, 16], block(`${name}_still`), tintOf(name))
+  if (/^(water|lava)$/.test(name)) { // (voxels.js says which faces show, f, and how high the top's corners are, h: nw.ne.se.sw)
+    const faces = props.f?.split('-'); const [nw, ne, se, sw] = (props.h || '14.14.14.14').split('.').map(n => Number(n) / 16)
+    const dirs = Object.keys(CORNERS)
+    return box([0, 0, 0], [16, 16, 16], block(`${name}_still`), tintOf(name)).filter((q, i) => !faces || faces.includes(dirs[i])).map(q => {
+      const p = [...q.p]; const u = [...q.u]
+      for (let i = 0; i < 4; i++) {
+        if (!p[i * 3 + 1]) continue
+        const y = p[i * 3 + 2] ? (p[i * 3] ? se : sw) : p[i * 3] ? ne : nw
+        p[i * 3 + 1] = round(y)
+        if (q.p.some((v, k) => k % 3 === 1 && !v)) u[i * 2 + 1] = round(1 - y) // (a side: its picture cut, not squeezed)
+      }
+      return { ...q, p, u }
+    })
+  }
   if (/chest$/.test(name)) {
     const kind = name.startsWith('ender') ? 'ender' : name.startsWith('trapped') ? 'trapped' : name.includes('copper') ? `copper${/exposed|weathered|oxidized/.exec(name) ? '_' + /exposed|weathered|oxidized/.exec(name)[0] : ''}` : 'normal'
     const t = `mc/tex/entity/chest/${kind}.png`

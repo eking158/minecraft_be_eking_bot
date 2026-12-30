@@ -116,7 +116,6 @@ function joined (w, b, x, y, z) {
     const above = at(w, x, y + 1, z)
     return done({ ...props, snowy: String(!!above && /^snow(_block)?$/.test(above.name)) })
   }
-  if (LIQUID.test(name)) return done(at(w, x, y + 1, z)?.name === name ? { under: 'true' } : {})
   if (/chest$/.test(name) && name !== 'ender_chest') { // (a double chest: each half knows where the other is)
     const e = data()
     const dir = Object.keys(SIDES).find(d => x + SIDES[d][0] === e.pairx && z + SIDES[d][1] === e.pairz)
@@ -147,8 +146,39 @@ function joined (w, b, x, y, z) {
   return b
 }
 
+// water and lava as the game draws them: only the faces with no more of it (nor a whole block) behind them, and a top
+// that slopes to the blocks beside it. near(j), liquid(j): the block, and the liquid in it, at a cell of the grid.
+const FACES = { up: 324, down: -324, north: -18, south: 18, west: -1, east: 1 }
+const WATER = { name: 'water', props: { level: '0' } }
+function liquidState (near, liquid, i) {
+  const { name } = liquid(i)
+  const same = j => liquid(j)?.name === name
+  const faces = Object.keys(FACES).filter(d => { const j = i + FACES[d]; const n = near(j); return n !== undefined && !n?.full && !same(j) })
+  if (!faces.length) return null
+  // (16ths; -1: a block that isn't liquid, which leaves the height alone; air pulls it down)
+  const height = j => {
+    if (!same(j)) return near(j) === null ? 0 : -1
+    if (same(j + FACES.up)) return 16
+    const level = Number(liquid(j).props.level) || 0 // (0 a source, 1…7 further and further from it, 8 and up falling)
+    return (level < 8 ? 8 - level : 8) * 16 / 9
+  }
+  // (a corner is the four blocks round it, the nearly full ones counting ten times: the game's own sum)
+  // shortcut: a section isn't made again when only the column diagonal to it changes; add those to its stamp if seams show
+  const own = height(i)
+  const corner = (dx, dz) => {
+    const a = height(i + dx); const b = height(i + dz)
+    const all = [own, a, b, a > 0 || b > 0 ? height(i + dx + dz) : -1]
+    if (all.includes(16)) return 16
+    let sum = 0; let n = 0
+    for (const h of all) if (h >= 0) { const k = h >= 12.8 ? 10 : 1; sum += h * k; n += k }
+    return Math.round(sum / n)
+  }
+  const { north, south, west, east } = FACES
+  return stateString({ name, props: { f: faces.join('-'), h: [corner(west, north), corner(east, north), corner(east, south), corner(west, south)].join('.') } })
+}
+
 // one section's exposed blocks: {"p":[state],"c":[step, palette index, …]} (cell = y*256 + z*16 + x, each counted from
-// the one before), or '' when it has none
+// the one before), or '' when it has none. A block standing in water is two: the water, then the block
 const grid = new Int32Array(18 * 18 * 18)
 function sectionJson (w, col, cx, sy, cz) {
   if (!col.sections[col.co + sy]) return ''
@@ -166,8 +196,21 @@ function sectionJson (w, col, cx, sy, cz) {
   }
   if (!any) return ''
   const near = j => grid[j] < 0 ? undefined : infoOf(w, grid[j])
+  // (layer 1 is the water a fence, a stair or a sea plant stands in; bubbles are drawn as water)
+  const liquid = j => {
+    const b = near(j)
+    if (!b || b.full || LIQUID.test(b.name)) return b && !b.full ? b : null
+    if (b.name === 'bubble_column') return WATER
+    const sid = w.stateIdAt(x0 + j % 18 - 1, y0 + Math.floor(j / 324) - 1, z0 + Math.floor(j / 18) % 18 - 1, 1)
+    const l = sid === null || sid === undefined ? null : infoOf(w, sid)
+    return l && LIQUID.test(l.name) ? l : null
+  }
   const palette = []; const byName = new Map(); const cells = []
   let last = 0
+  const add = (cell, state) => {
+    let pi = byName.get(state); if (pi === undefined) { pi = palette.length; palette.push(state); byName.set(state, pi) }
+    cells.push(cell - last, pi); last = cell
+  }
   for (let y = 0; y < 16; y++) {
     for (let z = 0; z < 16; z++) {
       for (let x = 0; x < 16; x++) {
@@ -175,10 +218,11 @@ function sectionJson (w, col, cx, sy, cz) {
         const b = near(i)
         if (!b) continue
         if (covers(near(i + 324), b) && covers(near(i - 324), b) && covers(near(i + 1), b) && covers(near(i - 1), b) && covers(near(i + 18), b) && covers(near(i - 18), b)) continue
-        const state = stateString(joined(w, b, x0 + x, y0 + y, z0 + z))
-        let pi = byName.get(state); if (pi === undefined) { pi = palette.length; palette.push(state); byName.set(state, pi) }
         const cell = y * 256 + z * 16 + x
-        cells.push(cell - last, pi); last = cell
+        const wet = liquid(i) && liquidState(near, liquid, i)
+        if (wet) add(cell, wet)
+        if (LIQUID.test(b.name) || b.name === 'bubble_column') continue
+        add(cell, stateString(joined(w, b, x0 + x, y0 + y, z0 + z)))
       }
     }
   }
