@@ -1,27 +1,27 @@
 ---
 name: bot-live-test
-description: Live-test be-friend-bot on the real Bedrock server — list/restart the bots under manager.js, send them !commands through the internal /api/console, wait on and read their logs, and set up scenes with bot_main's cheats safely. Use whenever a change to bot.js/pathfinder.js/world.js must be checked in game (AFK, mob fighting, building, nether road, portals, item hauling, chests, boats), when the user says "다시 켜줘"/"테스트해봐", or when diagnosing what a bot did from its logs.
+description: Live-test be-friend-bot on the real Bedrock server — list/restart the bots under manager.js, send them !commands through the internal /api/console, wait on and read their logs, and set up scenes with bot_3's cheats safely. Use whenever a change to bot.js/pathfinder.js/world.js must be checked in game (AFK, mob fighting, building, nether road, portals, item hauling, chests, boats), when the user says "다시 켜줘"/"테스트해봐", or when diagnosing what a bot did from its logs.
 ---
 
 # Live test the bots
 
-Bots run as `node bot.js` children of `node manager.js`; each has `BOT_ALIAS` (bot_main, bot_1, bot_2), an internal web port on 127.0.0.1 and a `BOT_WEB_KEY`. Logs: `bots/<alias>/logs/<UTC date>.log`.
+Bots run as `node bot.js` children of `node manager.js`; each has `BOT_ALIAS` (bot_main, bot_1 … bot_5), an internal web port on 127.0.0.1 and a `BOT_WEB_KEY`. Logs: `bots/<alias>/logs/<UTC date>.log`.
 
 Use the helper (it reads key/port from /proc at run time; never print or paste the key, never type the user's web password):
 
 ```bash
 S=.claude/skills/bot-live-test/scripts/botctl.sh
 $S list                                 # alias, pid, port
-$S cmd bot_main '!status'               # any terminal/chat command; replies within 1s come back
-$S status bot_main | node -pe 'JSON.parse(require("fs").readFileSync(0)).connected'
-$S wait bot_main '지옥문 이동 (성공|실패)' 300   # block on a NEW log line (run long waits in background)
-$S log bot_main 80
-$S restart bot_main                     # TERM → manager respawns it
+$S cmd bot_3 '!status'               # any terminal/chat command; replies within 1s come back
+$S status bot_3 | node -pe 'JSON.parse(require("fs").readFileSync(0)).connected'
+$S wait bot_3 '지옥문 이동 (성공|실패)' 300   # block on a NEW log line (run long waits in background)
+$S log bot_3 80
+$S restart bot_3                     # TERM → manager respawns it
 ```
 
 ## Loop
 
-1. `npm test` must pass first (offline mocks in `test/`, see `test/mock.js`). `node --check bot.js` for a quick syntax check.
+1. The tests of what changed must pass first (`npm test -- <word>…`, offline mocks, see `test/mock.js`); the whole suite only when the user asks. `node --check bot.js` for a quick syntax check.
 2. Restart as little as possible: see "Restarting" below.
 3. After restart wait for the connect line in the log before sending commands. A bot with no saved target joins the first open world.
 4. Drive with `cmd`, observe with `wait`/`log`. Read logs yourself; don't ask the user to paste them.
@@ -50,12 +50,14 @@ So:
 
 How: C-c in the tmux session `bots` (it saves the hosted world), then `tmux new-session -s bots "npm run manager"` in a terminal tab, then `!host start bot_test bot_2 bot_3 bot_4`.
 
-## Cheats (bot_main only)
+## Cheats (bot_3, in bot_test only)
 
-bot_main ("Yee 158") is operator only in the `bot_test` world. Use it to set up scenes (`/give`, `/tp`, `/setblock`, `/fill`, `/summon`, `/time set`).
+Test with bot_2, bot_3 and bot_4 in `bot_test`, the world this PC hosts (`!host`, through bot_5). bot_3 is operator there: use it to set up scenes (`/give`, `/tp`, `/setblock`, `/fill`, `/summon`, `/time set`).
 - Never use cheats in a world with real players (e.g. "2025 Survival").
 - Never an unscoped selector: always `@e[type=...,x=..,y=..,z=..,r=..]` — an unscoped `/kill @e[type=cow]` once killed the world's cows.
-- bot_1/bot_2 must accomplish tasks without cheats — that is the real test.
+- bot_1 and bot_main are in the world with real players: never drive them for tests. bot_2 is often there too, by the user's order: check `world` in its status before every test.
+- Look before you change blocks or move a bot: read the cells first (`$S get bot_3 '/api/block?x=&y=&z='`), and `/tp` only into open ones. In rock a bot suffocates within seconds and loses what it carries (2026-12-30).
+- What the bot does itself (the task under test) it must do without cheats — that is the real test.
 - Undo test setup you changed (e.g. a removed `!stay`, test chests) or write it in the pending-work memory.
 
 ## Reporting

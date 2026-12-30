@@ -18,7 +18,7 @@ description: Checklist for adding or changing a bot task/command in be-friend-bo
 
 ## Done means
 1. A test in `test/` using `test/mock.js` (fake server, real encoder) covering the happy path and one failure path; name it `test/<x>-test.js` with a web port no other test uses (`npm test` picks it up on its own).
-2. `npm test` passes.
+2. The tests of what changed, and of what shares its code, pass (`npm test -- <word>…`). The whole `npm test` only when the user asks; say what was not run.
 3. README.md `## 명령어` documents the command (Korean, same style).
 4. Web page (`status.html`) / Discord updated if the feature has state worth showing.
 5. Live check with the `bot-live-test` skill on `bot_test`; new server behaviour recorded in memory.
