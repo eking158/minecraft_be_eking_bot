@@ -110,7 +110,7 @@ module.exports = function install (bot) {
     // a way through — dig our way like the road does (live: "no way" and a whole load of supplies lost)
     const t = { x: Math.floor(L.pos.x), y: Math.round(L.pos.y), z: Math.floor(L.pos.z) }
     if (bot.mineReturn(t, r => recoverWalked(r))) return
-    if (bot.workData()?.active && bot.workHere() && bot.state.world.dimension === 'nether') {
+    if (bot.workData()?.active && bot.workHere() && (bot.state.world.dimension === 'nether' || (bot.workData().kind === 'area' && bot.workDim() === bot.state.world.dimension))) { // (!dig: down in its hole)
       return bot.digWalkTo(t, r => recoverWalked(r === 'ok' ? 'arrived' : 'noway'), { maxSteps: 600 })
     }
     bot.startGoto({ x: L.pos.x, y: L.pos.y, z: L.pos.z }, { silent: true, task: true, timeoutSec: Math.ceil((R.until - Date.now()) / 1000), onDone: r => recoverWalked(r) })
@@ -158,5 +158,5 @@ module.exports = function install (bot) {
     bot.notify(text); bot.log('info', text)
   }
 
-  return { RecoverJob, lootText, noteDeathLoot, noteValuables, recoverDied, startRecover }
+  return { RecoverJob, lootText, noteDeathLoot, noteValuables, recoverDied, startRecover, valuableMatch }
 }

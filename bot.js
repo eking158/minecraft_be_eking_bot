@@ -553,7 +553,7 @@ function armorLabel (id) {
   const m = /^([a-z]+)_(helmet|chestplate|leggings|boots|sword|axe|pickaxe|shovel|hoe)$/.exec(id || '')
   return m && ARMOR_KO_MAT[m[1]] ? `${ARMOR_KO_MAT[m[1]]} ${ARMOR_KO_PIECE[m[2]]}` : null
 }
-const ITEM_KO = { ancient_debris: '고대의 잔해', gravel: '자갈', flint: '부싯돌', quartz_ore: '네더 석영 광석', nether_gold_ore: '네더 금 광석', undyed_shulker_box: '셜커 상자', bedrock: '기반암', portal: '지옥문', soul_soil: '영혼 흙', soul_sand: '영혼 모래', magma: '마그마 블록', bone_block: '뼈 블록', gold_block: '금 블록', crying_obsidian: '우는 흑요석', obsidian: '흑요석', glowstone: '발광석', polished_basalt: '윤나는 현무암', basalt: '현무암', cracked_polished_blackstone_bricks: '금 간 윤나는 흑암 벽돌', polished_blackstone_bricks: '윤나는 흑암 벽돌', gilded_blackstone: '금 박힌 흑암', blackstone: '흑암', nether_brick_stairs: '네더 벽돌 계단', nether_brick_fence: '네더 벽돌 울타리', red_nether_brick: '붉은 네더 벽돌', nether_brick: '네더 벽돌', netherrack: '네더랙', fishing_rod: '낚싯대', waterlily: '수련잎', name_tag: '이름표', nautilus_shell: '앵무조개 껍데기', tripwire_hook: '철사 덫 갈고리', lily_pad: '수련잎', enchanted_book: '마법이 부여된 책', glass_bottle: '유리병', ink_sac: '먹물 주머니', leather_boots: '가죽 부츠', potion: '물약', bowl: '그릇', shears: '가위', bow: '활', arrow: '화살', shield: '방패', crossbow: '쇠뇌', carrot_on_a_stick: '당근 낚싯대', warped_fungus_on_a_stick: '뒤틀린 균 낚싯대', saddle: '안장', leather: '가죽', feather: '깃털', wool: '양털', white_wool: '흰색 양털', rabbit_hide: '토끼 가죽', rotten_flesh: '썩은 살점', bone: '뼈', arrow: '화살', gunpowder: '화약', string: '실', spider_eye: '거미 눈', diamond: '다이아몬드', emerald: '에메랄드', iron_ingot: '철 주괴', gold_ingot: '금 주괴', dirt: '흙', cobblestone: '조약돌', egg: '달걀', wheat_seeds: '밀 씨앗', torch: '횃불', stick: '막대기', coal: '석탄', oak_planks: '참나무 판자', oak_log: '참나무 원목', wheat: '밀', pumpkin: '호박', melon_block: '수박', glistering_melon_slice: '반짝이는 수박 조각', cake: '케이크', campfire: '모닥불', cod_bucket: '대구가 담긴 양동이', black_dye: '검은색 염료', gray_dye: '회색 염료', lime_dye: '연두색 염료', light_blue_dye: '하늘색 염료', white_dye: '하얀색 염료', yellow_dye: '노란색 염료', red_dye: '빨간색 염료', painting: '그림', dried_kelp_block: '말린 켈프 블록', paper: '종이', glass_pane: '유리판', compass: '나침반', empty_map: '빈 지도', frame: '아이템 액자', rabbit_foot: '토끼발', turtle_scute: '거북 인갑', nether_wart: '네더 사마귀', redstone: '레드스톤 가루', lapis_lazuli: '청금석', ender_pearl: '엔더 진주', experience_bottle: '경험치 병', lava_bucket: '용암 양동이', bell: '종', book: '책', writable_book: '책과 깃펜', bookshelf: '책장', lantern: '랜턴', glass: '유리', clock: '시계', yellow_candle: '노란색 양초', red_candle: '빨간색 양초', clay_ball: '점토 덩이', stone: '돌', granite: '화강암', andesite: '안산암', diorite: '섬록암', polished_andesite: '윤나는 안산암', quartz: '네더 석영', brick: '벽돌', chiseled_stone_bricks: '조각된 석재 벽돌', quartz_block: '석영 블록', dripstone_block: '점적석 블록' }
+const ITEM_KO = { chest: '상자', trapped_chest: '덫 상자', ender_chest: '엔더 상자', barrel: '통', furnace: '화로', blast_furnace: '용광로', smoker: '훈연기', hopper: '호퍼', dispenser: '발사기', dropper: '공급기', crafter: '제작기', brewing_stand: '양조기', ancient_debris: '고대의 잔해', gravel: '자갈', flint: '부싯돌', quartz_ore: '네더 석영 광석', nether_gold_ore: '네더 금 광석', undyed_shulker_box: '셜커 상자', bedrock: '기반암', portal: '지옥문', soul_soil: '영혼 흙', soul_sand: '영혼 모래', magma: '마그마 블록', bone_block: '뼈 블록', gold_block: '금 블록', crying_obsidian: '우는 흑요석', obsidian: '흑요석', glowstone: '발광석', polished_basalt: '윤나는 현무암', basalt: '현무암', cracked_polished_blackstone_bricks: '금 간 윤나는 흑암 벽돌', polished_blackstone_bricks: '윤나는 흑암 벽돌', gilded_blackstone: '금 박힌 흑암', blackstone: '흑암', nether_brick_stairs: '네더 벽돌 계단', nether_brick_fence: '네더 벽돌 울타리', red_nether_brick: '붉은 네더 벽돌', nether_brick: '네더 벽돌', netherrack: '네더랙', fishing_rod: '낚싯대', waterlily: '수련잎', name_tag: '이름표', nautilus_shell: '앵무조개 껍데기', tripwire_hook: '철사 덫 갈고리', lily_pad: '수련잎', enchanted_book: '마법이 부여된 책', glass_bottle: '유리병', ink_sac: '먹물 주머니', leather_boots: '가죽 부츠', potion: '물약', bowl: '그릇', shears: '가위', bow: '활', arrow: '화살', shield: '방패', crossbow: '쇠뇌', carrot_on_a_stick: '당근 낚싯대', warped_fungus_on_a_stick: '뒤틀린 균 낚싯대', saddle: '안장', leather: '가죽', feather: '깃털', wool: '양털', white_wool: '흰색 양털', rabbit_hide: '토끼 가죽', rotten_flesh: '썩은 살점', bone: '뼈', arrow: '화살', gunpowder: '화약', string: '실', spider_eye: '거미 눈', diamond: '다이아몬드', emerald: '에메랄드', iron_ingot: '철 주괴', gold_ingot: '금 주괴', dirt: '흙', cobblestone: '조약돌', egg: '달걀', wheat_seeds: '밀 씨앗', torch: '횃불', stick: '막대기', coal: '석탄', oak_planks: '참나무 판자', oak_log: '참나무 원목', wheat: '밀', pumpkin: '호박', melon_block: '수박', glistering_melon_slice: '반짝이는 수박 조각', cake: '케이크', campfire: '모닥불', cod_bucket: '대구가 담긴 양동이', black_dye: '검은색 염료', gray_dye: '회색 염료', lime_dye: '연두색 염료', light_blue_dye: '하늘색 염료', white_dye: '하얀색 염료', yellow_dye: '노란색 염료', red_dye: '빨간색 염료', painting: '그림', dried_kelp_block: '말린 켈프 블록', paper: '종이', glass_pane: '유리판', compass: '나침반', empty_map: '빈 지도', frame: '아이템 액자', rabbit_foot: '토끼발', turtle_scute: '거북 인갑', nether_wart: '네더 사마귀', redstone: '레드스톤 가루', lapis_lazuli: '청금석', ender_pearl: '엔더 진주', experience_bottle: '경험치 병', lava_bucket: '용암 양동이', bell: '종', book: '책', writable_book: '책과 깃펜', bookshelf: '책장', lantern: '랜턴', glass: '유리', clock: '시계', yellow_candle: '노란색 양초', red_candle: '빨간색 양초', clay_ball: '점토 덩이', stone: '돌', granite: '화강암', andesite: '안산암', diorite: '섬록암', polished_andesite: '윤나는 안산암', quartz: '네더 석영', brick: '벽돌', chiseled_stone_bricks: '조각된 석재 벽돌', quartz_block: '석영 블록', dripstone_block: '점적석 블록' }
 const itemLabel = id => FOOD.get(id)?.ko || armorLabel(id) || ITEM_KO[id] || (/(^|_)bed$/.test(id || '') ? '침대' : id)
 // Korean words for common blocks → search term for World.matchNames (which matches every id containing it)
 const BLOCK_ALIASES = {
@@ -694,7 +694,7 @@ function findChestName (text) {
 }
 // each job's supply chests, the same for every bot of the world: kept on the chest itself (jobs: { mine: 1 }, the number
 // is the order they're gone to), so they're shared, renamed and deleted with it
-const JOB_CHESTS = ['road', 'mine', 'tradeFrom', 'tradeTo', 'wither']
+const JOB_CHESTS = ['road', 'mine', 'dig', 'digTo', 'tradeFrom', 'tradeTo', 'wither']
 const jobChests = job => Object.entries(data.chests).filter(([, c]) => c.jobs?.[job]).sort((a, b) => a[1].jobs[job] - b[1].jobs[job]).map(([n]) => n)
 function setJobChests (job, names, by) {
   chestsReady()
@@ -982,6 +982,34 @@ async function start () {
     get workHere () { return workHere },
     get workName () { return workName },
     get goHome () { return goHome },
+    get AREA () { return AREA },
+    get areaHoming () { return areaHoming },
+    get areaLava () { return areaLava },
+    get areaTick () { return areaTick },
+    get bodyCells () { return bodyCells },
+    get digChests () { return digChests },
+    get digCommand () { return digCommand },
+    get digHere () { return digHere },
+    get digIsJunk () { return digIsJunk },
+    get digJunk () { return digJunk },
+    get digNeeds () { return digNeeds },
+    get digProgress () { return digProgress },
+    get digStatus () { return digStatus },
+    get fill () { return fill },
+    get freeSlots () { return freeSlots },
+    get goodPick () { return goodPick },
+    get isGround () { return isGround },
+    get isLavaSource () { return isLavaSource },
+    get lootSlots () { return lootSlots },
+    get mayDig () { return mayDig },
+    get pauseWork () { return pauseWork },
+    get roadResupply () { return roadResupply },
+    get roadTick () { return roadTick },
+    get standable () { return standable },
+    get toHotbar () { return toHotbar },
+    get valuableMatch () { return valuableMatch },
+    get workCmd () { return workCmd },
+    get workProgress () { return workProgress },
     get leaveMine () { return leaveMine },
     get mayMine () { return mayMine },
     get mineChests () { return mineChests },
@@ -1678,12 +1706,12 @@ async function start () {
   state.dead = false
   function onDeath (cause, messages) {
     if (!state.dead && state.road && workData()) { // the road carries on after the respawn — unless we keep dying
-      const D = workData(); const mine = !!D.kind
+      const D = workData(); const how = workProgress(D); const cmd = workCmd()
       D.stats.deaths = (D.stats.deaths || 0) + 1
       D.deathTimes = [...(D.deathTimes || []).filter(t => Date.now() - t < 10 * 60000), Date.now()]
       state.road = null
       // (live: 3 deaths in 2 minutes on the way to the start, each one losing a chest's worth of cobblestone)
-      if (D.deathTimes.length >= 3) { D.active = false; D.deathTimes = []; notify(`${workName()}: 10분 안에 3번 죽어서 작업을 멈췄어요 (${mine ? mineProgress(D) : `${D.done}/${D.len}블록`}). 위험한 곳인지 확인한 뒤 ${PREFIX}${mine ? 'mine' : 'road'} 로 이어서 해요`) }
+      if (D.deathTimes.length >= 3) { D.active = false; D.deathTimes = []; notify(`${workName()}: 10분 안에 3번 죽어서 작업을 멈췄어요 (${how}). 위험한 곳인지 확인한 뒤 ${cmd} 로 이어서 해요`) }
       saveData()
     }
     if (state.dead) { if (cause && state.deathLoot && !state.deathLoot.cause) state.deathLoot.cause = cause; return } // the reason came after the health hit 0
@@ -2269,7 +2297,7 @@ async function start () {
 
   const { arrowCount, bowSlot, closeInvScreen, finishOffhand, finishWeaponMove, fireballTick, guardRange, guardTick, hasBow, hasShieldOff, hitEntity, holdWeapon, hopTick, huntOrderText, huntRadius, lull, mobOnUs, offLevel, onMobGone, onMobHurt, resupplyAfterDeath, shieldTick, skullComing, startHuntOrder, strafeTick, witherReady } = require('./tasks/combat')(bot)
 
-  const { RecoverJob, lootText, noteDeathLoot, noteValuables, recoverDied, startRecover } = require('./tasks/recover')(bot)
+  const { RecoverJob, lootText, noteDeathLoot, noteValuables, recoverDied, startRecover, valuableMatch } = require('./tasks/recover')(bot)
 
   const { ChestJob, chestStandCell, finishChestMove, nearestChest, startChest, startChestJob } = require('./tasks/chest')(bot)
 
@@ -2317,8 +2345,9 @@ async function start () {
 
   const { TravelJob, nearestPortal, onDimensionArrived, otherDim, sendStillInput, stepInTick, travelDim, walkOnto } = require('./tasks/portal')(bot)
 
-  const { cobbleCount, debrisInSight, debrisItemNear, digWalkTo, hurtFloor, inRoad, isJunk, isOreItem, lavaToSeal, noteTrail, placeable, reach, roadBusy, roadCell, roadFree, roadHere, roadNeeds, roadSay, roadStatus, roadTrip, setupRoad, stopRoad, trailRoute, workData, workDim, workHere, workName } = require('./tasks/road')(bot)
-  const { aboveMine, floorAt, goHome, inTunnels, kindOf, leaveMine, mayMine, mineApproach, mineChests, mineCommand, mineEntry, mineGot, mineHere, mineHoming, mineNext, mineProgress, mineReturn, mineStatus, nextLeg, noteMinePlaced, onOurWay, shapeOf } = require('./tasks/mine')(bot)
+  const { bodyCells, fill, freeSlots, goodPick, isLavaSource, pauseWork, roadResupply, roadTick, standable, toHotbar, workCmd, workProgress, cobbleCount, debrisInSight, debrisItemNear, digWalkTo, hurtFloor, inRoad, isJunk, isOreItem, lavaToSeal, noteTrail, placeable, reach, roadBusy, roadCell, roadFree, roadHere, roadNeeds, roadSay, roadStatus, roadTrip, setupRoad, stopRoad, trailRoute, workData, workDim, workHere, workName } = require('./tasks/road')(bot)
+  const { aboveMine, floorAt, goHome, inTunnels, isGround, kindOf, leaveMine, mayMine, mineApproach, mineChests, mineCommand, mineEntry, mineGot, mineHere, mineHoming, mineNext, mineProgress, mineReturn, mineStatus, nextLeg, noteMinePlaced, onOurWay, shapeOf } = require('./tasks/mine')(bot)
+  const { AREA, areaHoming, areaLava, areaTick, digChests, digCommand, digHere, digIsJunk, digJunk, digNeeds, digProgress, digStatus, lootSlots, mayDig } = require('./tasks/area')(bot)
 
   const { deadlyDrop, startSuicide, suicidePlan, suicideTick } = require('./tasks/suicide')(bot)
   const { PROFS, craftCommand, dealText, finishTradeRequest, listVillagers, startTradeRun, tradeLook, tradeSchedule, tradeSettings } = require('./tasks/trade')(bot)
@@ -3036,6 +3065,7 @@ async function start () {
       works: { // (the web page's 시킬 일: how each job stands; can: there's one to go on with)
         road: { text: roadStatus(), on: !!(roadHere() && data.road.active), can: !!(roadHere() && !data.road.finishedAt) },
         mine: { text: mineStatus(), on: !!(mineHere() && data.mine.active), can: !!(mineHere() && !data.mine.finishedAt) },
+        dig: { text: digStatus(), on: !!(digHere() && data.dig.active), can: !!(digHere() && !data.dig.finishedAt) },
         trade: (() => { const t = tradeSettings(); return { text: `${state.tradeRun ? '거래하는 중' : '지금은 거래하고 있지 않아요'} · 자동 거래 ${t.enabled ? `켜짐 (게임 시간 ${t.times.join(', ')})` : '꺼짐'} · 상점 '${t.area}' (반경 ${t.radius}블록)`, on: !!state.tradeRun, can: true, auto: t.enabled, profs: PROFS } })()
       },
       road: data.road && roadHere() ? { done: data.road.done, len: data.road.len, active: !!data.road.active, finished: !!data.road.finishedAt, start: roadCell(data.road, 0, 0, data.road.y), end: roadCell(data.road, data.road.len - 1, 0, data.road.y), cobble: cobbleCount(), debris: data.road.stats?.debrisPicked || 0, waiting: !!(state.road?.waitUntil > Date.now()), doing: state.road?.why || null, chests: data.roadChests || [] } : null
