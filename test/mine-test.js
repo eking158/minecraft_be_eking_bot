@@ -5,7 +5,8 @@
 const { loadBot, tester } = require('./mock')
 const GUARD = process.env.MINE_SCENE === 'guard' // (test/mine-guard-test.js: the second half, at the same time)
 const DIAMOND = process.env.MINE_SCENE === 'diamond' // (test/mine-diamond-test.js)
-const m = loadBot({ port: GUARD ? 18314 : DIAMOND ? 18315 : 18313 })
+const FLOOD = process.env.MINE_SCENE === 'lava' // (test/mine-lava-test.js)
+const m = loadBot({ port: GUARD ? 18314 : DIAMOND ? 18315 : FLOOD ? 18316 : 18313 })
 const { check, done } = tester(m.print)
 const EMPTY = { network_id: 0 }
 const IDS = { cobblestone: 601, diamond_pickaxe: 602, bread: 603, iron_helmet: 604, iron_chestplate: 605, iron_leggings: 606, iron_boots: 607, ancient_debris: 608, diamond_sword: 609, diamond: 610, cobbled_deepslate: 611, coal: 612, dirt: 613, diamond_shovel: 614 }
@@ -15,13 +16,15 @@ const nameOf = it => Object.entries(IDS).find(([, id]) => id === it?.network_id)
 const count = (arr, n) => arr.reduce((a, it) => a + (nameOf(it) === n ? it.count : 0), 0)
 let inv = Array(36).fill(EMPTY)
 let box = Array(27).fill(EMPTY)
+const mainBox = box; const foodBox = Array(27).fill(EMPTY); let foodOpens = 0
 const WIN = 2
 const send = () => m.client.emit('inventory_content', { window_id: 'inventory', input: inv })
 const sendBox = () => m.client.emit('inventory_content', { window_id: WIN, input: box })
 // the room we start in: x -5..0, z -3..3, y 64..68 open. The first lane goes east from it at floor y 64
 const CHEST = DIAMOND ? { x: -3, y: 16, z: 2 } : { x: -5, y: 64, z: 3 }
-const DEBRIS = [[5, 67, -1], [3, 64, 3], [2, 64, -4]] // in the first lane, in its wall, in the second lane's wall
-const LAVA = [7, 66, 0]; const HOLE = [4, 63, 0]; const GLOW = [4, 68, 2]
+const FOOD_CHEST = { x: -5, y: 64, z: -3 } // (the lava scene's second supply chest)
+const DEBRIS = FLOOD ? [] : [[5, 67, -1], [3, 64, 3], [2, 64, -4]] // in the first lane, in its wall, in the second lane's wall
+const [LAVA, HOLE, GLOW] = FLOOD ? [[0, 0, 0], [0, 0, 0], [0, 0, 0]] : [[7, 66, 0], [4, 63, 0], [4, 68, 2]]
 const nameAt = (x, y, z) => m.botState().world.blockAt(x, y, z)?.name?.replace('minecraft:', '')
 const broken = []; const at = [] // every block the bot broke
 const lying = new Map(); let entity = 500n
@@ -63,13 +66,19 @@ m.hooks.push((name, p) => {
   if (name === 'inventory_transaction' && p.transaction.transaction_type === 'item_use' && p.transaction.transaction_data.action_type === 'click_block') {
     const d = p.transaction.transaction_data; const b = d.block_position
     if (b.x === CHEST.x && b.y === CHEST.y && b.z === CHEST.z) {
-      opens++
+      opens++; box = mainBox
       setTimeout(() => { m.client.emit('container_open', { window_id: WIN, window_type: 'container', coordinates: { ...CHEST }, runtime_entity_id: -1n }); sendBox() }, 30)
+      return
+    }
+    if (FLOOD && b.x === FOOD_CHEST.x && b.y === FOOD_CHEST.y && b.z === FOOD_CHEST.z) {
+      foodOpens++; box = foodBox
+      setTimeout(() => { m.client.emit('container_open', { window_id: WIN, window_type: 'container', coordinates: { ...FOOD_CHEST }, runtime_entity_id: -1n }); sendBox() }, 30)
       return
     }
     const held = inv[d.hotbar_slot]
     const block = nameOf(held); if (!/^(cobble|dirt)/.test(block || '')) return
     const [dx, dy, dz] = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]][d.face ?? 1]
+    if (FLOOD && bodyIn({ x: b.x + dx, y: b.y + dy, z: b.z + dz })) return // (as live: nothing goes where we stand)
     places++
     inv[d.hotbar_slot] = held.count > 1 ? { ...held, count: held.count - 1 } : EMPTY
     const to = { x: b.x + dx, y: b.y + dy, z: b.z + dz }; placed.push(to)
@@ -116,6 +125,7 @@ const saved = () => JSON.parse(require('fs').readFileSync(require('path').join(m
       col.push({ y, name: DEBRIS.some(d => is(d, y)) ? 'ancient_debris' : is(LAVA, y) ? 'lava' : is(GLOW, y) ? 'glowstone' : z === 12 ? 'nether_brick' : z === 11 || (x === -7 && z === 4 && (y === 62 || y === 66)) ? 'blackstone' : 'netherrack' })
     }
     if (x === CHEST.x && z === CHEST.z) col.push({ y: CHEST.y, name: 'chest' })
+    if (FLOOD && x === FOOD_CHEST.x && z === FOOD_CHEST.z) col.push({ y: FOOD_CHEST.y, name: 'chest' })
     return col
   })
   await m.waitFor(() => !m.botState().dimChange, 10000)
@@ -126,7 +136,7 @@ const saved = () => JSON.parse(require('fs').readFileSync(require('path').join(m
   send(); await m.wait(300)
 
   await ask('!chest add 보급 -5 64 3', ['정했어요', '없어요'])
-  if (!GUARD) await gathers(); else await guards()
+  if (FLOOD) await flood(); else if (!GUARD) await gathers(); else await guards()
   m.cleanup()
   process.exit(done() ? 1 : 0)
 })().catch(e => { m.print(e); process.exit(1) })
@@ -189,6 +199,64 @@ async function guards () {
     const go = await ask('!mine', ['이어서', '사용법']); check('!mine: carries on', go.includes('이어서') && saved().mine.active, go)
     const c = await ask('!mine cancel', ['지웠어요']); check('!mine cancel: gone', c.includes('지웠어요') && !saved().mine, c)
   }
+}
+
+// is any of our body in that cell
+function bodyIn (c) {
+  const p = m.botState().me.pos; const y = p.y - 1.62
+  return Math.abs(p.x - c.x - 0.5) < 0.79 && Math.abs(p.z - c.z - 0.5) < 0.79 && y < c.y + 0.99 && y + 1.8 > c.y + 0.01
+}
+// lava out of the ceiling over the bot (live, 2026-12-30: it stood in it for 20 s, walled in by its own seals, down to 3.6
+// health): out of it at once, back when it's dry. And the food chest behind the one that had what it went for
+async function flood () {
+  inv[1] = item('cobblestone', 20); inv[2] = item('bread', 5); foodBox[0] = item('bread', 64); send()
+  await ask('!chest add 식량 -5 64 -3', ['정했어요', '없어요']); await ask('!mine chest 보급 식량', ['보급 상자:'])
+  await ask('!mine 잔해 9 20 동 0 64 0', ['모을게요', '사용법'])
+  await m.waitFor(() => saved().mine?.done >= 1, 40000)
+  check('in for cobblestone with 5 bread: on to the food chest too', opens >= 1 && foodOpens === 1 && count(inv, 'bread') >= 16, `${opens} ${foodOpens} ${count(inv, 'bread')}`)
+  await m.waitFor(() => saved().mine?.done >= 7, 90000)
+
+  // the server's lava: a block further every half second, 7 far; shut out it dries slowly (four times that, as in the game)
+  const src = { x: Math.floor(m.botState().me.pos.x) + 1, y: 69, z: 0 }; const flow = new Map(); const dry = new Map()
+  const isLava = c => /lava/.test(nameAt(c.x, c.y, c.z) || ''); const key = c => `${c.x},${c.y},${c.z}`
+  const level = c => (key(c) === key(src) || c.y > src.y ? 0 : flow.get(key(c)) ?? 9)
+  const run = () => {
+    const cells = new Map()
+    for (const c of [src, ...[...flow.keys()].map(k => { const [x, y, z] = k.split(',').map(Number); return { x, y, z } })]) {
+      cells.set(key(c), c); if (!isLava(c)) continue
+      for (const [dx, dy, dz] of [[0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]]) { const n = { x: c.x + dx, y: c.y + dy, z: c.z + dz }; cells.set(key(n), n) }
+    }
+    const set = []
+    for (const [k, c] of cells) {
+      if (k === key(src)) continue
+      const n = nameAt(c.x, c.y, c.z); if (n !== 'air' && !isLava(c)) { flow.delete(k); continue }
+      let want = isLava({ ...c, y: c.y + 1 }) ? 1 : 9
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const b = { ...c, x: c.x + dx, z: c.z + dz }; if (isLava(b) && !['air', undefined].includes(nameAt(b.x, b.y - 1, b.z)) && !isLava({ ...b, y: b.y - 1 })) want = Math.min(want, level(b) + 1) }
+      if (want <= 7 && want <= level(c)) { dry.delete(k); if (level(c) !== want) set.push([c, want]) } else if (isLava(c)) { dry.set(k, (dry.get(k) || 0) + 1); if (dry.get(k) >= 4) { dry.delete(k); set.push([c, want <= 7 ? want : 0]) } }
+    }
+    for (const [c, l] of set) { if (l) { flow.set(key(c), l); m.put(c.x, c.y, c.z, 'flowing_lava', { liquid_depth: l }) } else { flow.delete(key(c)); m.put(c.x, c.y, c.z, 'air') } }
+  }
+  const l0 = m.logs.length; const done0 = saved().mine.done; const from = m.botState().me.pos.x
+  m.put(src.x, 70, 0, 'lava'); m.put(src.x, 69, 0, 'lava')
+  for (const [dx, dz] of [[-2, 0], [-1, -1], [-1, 1]]) for (const y of [64, 65]) { m.put(src.x + dx, y, dz, 'cobblestone'); m.botState().myPlaced.add(`${src.x + dx},${y},${dz}`) } // (its own seals behind and beside it)
+  for (const [dx, y, l] of [[0, 68, 1], [0, 67, 1], [0, 66, 1], [0, 65, 1], [0, 64, 1], [-1, 65, 2], [-1, 64, 2]]) { flow.set(`${src.x + dx},${y},0`, l); m.put(src.x + dx, y, 0, 'flowing_lava', { liquid_depth: l }) }
+  let hot = 0; let hp = 20; let last = Date.now(); let furthest = from; let cool = 0
+  const spread = setInterval(run, 500)
+  const burn = setInterval(() => {
+    const now = Date.now(); const p = m.botState().me.pos; furthest = Math.min(furthest, p.x)
+    const inIt = [0, 1].some(dy => isLava({ x: Math.floor(p.x), y: Math.floor(p.y - 1.62 + 0.05) + dy, z: Math.floor(p.z) }))
+    if (inIt) { hot += now - last; cool = now + 3000 }
+    if (now < cool) hp = Math.max(1, hp - (now - last) / 1000); else hp = Math.min(20, hp + (now - last) / 500)
+    m.client.emit('set_health', { health: Math.round(hp) }); last = now
+  }, 100)
+  await m.wait(8000)
+  check('lava on us: out of it within seconds', hot > 0 && hot < 3000, `${hot} ms`)
+  check('… back along the tunnel, clear of it', from - furthest >= 2, `${from} → ${furthest}`)
+  const on = await m.waitFor(() => saved().mine.done >= done0 + 2, 60000)
+  check('… then on with the work', !!on && hot < 5000, `${hot} ms · ${saved().mine.done}/${done0}\n` + m.logs.slice(l0).filter(l => /모으기|move|dig|brain/.test(l)).slice(-25).join('\n'))
+  check('… the source shut', !isLava(src), nameAt(src.x, src.y, src.z))
+  clearInterval(spread); clearInterval(burn)
+  await ask('!mine cancel', ['지웠어요'])
 }
 
 // the ground at y 15, the tunnels asked for at floor 9: stairs x 1..7, the first lane from x 8 east, the next one north of it

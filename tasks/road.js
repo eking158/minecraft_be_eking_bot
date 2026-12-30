@@ -85,6 +85,11 @@ module.exports = function install (bot) {
   }
   const nameAt = c => bot.blockInfo(c.x, c.y, c.z)?.name
   const reach = c => bot.dist3d(bot.state.me.pos, { x: c.x + 0.5, y: c.y + 0.5, z: c.z + 0.5 })
+  // the cells our body is in (0.6 wide, 1.8 high)
+  function bodyCells () {
+    const f = bot.state.me.pos; const y = Math.floor(f.y - bot.EYE_HEIGHT + 0.05); const both = v => [...new Set([Math.floor(v - 0.29), Math.floor(v + 0.29)])]
+    return both(f.x).flatMap(x => both(f.z).flatMap(z => [y, y + 1].map(h => ({ x, y: h, z }))))
+  }
   // a cell a block could be put into from here: some solid (non-liquid) neighbour face within 4.5 of our eyes
   function placeable (c) {
     for (const [dx, dy, dz] of bot.FACE_DIRS) {
@@ -101,7 +106,8 @@ module.exports = function install (bot) {
   function lavaToSeal (D, s) {
     const R = bot.state.road
     const now = Date.now()
-    const skip = k => R?.sealSkip?.get(k) > now
+    const us = bodyCells().map(c => `${c.x},${c.y},${c.z}`) // (nothing can be put where we stand)
+    const skip = k => R?.sealSkip?.get(k) > now || us.includes(k)
     const { lo, hi, high } = D.kind ? bot.shapeOf(D) : { lo: -3, hi: 3, high: 4 }; const under = D.kind ? 0 : 1 // (the mine: 5×5; and the holes where it took debris out of the walls)
     const holes = D.kind ? (R?.holes || []).filter(c => reach(c) <= 6) : []
     const inRegion = c => { if (holes.some(o => o.x === c.x && o.y === c.y && o.z === c.z)) return true; for (let ds = -1; ds <= 0; ds++) { const y = floorAt(D, s + ds); for (let l = lo; l <= hi; l++) for (let h = y - under; h <= y + high; h++) { const r = roadCell(D, s + ds, l, h); if (r.x === c.x && r.y === c.y && r.z === c.z) return true } } return false }
@@ -389,7 +395,7 @@ module.exports = function install (bot) {
     let lastDir = null // the way the last step went (stairs keep going straight)
     const floorFails = new Map() // floor blocks the server refused, by cell
     const step = () => {
-      if (owner() !== R || (keepOn && !keepOn())) return
+      if (owner() !== R || R.flee || (keepOn && !keepOn())) return // (lava on us: this walk is over, the work starts it anew)
       const f = bot.state.me.pos; const fy = Math.floor(f.y - bot.EYE_HEIGHT + 0.05)
       const cx = Math.floor(f.x); const cz = Math.floor(f.z)
       if (cx === to.x && cz === to.z && fy === to.y) return bot.walkOnto(to, () => done('ok'))
@@ -546,6 +552,7 @@ module.exports = function install (bot) {
     return need
   }
   const NEED_KO = { cobblestone: '조약돌', diamond_pickaxe: '다이아몬드(이상) 곡괭이', food: '음식', diamond_sword: '다이아몬드(이상) 검', armor: '철 이상 방어구', space: '가방 빈칸' }
+  const FOOD_FULL = 16
   // what to take out of the road's chests: fill up, not just the minimum
   function roadTakeList () {
     const take = {}
@@ -553,7 +560,7 @@ module.exports = function install (bot) {
     if (!bot.kindOf(workData())?.keep) take.cobblestone = Math.max(64, Math.min(64 * 12, (free - 6) * 64)) // (12 stacks a trip: the bots share the chests)
     else if (cobbleCount() < 30) take.cobblestone = 64
     if (!goodPick()) take._pickaxe = 1
-    if (bot.foodCount() < 16) for (const f of ['cooked_beef', 'cooked_porkchop', 'golden_carrot', 'cooked_mutton', 'cooked_chicken', 'bread', 'baked_potato', 'cooked_salmon', 'cooked_cod']) take[f] = 16
+    if (bot.foodCount() < FOOD_FULL) for (const f of ['cooked_beef', 'cooked_porkchop', 'golden_carrot', 'cooked_mutton', 'cooked_chicken', 'bread', 'baked_potato', 'cooked_salmon', 'cooked_cod']) take[f] = 16
     if (!(bot.bestWeapon()?.tier >= 4) || swordWorn()) take._sword = 1
     if (workData()?.kind && !bot.state.inventory.some(it => it && /_shovel$/.test(it.name))) take._shovel = 1 // (if there is one: a gravel pit by hand is a second a block)
     // one per missing piece, whichever iron-or-better one the chest has (live: one key per material took three
@@ -590,7 +597,10 @@ module.exports = function install (bot) {
     }
 
     next () {
-      if (this.i >= this.names.length || !roadNeeds().length) return this.finish()
+      // (got what we came for, but short of food: into the other chests close by for that. Live: four trips for a pickaxe, which
+      // lay in a chest before the food's, and the food went from 14 to 4)
+      if (!roadNeeds().length) this.i = bot.foodCount() < FOOD_FULL ? this.names.findIndex((n, i) => i >= this.i && this.closeBy(bot.data.chests[n])) : -1
+      if (this.i < 0 || this.i >= this.names.length) return this.finish()
       const name = this.cur = this.names[this.i++]
       const c = this.c = bot.data.chests[name]
       if (!c) { bot.log('warn', `[${workName()}] 상자 보급 실패: '${name}' 상자가 없어요`); return 'pause' }
@@ -599,6 +609,8 @@ module.exports = function install (bot) {
       if (r !== 'ok') { bot.log('warn', `[${workName()}] 상자 보급 실패: ${r}`); return 'pause' }
       return 'walk'
     }
+
+    closeBy (c) { return !!c && (c.dim || 'overworld') === bot.state.world.dimension && bot.dist3d(bot.state.me.pos, { x: c.x + 0.5, y: c.y + 0.5, z: c.z + 0.5 }) < 16 }
 
     resume (ctx, child) {
       if (!child || this.result) return
@@ -727,7 +739,7 @@ module.exports = function install (bot) {
   function lavaGuard (R) {
     if (bot.state.place || bot.state.dig || bot.state.dead || bot.state.dimChange || !bot.state.me.pos) return false
     const f = bot.state.me.pos; const fy = Math.floor(f.y - bot.EYE_HEIGHT + 0.05); const x = Math.floor(f.x); const z = Math.floor(f.z)
-    const cells = [{ x, y: fy - 1, z }, { x, y: fy, z }]
+    const cells = [{ x, y: fy - 1, z }]
     for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (const dy of [-1, 0, 1]) cells.push({ x: x + dx, y: fy + dy, z: z + dz })
     const lava = cells.find(c => isLavaName(nameAt(c)) && placeable(c) && !(R.sealSkip?.get(`${c.x},${c.y},${c.z}`) > Date.now()))
     if (!lava) return false
@@ -742,6 +754,66 @@ module.exports = function install (bot) {
       R.sealFails = R.sealFails || new Map(); R.sealFails.set(k, (R.sealFails.get(k) || 0) + 1)
       if (R.sealFails.get(k) >= 2) { R.sealSkip = R.sealSkip || new Map(); R.sealSkip.set(k, Date.now() + 30000); R.sealFails.delete(k) }
     }, { quick: true, ...(bot.placeableSlot(fill()) ? { block: fill() } : {}) })
+    return true
+  }
+  // ---- lava on us ----
+  // the way to the nearest cell with no lava within 2 blocks: through what's dug, out through blocks we put there ourselves
+  // too. [cells] ([] = we're there), null: none within 14 steps. bad: cells we didn't get into
+  function wayOutOfLava (bad) {
+    const key = c => `${c.x},${c.y},${c.z}`; const solid = c => !!bot.blockInfo(c.x, c.y, c.z)?.solid
+    const shut = c => solid(c) && !bot.state.myPlaced.has(key(c))
+    const hot = c => isLavaName(nameAt(c)) || isLavaName(nameAt({ ...c, y: c.y + 1 }))
+    const clear = c => { for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) for (let dy = 0; dy <= 2; dy++) if (isLavaName(nameAt({ x: c.x + dx, y: c.y + dy, z: c.z + dz }))) return false; return true }
+    const from = bot.feetCell(); const best = new Map([[key(from), 0]]); const open = [{ c: from, cost: 0, way: [] }]
+    while (open.length) {
+      const o = open.splice(open.reduce((m, x, i) => (x.cost < open[m].cost ? i : m), 0), 1)[0]
+      if (o.cost > best.get(key(o.c))) continue
+      if (clear(o.c)) return o.way
+      if (o.way.length >= 14) continue
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        for (const dy of [0, 1, -1]) {
+          const n = { x: o.c.x + dx, y: o.c.y + dy, z: o.c.z + dz }; const up = { ...n, y: n.y + 1 }
+          if (bad.has(key(n)) || shut(n) || shut(up) || !solid({ ...n, y: n.y - 1 }) || hurtFloor({ ...n, y: n.y - 1 })) continue
+          if (dy && solid(dy > 0 ? { ...o.c, y: o.c.y + 2 } : { ...n, y: n.y + 2 })) continue // (a step up or down: room over our head)
+          // (up out of lava: a jump doesn't lift us there. Live, 2026-12-30: 20 s in front of its own cobblestone, digging it is quicker)
+          const cost = o.cost + 1 + (hot(n) ? 2 : 0) + (dy > 0 && hot(o.c) ? 12 : 0) + [n, up].filter(solid).length * 2
+          if (cost >= (best.get(key(n)) ?? Infinity)) continue
+          best.set(key(n), cost); open.push({ c: n, cost, way: [...o.way, n] })
+        }
+      }
+    }
+    return null
+  }
+  // lava reached us (run in from above): its source shut if that's in reach, then out of it and back to work once we're no
+  // longer on fire. (Live, 2026-12-30: it stayed where it was and put blocks round itself, the lava in its own cell stayed in
+  // there with it: 20 to 3.6 health.) true: busy with that
+  function fleeLava (R, D, now) {
+    if (!R.flee) {
+      if (R.why === 'supply' || R.why === 'drop' || roadJob.trip || R.noFlee > now || !bodyCells().some(c => isLavaName(nameAt(c)))) return false
+      R.flee = { since: now, bad: new Set() }
+      bot.state.hunt = null; bot.state.dig = null; bot.state.place = null; bot.state.stepIn = null; bot.gotoTarget = null; bot.state.nav = null
+      roadBusy(R, 'flee')
+      if (!(now - R.fleeSaidAt < 30000)) { R.fleeSaidAt = now; roadSay(`용암이 몸에 닿아서 굴 뒤쪽으로 물러나요 ${bot.fmt(bot.toFeet(bot.state.me.pos))}`) }
+    }
+    const F = R.flee; const on = () => { if (bot.state.road === R && R.flee === F) setImmediate(roadTick) }
+    const over = () => { R.flee = null; roadFree(R) }
+    if (bot.state.dig || bot.state.place || bot.state.stepIn) return true
+    if (!F.sealed) {
+      F.sealed = true
+      const c = !D.approach && lavaToSeal(D, D.kind || roadPhase(D) !== 'dig' ? D.done : D.dug)
+      if (c?.src && (bot.placeableSlot() || toHotbar(fill()))) { bot.placeAt(c, r => { if (r === 'ok') notePlaced(c); on() }, { quick: true, ...(bot.placeableSlot(fill()) ? { block: fill() } : {}) }); return true }
+    }
+    const way = now - F.since < 60000 ? wayOutOfLava(F.bad) : null
+    if (!way) { over(); R.noFlee = now + 5000; return false } // (nowhere to go: shut out what we can from here)
+    if (!way.length) {
+      F.dryAt = F.dryAt || now
+      if (/onfire/.test(bot.state.selfFlagsKey || '') && now - F.dryAt < 20000) return true
+      if ((bot.state.me.health ?? 20) < 14) R.retreat = { since: now } // (eats and heals here first)
+      over(); return true
+    }
+    F.dryAt = 0
+    const [n] = way; const block = [{ ...n, y: n.y + 1 }, n].find(c => bot.blockInfo(c.x, c.y, c.z)?.solid)
+    if (block) bot.digBlock(block, on); else bot.walkOnto(n, r => { if (r !== 'arrived') F.bad.add(`${n.x},${n.y},${n.z}`); on() }, { quick: true })
     return true
   }
   // how long the last slices must stay whole after the last cobblestone before the road counts as finished
@@ -760,8 +832,8 @@ module.exports = function install (bot) {
     // walking for the road: never drop down further than we can climb back up (asked for: the way down must also be
     // a way back up — the bots had jumped down ledges they could never climb again)
     if (bot.state.pf) bot.state.pf.maxDrop = 1.25
-    if (bot.state.world.dimension === workDim() && lavaGuard(R)) return
     const now = Date.now()
+    if (bot.state.world.dimension === workDim() && (fleeLava(R, D, now) || lavaGuard(R))) return
     // low on health (magma cubes come in swarms when they split): back off 6 blocks into what's already dug, eat
     // there and wait for the health to come back, then carry on (asked for: it fought on until it died)
     const hp = bot.state.me.health
