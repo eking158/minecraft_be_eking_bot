@@ -23,6 +23,7 @@ module.exports = function install (bot) {
         reply(`경로/탐험: ${bot.PREFIX}route <장소|x y z>, <...> [loop], ${bot.PREFIX}explore [반경] (기본: 거리 제한 없음), ${bot.PREFIX}explore status`)
         reply(`지옥: ${bot.PREFIX}portal [nether|overworld|<저장한 지옥문>] (지옥문으로 넘어가기), ${bot.PREFIX}portal save <이름> [x y z] / list / del <이름> (지옥문 저장), ${bot.PREFIX}road <x1> <y> <z1> <x2> <z2> [over] (지옥 도로 파기), ${bot.PREFIX}road stop|status|cancel, ${bot.PREFIX}road chest <상자...>`)
         reply(`광물 모으기: ${bot.PREFIX}mine <잔해|다이아> <개수> <직진 칸수> [왼쪽|오른쪽] [동|서|남|북] [x z] [높이 <n>] (굴을 ㄹ자로 파며 지옥에서 고대의 잔해, 지상에서 다이아몬드 모으기), ${bot.PREFIX}mine stop|status|cancel, ${bot.PREFIX}mine chest <상자...>`)
+        reply(`파기: ${bot.PREFIX}dig <x1> <y1> <z1> <x2> <y2> <z2> [버리기|보관] [지상|지옥|엔드] (두 점 사이의 모든 블록 파기), ${bot.PREFIX}dig stop|status|cancel, ${bot.PREFIX}dig chest <보급 상자...>, ${bot.PREFIX}dig to <보관 상자...>`)
         reply(`이동 설정: ${bot.PREFIX}move [time <초|off> | sprint/swim/avoid/boat on/off]`)
         reply(`타기: ${bot.PREFIX}ride [보트|마인카트|말|당나귀|노새|돼지|낙타|라마|스트라이더|...] (근처에 보이는 것에 타기, 기본 보트), ${bot.PREFIX}ride leave (내리기), 보트 조종은 ${bot.PREFIX}boat`)
         reply(`상태: ${bot.PREFIX}status (한눈에 보기), ${bot.PREFIX}health (체력·배고픔·공기), ${bot.PREFIX}air (공기방울)`)
@@ -264,7 +265,7 @@ module.exports = function install (bot) {
         const sub = (words[0] || '').toLowerCase()
         if (!sub) {
           if (!bot.data.road || !bot.roadHere() || bot.data.road.finishedAt) { reply(`사용법: ${bot.PREFIX}road <x1> <y> <z1> <x2> <z2> [over] / ${bot.PREFIX}road stop|status|cancel / ${bot.PREFIX}road chest <상자 이름...>`); break }
-          bot.cancelTasks(); if (bot.mineHere()) bot.data.mine.active = false; bot.data.road.active = true; bot.saveData()
+          bot.cancelTasks(); bot.pauseWork(); bot.data.road.active = true; bot.saveData()
           reply(`지옥 도로를 이어서 팔게요 (${bot.data.road.done}/${bot.data.road.len}블록)`)
           break
         }
@@ -291,6 +292,7 @@ module.exports = function install (bot) {
         break
       }
       case 'mine': case '광물': case '채굴': bot.mineCommand(arg, reply); break // tasks/mine.js
+      case 'dig': case '파기': case '땅파기': bot.digCommand(arg, reply); break // tasks/area.js
       case 'portal': case '지옥문': case '포탈': { // !portal [nether|overworld]: through the nearest nether portal
         const a = (arg || '').toLowerCase()
         const sub = (args[0] || '').toLowerCase()
