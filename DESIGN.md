@@ -40,8 +40,9 @@
 | `#3f3f3f` | 제목 글씨(`h2`, `h3`), 흰 글씨의 그림자 |
 | `#b4b4b4` | 누르는 타일과 칩의 바탕 |
 | `#a8a8a8` | 카드 안 목록과 묶음 사이의 선 |
-| `#6f6f6f` / `#7a83b8` | 버튼 바탕 / 마우스를 올렸을 때 |
-| `#4f8a2b` | 주 버튼, 고른 것(`.watchpick .on`), 체크박스 |
+| `#6f6f6f` / `#59639c` | 버튼 바탕 / 마우스를 올렸을 때 |
+| `#4a4a4a` / `#7a2c24` | 삭제·끊기 버튼 바탕 / 마우스를 올렸을 때 |
+| `#498127` | 주 버튼, 고른 것(`.watchpick .on`), 체크박스 |
 | `#a6a6a6` | 칸에 마우스를 올렸을 때 |
 | `#e0e0e0` / `#a0a0a0` | 입력 칸의 글씨 / 테두리 |
 | `#ffe27a` | 어두운 판 위의 강조: 봇 이름, 좌표, 지도에서 고른 곳 |
@@ -52,7 +53,7 @@
 |---|---|---|---|
 | 회색 판 (`.card`, `.mcdlg`) | `--text` | `--muted` | `--ok` / `--bad` |
 | 어두운 판 `rgba(0,0,0,.78)` (`.mappick`, `.mapbots .mb`, `.log ol`, `.invlog`) | `#fff` (기록은 `#e8e8e8`) | `#d0d0d0` 또는 `#a8a8a8` | `#8fe07a` / `#ff9a8a` (기록은 `#7cfc5a` / `#ff7b6b`) |
-| 흙 배경 (`header`) | `#ffffff` | `#d0d0d0` | `#7cfc5a` / `#ff6b5a` |
+| 흙 배경 (`header`, `#botTools`) | `#ffffff` | `#d0d0d0` | `#7cfc5a` / `#ff6b5a` |
 
 흙 배경은 `#3b2a1e` 위에 `mc/tex/blocks/dirt.png` 를 64px로 깔고 `rgba(0,0,0,.55)` 를 덮은 거예요. `.sub`, `.ok`, `.err` 의 기본색은 회색 판용이라, 어두운 바탕에 둘 때는 `.mappick .picksave .sub` 처럼 그 자리의 색을 따로 정해요.
 
@@ -145,7 +146,7 @@
 
 ### 버튼
 
-- 기본 `<button type="button">`. 저장·시작처럼 그 자리의 주된 행동은 `primary`(초록), 삭제·끊기·끄기는 `danger`(글씨만 `#ffb4a8`).
+- 기본 `<button type="button">`. 저장·시작처럼 그 자리의 주된 행동은 `primary`(초록), 삭제·끊기·끄기는 `danger`(`#4a4a4a` 바탕에 글씨 `#ffb4a8`).
 - 버튼처럼 보이는 링크는 `.linkbtn`.
 - 못 누를 때는 `disabled` (투명도 .5).
 - 설명과 같은 일을 하는 게임 명령은 `title` 에 적어요: `title="멈춘 파기를 이어서 해요 (!dig)"`.
@@ -155,14 +156,21 @@
 
 | 용도 | 클래스 | 고른 표시 |
 |---|---|---|
-| 카드·대화창 안의 탭 | `.cdtabs` (작업 탭은 `#workTabs`, 차원 탭은 `.dimTabs`) | `on`: `#8b8b8b` + 안쪽 흰 테두리 |
+| 카드·대화창 안의 탭 | `.cdtabs` (작업 탭은 `#workTabs`, 차원 탭은 `.dimTabs`) | `on`: `--lo` 바탕 + 안쪽 흰 테두리 |
 | 몇 개 중 하나 | `.watchpick` | `on`: 초록 + 안쪽 흰 테두리 |
 | 상자 고르기 (여러 개) | `.jobTiles` 안의 `.chestTile` | `aria-pressed=true`: 초록 바깥 테두리, 나머지는 투명도 .7 |
 | 봇 탭 | `.botbar` > `a.bot-tab` (`.nm` 이름, `.gt` 상태, `.dot` 점) | `on` + `aria-current="page"` |
 
 - 고른 버튼에는 `on` 과 함께 `aria-pressed` 를 넣어요.
-- 탭 아이콘은 `<img class="tabIco" src="mc/item/….png" alt="">`, 지옥은 `.portalIco`.
+- 아이콘은 이모지가 아니라 게임 그림이에요: `<img class="tabIco" src="mc/item/….png" alt="">`, 스크립트에서는 `gameIcon('item/…')`, 지옥은 `.portalIco`.
+- 글씨는 바탕과 대비 4.5:1 이상으로 골라요. 마우스를 올렸을 때도 같아요.
 - **자주 다시 그리는 곳(지도에서 누른 자리의 창)에는 `<select>` 대신 `.watchpick` 을 써요.** 다시 그려지면 고르기 전에 목록이 닫혀요. 새 갱신 타이머는 다른 타이머처럼 `Date.now() >= selectHold` 일 때만 그려요.
+
+### 키보드
+
+- 누르면 무언가 하는 `<div>`(인벤토리 칸, 지도 아래 봇 줄)는 `onclick` 대신 `pressable(칸, 할 일)` 로 만들어요. Enter와 Space도 들어요.
+- 자주 다시 그리는 목록은 `replaceChildren` 대신 `swapKids(상자, 자식들)`, 칸이 많은 격자는 `swapSlots(…)`(Tab 한 번으로 들어가고 화살표로 옮김)로 바꿔요. 다시 그려도 포커스가 남아요.
+- 포커스 표시는 브라우저 기본 테두리예요. 칸은 흰 테두리 안에 검은 테두리.
 
 ### 입력
 
@@ -232,7 +240,7 @@
 
 **보이는 문제**
 
-- 어두운 바탕에 어두운 글씨: `#botTools` 의 `.sub`(흙 배경), `.codebox .sub`(검은 바탕, 대비 약 2.6:1)가 `--muted` 그대로예요.
+- 회색 판(`#c6c6c6`) 위의 `--ok`(3.0:1), `--warn`(2.8:1), `--bad`(3.8:1) 글씨와 칸의 번호 `.slot .n`(2.4:1), 개수 `.slot .c`(3.4:1)는 대비가 낮아요.
 - `hidden` 이 안 듣는 곳: `#botbar`, `#botTools`, `#commonNote`. 매니저 없이 봇 하나만 켠 페이지에도 `이 봇 다시 켜기` 같은 버튼이 보여요.
 - `.addplace input { width: 80px }` 가 스킨 카드의 파일 칸과 라디오 버튼에도 걸려요.
 - 오류인데 빨갛지 않음: `#connMsg`, `#botToolsMsg`, `#fishMsg`, `#planMsg`, `#hostMsg`, `#hostUpMsg`, `#wsMsg`, 터널을 켜고 끌 때의 `#cmWebMsg` 는 실패해도 글만 바꾸고 `err` 를 넣지 않아요.
@@ -251,8 +259,8 @@
 
 - 옛 모양이 남은 곳: `.plan`(모서리 8px, 1px 테두리), `.pstep`(6px, 1px), `#v3dBox`(8px), `#v3dNet`(4px). `.bot-tab.on` 은 테두리가 `--accent` 파란색이에요.
 - 변수와 같은 값을 직접 적은 곳: `.mcdlg` 와 `.cdcats .on` 의 `#c6c6c6`, `.num` 과 `.cc` 의 `#4f4f4f`, `.chestTile` 의 `#2b2b2b`, 여러 곳의 `#8b8b8b`.
-- 고른 표시의 초록이 `#4f8a2b` 와 `#3c8527`(`.jobTiles`) 두 가지예요. `#mineOre` 와 `#digPick` 은 고른 표시로 `primary` 를 써요.
-- 어두운 바탕용 초록이 `#7cfc5a`, `#8fe07a`, `#a6f08a`, 빨강이 `#ff6b5a`, `#ff7b6b`, `#ff9a8a` 세 가지씩이에요.
+- 고른 표시의 초록이 `#498127` 와 `#3c8527`(`.jobTiles`) 두 가지예요. `#mineOre` 와 `#digPick` 은 고른 표시로 `primary` 를 써요.
+- 어두운 바탕용 초록이 `#7cfc5a`, `#8fe07a`, `#e0ffd4`, 빨강이 `#ff6b5a`, `#ff7b6b`, `#ff9a8a` 세 가지씩이에요.
 - 내구도 막대는 `--ok` 다음 단계가 `--warn`, `--bad` 가 아니라 `#d9a400`, `#d33` 이에요.
 - 지옥문 색 `#d946ef` 는 2D 지도 범례에 없어요. 3D 지도의 이름표는 장소 초록, 지옥문 보라, 상자 갈색이라 2D의 장소 보라와 달라요.
 - 로그인 화면은 봇 페이지와 모양, 글꼴, 초록색이 모두 달라요.

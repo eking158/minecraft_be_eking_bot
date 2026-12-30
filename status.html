@@ -100,10 +100,10 @@
           display: flex; flex-direction: column; justify-content: space-between; background: var(--bg); min-width: 0; }
   .slot .n { color: var(--muted); font-size: 10px; }
   .slots.armorSlots { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .picker { display: grid; gap: 6px; }
+  .picker { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
   .chips { display: flex; flex-wrap: wrap; gap: 4px; }
   .chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); font-size: 13px; }
-  .chip button { border: 0; background: none; color: var(--muted, inherit); padding: 0 4px; font-size: 14px; line-height: 1; cursor: pointer; }
+  .chip button { border: 0; background: none; color: inherit; padding: 0 4px; font-size: 14px; line-height: 1; cursor: pointer; }
   .chip input.cnt, .pickadd input.cnt { width: 4.2em; padding: 1px 4px; }
   .pickadd { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
   .pickadd input[list] { flex: 1; min-width: 140px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; }
@@ -189,17 +189,21 @@
     background: #6f6f6f; border: 2px solid #000; border-radius: 0;
     box-shadow: inset 2px 2px 0 #aaaaaa, inset -2px -2px 0 #3f3f3f;
   }
-  button:hover:not(:disabled), .bot-tab:hover, .linkbtn:hover { background: #7a83b8; box-shadow: inset 2px 2px 0 #b5bdf0, inset -2px -2px 0 #3c4270; }
-  button.primary { background: #4f8a2b; box-shadow: inset 2px 2px 0 #8fd067, inset -2px -2px 0 #2c4f17; border-color: #000; }
-  button.danger { color: #ffb4a8; }
+  button:hover:not(:disabled), .bot-tab:hover, .linkbtn:hover { background: #59639c; box-shadow: inset 2px 2px 0 #b5bdf0, inset -2px -2px 0 #3c4270; }
+  button.primary { background: #498127; box-shadow: inset 2px 2px 0 #8fd067, inset -2px -2px 0 #2c4f17; border-color: #000; }
+  button.danger { color: #ffb4a8; background: #4a4a4a; }
+  button.danger:hover:not(:disabled) { color: #fff; background: #7a2c24; box-shadow: inset 2px 2px 0 #c0685e, inset -2px -2px 0 #43150f; }
   .bot-tab { color: #fff; }
-  .bot-tab .gt { color: #d8d8d8; }
-  .bot-tab.on { background: #8b8b8b; box-shadow: inset 2px 2px 0 #fff, inset -2px -2px 0 #3f3f3f; outline: 2px solid #fff; outline-offset: -4px; }
+  .bot-tab .gt { color: #fff; }
+  .bot-tab.on { background: var(--lo); box-shadow: inset 2px 2px 0 #fff, inset -2px -2px 0 #3f3f3f; outline: 2px solid #fff; outline-offset: -4px; }
   input, select, textarea, .ptable input, .addplace input, .pickadd input[list], input[type=number], .maphead select, #worldSel {
     font-family: inherit; background: #000 !important; color: #e0e0e0 !important; border: 2px solid #a0a0a0 !important; border-radius: 0 !important;
   }
   input:focus, select:focus { outline: none; border-color: #ffffff !important; }
-  input[type=checkbox] { accent-color: #4f8a2b; }
+  /* the browser's own ring (dark and light, seen on every background), also on a chosen tab, whose white outline hid it */
+  button:focus-visible, .bot-tab:focus-visible, .mb:focus-visible { outline: revert !important; outline-offset: revert !important; }
+  .slot:focus-visible { outline: 3px solid #fff; outline-offset: -3px; box-shadow: inset 0 0 0 5px #000; }
+  input[type=checkbox] { accent-color: #498127; }
   .num { color: #4f4f4f; }
   .log ol, .invlog { background: rgba(0,0,0,.78); color: #e8e8e8; padding: 6px 8px; border: 2px solid #000; box-shadow: inset 2px 2px 0 #373737; }
   .log .t { color: #a8a8a8; } .log li, .invlog li { border-bottom-color: #2b2b2b; }
@@ -207,6 +211,8 @@
   .log .empty, .invlog .empty { color: #a8a8a8; }
   #map { border: 2px solid #000; border-radius: 0; box-shadow: 0 0 0 2px #8b8b8b; }
   .codebox { background: #000; color: #e0e0e0; border: 2px solid #a0a0a0; border-radius: 0; }
+  .codebox .sub, #botTools .sub { color: #d0d0d0; }
+  #botTools .sub { text-shadow: 2px 2px 0 #3f3f3f; }
   /* inventory slots: the game's dark-inset squares, the item's icon, the count in the corner */
   .slots { gap: 0; grid-template-columns: repeat(9, minmax(0, 46px)); }
   .slots.armorSlots { grid-template-columns: repeat(4, minmax(0, 46px)); }
@@ -223,7 +229,7 @@
   .slot.sel { outline: 3px solid #fff; outline-offset: -3px; }
   .slot.filled:hover { background: #a6a6a6; }
   .slot.ench .icon { filter: drop-shadow(0 0 2px #c48cff) drop-shadow(0 0 1px #c48cff); }
-  .slot.food { box-shadow: inset 2px 2px 0 var(--slotLo), inset -2px -2px 0 var(--slotHi), inset 0 0 0 3px rgba(79,138,43,.5); }
+  .slot.food { box-shadow: inset 2px 2px 0 var(--slotLo), inset -2px -2px 0 var(--slotHi), inset 0 0 0 3px rgba(73,129,39,.5); }
   @media (max-width: 560px) { .slots { grid-template-columns: repeat(9, minmax(0, 1fr)); } }
   /* hearts, hunger, air: the game's HUD icons */
   .icons { display: flex; flex-wrap: wrap; gap: 1px; margin: 4px 0 10px; min-height: 18px; }
@@ -252,7 +258,7 @@
   #jobTabs { margin: 0 0 10px; }
   #workTabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); margin: 0 0 12px; }
   #workTabs button { padding: 6px 2px; } #workTabs .tabIco { display: block; margin: 0 auto 3px; }
-  #workTabs button.run::after { content: '하는 중'; display: block; font-size: 11px; color: #a6f08a; }
+  #workTabs button.run::after { content: '하는 중'; display: block; font-size: 11px; color: #e0ffd4; }
   .workBtns { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 8px 0; }
   .workPane input[type=number] { width: 5.5em; }
   .workPane .picksave { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 10px 0; } .workPane .picksave > span:first-child { width: 100%; }
@@ -284,15 +290,15 @@
   .dlghead b { font-size: 16px; }
   .cdtabs { display: flex; margin-top: 10px; }
   .cdtabs button { padding: 6px 14px; }
-  .cdtabs button.on { background: #8b8b8b; outline: 2px solid #fff; outline-offset: -4px; }
+  .cdtabs button.on { background: var(--lo); outline: 2px solid #fff; outline-offset: -4px; }
   .watchpick { display: flex; flex-wrap: wrap; gap: 4px; width: 100%; }
-  .watchpick button.on { background: #4f8a2b; color: #fff; outline: 2px solid #fff; outline-offset: -4px; }
+  .watchpick button.on { background: #498127; color: #fff; outline: 2px solid #fff; outline-offset: -4px; }
   .slots.cdslots, .slots.cdgrid { grid-template-columns: repeat(auto-fill, 40px) !important; }
   .slots.cdslots { min-height: 40px; margin: 4px 0; }
   .slots.cdgrid { max-height: 248px; overflow-y: auto; align-content: start; background: #8b8b8b; border: 2px solid #000; margin: 4px 0 0; }
   .cdgrid .slot, .cdslots .slot { cursor: pointer; }
   .cdgrid .slot:hover, .cdslots .slot.filled:hover { background: #a6a6a6; }
-  .cdgrid .slot.sel { outline: 3px solid #4f8a2b; outline-offset: -3px; }
+  .cdgrid .slot.sel { outline: 3px solid #498127; outline-offset: -3px; }
   .cdslots .slot.sel { outline: 3px solid #fff; outline-offset: -3px; }
   .cdcats { display: flex; flex-wrap: wrap; gap: 2px; }
   .cdcats button { width: 40px; height: 40px; padding: 0; display: grid; place-items: center; }
@@ -322,7 +328,7 @@
   body.maponly #mapCard { grid-column: 1 / -1; }
   body.maponly #map { max-width: min(100%, calc(100vh - 230px)) !important; margin: 0 auto; }
   body.maponly #mapCard .legend { justify-content: center; }
-  .maptab .nm { color: #ffe27a; }
+  .maptab .nm { color: #fff4b8; }
 
   body.managed:not(.maponly) #mapCard { display: none !important; } /* (the map has its own tab) */
   body:not(.maponly) .maponlyshow { display: none !important; }
@@ -953,6 +959,7 @@
 const $ = id => document.getElementById(id)
 const fmt = p => p ? `${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}` : '–'
 const dur = ms => { const s = Math.max(0, Math.round(ms / 1000)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return h ? `${h}시간 ${m}분` : m ? `${m}분 ${s % 60}초` : `${s}초` }
+const gameIcon = src => { const i = el('img', 'tabIco'); i.alt = ''; i.src = `mc/${src}.png`; return i } // (the game's picture before a word, not an emoji)
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e }
 function list (target, rows, emptyText) {
   target.replaceChildren()
@@ -1085,10 +1092,35 @@ function itemIcon (it) {
   img.onerror = () => { img.replaceWith(el('span', 'i', it.name)) }
   return img
 }
+// a slot or a row that does something when pressed: Enter and Space too (stopped here: Space also jumps on the 3D map)
+function pressable (e, fn) {
+  e.tabIndex = 0; e.setAttribute('role', 'button'); e.onclick = fn
+  e.onkeydown = ev => { if (ev.target !== e || !['Enter', ' '].includes(ev.key)) return; ev.preventDefault(); ev.stopPropagation(); if (!ev.repeat) fn() }
+}
+const canPress = e => e.tagName !== 'DIV' || e.getAttribute('role') === 'button'
+// new children, the focus where it was (these are rebuilt every few seconds, or at every press)
+function swapKids (box, kids) {
+  const at = [...box.children].indexOf(document.activeElement)
+  box.replaceChildren(...kids)
+  if (at >= 0) (kids.slice(at).find(canPress) || kids.slice(0, at).findLast(canPress))?.focus({ preventScroll: true })
+}
+// a grid of slots: one Tab stop, the arrow keys go from one to the next (up to 600 of them in the chest editor)
+function swapSlots (box, kids) {
+  const stop = to => { for (const k of box.children) if (canPress(k)) k.tabIndex = k === to ? 0 : -1 }
+  box.onkeydown ??= e => {
+    const all = [...box.children]; const row = all.filter(k => k.offsetTop === all[0].offsetTop).length
+    const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -row, ArrowDown: row }[e.key]; const from = all.indexOf(e.target)
+    if (!step || from < 0) return
+    e.preventDefault()
+    for (let i = from + step; all[i]; i += step) if (canPress(all[i])) { stop(all[i]); return all[i].focus() }
+  }
+  swapKids(box, kids)
+  stop(kids.includes(document.activeElement) ? document.activeElement : kids.find(canPress))
+}
 function slotCell (it, num, selected) {
   const c = el('div', 'slot' + (it ? ' filled' : ' empty') + (it?.food ? ' food' : '') + (it?.ench?.length ? ' ench' : '') + (selected ? ' sel' : ''))
   c.title = it ? `${num}번 칸: ${it.name} (minecraft:${it.id}) x${it.count}${detailText(it)}${it.food ? '\n먹을 수 있음' : ''}\n누르면 떨어뜨리기` : `${num}번 칸: 비어 있음`
-  if (it) c.addEventListener('click', () => dropFromSlot(num - 1, it))
+  if (it) pressable(c, () => dropFromSlot(num - 1, it))
   c.append(el('span', 'n', String(num)))
   if (it) c.append(itemIcon(it))
   if (it && it.count > 1) c.append(el('span', 'c', String(it.count)))
@@ -1098,8 +1130,8 @@ function slotCell (it, num, selected) {
 function renderInventory (b) {
   const s = b?.slots
   $('invNote').textContent = !b ? '' : !s?.received ? '(서버에서 인벤토리 정보를 아직 못 받았어요)' : `(먹을 음식: ${b.food?.length ? b.food.join(', ') : '단축바에 없음'})`
-  $('hotbar').replaceChildren(...(s?.hotbar || Array(9).fill(null)).map((it, i) => slotCell(it, i + 1, s?.selected === i)))
-  $('backpack').replaceChildren(...(s?.backpack || Array(27).fill(null)).map((it, i) => slotCell(it, i + 10)))
+  swapSlots($('hotbar'), (s?.hotbar || Array(9).fill(null)).map((it, i) => slotCell(it, i + 1, s?.selected === i)))
+  swapSlots($('backpack'), (s?.backpack || Array(27).fill(null)).map((it, i) => slotCell(it, i + 10)))
   const armorNames = ['머리', '몸통', '다리', '발']
   $('armorSlots').replaceChildren(...armorNames.map((label, i) => {
     const a = s?.armorInfo?.[i]
@@ -1474,7 +1506,7 @@ function renderWork (d) {
   const sig = JSON.stringify([workTab, WORKS.map(([id]) => !!on[id])])
   if (sig !== workShown) {
     workShown = sig
-    $('workTabs').replaceChildren(...WORKS.map(([id, ko, icon]) => {
+    swapKids($('workTabs'), WORKS.map(([id, ko, icon]) => {
       const b = el('button', `${id === workTab ? 'on' : ''}${on[id] ? ' run' : ''}`); b.type = 'button'; b.setAttribute('aria-pressed', String(id === workTab))
       const i = el('img', 'tabIco'); i.src = `mc/item/${icon}.png`; i.alt = ''; b.append(i, ko); b.onclick = () => { showWork(id); renderWork(last) }
       return b
@@ -1653,13 +1685,13 @@ function cdDraw () {
   $('cdSave').textContent = CD.dirty ? '저장 *' : '저장'
   // the chosen ones (at least a row of slots, like the game's)
   const chosen = CD.tab === 'put' ? CD.put.map(id => [id, null]) : CD.take
-  const box = $('cdChosen'); box.replaceChildren()
-  chosen.forEach(([id, n]) => {
+  const box = $('cdChosen'); const cells = chosen.map(([id, n]) => {
     const c = cdSlot(id, n); if (CD.tab === 'take' && CD.sel === id) c.classList.add('sel')
-    c.onclick = () => { if (CD.tab === 'put') { CD.put = CD.put.filter(x => x !== id); cdDirty() } else CD.sel = CD.sel === id ? null : id; cdDraw() }
-    box.append(c)
+    pressable(c, () => { if (CD.tab === 'put') { CD.put = CD.put.filter(x => x !== id); cdDirty() } else CD.sel = CD.sel === id ? null : id; cdDraw() })
+    return c
   })
-  for (let i = chosen.length; i < Math.max(9, Math.ceil(chosen.length / 9) * 9); i++) box.append(el('div', 'slot empty'))
+  for (let i = chosen.length; i < Math.max(9, Math.ceil(chosen.length / 9) * 9); i++) cells.push(el('div', 'slot empty'))
+  swapSlots(box, cells)
   // the count of the take one picked
   const cnt = $('cdCount'); const t = CD.tab === 'take' && CD.take.find(e => e[0] === CD.sel)
   cnt.hidden = !t; cnt.replaceChildren()
@@ -1672,13 +1704,12 @@ function cdDraw () {
     cnt.append(rm)
   }
   // category tabs
-  const cats = $('cdCats'); cats.replaceChildren()
-  for (const [k, label, icon] of CD_CATS) {
+  swapKids($('cdCats'), CD_CATS.map(([k, label, icon]) => {
     const b = el('button', k === CD.cat ? 'on' : ''); b.type = 'button'; b.title = label
     const im = el('img'); im.alt = label; im.src = `mc/item/${icon}.png`; im.onerror = () => im.replaceWith(label.slice(0, 2)); b.append(im)
     b.onclick = () => { CD.cat = k; cdDraw() }
-    cats.append(b)
-  }
+    return b
+  }))
   // the items: of the category, matching the search; the ones already in the list outlined
   const q = $('cdSearch').value.trim().toLowerCase()
   const inList = new Set(chosen.map(e => e[0]))
@@ -1687,14 +1718,14 @@ function cdDraw () {
   // (ones with a picture first, easier to find by eye; 전체: in the order of the tabs, like the creative inventory)
   // (in the creative inventory's order; then the ones it doesn't show, those with a picture first)
   list = list.map(o => [o, o.ord != null ? o.ord : 1e6 + (o.icon === false ? 1e5 : 0)]).sort((a, b) => a[1] - b[1]).map(e => e[0])
-  const MAX = 600; const grid = $('cdGrid'); grid.replaceChildren()
-  for (const o of list.slice(0, MAX)) {
+  const MAX = 600; swapSlots($('cdGrid'), list.slice(0, MAX).map(o => {
     const c = cdSlot(o.id); if (inList.has(o.id)) c.classList.add('sel')
+    c.setAttribute('aria-pressed', String(inList.has(o.id)))
     if (o.group) c.title += `\n크리에이티브: ${CD_CATS.find(e => e[0] === o.cat)?.[1] || ''} · ${o.group}`
     c.title += inList.has(o.id) ? '\n(이미 골랐어요)' : `\n누르면 ${CD.tab === 'put' ? '넣을 것' : '뺄 것'}에 넣어요`
-    c.onclick = () => cdPick(o.id)
-    grid.append(c)
-  }
+    pressable(c, () => cdPick(o.id))
+    return c
+  }))
   $('cdGridNote').textContent = !itemOpts.length ? (itemsError || '아이템 목록을 불러오는 중이에요… (봇이 하나는 켜져 있어야 해요)') : !itemOpts.some(o => o.cat) && !['all', 'held'].includes(CD.cat) ? '봇이 서버에서 크리에이티브 분류를 아직 못 받았어요 (봇이 월드에 들어가면 받아요)' : list.length > MAX ? `${list.length}개 중 ${MAX}개만 보여요. 검색으로 좁혀 주세요` : list.length ? '' : '맞는 아이템이 없어요'
 }
 function cdPick (id) {
@@ -2476,13 +2507,13 @@ async function loadBots () {
   const mapTab = el('a', 'bot-tab maptab' + (MAP_ONLY ? ' on' : ''))
   mapTab.href = '/map/'
   if (MAP_ONLY) mapTab.setAttribute('aria-current', 'page')
-  const mn = el('span', 'nm'); mn.append('🗺 지도'); mapTab.append(mn, el('span', 'gt', `봇 ${d.bots.length}개 · 전체 지도`))
+  const mn = el('span', 'nm'); mn.append(gameIcon('item/filled_map'), '지도'); mapTab.append(mn, el('span', 'gt', `봇 ${d.bots.length}개 · 전체 지도`))
   const hostTab = el('a', 'bot-tab maptab' + (HOST_ONLY ? ' on' : ''))
   hostTab.href = '/host/'
   if (HOST_ONLY) hostTab.setAttribute('aria-current', 'page')
-  const hs = d.host || {}; const hn = el('span', 'nm'); hn.append('🌍 월드 열기')
+  const hs = d.host || {}; const hn = el('span', 'nm'); hn.append(gameIcon('tex/blocks/grass_block_side'), '월드 열기')
   hostTab.append(hn, el('span', 'gt', hs.state === 'running' ? `열림 · ${hs.world} · ${hs.players}명` : hs.state === 'starting' ? '여는 중…' : hs.state === 'stopping' ? '닫는 중…' : '닫혀 있음'))
-  bar.replaceChildren(mapTab, hostTab, ...tabs, add)
+  swapKids(bar, [mapTab, hostTab, ...tabs, add])
   if (MAP_ONLY) $('botTools').hidden = true
   if (!currentBot && !MAP_ONLY && !HOST_ONLY) { $('conn').textContent = d.bots.length ? '위에서 봇을 고르세요' : '봇이 없어요. + 봇 추가 를 눌러 만드세요'; $('conn').className = 'status off' }
 }
@@ -2744,10 +2775,10 @@ function botTable (bots) {
     w.title = `${b.worldName || b.world || ''} · ${dimKo[b.dim] || b.dim || ''}`
     w.append(di, `${b.world && b.world !== MV.world ? (b.worldName || b.world) + ' · ' : ''}${Math.round(b.x)}, ${Math.round(b.y)}, ${Math.round(b.z)}`)
     row.append(w)
-    if (b.x != null) { row.style.cursor = 'pointer'; row.title = '눌러서 지도에서 이 봇 보기'; row.onclick = () => { MV.boss = null; if (b.world) MV.world = b.world; if (b.dim) { MV.dim = b.dim; $('wmDim').value = b.dim } MV.x = b.x; MV.z = b.z; $('mapFollowBot').value = b.name; loadMeta(); requestDraw() } }
+    if (b.x != null) { row.style.cursor = 'pointer'; row.title = '눌러서 지도에서 이 봇 보기'; row.onmousedown = e => e.preventDefault() /* (a click leaves the focus where it is: WASD on the 3D map) */; pressable(row, () => { MV.boss = null; if (b.world) MV.world = b.world; if (b.dim) { MV.dim = b.dim; $('wmDim').value = b.dim } MV.x = b.x; MV.z = b.z; $('mapFollowBot').value = b.name; loadMeta(); requestDraw() }) }
     return row
   })
-  $('mapBots').replaceChildren(...rows)
+  swapKids($('mapBots'), rows)
 }
 function saveView () { try { localStorage.setItem('mapView', JSON.stringify({ world: MV.world, dim: MV.dim, road: !!MV.road, x: MV.x, z: MV.z, follow: MV.follow, bot: $('mapFollowBot').value })) } catch {} }
 // the other bots' surroundings, in one request to the manager — only when another of our bots is in this world and
@@ -3206,7 +3237,8 @@ function mineForm (spot, bots, dim = MV.dim, label = '여기서 캐기') {
   }
   const btns = (bots || [null]).map(b => { const btn = el('button', bots ? '' : 'primary', b ? `${b} ${label}` : label); btn.type = 'button'; btn.title = `이 자리에서 ${O.ko} 캐기를 시작해요.${O.how} (다른 차원에 있으면 지옥문으로 넘어가요)`; btn.onclick = () => send(b); return btn })
   f.onsubmit = ev => { ev.preventDefault() } // (Enter in a box doesn't start it: which bot is a button)
-  f.append(el('span', '', `⛏ ${O.ko}`), num('want', '개수', 1, 640), num('len', '직진 칸수', 8, 500), num(yKey, '굴 높이', O.min, O.max),
+  const head = el('span', '', O.ko); head.prepend(gameIcon('item/iron_pickaxe'))
+  f.append(head, num('want', '개수', 1, 640), num('len', '직진 칸수', 8, 500), num(yKey, '굴 높이', O.min, O.max),
     pick('dir', [['east', '동'], ['west', '서'], ['south', '남'], ['north', '북']], '처음 파 나갈 방향'), pick('side', [['left', '왼쪽으로'], ['right', '오른쪽으로']], '한 줄을 다 파면 옮겨 갈 쪽'), ...btns, msg)
   return f
 }
@@ -3242,12 +3274,13 @@ function digForm (B, bots, dim = null, changed = () => {}) {
 // 파기 범위 on: a click on the 2D map picks the start, the next one the end, then the form
 const digHere = () => (MV.dig?.world === MV.world && MV.dig.dim === MV.dim ? MV.dig : null)
 $('digPick').onclick = () => { const on = !MV.dig; MV.dig = on ? { world: MV.world, dim: MV.dim, B: {}, n: 0 } : null; $('digPick').classList.toggle('primary', on); $('digPick').setAttribute('aria-pressed', String(on)); MV.pick = null; $('mapPick').hidden = !on; if (on) digPanel(); requestDraw() }
+const xyz = (icon, text) => { const s = el('span', 'xyz', text); s.prepend(gameIcon(icon)); return s } // (the head of the box under the map)
 function digPanel () {
   const box = $('mapPick'); const { B, n, dim } = MV.dig
   const again = el('button', '', '다시 고르기'); again.type = 'button'; again.onclick = () => { MV.dig.B = {}; MV.dig.n = 0; digPanel(); requestDraw() }
-  if (n < 2) return box.replaceChildren(el('span', 'xyz', n ? `⛏ 시작점 ${B.x1}, ${B.z1}` : '⛏ 파기 범위'), el('span', '', `지도에서 ${n ? '끝점을' : '시작점을'} 누르세요`), ...(n ? [again] : []))
+  if (n < 2) return box.replaceChildren(xyz('item/iron_shovel', n ? `시작점 ${B.x1}, ${B.z1}` : '파기 범위'), el('span', '', `지도에서 ${n ? '끝점을' : '시작점을'} 누르세요`), ...(n ? [again] : []))
   const bots = MAP_ONLY ? (MV.others?.bots || []).filter(b => b.online && b.world === MV.world).map(b => b.name) : null
-  box.replaceChildren(el('span', 'xyz', `⛏ (${B.x1}, ${B.z1}) ~ (${B.x2}, ${B.z2})`), el('span', '', '위 높이는 두 점 가운데 더 높은 땅이에요. 아래 높이를 적고 시작하세요'), digForm(B, bots, dim, requestDraw), again)
+  box.replaceChildren(xyz('item/iron_shovel', `(${B.x1}, ${B.z1}) ~ (${B.x2}, ${B.z2})`), el('span', '', '위 높이는 두 점 가운데 더 높은 땅이에요. 아래 높이를 적고 시작하세요'), digForm(B, bots, dim, requestDraw), again)
   if (bots && !bots.length) box.append(el('span', 'sub', '이 월드에 접속한 봇이 없어요'))
 }
 async function digClick (e) {
@@ -3282,7 +3315,7 @@ async function mapClick (e) {
   const items = pick('items', o => `${o.name} x${o.count}`).join(', ')
   const bots = (MV.others?.bots || []).filter(b => b.online && b.world === MV.world && b.dim === MV.dim && at(b)).map(b => b.name).join(', ')
   const block = await topBlock(bx, bz)
-  const parts = [`📍 ${bx}${block ? `, ${block.y}` : ''}, ${bz}`, block ? (block.solid ? `높이 ${block.y}: 막힌 블록 ${block.name} (뚫린 굴 없음)` : `블록 ${block.name} (높이 ${block.y})`) : '블록: 아직 아무 봇도 못 본 곳']
+  const parts = [`${bx}${block ? `, ${block.y}` : ''}, ${bz}`, block ? (block.solid ? `높이 ${block.y}: 막힌 블록 ${block.name} (뚫린 굴 없음)` : `블록 ${block.name} (높이 ${block.y})`) : '블록: 아직 아무 봇도 못 본 곳']
   const saved = []
   // a saved place / portal / chest there: a button that opens its editor — walk, teleport, go through, change, delete;
   // a chest's what to put in / take out, tidy it now (asked for 2026-12-22: the click only said what was there)
@@ -3295,7 +3328,7 @@ async function mapClick (e) {
   if (saved.length) parts.push(saved.join(', '))
   if (bots) parts.push(`봇: ${bots}`); if (players) parts.push(`플레이어: ${players}`); if (mobs) parts.push(`몹: ${mobs}`); if (items) parts.push(`아이템: ${items}`)
   if (!bots && !players && !mobs && !items) parts.push('엔티티 없음')
-  box.replaceChildren(...parts.map((t, i) => el('span', i ? '' : 'xyz', t)))
+  box.replaceChildren(...parts.map((t, i) => i ? el('span', '', t) : xyz('item/compass', t)))
   if (openers.length) { const row = el('span', 'pickopens'); row.append(...openers); box.append(row) }
   // save this spot — as a place, a chest or a nether portal (the kind chosen with buttons: the map redraws every
   // 2 s and a dropdown closed before a choice was made), in the dimension shown; the name and the height are typed in
@@ -3398,7 +3431,7 @@ async function mapClick (e) {
     sel.append(b)
   }
   const wr = el('input'); wr.type = 'number'; wr.min = 1; wr.max = CM?.mobWatch?.radiusMax || 128; wr.step = 1; wr.value = CM?.mobWatch?.radiusDefault || 32; wr.title = '봇 주변 몇 블록 안에 보이면 알릴지'
-  const wgo = el('button', 'primary', '🔔 모을 몹 알림에 넣기'); wgo.type = 'submit'
+  const wgo = el('button', 'primary', '모을 몹 알림에 넣기'); wgo.type = 'submit'; wgo.prepend(gameIcon('item/bell'))
   const wmsg = el('span', 'sub')
   const wlab = el('label', 'sub'); wlab.append('반경 ', wr, ' 블록'); wr.style.width = '4.5em'
   wf.append(sel, wlab, wgo, wmsg)
@@ -4186,7 +4219,7 @@ async function v3dPick (c) {
   const door = v3dPortalOf(c)
   const box = $('v3dPick'); box.hidden = false
   const x = el('button', 'x', '✕'); x.type = 'button'; x.title = '닫기'; x.setAttribute('aria-label', '닫기'); x.onclick = v3dPickClose
-  box.replaceChildren(el('span', 'xyz', `📍 ${c.x}, ${c.y}, ${c.z}`), el('span', '', chestKo || (/chest$/.test(c.name) ? '봇이 쓸 수 없는 상자예요' : door.length ? '지옥문' : c.name ? `블록 ${c.name}` : '지형')), x)
+  box.replaceChildren(xyz('item/compass', `${c.x}, ${c.y}, ${c.z}`), el('span', '', chestKo || (/chest$/.test(c.name) ? '봇이 쓸 수 없는 상자예요' : door.length ? '지옥문' : c.name ? `블록 ${c.name}` : '지형')), x)
   // saved already: a button that opens its editor
   const is = (s, p) => p && Math.floor(s.x) === p.x && Math.floor(s.z) === p.z && dimOf(s) === MV.dim
   const saved = Object.entries(chestsData?.chests || {}).find(([, s]) => chestKo && [c, c.other].some(p => is(s, p) && s.y === p.y))?.[0]
