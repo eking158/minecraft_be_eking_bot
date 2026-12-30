@@ -45,7 +45,9 @@ const KINDS = {
 const leg = (axis, dir, from, lat, len) => ({ axis, dir, sx: axis === 'x' ? from : lat, sz: axis === 'x' ? lat : from, lat, len, done: 0 })
 
 module.exports = function install (bot) {
-  const kindOf = D => KINDS[D?.kind] || null
+  const kindOf = D => (D?.kind === 'area' ? bot.AREA : KINDS[D?.kind] || null) // (area: tasks/area.js)
+  // ground nobody built, whatever stands near it
+  const isGround = (n, dim) => { const K = Object.values(KINDS).find(k => k.dim === dim); return K ? K.natural.test(n) && !K.alsoBuilt.test(n) : /^end_stone$/.test(n) }
   const shapeOf = D => (D.slope ? STAIR : LEVEL)
   const floorAt = (D, s) => (D.slope ? D.y + D.slope * (s - D.done) : D.y) // slice s's floor
   const nameAt = c => bot.blockInfo(c.x, c.y, c.z)?.name
@@ -365,7 +367,7 @@ module.exports = function install (bot) {
     const ls = (la === 'x' ? -d0 : d0) * (right ? -1 : 1) // (left of east is north, left of south is east)
     const a0 = (la === 'x' ? x : z) + d0; const lat = la === 'x' ? z : x
     bot.cancelTasks()
-    if (bot.data.road && bot.roadHere()) bot.data.road.active = false
+    bot.pauseWork()
     bot.data.mine = { kind, worldKey: bot.shared.worldKey, want, base: 0, laneLen, ls, d0, la, a0, start: { x, y: K.stairs ? sy : y, z }, ...(K.stairs ? { approach: true, floor: y } : {}), lane: 1, laneLat: lat, laneDir: d0, turn: false, back: 0, y, ...leg(la, d0, a0, lat, laneLen), active: true, startedAt: Date.now(), stats: {} }
     bot.data.mine.base = mineGot(bot.data.mine)
     bot.saveData()
@@ -384,7 +386,7 @@ module.exports = function install (bot) {
     const words = arg ? arg.split(/\s+/) : []; const sub = (words[0] || '').toLowerCase(); const D = mineHere() ? bot.data.mine : null
     if (!sub) {
       if (!D || D.finishedAt) return reply(mineUsage())
-      bot.cancelTasks(); if (bot.data.road && bot.roadHere()) bot.data.road.active = false
+      bot.cancelTasks(); bot.pauseWork()
       D.active = true; bot.saveData()
       return reply(`이어서 할게요: ${mineProgress(D)}`)
     }
@@ -407,5 +409,5 @@ module.exports = function install (bot) {
   }
   if (process.env.BOT_TEST) global.__botMine = { nextLeg, isBuilt, mayMine }
 
-  return { aboveMine, floorAt, goHome, inTunnels, kindOf, leaveMine, mayMine, mineApproach, mineChests, mineCommand, mineEntry, mineGot, mineHere, mineHoming, mineNext, mineProgress, mineReturn, mineStatus, nextLeg, noteMinePlaced, onOurWay, shapeOf }
+  return { aboveMine, floorAt, goHome, inTunnels, isGround, kindOf, leaveMine, mayMine, mineApproach, mineChests, mineCommand, mineEntry, mineGot, mineHere, mineHoming, mineNext, mineProgress, mineReturn, mineStatus, nextLeg, noteMinePlaced, onOurWay, shapeOf }
 }
