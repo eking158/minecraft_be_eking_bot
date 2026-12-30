@@ -11,7 +11,7 @@ module.exports = function install (bot) {
   // ---- settings (per bot: !trade …) ----
   // (the chests: bot.jobChests('tradeFrom' / 'tradeTo'), the world's) area: a saved place (!save) the villagers are round, radius / height: how far
   // round it (the shop is 10+ floors); times: game times of day (0–24000) to go at — villagers restock up to twice a
-  // day while they work (~2000–9000); deals: [{ prof, give, get, count }], count: how many of `give` to bring and pay a
+  // day while they work (~2000–9000); deals: [{ prof, give, get, count, from? }], from: the chests its `give` is in (none: tradeFrom's), count: how many of `give` to bring and pay a
   // round at most, 'max': all the bag has room for ('gold_block': made into ingots on the way, 9 each — villagers buy those)
   const DEFAULTS = { enabled: false, area: 'shop', radius: 24, height: 48, times: [2500, 8500] }
   function tradeSettings () { // (always the same object: a command holds on to it while others ask too)
@@ -310,6 +310,12 @@ module.exports = function install (bot) {
   const withProf = (D, prof) => D.prof === 'any' || D.prof === prof
   const asBlocks = () => Math.floor(count('gold_ingot') / 9)
   const held = g => count(g) + (g === 'gold_block' ? asBlocks() : 0)
+  // the chests to go round for what the deals pay with, in order: [[name, [give, …]]]
+  function sourcesOf (O) {
+    const by = new Map()
+    for (const D of O.deals) for (const n of D.from || O.sources) { const name = bot.findChestName(n); if (name) by.set(name, [...(by.get(name) || []), D.give]) }
+    return [...by]
+  }
   // how many of each to have when we set off: { give: n }. 'max': the empty slots the others leave, shared equally, less one
   // for each kind of thing we get and one to spare (gold blocks: as many as their ingots fit in)
   function wants (deals) {
@@ -360,12 +366,14 @@ module.exports = function install (bot) {
 
     // each source chest in turn (live: the flesh and the gold blocks were in different chests), taking what's still
     // short of the deals' counts (the chest job counts what we already hold)
-    fetch () { this.R.want = this.O.fetch ? wants(this.O.deals) : {}; this.R.sources = this.O.sources.filter(n => bot.findChestName(n)); this.R.srcI = 0; if (!this.R.sources.length) bot.log('trade', '재료 상자가 정해지지 않았어요: 가진 것으로만 거래해요'); setTimeout(() => this.ph.name === 'fetch' && this.fetchNext(), 0) }
+    fetch () { this.R.want = this.O.fetch ? wants(this.O.deals) : {}; this.R.sources = this.O.fetch ? sourcesOf(this.O) : []; this.R.srcI = 0; if (this.O.fetch && !this.R.sources.length) bot.log('trade', '재료 상자가 정해지지 않았어요: 가진 것으로만 거래해요'); setTimeout(() => this.ph.name === 'fetch' && this.fetchNext(), 0) }
     fetchNext () {
       const R = this.R; const take = {}
       for (const g in R.want) if (held(g) < R.want[g]) take[g] = R.want[g] - (g === 'gold_block' ? asBlocks() : 0)
-      if (R.srcI >= R.sources.length || !Object.keys(take).length) return this.ph.go('craft')
-      const name = bot.findChestName(R.sources[R.srcI++]); const c = bot.data.chests[name]
+      while (R.srcI < R.sources.length && !R.sources[R.srcI][1].some(g => take[g])) R.srcI++ // (nothing short that is kept in it)
+      if (R.srcI >= R.sources.length) return this.ph.go('craft')
+      const [name, gives] = R.sources[R.srcI++]; const c = bot.data.chests[name]
+      for (const g in take) if (!gives.includes(g)) delete take[g]
       bot.startChestJob({ name, pos: { x: c.x, y: c.y, z: c.z }, c: { ...c, exact: true, put: [], take }, reply: msg => bot.log('trade', `[재료 상자 ${name}] ${msg}`) }, { parent: this })
     }
 
@@ -518,7 +526,7 @@ module.exports = function install (bot) {
       }
     })
     if (opts) reply(`주민 거래 시작: '${O.area}' 에서 ${dealText(O.deals[0])}`)
-    else reply(`주민 거래 시작: '${O.sources.join(', ') || '(재료 상자 없음)'}' 상자에서 재료를 꺼내 '${O.area}' 에서 거래하고 (${O.deals.map(dealText).join(' / ')}) 받은 물건은 '${O.dests.join(', ') || '(상자 없음)'}' 상자에 넣을게요`)
+    else reply(`주민 거래 시작: '${sourcesOf(O).map(([n]) => n).join(', ') || '(재료 상자 없음)'}' 상자에서 재료를 꺼내 '${O.area}' 에서 거래하고 (${O.deals.map(dealText).join(' / ')}) 받은 물건은 '${O.dests.join(', ') || '(상자 없음)'}' 상자에 넣을게요`)
   }
 
   // ---- twice a day ----

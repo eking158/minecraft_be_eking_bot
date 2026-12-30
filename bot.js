@@ -660,6 +660,7 @@ function itemIdOf (text) {
 }
 // the villager trades to make (tasks/trade.js), checked: throws with the words to show
 function cleanDeals (deals) {
+  const had = (data.settings.trade?.deals || []).flatMap(d => d.from || []) // (another world's chest stays as it is)
   if (!Array.isArray(deals) || deals.length > 20) throw new Error('거래는 20개까지 정할 수 있어요')
   const seen = new Set()
   return deals.map((d, i) => {
@@ -671,8 +672,15 @@ function cleanDeals (deals) {
     if (give === get) throw new Error(`${at}줄 것과 받을 것이 같아요`)
     const key = `${d.prof} ${give} ${get}`; if (seen.has(key)) throw new Error(`${at}같은 거래가 이미 있어요`)
     seen.add(key)
-    return { prof: d.prof, give, get, count }
+    if (d.from !== undefined && !Array.isArray(d.from)) throw new Error(`${at}재료 상자는 목록으로 보내 주세요`)
+    const from = [...new Set((d.from || []).map(n => { const real = findChestName(n) || (had.includes(n) && n); if (!real) throw new Error(`${at}'${n}' 상자가 이 월드에 없어요`); return real }))]
+    return { prof: d.prof, give, get, count, ...(from.length ? { from } : {}) }
   })
+}
+// chests renamed (here or by another bot; before: as they were): the trades that take from them follow, by where they are
+function followChests (before) {
+  const at = c => `${c.x},${c.y},${c.z},${c.dim || 'overworld'}`
+  for (const d of data.settings.trade?.deals || []) if (d.from) d.from = d.from.map(n => (!data.chests[n] && before[n] && Object.keys(data.chests).find(k => at(data.chests[k]) === at(before[n]))) || n)
 }
 function chestsChanged () {
   data.chestsVersion++
@@ -747,8 +755,8 @@ const chests = {
     if (newName.length > 30) throw new Error('상자 이름은 30자까지 돼요')
     const clash = findChestName(newName)
     if (clash && clash !== real) throw new Error(`'${clash}' 이름의 상자가 벌써 있어요`)
-    const c = data.chests[real]; delete data.chests[real]; data.chests[newName] = c
-    chestsChanged()
+    const before = { ...data.chests }; const c = data.chests[real]; delete data.chests[real]; data.chests[newName] = c
+    followChests(before); chestsChanged()
     log('info', `상자 이름 변경 (${by}): ${real} → ${newName}`)
     return { from: real, to: newName }
   },
@@ -3268,7 +3276,7 @@ if (MANAGED) {
       else if (msg?.t === 'places' && msg.worldKey === shared.worldKey) {
         data.bookmarks = msg.places || {}; noteSynced('places', data.bookmarks); data.placesVersion++; saveData()
       } else if (msg?.t === 'chests' && msg.worldKey === shared.worldKey) {
-        data.chests = msg.chests || {}; noteSynced('chests', data.chests)
+        const before = data.chests; data.chests = msg.chests || {}; followChests(before); noteSynced('chests', data.chests)
         data.chestWorlds[shared.worldKey] = data.chests; data.chestsVersion++; moveOldJobChests()
       } else if (msg?.t === 'discordIn') onDiscordMessage({ author: String(msg.author || '?'), content: String(msg.content || '') })
       else if (msg?.t === 'console') terminalLine(String(msg.line || ''), text => ipcSend({ t: 'console', id: msg.id, text: String(text) }))

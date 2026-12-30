@@ -146,6 +146,15 @@ m.hooks.push((name, p) => {
     const one = await takes(); await ask('!trade add 성직자 금블록 에메랄드 가득'); const two = await takes()
     check('as much as the bag holds: room left for what it gets and the other trades', one === JSON.stringify({ wheat: 320, rotten_flesh: 28 * 64 }) && two === JSON.stringify({ wheat: 320, rotten_flesh: 14 * 64, gold_block: 92 }), `${one} ${two}`)
     await ask('!trade del 3'); await ask('!trade del 1')
+    // a trade with chests of its own: only they are gone to for it, the common one for the rest; a renamed one is followed
+    await ask('!trade add 농부 밀 에메랄드 40'); const set = await ask('!trade chest 2 함2'); await ask('!trade add 농부 밀 에메랄드 50')
+    const web = body => fetch('http://127.0.0.1:18141/api/chests', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json())
+    const ren = await web({ action: 'rename', name: '함2', newName: '밀 상자' })
+    inv = Array(36).fill(EMPTY); send(); await m.wait(200); const went = []; const eye2 = setInterval(() => { const T = m.botState().chestTask; if (T && went.at(-1)?.[0] !== T.name) went.push([T.name, Object.keys(T.c.take).join()]) }, 10)
+    const n1 = m.chats().length; m.say('Eking The God', '!trade now'); await m.waitFor(() => m.chats().slice(n1).some(c => c.includes('주민 거래 끝')), 40000); clearInterval(eye2)
+    check('own chests: each trade from its own, the others from the common one; a renamed chest followed, a new count keeps it', set.includes("'함2'") && went.slice(0, 2).join(' / ') === '함1,rotten_flesh / 밀 상자,wheat', `${set} / ${went.join(' / ')} / ${JSON.stringify(ren)}`)
+    check('… one that is not there: refused', (await ask('!trade chest 2 없는함')).includes('상자가 없어요') && (await ask('!trade chest 2')).includes('공통'))
+    await ask('!trade del 2')
   }
   { // a trading hall (live 2026-12-30): the cleric shut in a stall behind its counter, an open passage beside it that ends
     // 2 blocks from it with a wall between, other professions nearer: to the front of the stall, nobody else opened
