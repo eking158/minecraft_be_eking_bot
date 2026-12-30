@@ -14,10 +14,10 @@ const ask = async (cmd, ms = 2000) => { const n = m.chats().length; m.say('Eking
 
 // villagers: id → { prof, offers: [{ a, n, sell, k, uses, max, netId }] }
 const villagers = new Map(); let nextId = 950n
-function addVillager (prof, x, z, offers) {
+function addVillager (prof, x, z, offers, y = 64) {
   const id = nextId++
-  villagers.set(String(id), { prof, offers, pos: { x, y: 64, z } })
-  m.client.emit('add_entity', { runtime_id: id, unique_id: -id, entity_type: 'minecraft:villager_v2', position: { x, y: 64, z }, metadata: [{ key: 'variant', type: 'int', value: prof === 'cleric' ? 7 : 1 }] })
+  villagers.set(String(id), { prof, offers, pos: { x, y, z } })
+  m.client.emit('add_entity', { runtime_id: id, unique_id: -id, entity_type: 'minecraft:villager_v2', position: { x, y, z }, metadata: [{ key: 'variant', type: 'int', value: prof === 'cleric' ? 7 : 1 }] })
   return String(id)
 }
 const tag = (t, value) => ({ type: t, value })
@@ -88,7 +88,7 @@ m.hooks.push((name, p) => {
     const end = m.chats().slice(n0).find(c => c.includes('주민 거래 끝') || c.includes('실패')) || ''
     const count = name => inv.reduce((a, it) => a + (nameOf(it?.network_id) === name ? it.count : 0), 0)
     check('gold blocks crafted into ingots (2 → 18)', requests.filter(r => r.actions.some(a => a.type_id === 'craft_recipe' && a.recipe_network_id === 77)).length >= 2 && count('gold_block') === 0, `blocks ${count('gold_block')}, ingots ${count('gold_ingot')}`)
-    check('the farmer skipped without even opening it (the cleric\'s profession value was learned from the look)', !opened.includes(farmer) && !requests.some(r => r.actions.some(a => a.recipe_network_id === 401)))
+    check('the farmer skipped without even opening it', !opened.includes(farmer) && !requests.some(r => r.actions.some(a => a.recipe_network_id === 401)))
     check('the cleric: 2 flesh trades + 2 gold trades (its last 2 uses) → 4 emeralds', count('emerald') === 4 && count('rotten_flesh') === 0 && count('gold_ingot') === 12, `emeralds ${count('emerald')}, flesh ${count('rotten_flesh')}, ingots ${count('gold_ingot')}`)
     check('… and says how it went', end.includes('에메랄드 4개') && end.includes('성직자 1명'), end)
     check('… walked to the shop', Math.hypot(m.botState().me.pos.x - 12, m.botState().me.pos.z - 0) < 7, `at ${m.botState().me.pos.x.toFixed(1)}`)
@@ -117,6 +117,26 @@ m.hooks.push((name, p) => {
     check('!trade times', r.includes('2000, 8000'), r)
     const s = await ask('!trade')
     check('!trade: status', s.includes('주민 거래 꺼짐') && s.includes("'shop'"), s)
+  }
+  { // a trading hall (live 2026-12-30): the cleric shut in a stall behind its counter, an open passage beside it that ends
+    // 2 blocks from it with a wall between, other professions nearer: to the front of the stall, nobody else opened
+    for (let x = 9; x <= 17; x++) for (let z = -12; z <= -8; z++) for (let y = 64; y <= 66; y++) if (!(x === 12 && z >= -11 && y < 66) && !(x === 14 && z >= -11 && z <= -9 && y < 66) && !(x === 14 && z === -8 && y === 65)) m.put(x, y, z, x === 14 && z === -8 && y === 64 ? 'brewing_stand' : 'stone')
+    for (const id of villagers.keys()) m.client.emit('remove_entity', { entity_id_self: -BigInt(id) })
+    const near = [addVillager('librarian', 12.5, -3.5, []), addVillager('farmer', 15.5, -5.5, [])]
+    const cleric = addVillager('cleric', 14.5, -8.7, [{ a: 'rotten_flesh', n: 32, sell: 'emerald', k: 1, uses: 0, max: 16, netId: 501 }])
+    inv = Array(36).fill(EMPTY); inv[0] = item('rotten_flesh', 64); send(); opened.length = 0
+    const t0 = Date.now(); m.say('Eking The God', '!trade now'); await m.waitFor(() => opened.includes(cleric), 40000); const me = m.botState().me.pos
+    check('a cleric behind its counter: from in front of it, not from the passage beside it', opened[0] === cleric && me.z > -7, `${((Date.now() - t0) / 1000).toFixed(1)}초, at ${me.x.toFixed(1)}, ${me.z.toFixed(1)}`)
+    check('… and none of the others opened', !near.some(id => opened.includes(id)), opened.join())
+    m.say('Eking The God', '!stop'); await m.wait(300)
+    // at night, in its bed at the back: waited for, then traded with once it's up
+    const place = (id, y, z) => { m.client.emit('remove_entity', { entity_id_self: -BigInt(id) }); const v = villagers.get(id); villagers.delete(id); return addVillager(v.prof, 14.5, z, v.offers, y) }
+    m.put(14, 64, -11, 'bed'); m.put(14, 64, -10, 'bed'); m.client.emit('set_time', { time: 14000 }); const asleep = place(cleric, 64.6, -9.9); opened.length = 0
+    const said = await ask('!trade now', 1000) && await m.waitFor(() => m.chats().find(c => c.includes('자고 있어요')), 15000); await m.wait(1500)
+    check('all asleep: says so and waits', !!said && !!m.botState().tradeRun && !opened.length && m.botState().tradeRun.skip.size === 0, `${said}`)
+    m.client.emit('set_time', { time: 24500 }); const up = place(asleep, 64, -8.7)
+    check('… up in the morning: traded with', !!await m.waitFor(() => opened.includes(up), 15000), opened.join())
+    m.say('Eking The God', '!stop'); await m.wait(300)
   }
   m.cleanup()
   process.exit(done() ? 1 : 0)
