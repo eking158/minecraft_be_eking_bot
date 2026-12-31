@@ -120,6 +120,13 @@ const api = (port, p, { body, key = process.env.BOT_WEB_KEY } = {}) => fetch(`ht
   const set = sentOf('placesSet', n)[0]
   check('places: a change goes to the manager (for the other bots)', r.status === 200 && set && set.worldKey === 'host friend|my world' && set.places.집 && set.places.창고, JSON.stringify(set))
 
+  // farm fields: the same way
+  n = ipcOut.length
+  fromManager({ t: 'fields', worldKey: 'host friend|my world', fields: { 윗밭: { x1: 1, y1: 64, z1: 1, x2: 5, y2: 64, z2: 5 } } })
+  r = await api(web.port, '/api/fields', { body: { action: 'save', name: '앞밭', a: { x: 9, y: 64, z: 9 }, b: { x: 3, y: 64, z: 3 } } })
+  d = await (await api(web.port, '/api/status')).json(); const fset = sentOf('fieldsSet', n)[0]
+  check('farm fields: the world\'s shared list shows up, one added goes to the manager', r.status === 200 && Object.keys(d.fields).join() === '윗밭,앞밭' && Object.keys(fset?.set || {}).join() === '앞밭' && fset.fields.앞밭.x1 === 3 && fset.worldKey === 'host friend|my world', JSON.stringify(fset))
+
   // chests belong to the world too: a change goes to the manager, the manager's list replaces ours
   n = ipcOut.length
   fromManager({ t: 'chests', worldKey: 'host friend|my world', chests: { 창고: { x: 1, y: 64, z: 2, put: ['dirt'], take: {} } } })

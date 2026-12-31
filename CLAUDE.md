@@ -28,7 +28,8 @@ There is no build step and no linter. Run the tests of what you changed and of w
   - `commands`: chat and terminal `!commands`
   - `movement`: navigation, doors, fleeing, stuck detection, biomes, air
   - `blocks`: digging, placing, line of sight, tools
-- **tasks/** has one file per job: chest, portal, road, mine, recover, sleep, explore, escape, suicide, combat, boat, eat, armor, items, trade, mapper, plan, drive, fish.
+- **tasks/** has one file per job: chest, portal, road, mine, recover, sleep, explore, escape, suicide, combat, boat, eat, armor, items, trade, mapper, plan, drive, fish, farm.
+  - `farm` (`!field`, `!farm`) runs alongside the Brain like the road (`data.farm.active`), and keeps no step: each tick looks at the field and picks the next thing.
   - `drive` (the 3D map's WASD / joystick, `POST /api/drive`) is the first row of BODY and moves the body itself; the Brain waits while `driving()`.
   - `plan` (block plans made on the web page, `!plan`, `!every`) runs outside the Brain: each block starts an existing job (startGoto, the chest job, the trade round, a `!command`) and `planTick` polls until it has ended. It is not cancelled by `cancelTasks()` (its own blocks call that); `!stop` stops it.
   - Supply chests belong to a job, not to a kind of item, and every bot in the world shares them: `jobChests(job)` (`road`, `mine`, `dig`, `fill`, `chop`, `tradeTo`, `wither`) gives their names in the order they are opened. Each trade names its own source chests.

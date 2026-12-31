@@ -26,6 +26,7 @@ module.exports = function install (bot) {
         reply(`파기: ${bot.PREFIX}dig <x1> <y1> <z1> <x2> <y2> <z2> [버리기|보관] [지상|지옥|엔드] (두 점 사이의 모든 블록 파기), ${bot.PREFIX}dig stop|status|cancel, ${bot.PREFIX}dig chest <보급 상자...>, ${bot.PREFIX}dig to <보관 상자...>`)
         reply(`채우기: ${bot.PREFIX}fill <x1> <y1> <z1> <x2> <y2> <z2> <블록> [버리기|보관] [지상|지옥|엔드] (두 점 사이를 그 블록으로 채우기), ${bot.PREFIX}replace <x1> <y1> <z1> <x2> <y2> <z2> <원래 블록> <새 블록> [버리기|보관] [지상|지옥|엔드] (두 점 사이의 한 블록만 다른 블록으로 바꾸기), ${bot.PREFIX}fill stop|status|cancel, ${bot.PREFIX}fill chest <보급 상자...>, ${bot.PREFIX}fill to <보관 상자...>`)
         reply(`벌목: ${bot.PREFIX}chop <x1> <y1> <z1> <x2> <y2> <z2> [지상|지옥|엔드] (두 점 사이의 나무 원목을 모두 캐서 상자에 넣기, 도끼 필요), ${bot.PREFIX}chop stop|status|cancel, ${bot.PREFIX}chop chest <보급 상자...>, ${bot.PREFIX}chop to <보관 상자...>`)
+        reply(`농사: ${bot.PREFIX}field [start | end <이름> | add <이름> <x1> <y1> <z1> <x2> <y2> <z2> | rename <옛 이름> <새 이름> | del <이름>] (농경지 저장·목록), ${bot.PREFIX}farm <농경지> <밀|당근|감자|비트> <상자> (다 자란 칸을 수확하고 다시 심고 남은 것은 상자에 넣기), ${bot.PREFIX}farm stop|status`)
         reply(`곡괭이 수선: ${bot.PREFIX}mend (보급 상자의 닳은 수선 곡괭이를 경험치 농장에서 고치기), ${bot.PREFIX}mend here [x y z] (농장에서 때릴 자리 정하기)`)
         reply(`이동 설정: ${bot.PREFIX}move [time <초|off> | sprint/swim/avoid/boat on/off]`)
         reply(`타기: ${bot.PREFIX}ride [보트|마인카트|말|당나귀|노새|돼지|낙타|라마|스트라이더|...] (근처에 보이는 것에 타기, 기본 보트), ${bot.PREFIX}ride leave (내리기), 보트 조종은 ${bot.PREFIX}boat`)
@@ -724,6 +725,8 @@ module.exports = function install (bot) {
         bot.fishCommand(args[0], reply)
         break
       case 'mend': case '수선': bot.mendCommand(args, reply); break // tasks/mend.js
+      case 'field': case '농경지': bot.fieldCommand(args, from, reply); break // tasks/farm.js
+      case 'farm': case '농사': bot.farmCommand(args, reply); break
       case 'wake':
         bot.wake(reply)
         break

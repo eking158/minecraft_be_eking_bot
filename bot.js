@@ -554,7 +554,7 @@ function armorLabel (id) {
   const m = /^([a-z]+)_(helmet|chestplate|leggings|boots|sword|axe|pickaxe|shovel|hoe)$/.exec(id || '')
   return m && ARMOR_KO_MAT[m[1]] ? `${ARMOR_KO_MAT[m[1]]} ${ARMOR_KO_PIECE[m[2]]}` : null
 }
-const ITEM_KO = { chest: '상자', trapped_chest: '덫 상자', ender_chest: '엔더 상자', barrel: '통', furnace: '화로', blast_furnace: '용광로', smoker: '훈연기', hopper: '호퍼', dispenser: '발사기', dropper: '공급기', crafter: '제작기', brewing_stand: '양조기', ancient_debris: '고대의 잔해', gravel: '자갈', flint: '부싯돌', quartz_ore: '네더 석영 광석', nether_gold_ore: '네더 금 광석', undyed_shulker_box: '셜커 상자', bedrock: '기반암', portal: '지옥문', soul_soil: '영혼 흙', soul_sand: '영혼 모래', magma: '마그마 블록', bone_block: '뼈 블록', gold_block: '금 블록', crying_obsidian: '우는 흑요석', obsidian: '흑요석', glowstone: '발광석', polished_basalt: '윤나는 현무암', basalt: '현무암', cracked_polished_blackstone_bricks: '금 간 윤나는 흑암 벽돌', polished_blackstone_bricks: '윤나는 흑암 벽돌', gilded_blackstone: '금 박힌 흑암', blackstone: '흑암', nether_brick_stairs: '네더 벽돌 계단', nether_brick_fence: '네더 벽돌 울타리', red_nether_brick: '붉은 네더 벽돌', nether_brick: '네더 벽돌', netherrack: '네더랙', fishing_rod: '낚싯대', waterlily: '수련잎', name_tag: '이름표', nautilus_shell: '앵무조개 껍데기', tripwire_hook: '철사 덫 갈고리', lily_pad: '수련잎', enchanted_book: '마법이 부여된 책', glass_bottle: '유리병', ink_sac: '먹물 주머니', leather_boots: '가죽 부츠', potion: '물약', bowl: '그릇', shears: '가위', bow: '활', arrow: '화살', shield: '방패', crossbow: '쇠뇌', carrot_on_a_stick: '당근 낚싯대', warped_fungus_on_a_stick: '뒤틀린 균 낚싯대', saddle: '안장', leather: '가죽', feather: '깃털', wool: '양털', white_wool: '흰색 양털', rabbit_hide: '토끼 가죽', rotten_flesh: '썩은 살점', bone: '뼈', arrow: '화살', gunpowder: '화약', string: '실', spider_eye: '거미 눈', diamond: '다이아몬드', emerald: '에메랄드', iron_ingot: '철 주괴', gold_ingot: '금 주괴', dirt: '흙', cobblestone: '조약돌', egg: '달걀', wheat_seeds: '밀 씨앗', torch: '횃불', stick: '막대기', coal: '석탄', oak_planks: '참나무 판자', oak_log: '참나무 원목', wheat: '밀', pumpkin: '호박', melon_block: '수박', glistering_melon_slice: '반짝이는 수박 조각', cake: '케이크', campfire: '모닥불', cod_bucket: '대구가 담긴 양동이', black_dye: '검은색 염료', gray_dye: '회색 염료', lime_dye: '연두색 염료', light_blue_dye: '하늘색 염료', white_dye: '하얀색 염료', yellow_dye: '노란색 염료', red_dye: '빨간색 염료', painting: '그림', dried_kelp_block: '말린 켈프 블록', paper: '종이', glass_pane: '유리판', compass: '나침반', empty_map: '빈 지도', frame: '아이템 액자', rabbit_foot: '토끼발', turtle_scute: '거북 인갑', nether_wart: '네더 사마귀', redstone: '레드스톤 가루', lapis_lazuli: '청금석', ender_pearl: '엔더 진주', experience_bottle: '경험치 병', lava_bucket: '용암 양동이', bell: '종', book: '책', writable_book: '책과 깃펜', bookshelf: '책장', lantern: '랜턴', glass: '유리', clock: '시계', yellow_candle: '노란색 양초', red_candle: '빨간색 양초', clay_ball: '점토 덩이', stone: '돌', granite: '화강암', andesite: '안산암', diorite: '섬록암', polished_andesite: '윤나는 안산암', quartz: '네더 석영', brick: '벽돌', chiseled_stone_bricks: '조각된 석재 벽돌', quartz_block: '석영 블록', dripstone_block: '점적석 블록' }
+const ITEM_KO = { chest: '상자', trapped_chest: '덫 상자', ender_chest: '엔더 상자', barrel: '통', furnace: '화로', blast_furnace: '용광로', smoker: '훈연기', hopper: '호퍼', dispenser: '발사기', dropper: '공급기', crafter: '제작기', brewing_stand: '양조기', ancient_debris: '고대의 잔해', gravel: '자갈', flint: '부싯돌', quartz_ore: '네더 석영 광석', nether_gold_ore: '네더 금 광석', undyed_shulker_box: '셜커 상자', bedrock: '기반암', portal: '지옥문', soul_soil: '영혼 흙', soul_sand: '영혼 모래', magma: '마그마 블록', bone_block: '뼈 블록', gold_block: '금 블록', crying_obsidian: '우는 흑요석', obsidian: '흑요석', glowstone: '발광석', polished_basalt: '윤나는 현무암', basalt: '현무암', cracked_polished_blackstone_bricks: '금 간 윤나는 흑암 벽돌', polished_blackstone_bricks: '윤나는 흑암 벽돌', gilded_blackstone: '금 박힌 흑암', blackstone: '흑암', nether_brick_stairs: '네더 벽돌 계단', nether_brick_fence: '네더 벽돌 울타리', red_nether_brick: '붉은 네더 벽돌', nether_brick: '네더 벽돌', netherrack: '네더랙', fishing_rod: '낚싯대', waterlily: '수련잎', name_tag: '이름표', nautilus_shell: '앵무조개 껍데기', tripwire_hook: '철사 덫 갈고리', lily_pad: '수련잎', enchanted_book: '마법이 부여된 책', glass_bottle: '유리병', ink_sac: '먹물 주머니', leather_boots: '가죽 부츠', potion: '물약', bowl: '그릇', shears: '가위', bow: '활', arrow: '화살', shield: '방패', crossbow: '쇠뇌', carrot_on_a_stick: '당근 낚싯대', warped_fungus_on_a_stick: '뒤틀린 균 낚싯대', saddle: '안장', leather: '가죽', feather: '깃털', wool: '양털', white_wool: '흰색 양털', rabbit_hide: '토끼 가죽', rotten_flesh: '썩은 살점', bone: '뼈', arrow: '화살', gunpowder: '화약', string: '실', spider_eye: '거미 눈', diamond: '다이아몬드', emerald: '에메랄드', iron_ingot: '철 주괴', gold_ingot: '금 주괴', dirt: '흙', cobblestone: '조약돌', egg: '달걀', wheat_seeds: '밀 씨앗', beetroot_seeds: '비트 씨앗', torch: '횃불', stick: '막대기', coal: '석탄', oak_planks: '참나무 판자', oak_log: '참나무 원목', wheat: '밀', pumpkin: '호박', melon_block: '수박', glistering_melon_slice: '반짝이는 수박 조각', cake: '케이크', campfire: '모닥불', cod_bucket: '대구가 담긴 양동이', black_dye: '검은색 염료', gray_dye: '회색 염료', lime_dye: '연두색 염료', light_blue_dye: '하늘색 염료', white_dye: '하얀색 염료', yellow_dye: '노란색 염료', red_dye: '빨간색 염료', painting: '그림', dried_kelp_block: '말린 켈프 블록', paper: '종이', glass_pane: '유리판', compass: '나침반', empty_map: '빈 지도', frame: '아이템 액자', rabbit_foot: '토끼발', turtle_scute: '거북 인갑', nether_wart: '네더 사마귀', redstone: '레드스톤 가루', lapis_lazuli: '청금석', ender_pearl: '엔더 진주', experience_bottle: '경험치 병', lava_bucket: '용암 양동이', bell: '종', book: '책', writable_book: '책과 깃펜', bookshelf: '책장', lantern: '랜턴', glass: '유리', clock: '시계', yellow_candle: '노란색 양초', red_candle: '빨간색 양초', clay_ball: '점토 덩이', stone: '돌', granite: '화강암', andesite: '안산암', diorite: '섬록암', polished_andesite: '윤나는 안산암', quartz: '네더 석영', brick: '벽돌', chiseled_stone_bricks: '조각된 석재 벽돌', quartz_block: '석영 블록', dripstone_block: '점적석 블록' }
 const itemLabel = id => FOOD.get(id)?.ko || armorLabel(id) || ITEM_KO[id] || (/(^|_)bed$/.test(id || '') ? '침대' : id)
 // Korean words for common blocks → search term for World.matchNames (which matches every id containing it)
 const BLOCK_ALIASES = {
@@ -678,10 +678,12 @@ function cleanDeals (deals) {
     return { prof: d.prof, give, get, count, from }
   })
 }
-// chests renamed (here or by another bot; before: as they were): the trades that take from them follow, by where they are
+// chests renamed (here or by another bot; before: as they were): the trades that take from them and the farm follow, by where they are
 function followChests (before) {
   const at = c => `${c.x},${c.y},${c.z},${c.dim || 'overworld'}`
-  for (const d of data.settings.trade?.deals || []) if (d.from) d.from = d.from.map(n => (!data.chests[n] && before[n] && Object.keys(data.chests).find(k => at(data.chests[k]) === at(before[n]))) || n)
+  const now = n => (!data.chests[n] && before[n] && Object.keys(data.chests).find(k => at(data.chests[k]) === at(before[n]))) || n
+  for (const d of data.settings.trade?.deals || []) if (d.from) d.from = d.from.map(now)
+  if (data.farm?.worldKey === shared.worldKey) data.farm.chest = now(data.farm.chest)
 }
 function chestsChanged () {
   data.chestsVersion++
@@ -781,6 +783,75 @@ const chests = {
     chestsChanged()
     log('info', `상자 규칙 (${by}): ${real} 넣기 [${c.put.join(', ')}] / 빼기 [${Object.entries(c.take).map(([k, v]) => `${k} ${v}개`).join(', ')}]`)
     return { name: real, chest: c }
+  }
+}
+// ---------- farm fields: a box between two corners (per world, shared by the world's bots, like the chests) ----------
+// data.fields = the current world's { name: { x1, y1, z1, x2, y2, z2, dim? } }, lowest corner first
+data.fields = data.fields || {}
+data.fieldWorlds = data.fieldWorlds || {}
+data.fieldsVersion = data.fieldsVersion || 1
+const FIELD_SIDE = 64; const FIELD_HIGH = 16 // (crops only grow round the bot, so a wider one wouldn't grow anyway)
+function fieldsChanged () {
+  data.fieldsVersion++
+  if (shared.worldKey) data.fieldWorlds[shared.worldKey] = data.fields
+  saveData()
+  if (MANAGED && shared.worldKey) ipcSend({ t: 'fieldsSet', worldKey: shared.worldKey, fields: data.fields, ...sharedDiff('fields', data.fields) })
+}
+function findFieldName (text) {
+  const t = String(text || '').trim().replace(/\s+/g, ' ').toLowerCase()
+  return Object.keys(data.fields).find(n => n.toLowerCase() === t) || null
+}
+// a field renamed (here or by another bot): the farm at work on it follows, by where it is (as the trades do with chests)
+function followFields (before) {
+  const F = data.farm; const old = F?.worldKey === shared.worldKey && !data.fields[F.field] && before[F.field]
+  const now = old && Object.keys(data.fields).find(n => JSON.stringify(data.fields[n]) === JSON.stringify(old))
+  if (now) F.field = now
+}
+const fieldName = name => {
+  name = String(name || '').replace(/[\u0000-\u001f]/g, '').trim().replace(/\s+/g, ' ')
+  if (!name) throw new Error('농경지 이름을 적어주세요')
+  if (name.length > 30) throw new Error('농경지 이름은 30자까지 돼요')
+  return name
+}
+const fieldsReady = () => { if (!shared.worldKey) throw new Error('월드에 들어간 뒤에 농경지를 정할 수 있어요 (농경지는 월드마다 따로예요)') }
+const fields = {
+  // a, b: two opposite corners, in any order
+  save (name, a, b, dim, by) {
+    fieldsReady(); name = fieldName(name)
+    if ([a, b].some(c => ['x', 'y', 'z'].some(k => c?.[k] === '' || c?.[k] == null))) throw new Error('시작점과 끝점의 x, y, z 를 모두 적어주세요') // (cleanPos takes an empty one as 0)
+    const [p, q] = [cleanPos(a), cleanPos(b)]; const lo = k => Math.floor(Math.min(p[k], q[k])); const hi = k => Math.floor(Math.max(p[k], q[k]))
+    const f = { x1: lo('x'), y1: lo('y'), z1: lo('z'), x2: hi('x'), y2: hi('y'), z2: hi('z') }
+    const [w, h, l] = [f.x2 - f.x1 + 1, f.y2 - f.y1 + 1, f.z2 - f.z1 + 1]
+    if (w > FIELD_SIDE || l > FIELD_SIDE) throw new Error(`농경지가 너무 커요 (가로 ${w} × 세로 ${l}). 가로·세로 ${FIELD_SIDE}칸까지 돼요`)
+    if (h > FIELD_HIGH) throw new Error(`시작점과 끝점의 높이 차이가 너무 커요 (${h}칸). ${FIELD_HIGH}칸까지 돼요`)
+    const existing = findFieldName(name); const old = existing && data.fields[existing]
+    const d = ['overworld', 'nether', 'end'].includes(dim) ? dim : old ? old.dim : current?.dimension?.()
+    if (existing && existing !== name) delete data.fields[existing]
+    data.fields[name] = { ...f, ...(d && d !== 'overworld' ? { dim: d } : {}) }
+    if (existing && data.farm?.worldKey === shared.worldKey && data.farm.field === existing) data.farm.field = name
+    fieldsChanged()
+    log('info', `농경지 ${old ? '범위 바꿈' : '저장'} (${by}): ${name} = ${Object.values(f).join(', ')}`)
+    return { name, field: data.fields[name], w, l, overwritten: !!old }
+  },
+  remove (name, by) {
+    fieldsReady()
+    const real = findFieldName(name)
+    if (!real) throw new Error(`'${name}' 농경지가 없어요`)
+    delete data.fields[real]; fieldsChanged()
+    log('info', `농경지 삭제 (${by}): ${real}`)
+    return real
+  },
+  rename (oldName, newName, by) {
+    fieldsReady()
+    const real = findFieldName(oldName)
+    if (!real) throw new Error(`'${oldName}' 농경지가 없어요`)
+    newName = fieldName(newName)
+    const clash = findFieldName(newName)
+    if (clash && clash !== real) throw new Error(`'${clash}' 이름의 농경지가 벌써 있어요`)
+    const before = { ...data.fields }; const f = data.fields[real]; delete data.fields[real]; data.fields[newName] = f
+    followFields(before); fieldsChanged()
+    log('info', `농경지 이름 변경 (${by}): ${real} → ${newName}`)
+    return { from: real, to: newName }
   }
 }
 // a place's dimension (like a chest's): saved with it; old places without one are in the overworld
@@ -1166,6 +1237,10 @@ async function start () {
     get startSleep () { return startSleep },
     get fishCommand () { return fishCommand },
     get mendCommand () { return mendCommand },
+    get farmCommand () { return farmCommand },
+    get fieldCommand () { return fieldCommand },
+    get fields () { return fields },
+    get findFieldName () { return findFieldName },
     get mendForWork () { return mendForWork },
     get mendable () { return mendable },
     get startSuicide () { return startSuicide },
@@ -2378,6 +2453,7 @@ async function start () {
   const { mapTick, worldMapRequest } = require('./tasks/mapper')(bot)
   const { fishCommand, fishStatus, fishHookAdded, fishEvent } = require('./tasks/fish')(bot)
   const { mendCommand, mendForWork, mendHolds, mendable } = require('./tasks/mend')(bot)
+  const { farmCommand, farmStatus, fieldCommand } = require('./tasks/farm')(bot)
 
   // a new order / !stop: what each task does is in its row of the task table (brain.track, near busyOtherwise)
   function cancelTasks () {
@@ -3112,6 +3188,7 @@ async function start () {
         dig: { text: digStatus(), on: !!(digHere() && data.dig.active), can: !!(digHere() && !data.dig.finishedAt) },
         fill: { text: digStatus('fill'), on: !!(digHere('fill') && data.fill.active), can: !!(digHere('fill') && !data.fill.finishedAt) },
         chop: { text: digStatus('chop'), on: !!(digHere('chop') && data.chop.active), can: !!(digHere('chop') && !data.chop.finishedAt) },
+        farm: farmStatus(),
         trade: (() => { const t = tradeSettings(); return { text: `${state.tradeRun ? '거래하는 중' : '지금은 거래하고 있지 않아요'} · 자동 거래 ${t.enabled ? `켜짐 (게임 시간 ${t.times.join(', ')})` : '꺼짐'} · 상점 '${t.area}' (반경 ${t.radius}블록)`, on: !!state.tradeRun, can: true, auto: t.enabled, profs: PROFS } })()
       },
       road: data.road && roadHere() ? { done: data.road.done, len: data.road.len, active: !!data.road.active, finished: !!data.road.finishedAt, start: roadCell(data.road, 0, 0, data.road.y), end: roadCell(data.road, data.road.len - 1, 0, data.road.y), cobble: cobbleCount(), debris: data.road.stats?.debrisPicked || 0, waiting: !!(state.road?.waitUntil > Date.now()), doing: state.road?.why || null, chests: data.roadChests || [] } : null
@@ -3339,11 +3416,12 @@ function joinedWorld () {
   }
   // this world's chests (the manager sends its list in a moment when managed)
   data.chests = data.chestWorlds[shared.worldKey] || {}; data.chestsVersion++
-  delete synced.places; delete synced.chests // (another world's)
+  data.fields = data.fieldWorlds[shared.worldKey] || {}; data.fieldsVersion++
+  delete synced.places; delete synced.chests; delete synced.fields // (another world's)
   if (!MANAGED) return moveOldJobChests()
   // the first time, the places this bot saved before (one bot, one data.json) become the world's places
   const seed = !data.placesSeeded && Object.keys(data.bookmarks || {}).length ? data.bookmarks : null
-  ipcSend({ t: 'join', worldKey: shared.worldKey, world: shared.world, host: shared.host, seed, chestSeed: Object.keys(data.chests).length ? data.chests : null })
+  ipcSend({ t: 'join', worldKey: shared.worldKey, world: shared.world, host: shared.host, seed, chestSeed: Object.keys(data.chests).length ? data.chests : null, fieldSeed: Object.keys(data.fields).length ? data.fields : null })
   if (!data.placesSeeded) { data.placesSeeded = true; saveData() }
 }
 if (MANAGED) {
@@ -3355,6 +3433,9 @@ if (MANAGED) {
       } else if (msg?.t === 'chests' && msg.worldKey === shared.worldKey) {
         const before = data.chests; data.chests = msg.chests || {}; followChests(before); noteSynced('chests', data.chests)
         data.chestWorlds[shared.worldKey] = data.chests; data.chestsVersion++; moveOldJobChests()
+      } else if (msg?.t === 'fields' && msg.worldKey === shared.worldKey) {
+        const before = data.fields; data.fields = msg.fields || {}; followFields(before); noteSynced('fields', data.fields)
+        data.fieldWorlds[shared.worldKey] = data.fields; data.fieldsVersion++; saveData()
       } else if (msg?.t === 'discordIn') onDiscordMessage({ author: String(msg.author || '?'), content: String(msg.content || '') })
       else if (msg?.t === 'console') terminalLine(String(msg.line || ''), text => ipcSend({ t: 'console', id: msg.id, text: String(text) }))
       else if (msg?.t === 'common') { commonSettings = msg.settings || null; applyCommon() }
@@ -3462,6 +3543,8 @@ if (config.webPort !== 0 || MANAGED) {
         placesVersion: data.placesVersion,
         chests: data.chests,
         chestsVersion: data.chestsVersion,
+        fields: data.fields,
+        fieldsVersion: data.fieldsVersion,
         stay: stayHere(),
         reminders: data.reminders.map(r => ({ text: r.text, who: r.who, inMs: r.due - Date.now() })),
         plan: current ? current.planStatus() : null, // (blocks of what to do: tasks/plan.js)
@@ -3573,6 +3656,16 @@ if (config.webPort !== 0 || MANAGED) {
             current.handleCommand('', `chest go ${findChestName(name) || name}`, msg => { replies.push(msg); log('web', msg) })
             return { ok: true, message: replies.join(' ') || '출발했어요' }
           }
+          default: throw new Error('알 수 없는 작업이에요')
+        }
+      })
+    } else if (req.url === '/api/fields' && req.method === 'POST') { // { action: 'save', name, a, b, dim? } (a, b: two corners) | 'rename' | 'remove'
+      readJson(req, res, body => {
+        const { action, name } = body
+        switch (action) {
+          case 'save': { const r = fields.save(name, body.a, body.b, body.dim, '웹'); return { ok: true, message: `'${r.name}' 농경지를 ${r.overwritten ? '바꿨어요' : '저장했어요'} (가로 ${r.w} × 세로 ${r.l})` } }
+          case 'rename': { const r = fields.rename(name, body.newName, '웹'); return { ok: true, message: `농경지 이름: '${r.from}' → '${r.to}'` } }
+          case 'remove': return { ok: true, message: `'${fields.remove(name, '웹')}' 농경지를 지웠어요` }
           default: throw new Error('알 수 없는 작업이에요')
         }
       })
