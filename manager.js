@@ -766,13 +766,15 @@ const dim3d = d => (d === 'the_end' ? 'end' : d)
 const cache3d = new Map() // "world|dim|r" → { at, body: Promise<{ json, gz }> }
 async function gather3d (world, dim, r) {
   const list = botList().filter(b => b.ready() && b.mapPos?.worldKey === world)
-  const got = (await Promise.all(list.map(async b => ({ name: b.alias, data: await askBot(b, `/api/entities3d?r=${r}`) })))).filter(x => x.data && dim3d(x.data.dimension) === dim)
+  const all = (await Promise.all(list.map(async b => ({ name: b.alias, data: await askBot(b, `/api/entities3d?r=${r}`) })))).filter(x => x.data)
+  const got = all.filter(x => dim3d(x.data.dimension) === dim)
   const ours = new Set(got.map(x => x.data.me.name)) // (our bots are drawn as bots, not again as players)
   const by = (field, key) => [...new Map(got.flatMap(x => x.data[field] || []).map(e => [key(e), e])).values()]
   const json = JSON.stringify({
     bots: got.map(x => ({ name: x.name, me: x.data.me })),
     mobs: by('mobs', m => m.u), things: by('things', t => t.u), items: by('items', i => i.u), leads: by('leads', l => l.u),
-    players: by('players', p => p.name).filter(p => !ours.has(p.name))
+    players: by('players', p => p.name).filter(p => !ours.has(p.name)),
+    areas: all.flatMap(x => x.data.areas || []).filter(a => dim3d(a.dim) === dim) // (a bot in another dimension for supplies: its box still)
   })
   return { json, gz: zlib.gzipSync(json, { level: 1 }) }
 }

@@ -3031,6 +3031,8 @@ async function start () {
         .map(m => { const h = holder(m.leadHolder); return h && { u: m.uid, p: [...neck(m), ...h].map(n => +n.toFixed(2)) } }).filter(Boolean)
       return {
         dimension: state.world.dimension || 'overworld', me: self, mobs, things, leads,
+        // (the boxes of !dig, !fill / !replace and !chop not finished yet, in every dimension: we may be off for supplies)
+        areas: ['dig', 'fill', 'chop'].filter(k => digHere(k) && !data[k].finishedAt).map(k => { const { dim, x1, y1, z1, x2, y2, z2 } = data[k]; return { dim, x1, y1, z1, x2, y2, z2 } }),
         players: [...state.entities.values()].filter(e => near(e.pos)).map(e => ({ name: e.name, ...at(e.pos, EYE_HEIGHT), yaw: e.yaw || 0 })),
         items: [...state.droppedItems.values()].filter(it => near(it.pos)).slice(0, 100).map(it => ({ u: it.uid, id: it.name, ...at(it.pos) }))
       }
