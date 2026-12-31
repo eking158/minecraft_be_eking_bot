@@ -941,7 +941,9 @@ module.exports = function install (bot) {
     }
     if (!D.kind && D.done >= D.len) R.endCheckAt = 0 // something to fix: fix it, then wait and look again
     // a tool about to break: stop the work and go back to the overworld (asked for: don't lose it in the nether)
-    const worn = wornOutTool()
+    // (a mine's pickaxe or sword is changed at the supply chest instead, as soon as there's no better one: roadNeeds. Live 2027-01-01: at 2% it stopped right in front of the chest)
+    let worn = wornOutTool()
+    if (worn && isMine(D) && workChests().length && /_(pickaxe|sword)$/.test(worn.it.name)) worn = null
     if (worn && D.kind) { roadSay(`${bot.itemLabel(worn.it.name)} 내구도가 ${worn.pct}%밖에 안 남아서 멈추고 돌아갈게요`); return bot.goHome(D, 'worn') }
     if (worn) {
       roadSay(`${bot.itemLabel(worn.it.name)} 내구도가 ${worn.pct}%밖에 안 남아서 작업을 멈추고 오버월드로 돌아가요 (${D.done}/${D.len}블록, ${bot.PREFIX}road 로 이어서 해요)`)
