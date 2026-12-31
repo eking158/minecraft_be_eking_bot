@@ -1168,6 +1168,7 @@ async function start () {
     get mendable () { return mendable },
     get startSuicide () { return startSuicide },
     get startTradeRun () { return startTradeRun },
+    get onLadder () { return onLadder },
     get state () { return state },
     get stayHere () { return stayHere },
     get stayKey () { return stayKey },
@@ -1929,12 +1930,13 @@ async function start () {
 
   // movement diagnostics: how often the server corrects where we think we are
   state.moveDiag = { corrections: 0, serverMoves: 0, lastLogAt: 0 }
-  function serverSetPos (pos, kind) {
+  function serverSetPos (pos, kind, said = pos) { // (said: the server's own words, for a tick gone by)
     const before = state.me.pos
     const off = before ? dist3d(before, pos) : 0
     state.me.pos = { ...pos }
     if (off > 16) state.settledAt = Date.now() // (teleported: the mobs where we land arrive at once)
-    state.moveDiag.lastServer = { pos: { ...pos }, at: Date.now(), off }
+    if (kind !== 'correction') state.sentPos = []
+    state.moveDiag.lastServer = { pos: { ...said }, at: Date.now(), off }
     if (kind === 'correction') state.moveDiag.corrections++; else state.moveDiag.serverMoves++
     // a big correction while walking: we weren't where we thought (that's how we slip off edges). Stand still a
     // moment and plan again from where the server says we are (back on our path in a straight line: keep walking it)
@@ -1949,8 +1951,18 @@ async function start () {
       log('move', `서버 ${kind === 'correction' ? '위치 보정' : '위치 지정'}: ${fmt(toFeet(pos))} (예측과 ${off.toFixed(1)}블록 차이, 보정 누적 ${state.moveDiag.corrections}회)`)
     }
   }
+  // a correction is about the tick it names, which may be long gone: how far off were we THEN, and we are that far off now
+  // (live 2026-12-31, a server 0.7 s behind: taken as "now" it threw us 2-4 blocks back on every ladder and we slid down)
+  state.sentPos = [] // [{ tick, pos }]: the positions of our last inputs
   client.on('correct_player_move_prediction', p => {
-    if (p.prediction_type === 'player') serverSetPos(p.position, 'correction')
+    if (p.prediction_type !== 'player') return
+    const i = state.sentPos.findIndex(s => s.tick === BigInt(p.tick ?? -1)); const was = state.sentPos[i]?.pos
+    if (!was || !state.me.pos) return serverSetPos(p.position, 'correction')
+    const err = { x: p.position.x - was.x, y: p.position.y - was.y, z: p.position.z - was.z }
+    const moved = q => ({ x: q.x + err.x, y: q.y + err.y, z: q.z + err.z })
+    state.moveDiag.lag = state.sentPos.length - 1 - i
+    state.sentPos = state.sentPos.slice(i).map(s => ({ tick: s.tick, pos: moved(s.pos) })) // (the next ones on their way don't know of this one yet)
+    serverSetPos(moved(state.me.pos), 'correction', p.position)
   })
 
   client.on('remove_entity', p => {
@@ -2343,7 +2355,7 @@ async function start () {
 
   const { nextToWalkable, onBedMessage, onSleepingFlag, startSleep, wake, walkableArea } = require('./tasks/sleep')(bot)
 
-  const { aimAt, airBubbles, airText, biomeOf, checkBiomes, checkFlee, checkStuck, closeDoorsBehind, endGoto, handleDoor, keepPath, navigate, noteDoorsWeAreIn, startGoto, underWaterByServer, watchAir, waterWayOut } = require('./core/movement')(bot)
+  const { aimAt, airBubbles, airText, biomeOf, checkBiomes, checkFlee, checkStuck, closeDoorsBehind, endGoto, handleDoor, keepPath, navigate, noteDoorsWeAreIn, onLadder, startGoto, underWaterByServer, watchAir, waterWayOut } = require('./core/movement')(bot)
 
   const { DIRS4, FACE_DIRS, NATURAL, bestToolFor, blockInfo, canSeeBlock, canSeeMob, checkDig, checkPlace, clearLine, clearShot, clickBlock, digBlock, digFace, digSec, digTick, feetCell, findVisible, placeAt, placeTick, placeUnderFeet, placeableSlot, selectSlot, toolLeft, takesUse } = require('./core/blocks')(bot)
 
@@ -2575,7 +2587,10 @@ async function start () {
       // arrived: horizontally close and, when the target has a height, at about that height (not on a roof above it)
       const levelOk = gotoTarget.y == null || Math.abs(toFeet(me.pos).y - gotoTarget.y) <= (gotoTarget.yTol ?? 0.5)
       if (!levelOk && dist2d(me.pos, target.pos) <= stopDistance) stopDistance = 0.2 // keep navigating to the right level
-      if (levelOk && dist2d(me.pos, target.pos) <= within) {
+      // on a ladder with more of the way to go: not there yet (live 2026-12-31: 0.7 from the top, let go, 15 blocks down)
+      const climbing = levelOk && state.nav?.i < state.nav?.path.length && (onLadder() || !!state.nav.path[state.nav.i - 1]?.climb)
+      if (climbing) stopDistance = 0.2
+      if (levelOk && !climbing && dist2d(me.pos, target.pos) <= within) {
         if (!gotoTarget.silent) say(`도착했어요: ${fmt(toFeet(me.pos))}`)
         log('info', `좌표 도착: ${fmt(toFeet(me.pos))}`)
         endGoto('arrived')
@@ -2637,7 +2652,7 @@ async function start () {
 
     if (target && dist2d(me.pos, target.pos) > stopDistance && state.tick % 200n === 0n) {
       const d = state.moveDiag
-      log('move', `이동 중: 예측 위치 ${fmt(toFeet(me.pos))}, 목표까지 ${dist2d(me.pos, target.pos).toFixed(1)}블록, 서버 보정 ${d.corrections}회 / 서버 위치 지정 ${d.serverMoves}회`)
+      log('move', `이동 중: 예측 위치 ${fmt(toFeet(me.pos))}, 목표까지 ${dist2d(me.pos, target.pos).toFixed(1)}블록, 서버 보정 ${d.corrections}회 / 서버 위치 지정 ${d.serverMoves}회${d.lag != null ? `, 서버가 ${(d.lag / 20).toFixed(1)}초 늦음` : ''}`)
     }
     // on the nether road (core/movement.js startGoto): its next point stands in for the target until the last one
     let onRoute = null
@@ -2689,7 +2704,7 @@ async function start () {
           endGoto('noway')
         } else if (nav.failed === 3) log('move', `${followTarget} 님에게 가는 길이 없어서 기다려요`)
         state.nav = null
-      } else if (nav.pathEnd && nav.complete && exact && !onRoute && dist2d(me.pos, target.pos) <= stopDistance + 0.3 && Math.abs(toFeet(me.pos).y - (gotoTarget.y ?? toFeet(me.pos).y)) <= (gotoTarget.yTol ?? 0.5)) {
+      } else if (nav.pathEnd && nav.complete && exact && !onRoute && dist2d(me.pos, target.pos) <= (gotoTarget.within ?? 1) + 0.3 && Math.abs(toFeet(me.pos).y - (gotoTarget.y ?? toFeet(me.pos).y)) <= (gotoTarget.yTol ?? 0.5)) {
         // at the end of a whole path, a hair short (its last cell counts from 0.3 off): there (live 2026-12-31: stood 1.004 from a place saved in whole numbers for good)
         if (!gotoTarget.silent) say(`도착했어요: ${fmt(toFeet(me.pos))}`)
         log('info', `좌표 도착 (길 끝): ${fmt(toFeet(me.pos))}`)
@@ -2701,14 +2716,21 @@ async function start () {
     if (climb) {
       // stay centred on the ladder column; up: push toward the ladder's wall + jump; down: no input, slide down
       const c = climb.point
-      me.pos.x += (c.x - me.pos.x) * 0.3; me.pos.z += (c.z - me.pos.z) * 0.3
       if (climb.climb === 'up') {
+        me.pos.x += (c.x - me.pos.x) * 0.3; me.pos.z += (c.z - me.pos.z) * 0.3
         me.yaw = climb.push ? -Math.atan2(climb.push[0], climb.push[1]) * 180 / Math.PI : yawTo(me.pos, c)
         me.pitch = -30
         move = { x: 0, z: 1 }
         inputs.push('up', 'jump_down', 'jumping', 'want_up')
         me.pos.y = Math.min(me.pos.y + 0.2, c.y + 0.3)
       } else {
+        // a little off its wall: the ladder is a plate 0.19 thick, 0.03 past the middle we stand on its top edge for good (live
+        // 2026-12-31, bot_test 79.00; bot_1 stood 20 s at the top of the shop's)
+        const [px, pz] = climb.push || [0, 0]; const off = { x: c.x - px * 0.12, z: c.z - pz * 0.12 }; const d = dist2d(me.pos, off)
+        if (d > 0.04) {
+          const step = Math.min(0.1, d); me.yaw = yawTo(me.pos, off); move = { x: 0, z: step / 0.215 }; inputs.push('up')
+          me.pos.x += (off.x - me.pos.x) * step / d; me.pos.z += (off.z - me.pos.z) * step / d
+        }
         me.pitch = 30
         me.pos.y = Math.max(me.pos.y - 0.15, c.y - 0.3)
       }
@@ -2745,12 +2767,13 @@ async function start () {
       }
       // estimate our own position (server will correct us if wrong); don't overshoot the waypoint
       const rad = -me.yaw * Math.PI / 180
-      const stepLen = Math.min(swimFast ? 0.2 : inWater ? 0.1 : sprint ? 0.28 : 0.215, dist2d(me.pos, aim))
+      const rung = !inWater && aim.y > me.pos.y + 0.05 && onLadder() // (off the top of a ladder: the server lifts us 0.2 a tick against its wall, and over the edge only then)
+      const stepLen = rung ? 0 : Math.min(swimFast ? 0.2 : inWater ? 0.1 : sprint ? 0.28 : 0.215, dist2d(me.pos, aim))
       me.pos = { x: me.pos.x + Math.sin(rad) * stepLen, y: me.pos.y, z: me.pos.z + Math.cos(rad) * stepLen }
       // our height estimate follows the path: fall toward a lower cell / rise onto a higher one when close
-      if (aim.y !== undefined && dist2d(me.pos, aim) < 0.8) {
+      if (aim.y !== undefined && (rung || dist2d(me.pos, aim) < 0.8)) {
         if (aim.y < me.pos.y - 0.05) me.pos.y = Math.max(aim.y, me.pos.y - 0.5)
-        else if (aim.y > me.pos.y + 0.05) me.pos.y = Math.min(aim.y, me.pos.y + (inWater ? 0.1 : 0.42)) // swimming up is slow
+        else if (aim.y > me.pos.y + 0.05) me.pos.y = Math.min(aim.y, me.pos.y + (inWater ? 0.1 : rung ? 0.2 : 0.42)) // swimming up is slow
       }
       if (jump) inputs.push('jump_down', 'jumping', 'want_up')
     } else if (target && dist2d(me.pos, target.pos) > stopDistance) {
@@ -2826,6 +2849,7 @@ async function start () {
       camera_orientation: { x: 0, y: 0, z: 1 },
       raw_move_vector: move
     })
+    state.sentPos.push({ tick: state.tick, pos: { ...me.pos } }); if (state.sentPos.length > 100) state.sentPos.shift()
   }
 
   // what the web page shows for a slot: also the enchantments and how worn a tool / weapon / armor piece is (asked for:

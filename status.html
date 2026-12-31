@@ -2985,6 +2985,8 @@ function pickBot (name) {
   const sel = $('mapFollowBot'); if (![...sel.options].some(o => o.value === name)) return
   sel.value = name; v3d.follow = null; sel.dispatchEvent(new Event('change', { bubbles: true }))
 }
+// the map tab's bots with a health bar: every one online in the world shown, whatever its dimension
+const worldBots = () => (MV.botStats || []).filter(b => b.online && b.health != null && b.world === MV.world)
 function botBars (bots, ctx, dpr) {
   const hits = ctx.canvas.botHits = []
   const f = FACES.player; const im = img('mc/tex/' + f[0]); const s = 13 * dpr; const bw = 75 * dpr; const bh = 5 * dpr; const pad = 6 * dpr
@@ -3177,7 +3179,7 @@ function drawMap () {
   bossBars([...(m && sameWorld() ? m.mobs || [] : []), ...(others?.mobs || [])], ctx, dpr)
   horseBox([...(m && sameWorld() ? m.mobs || [] : []), ...(others?.mobs || [])], ctx, dpr, X, Z)
   drawClock(ctx, dpr)
-  if (MAP_ONLY) botBars((MV.botStats || []).filter(b => b.online && b.health != null && b.world === MV.world), ctx, dpr) // (the world shown, as in 3D)
+  if (MAP_ONLY) botBars(worldBots(), ctx, dpr)
   if (MAP_ONLY) return // (every bot is in others there)
   const steve = img('mc/tex/' + FACES.player[0])
   for (const b of MV.meta?.bots || []) {
@@ -4134,7 +4136,9 @@ function v3dHud (d) {
   cv.bossHits = []; bossSeen(d.mobs)
   bossBars(d.mobs, ctx, dpr)
   drawClock(ctx, dpr)
-  botBars(d.bots.filter(b => b.me.health != null).map(b => ({ ...b.me, name: b.name || b.me.name })), ctx, dpr)
+  // (d has only the bots of the dimension shown, fresher than the 2 s numbers of the whole world's)
+  const near = d.bots.filter(b => b.me.health != null).map(b => ({ ...b.me, name: b.name || b.me.name }))
+  botBars(v3dManaged() && MV.botStats ? worldBots().map(b => ({ ...b, ...near.find(n => n.name === b.name) })) : near, ctx, dpr)
 }
 // the readout at the top right: what the last 10 s cost (is a stutter the link, the bot or this device's drawing?)
 const v3dSamples = [] // [time, kind, value]

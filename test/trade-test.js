@@ -233,10 +233,18 @@ m.hooks.push((name, p) => {
       check('a round asked for: off to the shop at once, the walk before it dropped', !!await m.waitFor(() => global.__botKit.gotoTarget?.trade, 2500), JSON.stringify(global.__botKit.gotoTarget))
       m.say('Eking The God', '!stop'); await m.wait(300)
     }
-    { // the bag full of flesh: two stacks back into its chest (the smallest), none taken
+    { // the bag full of flesh, two half stacks: a trade empties one, that's where the emerald goes. No walk back to the chest first
+      // (live 2026-12-31: 240 blocks away, and full itself)
       T.deals[0].from = ['함1']; inv = Array.from({ length: 36 }, (_, i) => item('rotten_flesh', i === 3 || i === 7 ? 32 : 64)); send(); await m.wait(200)
+      const v = addVillager('cleric', -11.5, 1.5, [{ a: 'rotten_flesh', n: 32, sell: 'emerald', k: 1, uses: 0, max: 3, netId: 700 }]); T.deals[0].count = 96
+      let job = null; const eye = setInterval(() => { job = m.botState().chestTask?.c.putSlots?.length ? m.botState().chestTask.c : job }, 10); const end = await run(); clearInterval(eye); T.deals[0].count = 'max'
+      check('a full bag with a half stack: traded on the spot, into the slot it empties', count('emerald') === 3 && count('rotten_flesh') === 34 * 64 - 32 && !job, `${end} / ${JSON.stringify(job)}`)
+      m.client.emit('remove_entity', { entity_id_self: -BigInt(v) }); villagers.delete(v)
+    }
+    { // … full stacks only: two of them back into its chest, none taken
+      inv = Array.from({ length: 36 }, () => item('rotten_flesh', 64)); send(); await m.wait(200)
       m.say('Eking The God', '!trade now'); const c = await m.waitFor(() => m.botState().chestTask?.c, 5000); m.say('Eking The God', '!stop'); await m.wait(300)
-      check('a full bag: two stacks back first, room for what it gets', c?.putSlots?.join() === '3,7' && !c.take.rotten_flesh, JSON.stringify(c))
+      check('a full bag: two stacks back first, room for what it gets', c?.putSlots?.join() === '0,1' && !c.take.rotten_flesh, JSON.stringify(c))
       // … only one stack to trade with, the rest our own things: that one stays
       inv = Array.from({ length: 36 }, (_, i) => item(i === 5 ? 'rotten_flesh' : 'coal', 64)); send(); await m.wait(200)
       addVillager('cleric', -11.5, 1.5, [{ a: 'rotten_flesh', n: 32, sell: 'emerald', k: 1, uses: 0, max: 16, netId: 701 }]); opened.length = 0
