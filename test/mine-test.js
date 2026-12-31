@@ -167,6 +167,13 @@ async function gathers () {
     for (let i = 0; i < 6; i++) { D.done = D.len; global.__botMine.nextLeg(D); legs.push(`${D.turn ? '옆' : D.lane}:${D.axis}${D.dir > 0 ? '+' : '-'}${D.axis === 'x' ? D.sx : D.sz}@${D.lat}x${D.len}`) }
     check('ㄹ: lanes 7 apart, there and back between the two ends', legs.join(' ') === '옆:z--3@6x7 2:x-3@-7x3 옆:z--10@3x7 3:x+6@-14x3 옆:z--17@6x7 4:x-3@-21x3', legs.join(' '))
   }
+  { // the end of a long second lane: joined to the first lane there, then on over to the third (asked for: the ㄹ is a long way home)
+    const D = { ...saved().mine, lane: 2, laneLat: -7, laneDir: -1, lat: -7, dir: -1, sx: 28, len: 20, done: 20, back: -5 }; const legs = []
+    const hole = [64, 65].map(y => [11, y, -2]); const was = hole.map(c => nameAt(...c)); hole.forEach(c => m.put(...c, 'air')) // (the first lane's edge)
+    for (let i = 0; i < 3; i++) { global.__botMine.nextLeg(D); legs.push(`${D.link ? '연결' : D.turn ? '옆' : D.lane}:${D.axis}${D.dir > 0 ? '+' : '-'}${D.axis === 'x' ? D.sx : D.sz}@${D.lat}x${D.len}`); D.done = D.len }
+    hole.forEach((c, i) => m.put(...c, was[i]))
+    check('the end of a lane is joined to the last lane as well', legs.slice(0, 2).join(' ') === '연결:z+-4@11x5 옆:z--10@11x7' && legs[2].startsWith('3:x+'), legs.join(' '))
+  }
   { // the work
     const end = await m.waitFor(() => m.chats().find(c => c.includes('분 동안')), 120000)
     check('3 debris gathered and reported', !!end && end.includes('3개'), end || m.logs.filter(l => /모으기|brain|dig/.test(l)).slice(-15).join('\n'))
@@ -259,6 +266,23 @@ async function flood () {
   check('… then on with the work', !!on && hot < 5000, `${hot} ms · ${saved().mine.done}/${done0}\n` + m.logs.slice(l0).filter(l => /모으기|move|dig|brain/.test(l)).slice(-25).join('\n'))
   check('… the source shut', !isLava(src), nameAt(src.x, src.y, src.z))
   clearInterval(spread); clearInterval(burn)
+  { // the way out: not through a seal with lava on its other side, though it's the shorter one (live, 2026-12-31: a dozen of those in a row, dead)
+    const p = m.botState().me.pos; const [x, y, z] = [Math.floor(p.x), Math.floor(p.y - 1.62 + 0.05), Math.floor(p.z)]
+    const cells = [[-1, 0, 0], [-1, 1, 0], [0, 0, 1], [0, 1, 1], [-1, 0, 1], [-1, 1, 1], [0, 0, -1], [0, 1, -1], [-1, 0, -1], [0, 0, 0]].map(([a, b, c]) => [x + a, y + b, z + c]); const was = cells.map(c => nameAt(...c))
+    const first = () => { const w = global.__botRoad.wayOutOfLava(new Set()); return w && w[0] && [w[0].x - x, w[0].z - z].join() }
+    cells.forEach((c, i) => { m.put(...c, i >= 8 ? 'lava' : i >= 6 ? 'netherrack' : 'cobblestone'); if (i < 6) m.botState().myPlaced.add(c.join()) })
+    const wet = first(); cells.forEach((c, i) => m.put(...c, was[i]))
+    check('the way out of lava: round a seal that holds more of it back', wet === '0,1', wet)
+  }
+  { // a seal of ours two slices back with lava on it (live, 2026-12-31: tidied up, the lake behind it ran in and killed the bot): the lava first
+    const x = Math.floor(m.botState().me.pos.x) - 1; const seal = [x, 65, 2]; const behind = [x, 65, 3]
+    const nb = at.length; let open = false
+    m.put(...behind, 'lava'); m.put(...seal, 'netherrack')
+    const watch = setInterval(() => { if (/lava/.test(nameAt(...behind)) && nameAt(...seal) === 'air') open = true }, 20)
+    const dug = await m.waitFor(() => at.slice(nb).some(c => c.join() === seal.join()), 20000)
+    clearInterval(watch)
+    check('a seal behind us: the lava on it filled in before it is dug out', !!dug && !open && !/lava/.test(nameAt(...behind)), `${!!dug} ${open} ${nameAt(...behind)}`)
+  }
   await ask('!mine cancel', ['지웠어요'])
 }
 
