@@ -683,7 +683,7 @@ function followChests (before) {
   const at = c => `${c.x},${c.y},${c.z},${c.dim || 'overworld'}`
   const now = n => (!data.chests[n] && before[n] && Object.keys(data.chests).find(k => at(data.chests[k]) === at(before[n]))) || n
   for (const d of data.settings.trade?.deals || []) if (d.from) d.from = d.from.map(now)
-  if (data.farm?.worldKey === shared.worldKey) data.farm.chest = now(data.farm.chest)
+  if (data.farm?.worldKey === shared.worldKey) for (const k of ['chest', 'seedChest']) if (data.farm[k]) data.farm[k] = now(data.farm[k])
 }
 function chestsChanged () {
   data.chestsVersion++

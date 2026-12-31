@@ -11,7 +11,7 @@ const NAMES = Object.fromEntries(Object.entries(IDS).map(([n, id]) => [id, n]))
 const MAX = { diamond_sword: 1 }
 let stackId = 900
 const item = (name, count) => ({ network_id: IDS[name], count, metadata: 0, has_stack_id: true, stack_id: stackId++, block_runtime_id: 0, extra: { has_nbt: false, can_place_on: [], can_destroy: [] } })
-let inv = Array(36).fill(EMPTY); let box = Array(27).fill(EMPTY)
+let inv = Array(36).fill(EMPTY); let box = Array(27).fill(EMPTY); let seedBox = Array(27).fill(EMPTY); let atSeeds = false // (atSeeds: the seed chest is the open one)
 const has = (arr, n) => arr.reduce((a, it) => a + (NAMES[it?.network_id] === n ? it.count : 0), 0)
 const send = () => m.client.emit('inventory_content', { window_id: 'inventory', input: inv })
 const give = (name, n) => {
@@ -20,7 +20,7 @@ const give = (name, n) => {
   send(); return true
 }
 // the field: farmland x 3..8, z 3..6 at y 63 (one cell of it bare dirt), the chest beside it
-const CHEST = { x: 0, y: 64, z: 4 }
+const CHEST = { x: 0, y: 64, z: 4 }; const SEEDS = { x: 0, y: 64, z: 7 }
 const F = { x1: 3, x2: 8, z1: 3, z2: 6 }
 const DIRT = '8,6'
 const START = { '3,3': ['wheat', 7], '4,3': ['wheat', 7], '5,3': ['wheat', 7], '3,4': ['carrots', 7], '4,4': ['wheat', 3], '5,4': ['wheat', 3], '6,3': ['wheat', 0] }
@@ -47,7 +47,8 @@ m.hooks.push((name, p) => {
   }
   if (name === 'inventory_transaction' && p.transaction.transaction_type === 'item_use' && p.transaction.transaction_data.action_type === 'click_block') {
     const t = p.transaction.transaction_data; const b = t.block_position
-    if (b.x === CHEST.x && b.y === CHEST.y && b.z === CHEST.z) { opens++; setTimeout(() => { m.client.emit('container_open', { window_id: 2, window_type: 'container', coordinates: { ...CHEST }, runtime_entity_id: -1n }); m.client.emit('inventory_content', { window_id: 2, input: box }) }, 30); return }
+    const c = [CHEST, SEEDS].find(c => b.x === c.x && b.y === c.y && b.z === c.z)
+    if (c) { opens++; atSeeds = c === SEEDS; setTimeout(() => { m.client.emit('container_open', { window_id: 2, window_type: 'container', coordinates: { ...c }, runtime_entity_id: -1n }); m.client.emit('inventory_content', { window_id: 2, input: atSeeds ? seedBox : box }) }, 30); return }
     const seed = NAMES[inv[t.hotbar_slot]?.network_id]; const crop = { wheat_seeds: 'wheat', carrot: 'carrots' }[seed]
     if (!crop) return
     if (t.face !== 1 || b.y !== 63) { onSide++; return }
@@ -57,7 +58,7 @@ m.hooks.push((name, p) => {
   }
   if (name === 'item_stack_request') {
     for (const r of p.requests) {
-      const a = r.actions[0]; const arr = s => (s.slot_type.container_id === 'container' ? box : inv)
+      const a = r.actions[0]; const arr = s => (s.slot_type.container_id === 'container' ? (atSeeds ? seedBox : box) : inv)
       const [src, dst] = [arr(a.source), arr(a.destination)]; const [i, j] = [a.source.slot, a.destination.slot]; const s = src[i]; const d = dst[j]
       const ok = ['place', 'swap'].includes(a.type_id) && !!s?.network_id
       if (ok && a.type_id === 'swap') { src[i] = d; dst[j] = s } else if (ok) {
@@ -79,7 +80,7 @@ const field = async name => (await api('/api/status')).fields[name]
   m.client.emit('item_registry', { itemstates: Object.entries(IDS).map(([name, id]) => ({ runtime_id: id, name: `minecraft:${name}`, component_based: false, version: 0, nbt: { type: 'compound', name: '', value: {} } })) })
   await m.sendTerrain(-1, -1, 1, 1, (x, z) => {
     const inside = x >= F.x1 && x <= F.x2 && z >= F.z1 && z <= F.z2; const c = crops.get(`${x},${z}`)
-    return [{ y: 63, name: !inside ? 'grass_block' : `${x},${z}` === DIRT ? 'dirt' : 'farmland' }, ...(c ? [{ y: 64, name: c[0], states: { growth: c[1] } }] : x === CHEST.x && z === CHEST.z ? [{ y: 64, name: 'chest' }] : [])]
+    return [{ y: 63, name: !inside ? 'grass_block' : `${x},${z}` === DIRT ? 'dirt' : 'farmland' }, ...(c ? [{ y: 64, name: c[0], states: { growth: c[1] } }] : x === CHEST.x && (z === CHEST.z || z === SEEDS.z) ? [{ y: 64, name: 'chest' }] : [])]
   })
   let r = await ask('!field add 밭 1 64 1 2 64 2')
   check('!field add before a world is known: refused', r.includes('월드에 들어간 뒤'), r)
@@ -150,6 +151,28 @@ const field = async name => (await api('/api/status')).fields[name]
     check('… room again: on', !!(await m.waitFor(() => cutAt.length > k, 10000)))
     box = Array(27).fill(EMPTY); global.__botFarm.R.chestAt = 0
     check('… and what was left over goes in', !!(await m.waitFor(() => has(box, 'wheat') >= 64, 20000)), `box wheat ${has(box, 'wheat')}`)
+  }
+  { // a chest for the seeds alone
+    r = await ask('!farm 앞 밭 밀 창고 씨앗 없는통'); check('!farm with a seed chest that isn\'t there: refused, the farm as it was', r.includes("'없는통' 상자가 없어요") && (await api('/api/status')).bot.works.farm.on, r)
+    await api('/api/chests', { action: 'save', name: '씨앗 통', pos: SEEDS }) // (a name with a space: only the web page takes one)
+    const no = n => it => (NAMES[it.network_id] === n ? EMPTY : it)
+    box = Array(27).fill(EMPTY); inv = inv.map(no('wheat_seeds')).map(no('wheat')); send(); give('wheat', 64); give('wheat_seeds', 64); inv[inv.findIndex(it => !it.network_id)] = item('wheat_seeds', 64); send()
+    r = await ask('!farm 앞 밭 밀 창고 씨앗 씨앗 통'); let w = (await api('/api/status')).bot.works.farm
+    check('!farm … 씨앗 <chest>: names with that word in them too', w.chest === '창고' && w.seedChest === '씨앗 통' && r.includes("씨앗은 '씨앗 통'"), `${r} ${JSON.stringify(w)}`)
+    await m.waitFor(() => has(box, 'wheat') === 64 && has(seedBox, 'wheat_seeds') >= 64, 25000); await m.wait(500)
+    check('the wheat into one chest, the seeds into the other', has(box, 'wheat') === 64 && has(box, 'wheat_seeds') === 0 && has(seedBox, 'wheat_seeds') >= 64 && has(seedBox, 'wheat') === 0, `box ${has(box, 'wheat')}/${has(box, 'wheat_seeds')}, seed box ${has(seedBox, 'wheat')}/${has(seedBox, 'wheat_seeds')}`)
+    // short: what the seed chest has, the rest out of the other one
+    inv = inv.map(no('wheat_seeds')); send(); seedBox = Array(27).fill(EMPTY); seedBox[0] = item('wheat_seeds', 2); box[20] = item('wheat_seeds', 40)
+    const n = m.chats().length; for (const x of [3, 4, 5, 6]) cell(x, 5, null)
+    global.__botFarm.R.chestAt = global.__botFarm.R.seedAt = 0
+    const ok = await m.waitFor(() => planted('wheat'), 30000)
+    check('short of seeds: out of the seed chest first, then the other', !!ok && has(seedBox, 'wheat_seeds') === 0 && has(box, 'wheat_seeds') < 40 && said(n, '모자라요') === 0, `seed box ${has(seedBox, 'wheat_seeds')}, box ${has(box, 'wheat_seeds')}, ${m.chats().slice(n).join(' | ')}`)
+    // the seed chest full: told, and the seeds still don't go into the other one
+    seedBox = Array(27).fill(null).map(() => item('dirt', 64)); const had = has(box, 'wheat_seeds'); inv = inv.map(no('wheat_seeds')); send()
+    for (let i = 0; i < 2; i++) { inv[inv.findIndex(it => !it.network_id)] = item('wheat_seeds', 64) } send(); give('wheat', 64); global.__botFarm.R.chestAt = 0
+    await m.waitFor(() => said(n, '꽉 찼어요') && has(box, 'wheat') >= 128, 30000)
+    check('the seed chest full: told, the harvest still put away, no seeds into the other chest', said(n, "씨앗 상자('씨앗 통')가 꽉 찼어요") === 1 && has(box, 'wheat') >= 128 && has(box, 'wheat_seeds') === had, `${m.chats().slice(n).join(' | ')} box ${has(box, 'wheat')}/${has(box, 'wheat_seeds')} was ${had}`)
+    r = JSON.stringify(await api('/api/chests', { action: 'rename', name: '씨앗 통', newName: '종자' })); w = (await api('/api/status')).bot.works.farm; check('the seed chest renamed: the farm follows', w.seedChest === '종자' && w.on, `${r} ${JSON.stringify(w)}`)
   }
   { // renamed, stopped, gone on with, deleted
     await ask('!field rename 앞 밭 새 밭'); r = await ask('!farm status'); check('field renamed: the farm follows', r.includes("'새 밭'") && r.includes('농사 중'), r)
