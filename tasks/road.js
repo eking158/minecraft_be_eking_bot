@@ -613,7 +613,7 @@ module.exports = function install (bot) {
       const name = this.cur = this.names[this.i++]
       const c = this.c = bot.data.chests[name]
       if (!c) { bot.log('warn', `[${workName()}] 상자 보급 실패: '${name}' 상자가 없어요`); return 'pause' }
-      const r = bot.travelDim(c.dim || 'overworld', null, { parent: this })
+      const r = bot.travelDim(c.dim || 'overworld', null, { parent: this, near: c })
       if (r === null) return 'travel'
       if (r !== 'ok') { bot.log('warn', `[${workName()}] 상자 보급 실패: ${r}`); return 'pause' }
       return 'walk'
@@ -730,7 +730,7 @@ module.exports = function install (bot) {
   // a trip to another dimension for the road, as a job on top of it (docs/statemachine-plan.md: the road hears
   // how it went in RoadJob.resume, like any job that starts another): kind 'toNether' | 'home' | 'toChest'
   function roadTrip (R, dim, kind, extra = {}) {
-    const r = bot.travelDim(dim, null, { parent: roadJob })
+    const r = bot.travelDim(dim, null, { parent: roadJob, near: extra.c })
     if (r !== null) return roadTripDone(R, kind, r, extra) // (nothing to do / no way: right away)
     roadJob.trip = { kind, R, ...extra }
   }
