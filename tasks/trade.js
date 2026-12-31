@@ -59,11 +59,13 @@ module.exports = function install (bot) {
   // sold a lot of late, the price is up with the demand: at most this many times the base price (user, 2026-12-31). It comes
   // down as the villager restocks, so we leave it for a later round
   const MAX_RISE = 2
+  const cheapest = {} // 'rotten_flesh>emerald' → the lowest price seen for it
   const tooDear = o => o.buyCountA > 0 && priceA(o) > o.buyCountA * MAX_RISE
   bot.client.on('update_trade', p => {
     const offers = readOffers(p.offers)
     const T = bot.state.trade = { ...(bot.state.trade || {}), windowId: p.window_id, windowType: p.window_type, villagerUid: String(p.villager_unique_id), tier: p.trade_tier, displayName: p.display_name, offers, at: Date.now() }
     bot.log('trade', `거래 창: ${p.display_name} (창 ${p.window_id}, 단계 ${p.trade_tier}, 거래 ${offers.length}개): ${offers.map(o => `${o.buyA?.name} ${priceA(o)}→${o.sell?.name} ${o.sell?.count} ${o.uses}/${o.maxUses} #${o.netId}${priceA(o) !== o.buyCountA ? ` (기본 ${o.buyCountA})` : ''}`).join(' | ')}`)
+    for (const o of offers) if (o.buyA && o.sell && !o.buyB?.name) { const k = `${o.buyA.name}>${o.sell.name}`; cheapest[k] = Math.min(cheapest[k] || Infinity, priceA(o), o.buyCountA || Infinity) }
     const f = T.onOpen; T.onOpen = null; f?.(T)
   })
   bot.client.on('container_close', p => { const T = bot.state.trade; if (T && T.windowId != null && String(p.window_id) === String(T.windowId)) { T.closedByServer = true } })
@@ -325,6 +327,8 @@ module.exports = function install (bot) {
   // offer in the deals until it's used up or we run out, close) → deposit (what we got into the dest chests) → done, with a report
   const payOf = D => D.give === 'gold_block' ? 'gold_ingot' : D.give // (null: whatever we hold — a plan's trade)
   const leftOf = (D, R) => D.count === 'max' ? Infinity : (D.give === 'gold_block' ? 9 : 1) * D.count - (R.paid.get(D) || 0)
+  // still enough of what D pays with for one more trade, at the lowest price seen for it (one we never saw: any at all will do)
+  const canPay = (D, R) => !D.give || Math.min(leftOf(D, R), count(payOf(D))) >= (cheapest[`${payOf(D)}>${D.get}`] || 1)
   const withProf = (D, prof) => D.prof === 'any' || D.prof === prof
   const asBlocks = () => Math.floor(count('gold_ingot') / 9)
   const held = g => count(g) + (g === 'gold_block' ? asBlocks() : 0)
@@ -431,6 +435,7 @@ module.exports = function install (bot) {
     walk () {
       const R = this.R; const c = areaCenter(this.O.area)
       if (!c) { this.why = `상점 장소 '${this.O.area}'가 저장돼 있지 않아요 (${bot.PREFIX}save ${this.O.area})`; return 'failed' }
+      if (!this.O.deals.some(D => canPay(D, R))) return this.ph.go('next') // (nothing to trade with: no walk there. next says so)
       if (bot.dist2d(bot.state.me.pos, c) <= 6 && Math.abs(bot.toFeet(bot.state.me.pos).y - c.y) < 4 && !bot.onLadder()) { if (bot.gotoTarget) { bot.gotoTarget = null; bot.state.nav = null } return this.ph.go('next') }
       if (bot.gotoTarget) return
       if (R.walks++ >= 3) return this.ph.go('next') // (as close as we got: look from here)
@@ -440,8 +445,8 @@ module.exports = function install (bot) {
     // the nearest villager we haven't done, of a profession we still have something to give
     next () {
       const R = this.R; const O = this.O; const c = areaCenter(O.area) || bot.toFeet(bot.state.me.pos); const s = O
-      const can = O.deals.filter(D => (!D.give || count(payOf(D))) && leftOf(D, R) > 0)
-      if (!can.length) return this.ph.go('deposit')
+      const can = O.deals.filter(D => canPay(D, R) && leftOf(D, R) > 0)
+      if (!can.length) { bot.log('trade', '거래할 물건이 다 떨어졌어요: 여기서 끝내요'); return this.ph.go('deposit') } // (live 2026-12-31: 9 flesh left, 30 more clerics opened for nothing)
       const me = bot.toFeet(bot.state.me.pos)
       let best = null; let abed = false
       for (const [id, mob] of bot.state.mobs) {

@@ -273,6 +273,18 @@ m.hooks.push((name, p) => {
       o.demand = 0; const down = await go(); check('… down again: traded', count('emerald') === 4 && !down.includes('2배'), down)
       v.offers.pop(); T.deals.pop()
     }
+    { // out of what we pay with: done there and then (live 2026-12-31: 9 flesh left, 30 more clerics opened for nothing)
+      const first = villagers.values().next().value; const o = first.offers[0]; o.demand = 0; o.uses = 0; const x = first.pos.x
+      const more = [1, 2].map(i => addVillager('cleric', x - 2 * i, 1.5, [{ a: 'rotten_flesh', n: 32, sell: 'emerald', k: 1, uses: 0, max: 16, netId: 720 + i }, { a: 'gold_ingot', n: 3, sell: 'emerald', k: 1, uses: 0, max: 12, netId: 730 + i }]))
+      const go = async (flesh, ingots = 0) => { inv = Array(36).fill(EMPTY); if (flesh) inv[0] = item('rotten_flesh', flesh); if (ingots) inv[1] = item('gold_ingot', ingots); send(); await m.wait(200); opened.length = 0; return run() }
+      let end = await go(41); check('9 flesh left, a trade takes 32: the other clerics not visited', opened.length === 1 && count('emerald') === 1 && count('rotten_flesh') === 9, `${end} / opened ${opened.length}`)
+      T.deals[0].count = 40; end = await go(64); T.deals[0].count = 'max'; check('… the same when only 8 are left of what it may give', opened.length === 1 && count('rotten_flesh') === 32, `${end} / opened ${opened.length}`)
+      T.deals.push({ prof: 'cleric', give: 'gold_block', get: 'emerald', count: 'max', from: [] }); end = await go(9, 4); T.deals.pop()
+      check('… another trade still has its goods: goes on, and ends when those are gone too', count('gold_ingot') === 1 && count('emerald') === 1 && opened.length <= 2, `${end} / opened ${opened.length} ingots ${count('gold_ingot')}`)
+      m.client.emit('move_player', { runtime_id: 1n, position: { x: x + 20, y: 65.62, z: 1.5 }, mode: 'teleport' }); await m.wait(200)
+      end = await go(9); check('… nothing to trade with from the start: not even walked to the shop', !!end && !opened.length && Math.abs(m.botState().me.pos.x - x - 20) < 1, `${end} / opened ${opened.length} at ${m.botState().me.pos.x.toFixed(1)}`)
+      for (const id of more) { m.client.emit('remove_entity', { entity_id_self: -BigInt(id) }); villagers.delete(id) }
+    }
     { // refused whatever the way: the flesh back where it was, no slot filled with half a stack
       const o = villagers.values().next().value.offers[0]; o.demand = 0; o.refuse = true
       inv = Array(36).fill(EMPTY); for (let i = 0; i < 34; i++) inv[i] = item('rotten_flesh', 64); send(); await m.wait(200); requests.length = 0
