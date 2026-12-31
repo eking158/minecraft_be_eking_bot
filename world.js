@@ -195,7 +195,7 @@ class World {
       if (!requestMode) return null
     }
     col.mapRev = 1
-    this.columns.set(`${p.x},${p.z}`, col)
+    this.columns.set(`${p.x},${p.z}`, col); col.at = Date.now()
     this.stats.columns = this.columns.size
     if (!requestMode) { this.stats.sections += count; return null }
     // ask for the sections: the whole height, or up to the highest non-empty one (+1 for safety) when given
@@ -206,7 +206,7 @@ class World {
     const top = highest != null && highest >= 0 ? Math.min(hi, Math.max(lo + highest + 1, highest + 1)) : hi
     const requests = []
     for (let y = lo; y < top; y++) requests.push({ x: 0, y, z: 0 }) // offsets from origin (field names are x/y/z)
-    this.stats.requested += requests.length
+    this.stats.requested += requests.length; col.waiting = requests.length
     return { dimension: { overworld: 0, nether: 1, end: 2 }[this.dimension] ?? 0, origin: { x: p.x, y: 0, z: p.z }, requests }
   }
 
@@ -217,8 +217,7 @@ class World {
       const cx = p.origin.x + e.dx; const cy = p.origin.y + e.dy; const cz = p.origin.z + e.dz
       const col = this.columns.get(`${cx},${cz}`)
       if (!col) continue // column unloaded meanwhile
-      if (e.result === 'success_all_air') continue // empty section reads as air
-      if (e.result !== 'success' || !e.payload) continue
+      if (e.result !== 'success' || !e.payload) { col.waiting--; continue } // ('success_all_air': reads as air)
       try {
         await col.networkDecodeSubChunkNoCache(cy, e.payload)
         this.stats.sections++
@@ -226,6 +225,7 @@ class World {
       } catch (err) {
         this.fail(`섹션 (${cx}, ${cy}, ${cz}) 해석 실패: ${err.message}`)
       }
+      col.waiting--
     }
   }
 
@@ -349,6 +349,22 @@ class World {
     }
     return results.sort((a, b) => a.distance - b.distance)
   }
+
+  // the cells of one chunk, from (x1, y1, z1) to (x2, y2, z2), whose block's name fits re; null if it isn't loaded. Only the sections
+  // that have such a block are gone through
+  cellsIn (cx, cz, re, { x1, y1, z1, x2, y2, z2 }) {
+    const col = this.columns.get(`${cx},${cz}`); if (!col) return null
+    const out = []; const x0 = cx * 16; const z0 = cz * 16
+    for (let i = 0; i < col.sections.length; i++) {
+      const sec = col.sections[i]; const y0 = (i - col.co) * 16; if (!sec || y0 > y2 || y0 + 15 < y1) continue
+      const want = new Set((sec.palette?.[0] || []).filter(e => e && re.test(e.name)).map(e => e.stateId)); if (!want.size) continue
+      for (let y = Math.max(y1, y0); y <= Math.min(y2, y0 + 15); y++) for (let x = Math.max(x1, x0); x <= Math.min(x2, x0 + 15); x++) for (let z = Math.max(z1, z0); z <= Math.min(z2, z0 + 15); z++) if (want.has(sec.getBlockStateId(0, x & 15, y & 15, z & 15))) out.push({ x, y, z })
+    }
+    return out
+  }
+
+  // the server has sent all the blocks of this chunk (or it has had half a minute to)
+  isWhole (cx, cz) { const col = this.columns.get(`${cx},${cz}`); return !!col && !(col.waiting > 0 && Date.now() - col.at < 30000) }
 
   // fast block-state lookup for the pathfinder: state id, or null if the chunk isn't loaded (layer 1 = water inside)
   stateIdAt (x, y, z, l = 0) {
