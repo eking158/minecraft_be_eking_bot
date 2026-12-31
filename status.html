@@ -570,6 +570,7 @@
         <span><img src="mc/item/apple.png" alt="">떨어진 아이템</span>
         <span><i style="background:#22d3ee;border-radius:0;height:3px"></i>걷는 경로</span>
         <span><b style="color:#ef4444;font-size:14px;margin-right:4px">✕</b>봇이 가는 곳 (걸어가는 목적지)</span>
+        <span><i style="background:rgba(251,146,60,.3);border:2px solid #fb923c;border-radius:0;width:8px;height:8px"></i>작업 범위 (파기·채우기·블록 교체·벌목, 끝나거나 지울 때까지)</span>
         <span><i style="background:#16a34a;border-radius:0"></i>지킬 자리</span>
         <span><i style="background:#a0522d;border-radius:0;outline:1px solid #fff"></i>상자</span>
         <span><i style="background:#a855f7;border-radius:0"></i>장소</span>
@@ -2743,8 +2744,19 @@ async function loadMeta () {
     mapInfo(); requestDraw()
   } catch {}
 }
+// the jobs' boxes for the 2D map, from the 3D's fast half (r=8: next to nothing else comes with them)
+async function loadAreas () {
+  const { world, dim } = MV; if (v3d.on || (v3dManaged() && !world)) return
+  try {
+    const res = await fetch(v3dManaged() ? `api/entities3d?world=${encodeURIComponent(world)}&dim=${dim}&r=8` : 'api/entities3d?r=8', { cache: 'no-store' }); if (!res.ok) return
+    const { areas } = await res.json()
+    if (world === MV.world && dim === MV.dim) { MV.areas = { world: v3dManaged() ? world : MV.meta?.current || world, dim, jobs: areas }; requestDraw() }
+  } catch {}
+}
+const areasHere = () => (MV.areas?.world === MV.world && MV.areas.dim === MV.dim ? v3dAreas(MV.areas.jobs, null) : [])
 async function loadMap () {
   if ((!$('mapOn').checked && !v3d.on) || document.hidden || !mapShown() || (!MAP_ONLY && noBotPage())) return
+  loadAreas()
   if (MAP_ONLY) return loadAll()
   // in view? (following: always) — else only where it is (a few blocks round it, nothing else)
   const v = viewBlocks(); const L = MV.live?.me
@@ -3130,6 +3142,12 @@ function drawMap () {
     entities(m)
     arrow(m.me.x, m.me.z, m.me.yaw, '#ffffff')
   }
+  // the areas being dug, filled or cut: under everything that moves (the one being chosen comes later, over it)
+  const areaRect = (x1, z1, x2, z2, line, fill) => {
+    const w = Math.max((x2 + 1 - x1) * ppb, 8 * dpr); const h = Math.max((z2 + 1 - z1) * ppb, 8 * dpr)
+    ctx.lineWidth = line * dpr; ctx.strokeStyle = '#fb923c'; ctx.fillStyle = `rgba(251,146,60,${fill})`; ctx.fillRect(X(x1), Z(z1), w, h); ctx.strokeRect(X(x1), Z(z1), w, h)
+  }
+  for (const [x1, , z1, x2, , z2] of areasHere()) areaRect(x1, z1, x2, z2, 2, 0.18)
   // the map tab: each bot's way (the path it's walking, cyan) and where it's going (a red X)
   if (MAP_ONLY && MV.others) {
     for (const b of MV.others.bots || []) {
@@ -3169,9 +3187,8 @@ function drawMap () {
   // 작업 범위: the start (a square), then the whole of it
   const G = digHere()
   if (G?.n) {
-    const { x1, z1, x2 = x1, z2 = z1 } = G.B; const [ax, bx, az, bz] = [Math.min(x1, x2), Math.max(x1, x2) + 1, Math.min(z1, z2), Math.max(z1, z2) + 1].map(Number)
-    ctx.lineWidth = 3 * dpr; ctx.strokeStyle = '#fb923c'; ctx.fillStyle = 'rgba(251,146,60,.3)'; const w = Math.max((bx - ax) * ppb, 8 * dpr); const h = Math.max((bz - az) * ppb, 8 * dpr)
-    ctx.fillRect(X(ax), Z(az), w, h); ctx.strokeRect(X(ax), Z(az), w, h)
+    const { x1, z1, x2 = x1, z2 = z1 } = G.B
+    areaRect(Math.min(x1, x2), Math.min(z1, z2), Math.max(x1, x2), Math.max(z1, z2), 3, 0.3)
   }
   // 4. the other bots: what's round them (the manager asked them — only those in view), and where they are
   const others = MV.others && MV.others.world === MV.world && MV.others.dim === MV.dim ? MV.others : null
@@ -4116,8 +4133,8 @@ function v3dMarkBlock (kind) {
 }
 // the boxes of !dig, !fill, !replace and !chop: every bot's jobs in this dimension, and the one being chosen on the 2D map
 // once its heights are in. The same box once → [[x1, y1, z1, x2, y2, z2] (lowest and highest cells) …]
-function v3dAreas () {
-  const G = digHere(); const all = (v3d.live?.areas || []).filter(a => v3dDim(a.dim) === MV.dim)
+function v3dAreas (jobs = v3d.live?.areas, G = digHere()) {
+  const all = (jobs || []).filter(a => v3dDim(a.dim) === MV.dim)
   if (G?.n === 2) all.push(G.B)
   const boxes = all.map(a => [a.x1, a.y1, a.z1, a.x2, a.y2, a.z2]).filter(p => p.every(v => v != null && v !== '' && Number.isFinite(Number(v)))).map(p => p.map(Number))
     .map(p => [0, 1, 2, 3, 4, 5].map(i => Math[i < 3 ? 'min' : 'max'](p[i % 3], p[i % 3 + 3])))

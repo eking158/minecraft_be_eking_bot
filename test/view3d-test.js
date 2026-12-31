@@ -346,7 +346,7 @@ const blocks = d => {
     // the page: the jobs' boxes and the one being chosen on the 2D map, each box once, only this dimension's
     const html = fs.readFileSync(path.join(__dirname, '..', 'status.html'), 'utf8')
     const v3d = {}; const MV = { world: 'w', dim: 'overworld', dig: null }
-    const boxes = new Function('v3d', 'MV', `${html.match(/const digHere = .*/)[0]}\n${html.match(/const v3dDim = .*/)[0]}\n${html.match(/function v3dAreas \(\) \{[\s\S]*?\n\}/)[0]}; return v3dAreas`)(v3d, MV)
+    const boxes = new Function('v3d', 'MV', `${html.match(/const digHere = .*/)[0]}\n${html.match(/const v3dDim = .*/)[0]}\n${html.match(/function v3dAreas \([\s\S]*?\n\}/)[0]}; return v3dAreas`)(v3d, MV)
     const job = { dim: 'overworld', x1: 1, y1: 60, z1: 1, x2: 4, y2: 63, z2: 9 }
     v3d.live = {}; check('page: a bot not restarted yet sends none', boxes().length === 0)
     v3d.live = { areas: [job, job, { ...job, dim: 'nether' }] }
@@ -355,6 +355,18 @@ const blocks = d => {
     check('… being chosen, a height still missing: not yet', boxes().length === 1)
     MV.dig.B.y2 = '65'
     check('… being chosen: whichever way round it was clicked', JSON.stringify(boxes()[1]) === '[10,65,0,20,70,5]', JSON.stringify(boxes()))
+    { // the 2D map: the same boxes, asked for as the 3D does (nothing to choose there: MV.dig aside)
+      const load = html.match(/async function loadAreas \(\) \{[\s\S]*?\n\}/)?.[0]; const asked2 = []; let answer = { areas: [job, job, { ...job, dim: 'nether' }] }; let ok = true
+      const make = managed => new Function('v3d', 'MV', 'v3dManaged', 'fetch', 'requestDraw', `${html.match(/const digHere = .*/)[0]}\n${html.match(/const v3dDim = .*/)[0]}\n${html.match(/function v3dAreas \([\s\S]*?\n\}/)[0]}\n${load}\n${html.match(/const areasHere = .*/)?.[0]}; return { loadAreas, areasHere }`)(v3d, MV, () => managed, async url => { asked2.push(url); return { ok, json: async () => answer } }, () => {})
+      const tab = make(true); v3d.on = false; await tab.loadAreas()
+      check('2D map: the jobs\' boxes, each once, only this dimension\'s', JSON.stringify(tab.areasHere()) === '[[1,60,1,4,63,9]]' && /world=w&dim=overworld/.test(asked2[0]), `${asked2} ${JSON.stringify(tab.areasHere())}`)
+      ok = false; await tab.loadAreas(); check('… no answer once: still shown', tab.areasHere().length === 1); ok = true
+      MV.dim = 'nether'; check('… another dimension chosen: not the old one\'s', tab.areasHere().length === 0); MV.dim = 'overworld'
+      answer = { areas: [] }; await tab.loadAreas(); check('… cancelled or finished: gone', tab.areasHere().length === 0)
+      answer = { areas: [job] }; const own = make(false); MV.meta = { current: 'w' }; await own.loadAreas(); const here = own.areasHere().length; MV.meta = { current: 'other' }; await own.loadAreas()
+      check('… a bot\'s own page: its jobs, not on another world\'s map', here === 1 && own.areasHere().length === 0, `${here}`)
+      delete MV.meta
+    }
     // the two spots clicked → lowest and highest x, z, and the heights of the ground in between from the world map
     const asked = []; const ground = (x, z) => (x === -3 && z === 4 ? 90 : x === 2 && z === 0 ? 61 : x === 9 && z === 0 ? 50 : x === 1 && z === 1 ? null : 70)
     const fetchMap = async url => {
