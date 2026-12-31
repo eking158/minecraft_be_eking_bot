@@ -11,9 +11,12 @@ module.exports = function install (bot) {
   bot.state.portalTrip = null // { want, entry, cell, phase: 'walk' | 'in' | 'out', since, tries, done }
   bot.state.stepIn = null // { to: {x, y, z}, since, done }: walk ourselves onto the middle of one cell next to us
   const otherDim = d => (d === 'nether' ? 'overworld' : 'nether')
+  // `near`: where we're going on the other side ({ x, z }), when we know. A portal is then as far as the way to it and on
+  // from where it comes out (8 blocks there are 1 in the nether). Live: the nearest one, and 1300 blocks to the chests
+  const beyond = (p, near) => { if (!near) return 0; const k = bot.state.world.dimension === 'nether' ? 8 : 1 / 8; return Math.hypot(p.x * k - near.x, p.z * k - near.z) }
   // portal cells we could step into (the bottom ones: something else below) with a cell in front to stand on: level
   // with it, or one lower (live, 2026-12-22: Main Base's frame sits a block above the floor; stepInTick jumps up)
-  function portalEntries (radius = 48, around = bot.toFeet(bot.state.me.pos)) {
+  function portalEntries (near = null, radius = 48, around = bot.toFeet(bot.state.me.pos)) {
     const pf = bot.state.pf = bot.state.pf || Object.assign(new Pathfinder(bot.state.world), { breakLeaves: true })
     const out = []
     for (const b of bot.state.world.find(['portal'], around, radius, 400)) {
@@ -29,20 +32,21 @@ module.exports = function install (bot) {
         }
       }
     }
-    return out.sort((a, b) => a.d - b.d)
+    for (const e of out) e.way = e.d + beyond(e.cell, near)
+    return out.sort((a, b) => a.way - b.way)
   }
   // a job's end for a callback outside the Brain's stack (a command's reply, the road running alongside):
   // done('ok' | why); not when it was cancelled (!stop / a new order says so itself)
   const doneOnEnd = done => done ? ({ result, why }) => { if (result !== 'cancelled') done(result === 'done' ? 'ok' : why || '실패했어요') } : null
-  // go to dimension `want` through the nearest portal (within 48 blocks). On top of `parent` (which hears how it
+  // go to dimension `want` through the nearest portal (within 48 blocks; `near`: see beyond). On top of `parent` (which hears how it
   // went in resume()), or with done('ok' | why) when it ends. Returns the outcome when there's nothing to do or it
   // can't start ('ok' / why, also passed to done), else null (started)
-  function startPortalTrip (want, done = null, { task = false, parent = null } = {}) {
+  function startPortalTrip (want, done = null, { task = false, parent = null, near = null } = {}) {
     const now = r => { if (done) done(r); return r }
     if (!bot.state.me.pos) return now('아직 위치를 몰라요')
     if (bot.state.world.dimension === want && !bot.state.dimChange) return now('ok')
     if (!task) bot.cancelTasks()
-    const list = portalEntries()
+    const list = portalEntries(near)
     if (!list.length) return now('근처(48블록)에 들어갈 수 있는 지옥문이 없어요')
     const t = bot.state.portalTrip = { want, ...list[0], phase: 'walk', since: Date.now(), startedAt: Date.now(), tries: 0 }
     bot.log('move', `지옥문으로 가요: (${list[0].cell.x}, ${list[0].cell.y}, ${list[0].cell.z}) → ${bot.DIM_KO[want]}`)
@@ -223,16 +227,20 @@ module.exports = function install (bot) {
   // go to another dimension: through a portal within 48 blocks, else walk to the nearest one we've used first.
   // A job (docs/statemachine-plan.md, step 6): on top of `parent` (it hears how it went in resume()), or done('ok' |
   // why) when it ends. Returns the outcome right away when there's nothing to do or no way ('ok' / why, also passed to
-  // done), else null (on its way)
+  // done), else null (on its way). `near`: where we're going there, for the portal that comes out closest to it
   // (the ones we've been through, and the ones saved as places: !portal save)
   const savedPortals = () => Object.values(bot.data.bookmarks || {}).filter(p => p?.portal && Number.isFinite(p.x)).map(p => ({ dim: bot.placeDim(p), x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) }))
-  const knownPortal = () => [...portalsHere(), ...savedPortals()].filter(p => p.dim === bot.state.world.dimension).sort((a, b) => bot.dist3d(a, bot.toFeet(bot.state.me.pos)) - bot.dist3d(b, bot.toFeet(bot.state.me.pos)))[0]
-  function travelDim (dim, done = null, { parent = null } = {}) {
+  const knownPortal = (near = null, gone = []) => {
+    const me = bot.toFeet(bot.state.me.pos)
+    return [...portalsHere(), ...savedPortals()].filter(p => p.dim === bot.state.world.dimension && !gone.some(g => bot.dist3d(g, p) < 6))
+      .map(p => ({ ...p, way: bot.dist3d(p, me) + beyond(p, near) })).sort((a, b) => a.way - b.way)[0]
+  }
+  function travelDim (dim, done = null, { parent = null, near = null } = {}) {
     const now = r => { if (done) done(r); return r }
     if (bot.state.world.dimension === dim && !bot.state.dimChange) return now('ok')
     if (!bot.state.me.pos) return now('아직 위치를 몰라요')
     if (!bot.state.dimChange && !portalEntries().length && !knownPortal()) return now(`${bot.DIM_KO[bot.state.world.dimension]}에서 지옥문 위치를 몰라요`)
-    const job = new TravelJob(dim)
+    const job = new TravelJob(dim, near)
     bot.brain.start(job, { parent: bot.brain.canParent(parent) ? parent : null, onEnd: doneOnEnd(done) })
     job.begin()
     return null
@@ -240,26 +248,40 @@ module.exports = function install (bot) {
   const cellOf = p => ({ x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) })
   // walk (to a portal we've used, when none is close) → the portal trip on top → done
   class TravelJob extends Job {
-    constructor (dim) {
+    constructor (dim, near = null) {
       super('다른 차원으로 가기', { everyTicks: 10, offset: 8 })
+      this.near = near; this.gone = [] // (portals we wanted for `near` and couldn't take)
       this.dim = dim; this.order = 1.8; this.phase = 'start'; this.result = null; this.why = null; this.checks = 0
+    }
+
+    wanted () { return knownPortal(this.near, this.gone) }
+    // one to step into from here, unless walking on to one we know is a shorter way to `near`
+    entry () { const e = portalEntries(this.near)[0]; const k = this.near && this.wanted(); return e && !(k && k.way + 48 < e.way) ? e : null }
+    // the portal chosen for `near` didn't work out: once more with the nearest one. false: that was it already
+    anyPortal () {
+      if (!this.near || !this.known) return false
+      this.gone.push(this.known); this.near = null; this.trailed = false; this.digs = 0
+      if (!portalEntries().length && !this.wanted()) return false
+      bot.log('move', `지옥문 (${this.known.x}, ${this.known.y}, ${this.known.z}) 으로는 못 가서 가까운 지옥문으로 가요`)
+      this.begin(); return true
     }
 
     begin (afterWalk = false) {
       if (this.result) return
       if (bot.state.dimChange) { this.phase = 'loading'; return } // still loading in: tick tries again
       if (bot.state.world.dimension === this.dim) return this.end('done')
-      if (!this.trailed && this.mining() && knownPortal() && bot.trailRoute(cellOf(knownPortal()))) { this.trailed = true; if (this.digBack()) return }
-      if (portalEntries().length) {
+      if (!this.trailed && this.mining() && this.wanted() && bot.trailRoute(cellOf(this.wanted()))) { this.trailed = true; if (this.digBack()) return }
+      if (afterWalk ? portalEntries().length : this.entry()) {
         this.phase = 'portal'
-        const r = startPortalTrip(this.dim, null, { task: true, parent: this })
+        const r = startPortalTrip(this.dim, null, { task: true, parent: this, near: this.near })
         if (r) this.end(r === 'ok' ? 'done' : 'failed', r === 'ok' ? null : r)
         return
       }
       // walked all the way to the one we used and still no portal to step into there (broken, or never loaded): don't
       // walk to the same spot again (it did, forever)
+      if (afterWalk && this.anyPortal()) return
       if (afterWalk) return this.end('failed', `지옥문이 있던 자리 (${this.known.x}, ${this.known.y}, ${this.known.z}) 근처에 들어갈 지옥문이 없어요`)
-      const known = knownPortal()
+      const known = this.wanted()
       if (!known) return this.end('failed', `${bot.DIM_KO[bot.state.world.dimension]}에서 지옥문 위치를 몰라요`)
       this.phase = 'walk'; this.known = known
       bot.startGoto({ x: known.x + 0.5, y: known.y, z: known.z + 0.5 }, {
@@ -270,7 +292,7 @@ module.exports = function install (bot) {
         onDone: r => {
           if (!bot.brain.isRunning(this) || this.phase !== 'walk') return
           if (r === 'arrived' || bot.dist3d(known, bot.toFeet(bot.state.me.pos)) < 30) return this.begin(true) // (a portal within 48 now)
-          if (this.digBack()) return
+          if (this.digBack() || this.anyPortal()) return
           this.end('failed', `지옥문까지 못 갔어요 (${r})`)
         }
       })
@@ -280,7 +302,7 @@ module.exports = function install (bot) {
     // come down by). Only what the mine may break. false: not mining
     mining () { const D = bot.workData(); return !!(D?.kind && D.active && bot.state.road && bot.workDim() === 'nether' && bot.state.world.dimension === 'nether') }
     digBack () {
-      const known = knownPortal()
+      const known = this.wanted()
       if (!known || !this.mining() || (this.digs = (this.digs || 0) + 1) > 2) return false
       this.phase = 'dig'; this.known = known
       const on = () => bot.brain.isRunning(this) && this.phase === 'dig'
@@ -294,7 +316,7 @@ module.exports = function install (bot) {
       if (this.phase === 'loading' && !bot.state.dimChange) this.begin()
       // walking to a portal we've used: one we can step into came within 48 blocks on the way (live, bot_test
       // 2026-12-12: the one picked at the start was 20 blocks up and the walk stalled 5 blocks from another) → take it
-      if (this.phase === 'walk' && ++this.checks % 4 === 0 && portalEntries().length) {
+      if (this.phase === 'walk' && ++this.checks % 4 === 0 && this.entry()) {
         bot.log('move', '가는 길에 들어갈 수 있는 지옥문이 보여서 그쪽으로 가요')
         bot.gotoTarget = null; bot.state.nav = null
         this.begin()
