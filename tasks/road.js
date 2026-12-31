@@ -899,7 +899,9 @@ module.exports = function install (bot) {
     }
     if (R.retreat) {
       if ((hp ?? 20) >= 14 || now - R.retreat.since > 90000) { bot.log('info', `[${workName()}] 회복했어요 (체력 ${Math.round(hp ?? 0)}). 작업으로 돌아가요`); R.retreat = null } else {
-        if (!R.busy && !bot.state.eat && (bot.state.me.hunger ?? 20) < 20) bot.startEat('auto')
+        // (R.busy says nothing here: what we dropped to rest never says it's done. Live, 2027-01-01: at 1.7 health it stood beside 10 golden carrots)
+        const backing = R.why === 'retreat' && (bot.gotoTarget || bot.state.nav || bot.state.stepIn || bot.state.dig)
+        if (!backing && !bot.state.eat && (bot.state.me.hunger ?? 20) < 20) bot.startEat('auto')
         return
       }
     }

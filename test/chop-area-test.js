@@ -182,6 +182,14 @@ async function ledge () {
   supply[0] = item('iron_pickaxe', 1); supply[1] = item('iron_axe', 1); supply[2] = item('cobblestone', 64)
   await ask('!chop stop', ['멈췄어요']); await ask('!chop', ['이어서']) // (else it looks into the chest again only a minute later)
   await m.waitFor(() => broken.length >= 4, 60000)
+  { // hurt with a log half cut: the cut is dropped and never says it's done, but it eats all the same (live 2027-01-01: at 1.7 health beside 10 golden carrots)
+    const hunger = v => m.client.emit('update_attributes', { runtime_entity_id: 1n, attributes: [{ name: 'minecraft:player.hunger', min: 0, max: 20, current: v, default: 20, modifiers: [] }], tick: 0n })
+    const st = m.botState(); const from = m.logs.length; const d0 = st.dig; const cut = await m.waitFor(() => st.dig && st.dig !== d0 && st.road?.why === 'dig', 20000) // (one just begun)
+    hunger(16); m.client.emit('set_health', { health: 7 }) // (16: more than it eats at by itself)
+    const ate = await m.waitFor(() => m.logs.slice(from).some(l => l.includes('먹기 시작 (자동')), 6000)
+    check('hurt with a log half cut: it eats while it rests', !!cut && m.logs.slice(from).some(l => l.includes('회복할게요')) && !!ate, `${!!cut} ${st.road?.why} ${m.logs.slice(from).filter(l => !/\[inv\]/.test(l)).map(l => l.slice(24)).join(' / ')}`)
+    const k = broken.length; hunger(20); m.client.emit('set_health', { health: 20 }); check('… and goes on cutting', !!await m.waitFor(() => broken.length > k, 30000), tail())
+  }
   { // some other tool nearly broken: no reason to stop cutting
     const i = inv.findIndex(it => nameOf(it) === 'iron_pickaxe'); const k = broken.length
     inv[i] = { ...inv[i], extra: { has_nbt: true, nbt: { version: 1, nbt: { type: 'compound', name: '', value: { Damage: { type: 'int', value: 245 } } } }, can_place_on: [], can_destroy: [] } }; send()
