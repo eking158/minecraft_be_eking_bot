@@ -14,7 +14,7 @@ const { title: xboxTitle } = require('bedrock-protocol/src/client/xboxSession')
 const { XboxClient } = require('prismarine-xbox-services')
 const { World, isAirLike } = require('./world')
 const zlib = require('zlib')
-const { voxelSections, beacons } = require('./voxels') // (the web page's 3D view)
+const { voxelSections, beacons, stateName } = require('./voxels') // (the web page's 3D view)
 const RoadMap = require('./worldmap') // (the nether road's blocks: a setting; the page's live map shows the road too)
 const { ROAD_Y } = RoadMap
 const { Brain, Tracked, Job, Phases } = require('./brain')
@@ -2152,7 +2152,7 @@ async function start () {
         for (const k of ['baby', 'tamed', 'leashed', 'saddled', 'chested', 'inlove', 'sitting', 'no_ai']) if (m.value[k] !== undefined) mob[k] = !!m.value[k]
       }
       if (m.key === 'nametag') { mob.nametag = String(m.value || '').replace(/§./g, '').trim(); mob.named = !!String(m.value || '').trim() }
-      if (m.key === 'variant') mob.variant = Number(m.value) // (a villager's profession)
+      if (m.key === 'variant') mob.variant = Number(m.value) // (a villager's profession, a falling block's block)
       if (m.key === 'mark_variant') mob.markVariant = Number(m.value)
       if (m.key === 'color') mob.color = Number(m.value) // (a sheep's wool)
       if (m.key === 'lead_holder_eid') mob.leadHolder = String(m.value) // (the unique id of who holds its lead; -1: nobody)
@@ -2979,7 +2979,7 @@ async function start () {
       const extra = m => shortName(m.type) === 'zombie_villager_v2' ? { variant: VARIANT_OF.villager_v2[m.variant], biome: VILLAGER_BIOMES[m.markVariant] } : /slime|magma_cube/.test(m.type) && m.width ? { size: m.width } : {}
       const near3 = [...state.mobs.values()].filter(m => near(m.pos))
       const mobs = near3.filter(m => !NOT_A_MOB.test(shortName(m.type))).map(m => ({ ...mobView(m), ...extra(m), ...at(m.pos), yaw: m.yaw || 0, ...(m.baby ? { baby: true } : {}) }))
-      const things = near3.filter(m => NOT_A_MOB.test(shortName(m.type))).slice(0, 200).map(m => ({ u: m.uid, type: shortName(m.type), ...at(m.pos), yaw: m.yaw || 0 }))
+      const things = near3.filter(m => NOT_A_MOB.test(shortName(m.type))).slice(0, 200).map(m => ({ u: m.uid, type: shortName(m.type), ...at(m.pos), yaw: m.yaw || 0, ...(/falling_block/.test(m.type) ? { block: stateName(state.world, m.variant) } : {}) }))
       // what we wear and hold (item names), how we hold our head and arms
       const armor = state.windows?.armor || []
       const gear = Object.fromEntries(Object.entries({ head: armor[0], chest: armor[1], legs: armor[2], feet: armor[3], hand: state.inventory[state.selectedSlot ?? 0], off: state.windows?.offhand?.[0] }).filter(([, it]) => it).map(([k, it]) => [k, it.name]))

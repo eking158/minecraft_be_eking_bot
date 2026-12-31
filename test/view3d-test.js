@@ -46,7 +46,13 @@ const blocks = d => {
     // a weeping vine hanging three long, a vine under a ceiling, redstone climbing a step
     ...(x === -12 && z === 5 ? [{ y: 66, name: 'weeping_vines' }, { y: 67, name: 'weeping_vines' }, { y: 68, name: 'weeping_vines' }, { y: 69, name: 'netherrack' }] : []),
     ...(x === -12 && z === 8 ? [{ y: 66, name: 'vine' }, { y: 67, name: 'stone' }] : []),
-    ...(x === -12 && z === 10 ? [{ y: 64, name: 'redstone_wire' }] : []),
+    ...(x === -12 && z === 10 ? [{ y: 64, name: 'redstone_wire', states: { redstone_signal: 11 } }] : []),
+    // pistons: one out to the side, one out upwards, one in, one with another's arm before it
+    ...(x === -14 && z === 12 ? [{ y: 64, name: 'piston', states: { facing_direction: 4 } }] : []),
+    ...(x === -13 && z === 12 ? [{ y: 64, name: 'piston_arm_collision', states: { facing_direction: 4 } }] : []),
+    ...(x === -14 && z === 14 ? [{ y: 64, name: 'sticky_piston', states: { facing_direction: 1 } }, { y: 65, name: 'sticky_piston_arm_collision', states: { facing_direction: 1 } }] : []),
+    ...(x === -12 && z === 14 ? [{ y: 64, name: 'piston', states: { facing_direction: 1 } }] : []),
+    ...(x === -12 && z === 12 ? [{ y: 64, name: 'piston', states: { facing_direction: 5 } }] : []),
     ...(x === -11 && z === 10 ? [{ y: 64, name: 'stone' }, { y: 65, name: 'redstone_wire' }] : [])
   ])
   m.client.emit('add_entity', { runtime_id: 902n, unique_id: -902n, entity_type: 'minecraft:cow', position: { x: -2.5, y: 64, z: 4.5 }, yaw: 90, metadata: [] })
@@ -67,6 +73,8 @@ const blocks = d => {
   m.client.emit('add_entity', { runtime_id: 911n, unique_id: -911n, entity_type: 'minecraft:cow', position: { x: -5.5, y: 64, z: -5.5 }, metadata: [{ key: 'lead_holder_eid', type: 'long', value: -910n }] })
   m.client.emit('add_entity', { runtime_id: 912n, unique_id: -912n, entity_type: 'minecraft:cow', position: { x: -3.5, y: 64, z: -5.5 }, metadata: [{ key: 'lead_holder_eid', type: 'long', value: -1n }] })
   m.client.emit('add_entity', { runtime_id: 903n, unique_id: -903n, entity_type: 'minecraft:arrow', position: { x: 1.5, y: 65, z: 1.5 }, metadata: [] })
+  const w3 = m.botState().world; const gravel = w3.stateToRuntime[w3.registry.blocksByName.gravel.defaultState]
+  m.client.emit('add_entity', { runtime_id: 906n, unique_id: -906n, entity_type: 'minecraft:falling_block', position: { x: 1.5, y: 66, z: 3.5 }, metadata: [{ key: 'variant', value: gravel }] })
   m.client.emit('add_player', { runtime_id: 990n, username: 'Steve', position: { x: 2.5, y: 65.62, z: 2.5 } })
   m.client.emit('item_registry', { itemstates: [{ runtime_id: 500, name: 'minecraft:oak_boat', component_based: false, version: 0, nbt: { type: 'compound', name: '', value: {} } }] })
   m.client.emit('add_item_entity', { entity_id_self: -400n, runtime_entity_id: 400n, item: { network_id: 500, count: 1, metadata: 0, has_stack_id: true, stack_id: 7, block_runtime_id: 0, extra: { has_nbt: false, can_place_on: [], can_destroy: [] } }, position: { x: 3.5, y: 64.25, z: -2.5 }, velocity: { x: 0, y: 0, z: 0 }, metadata: [], is_from_fishing: false })
@@ -98,6 +106,7 @@ const blocks = d => {
   check('… short grass is drawn, and the grass under it too', b.get('2,64,2') === 'short_grass' && b.get('2,63,2') === 'grass_block', `${b.get('2,64,2')} ${b.get('2,63,2')}`)
   check('… Java states: a fence joins the one beside it, the stairs face a way', /east=false/.test(b.state.get('-8,64,-8')) && /west=true/.test(b.state.get('-8,64,-8')) && /east=true/.test(b.state.get('-9,64,-8')) && /^oak_stairs\[.*facing=.*shape=straight/.test(b.state.get('-8,64,8')), [b.state.get('-8,64,-8'), b.state.get('-9,64,-8'), b.state.get('-8,64,8')].join(' · '))
   check('… the cow faces its way, the arrow is among the things', d.mobs.find(x => x.type === 'cow')?.yaw === 90 && d.things.some(t => t.type === 'arrow' && t.y === 65) && !d.mobs.some(x => x.type === 'arrow'), JSON.stringify({ mobs: d.mobs.map(x => [x.type, x.yaw]), things: d.things }))
+  check('… a falling block says which block it is', d.things.find(t => t.type === 'falling_block')?.block === 'gravel', JSON.stringify(d.things))
   check('… the stone over air at the bottom shows (like a cave roof)', b.get('0,58,0') === 'stone', b.get('0,58,0'))
   check('… small: only the surface (well under the box)', b.size < 32 * 32 * 6, `${b.size} blocks`)
   check('… us, the cow and Steve with their feet heights', d.me.y === 64 && d.mobs.some(x => x.type === 'cow' && x.y === 64) && d.players.some(p => p.name === 'Steve' && p.y === 64), JSON.stringify({ me: d.me.y, mobs: d.mobs.map(x => [x.type, x.y]), players: d.players }))
@@ -114,6 +123,8 @@ const blocks = d => {
   check('… a chorus plant: down to the end stone, up the trunk, out to both branches and up to their flowers',
     on('-10,65,2') === 'down up' && on('-10,66,2') === 'down east up west' && on('-11,66,2') === 'east up' && on('-9,66,2') === 'up west', ['-10,65,2', '-10,66,2', '-11,66,2', '-9,66,2'].map(on).join(' | '))
   check('… weeping vines: the tip at the bottom, stalk above; a vine under a block lies on it', /^weeping_vines(\[|$)/.test(st('-12,66,5')) && st('-12,67,5') === 'weeping_vines_plant' && on('-12,66,8') === 'up', [st('-12,66,5'), st('-12,67,5'), st('-12,66,8')].join(' · '))
+  check('… redstone says how strong its signal is', /power=11/.test(st('-12,64,10')) && /power=0/.test(st('-11,65,10')), `${st('-12,64,10')} · ${st('-11,65,10')}`)
+  check('… a piston is out when its own arm is before it', ['-14,64,12', '-14,64,14', '-12,64,14', '-12,64,12'].map(k => /extended=(\w+)/.exec(st(k))?.[1]).join() === 'true,true,false,false', ['-14,64,12', '-14,64,14', '-12,64,14', '-12,64,12'].map(st).join(' · '))
   check('… redstone climbs to the wire on the block beside it', /east=up/.test(st('-12,64,10')) && /west=side/.test(st('-11,65,10')), `${st('-12,64,10')} · ${st('-11,65,10')}`)
   check('lead: the tied cow to its knot (the let-off one not)', d.leads.length === 1 && d.leads[0].u === '-911' && d.leads[0].p[0] === -5.5 && d.leads[0].p[3] === -7.5 && Math.abs(d.leads[0].p[4] - 64.775) < 0.01, JSON.stringify(d.leads))
   const beam = d.beacons.find(x => x.x === 3)
@@ -239,6 +250,11 @@ const blocks = d => {
     const mobs = ['leash_knot', 'tnt', 'squid', 'zombie', 'cow', 'sheep', 'pig', 'player', 'creeper', 'skeleton', 'spider', 'villager_v2', 'horse', 'wolf', 'cat', 'chicken', 'enderman', 'iron_golem', 'wither', 'minecart', 'boat', 'armor_stand', 'arrow']
     const none = mobs.filter(t => { const e = M.entityModel(t); return !e || !e.quads.every(x => fs.existsSync(fileOf(x.t))) })
     check('entity models: common mobs and things have the game\'s model and texture', none.length === 0, none.join(' ') || `${mobs.length} kinds`)
+    // (what has no model is in the page's V3D_SPRITES, and its picture is served; otherwise it is a yellow box)
+    const sprites = [...fs.readFileSync(path.join(__dirname, '..', 'status.html'), 'utf8').match(/const V3D_SPRITES = \{([\s\S]*?)\n\}/)[1].matchAll(/(\w+): \['([^']+)'/g)]
+    const bare = ['xp_orb', 'fireball', 'small_fireball', 'dragon_fireball', 'snowball', 'egg', 'ender_pearl', 'splash_potion', 'thrown_trident', 'fireworks_rocket', 'fishing_hook', 'wind_charge_projectile'].filter(t => !M.entityModel(t) && !sprites.some(([, n]) => n === t))
+    const lost = []; for (const [, n, file] of sprites) if ((await get1(`mc/bedrock/textures/${file}.png`)).status !== 200) lost.push(n)
+    check('… what has no model has a picture, and it is served', sprites.length === 4 && !bare.length && !lost.length, `${sprites.map(x => x[1])} / ${bare} / ${lost}`)
     const size = t => { const q = M.entityModel(t).quads; const ys = q.flatMap(x => [x.p[1], x.p[4], x.p[7], x.p[10]]); return [Math.min(...ys), Math.max(...ys)] }
     check('… standing on the ground at their size: a zombie 2 high, a sheep\'s legs down, a cart not floating', size('zombie')[0] === 0 && size('zombie')[1] === 2 && size('sheep')[0] === 0 && size('minecart')[0] === 0, JSON.stringify([size('zombie'), size('sheep'), size('minecart')]))
     check('… a kind picks its texture, a baby is smaller', /siamese/.test(M.entityModel('cat', 'siamese').quads[0].t) && Math.max(...M.entityModel('zombie', '', true).quads.flatMap(x => [x.p[1], x.p[4]])) < 1.6, M.entityModel('cat', 'siamese').quads[0].t)

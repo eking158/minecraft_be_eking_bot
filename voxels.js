@@ -86,6 +86,11 @@ function joined (w, b, x, y, z) {
     const next = at(w, x, y + GROWS[vine[1]], z)
     return done(props, next?.name.replace(/_plant$/, '') === vine[1] ? `${vine[1]}_plant` : vine[1])
   }
+  if (/^(sticky_)?piston$/.test(name)) { // (its own state doesn't say it is out: the arm in front of it does)
+    const [dx, dy, dz] = { up: [0, 1, 0], down: [0, -1, 0] }[props.facing] || [SIDES[props.facing][0], 0, SIDES[props.facing][1]]
+    const arm = at(w, x + dx, y + dy, z + dz)
+    return arm?.name === 'piston_head' && arm.props.facing === props.facing ? done({ ...props, extended: 'true' }) : b
+  }
   if (name === 'scaffolding') return done({ ...props, bottom: String(Number(props.distance) > 0 && !at(w, x, y - 1, z)?.full) })
   if (name === 'chorus_plant') {
     const p = {}
@@ -310,4 +315,7 @@ function beacons (w) {
   return out
 }
 
-module.exports = { voxelSections, beacons }
+// a block's Java state from its id on the wire (a falling block's); undefined: air or unknown
+function stateName (w, rid) { const i = infoOf(w, w.runtimeToState[rid]); return i ? stateString(i) : undefined }
+
+module.exports = { voxelSections, beacons, stateName }

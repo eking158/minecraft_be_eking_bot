@@ -3658,13 +3658,13 @@ async function v3dMat (url, tint, clear) {
 }
 // a shape from the bot (mc/model/…: textured quads) → { geometry, materials }, or null (none: the caller draws a box).
 // Each is asked once; skin: a player's own picture instead of the model's
-function v3dShape (path, { clear = false, skin = null, limbs = false } = {}) {
+function v3dShape (path, { clear = false, skin = null, limbs = false, tint = null } = {}) {
   const T = v3d.three; const key = path + (skin || '') + (limbs ? ' limbs' : '')
   let p = T.shapes.get(key)
   if (!p) {
     p = (async () => {
       const r = await fetch(path); if (!r.ok) return null
-      const quads = await r.json()
+      const quads = await r.json(); if (tint !== null) for (const q of quads) if (q.c) q.c = tint
       const build = async all => {
         const groups = new Map()
         for (const q of all) { const k = `${q.t} ${q.c} ${q.a || 0}`; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(q) }
@@ -3687,10 +3687,15 @@ function v3dShape (path, { clear = false, skin = null, limbs = false } = {}) {
   }
   return p
 }
+// redstone dust's colour at a signal of 0-15, as the game works it out
+const v3dDust = power => {
+  const f = power / 15; const by = n => Math.round(Math.max(0, Math.min(1, n)) * 255)
+  return by(f * 0.6 + (f ? 0.4 : 0.3)) << 16 | by(f * f * 0.7 - 0.5) << 8 | by(f * f * 0.6 - 0.7)
+}
 // a block's shape, or a cube of its map colour when we have none
 async function v3dBlock (state) {
   const name = state.replace(/\[.*/, '')
-  const shape = await v3dShape(`mc/model/block/${encodeURIComponent(state)}.json`, { clear: /water|^ice$|frosted_ice|stained_glass|slime|honey_block|nether_portal/.test(name) })
+  const shape = await v3dShape(`mc/model/block/${encodeURIComponent(state)}.json`, { clear: /water|^ice$|frosted_ice|stained_glass|slime|honey_block|nether_portal/.test(name), tint: name === 'redstone_wire' ? v3dDust(Number(/power=(\d+)/.exec(state)?.[1] || 0)) : null })
   if (shape) return shape
   const T = v3d.three; let c = T.plain.get(name)
   if (!c) { c = { geometry: T.cube, materials: new T.THREE.MeshLambertMaterial({ color: cssHex(blockColor(name)) }) }; T.plain.set(name, c) }
@@ -3979,12 +3984,38 @@ async function v3dArrow (t) {
   m.position.set(0, -0.22, -0.31); g.add(m); g.userData = { flies: true, top: 0.3 }
   return g
 }
-async function v3dItem (id) { // (a dropped item: its icon, floating)
-  const T = v3d.three; const tex = await v3dTexture(`mc/item/${encodeURIComponent(id)}.png`)
-  let mat = T.icons.get(id)
-  if (!mat) { const t = tex?.clone(); if (t) { t.flipY = true; t.needsUpdate = true } mat = new T.THREE.SpriteMaterial(t ? { map: t, alphaTest: 0.1 } : { color: 0xc9a24a }); T.icons.set(id, mat) }
-  const s = new T.THREE.Sprite(mat); s.scale.set(0.45, 0.45, 1); s.center.set(0.5, -0.1); s.userData.top = 0.6
+// a flat picture that always faces us, as the game draws these (null: no such picture). cell: only this one of a sheet's
+// 4×4; y: where its middle is, over where the thing is
+async function v3dSprite (url, size, { y = size / 2, color = 0xffffff, cell = null } = {}) {
+  const T = v3d.three; const tex = await v3dTexture(url); if (!tex) return null
+  let mat = T.icons.get(url)
+  if (!mat) {
+    const t = tex.clone(); t.flipY = true; t.needsUpdate = true
+    if (cell !== null) { t.repeat.set(0.25, 0.25); t.offset.set(cell % 4 / 4, 0.75 - Math.floor(cell / 4) / 4) }
+    mat = new T.THREE.SpriteMaterial({ map: t, color, alphaTest: 0.1 }); T.icons.set(url, mat)
+  }
+  const s = new T.THREE.Sprite(mat); s.scale.set(size, size, 1); s.center.set(0.5, 0.5 - y / size); s.userData.top = y + size / 2
   return s
+}
+// a block that isn't in the terrain (falling, dropped): y: its bottom, over where the thing is
+async function v3dLoose (state, size, y) {
+  const T = v3d.three; const shape = await v3dBlock(state); const g = new T.THREE.Group(); const m = new T.THREE.Mesh(shape.geometry, shape.materials)
+  m.scale.setScalar(size); m.rotation.y = Math.PI; m.position.set(size / 2, y, size / 2) // (turned round: v3dFigure turns the group back)
+  g.add(m); g.userData.top = y + size; return g
+}
+// a dropped item: its icon, floating (none: a small block, of its shape or its map colour)
+const v3dItem = async id => await v3dSprite(`mc/item/${encodeURIComponent(id)}.png`, 0.45, { y: 0.27 }) || v3dLoose(id, 0.25, 0.1)
+// things the game draws as a flat picture: [picture, size, …] (sizes and heights: their files in assets/bedrock)
+// shortcut: an orb is always the second of its 11 sizes, until the bot sends its worth; its colour is the middle of the yellow and green it pulses between
+const V3D_SPRITES = {
+  xp_orb: ['entity/experience_orb', 0.3, { color: 0x80ff1a, cell: 1 }],
+  fireball: ['items/fireball', 2, { y: 0.5 }], small_fireball: ['items/fireball', 0.5, { y: 0.125 }], dragon_fireball: ['items/dragon_fireball', 2, { y: 0.5 }]
+}
+async function v3dThing (t) {
+  if (t.type === 'arrow') return v3dArrow(t)
+  if (t.block) return v3dLoose(t.block, 1, -0.5) // (a falling block: it is where its middle is)
+  const [file, size, how] = V3D_SPRITES[t.type] || []
+  return file && await v3dSprite(`mc/bedrock/textures/${file}.png`, size, how) || v3dEntity(t, { type: t.type, color: 0xc9a24a })
 }
 // the fast answer: who and what is there now
 // a name on a coloured strip, with its picture: { mat, w: how wide for its height }. A chest's is a thing in the world,
@@ -4005,20 +4036,30 @@ function v3dTag (kind, name) {
 }
 // what is saved in this world and dimension, in its place: places and portals the same size however far (they are for
 // finding the way), chests' names as things in the world, so a storage room is only full of them from near by
+const V3D_MARK_COLORS = { portal: 0xd946ef, chest: 0xfb923c, place: 0x22c55e } // (as their name strips, lighter: seen through)
+// a see-through block over a saved place's own cell; clicks go through it, to the block or the name
+function v3dMarkBlock (kind) {
+  const T = v3d.three; const color = V3D_MARK_COLORS[kind]
+  let m = T.savedMats.get(kind); if (!m) T.savedMats.set(kind, m = { fill: new T.THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.18, depthWrite: false }), edge: new T.THREE.LineBasicMaterial({ color }), lines: T.markLines ||= new T.THREE.EdgesGeometry(T.cube) })
+  const g = new T.THREE.Group(); g.add(new T.THREE.Mesh(T.cube, m.fill), new T.THREE.LineSegments(m.lines, m.edge))
+  for (const o of g.children) { o.raycast = () => {}; o.renderOrder = 7 }
+  g.scale.setScalar(1.02); return g // (a little over the cell, or it flickers with a block's own faces)
+}
 function v3dMarks () {
   const T = v3d.three; const O = v3d.origin; if (!O) return
   const mine = MAP_ONLY ? last?.world === MV.world : !MV.meta?.current || MV.world === MV.meta.current // (the lists are this world's)
   const here = o => mine ? Object.entries(o || {}).filter(([, p]) => dimOf(p) === MV.dim && [p.x, p.y, p.z].every(Number.isFinite)) : []
-  const all = [...here(placesData?.places).map(([name, p]) => p.portal ? ['portal', name, Math.floor(p.x) + 0.5, p.y + 3, Math.floor(p.z) + 0.5] : ['place', name, p.x, p.y + 1, p.z]),
-    ...here(chestsData?.chests).map(([name, c]) => ['chest', name, c.x + 0.5, c.y + 1.05, c.z + 0.5])]
+  const all = [...here(placesData?.places).map(([name, p]) => p.portal ? ['portal', name, Math.floor(p.x) + 0.5, p.y + 3, Math.floor(p.z) + 0.5, p.y] : ['place', name, p.x, p.y + 1, p.z, p.y]),
+    ...here(chestsData?.chests).map(([name, c]) => ['chest', name, c.x + 0.5, c.y + 1.05, c.z + 0.5, c.y])]
   const h = $('v3dBox').clientHeight; const sig = JSON.stringify([all, O, h])
   if (sig === v3d.markSig) return
-  v3d.markSig = sig; v3dDrop(T.saved)
-  for (const [kind, name, x, y, z] of all) {
+  v3d.markSig = sig; T.saved.clear() // (their pictures and shapes are kept)
+  for (const [kind, name, x, y, z, foot] of all) {
     const key = `${kind}|${name}`; let m = T.savedMats.get(key); if (!m) T.savedMats.set(key, m = v3dTag(kind, name))
     const sp = new T.THREE.Sprite(m.mat); const size = kind === 'chest' ? 0.45 : v3dTagSize(12)
     sp.scale.set(size * m.w, size, 1); sp.center.set(0.5, 0); sp.position.set(x - O.x, y - O.y, z - O.z); sp.renderOrder = 8; sp.userData = { kind, name }
-    T.saved.add(sp)
+    const block = v3dMarkBlock(kind); block.position.set(Math.floor(x) - O.x - 0.01, Math.floor(foot) - O.y - 0.01, Math.floor(z) - O.z - 0.01)
+    T.saved.add(sp, block)
   }
 }
 function v3dShow (d, dur) {
@@ -4038,7 +4079,7 @@ function v3dShow (d, dur) {
     const tag = m.hp != null ? [`${nm} ${m.hp}/${m.maxHp}`.trim(), m.hp / m.maxHp, m.hp <= m.maxHp / 2 ? '#c026d3' : '#a855f7'] : hl ? [nm, m.horse.hp != null ? m.horse.hp / m.horse.maxHp : null, '#dc2626', hl] : nm ? [nm] : null
     put(`m:${m.u}`, m, `${m.type} ${variant} ${m.baby ? 1 : 0} ${m.size || ''}`, () => v3dEntity(m, { type: m.type, variant, baby: m.baby, color: m.kind === 'hostile' ? 0xd23c3c : 0xeeeeee, query: /^(cat|wolf|ocelot|fox|polar_bear|llama|trader_llama)$/.test(m.type) ? '?2' : '' }), tag)
   }
-  for (const t of d.things) put(`t:${t.u}`, t, t.type, () => t.type === 'arrow' ? v3dArrow(t) : v3dEntity(t, { type: t.type, color: 0xc9a24a }))
+  for (const t of d.things) put(`t:${t.u}`, t, t.block || t.type, () => v3dThing(t))
   for (const it of d.items) put(`i:${it.u}`, it, it.id, () => v3dItem(it.id))
   for (const [key, e] of v3d.ents) if (!seen.has(key)) { v3d.three.scene.remove(e.g); v3d.ents.delete(key) }
   v3dDrop(v3d.three.leads)
