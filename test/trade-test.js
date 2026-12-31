@@ -24,11 +24,13 @@ const tag = (t, value) => ({ type: t, value })
 const nbtItem = (name, count) => tag('compound', { Name: tag('string', `minecraft:${name}`), Count: tag('byte', count) })
 function sendTrade (id) {
   const v = villagers.get(id)
-  const recipes = v.offers.map(o => ({ buyA: nbtItem(o.a, o.n), sell: nbtItem(o.sell, o.k), uses: tag('int', o.uses), maxUses: tag('int', o.max), tier: tag('int', 0), buyCountA: tag('int', o.n), buyCountB: tag('int', 0), netId: tag('int', o.netId) }))
+  const recipes = v.offers.map(o => ({ buyA: nbtItem(o.a, priceNow(o)), sell: nbtItem(o.sell, o.k), uses: tag('int', o.uses), maxUses: tag('int', o.max), tier: tag('int', 0), buyCountA: tag('int', o.n), buyCountB: tag('int', 0), demand: tag('int', o.demand || 0), priceMultiplierA: tag('float', 0.05), netId: tag('int', o.netId) }))
   m.client.emit('update_trade', { window_id: 7, window_type: 'trading', size: 0, trade_tier: 1, villager_unique_id: -BigInt(id), entity_unique_id: -1n, display_name: `entity.villager.${v.prof === 'toolsmith' ? 'tool' : v.prof}`, new_trading_ui: true, economic_trades: true, offers: tag('compound', { Recipes: tag('list', tag('compound', recipes.map(r => r))) }) })
 }
 const opened = []; const requests = []
 let openWith = null // (which villager the trade window is for)
+let paySlot = null // (what lies in the trade window's first slot)
+const priceNow = o => o.n + Math.max(0, Math.floor(o.n * (o.demand || 0) * 0.05))
 m.hooks.push((name, p) => {
   if (name === 'inventory_transaction' && p.transaction.transaction_type === 'item_use_on_entity' && p.transaction.transaction_data.action_type === 'interact') {
     const id = String(p.transaction.transaction_data.entity_runtime_id)
@@ -40,20 +42,27 @@ m.hooks.push((name, p) => {
   for (const r of p.requests) {
     requests.push(r)
     const craft = r.actions.find(a => a.type_id === 'craft_recipe')
-    const consume = r.actions.find(a => a.type_id === 'consume')
+    const consumes = r.actions.filter(a => a.type_id === 'consume'); const consume = consumes[0]
     const place = r.actions.find(a => a.type_id === 'place')
+    if (!craft && place && [place.source, place.destination].some(s => s.slot_type.container_id === 'trade2_ingredient1')) { // (a stack into the window's slot, or back)
+      const into = place.destination.slot_type.container_id === 'trade2_ingredient1'; const i = (into ? place.source : place.destination).slot
+      if (into) { paySlot = { ...inv[i], count: place.count, stack_id: stackId++ }; inv[i] = inv[i].count > place.count ? { ...inv[i], count: inv[i].count - place.count } : EMPTY } else { inv[i] = inv[i]?.network_id ? { ...inv[i], count: inv[i].count + place.count } : { ...paySlot }; paySlot = null }
+      const at = (id, slot, it) => ({ slot_type: { container_id: id }, slots: [{ slot, hotbar_slot: slot, count: it?.count || 0, item_stack_id: it?.stack_id || 0, custom_name: '', filtered_custom_name: '', durability_correction: 0 }] })
+      setTimeout(() => m.client.emit('item_stack_response', { responses: [{ status: 'ok', request_id: r.request_id, containers: [at('inventory', i, inv[i]), at('trade2_ingredient1', 4, paySlot)] }] }), 20)
+      continue
+    }
     if (!craft || !consume || !place) continue
-    const src = consume.source.slot; const dst = place.destination.slot
+    const dst = place.destination.slot
     let made
     if (craft.recipe_network_id === 77) made = { name: 'gold_ingot', count: 9 } // gold block → ingots
     else {
       const v = villagers.get(openWith); const o = v?.offers.find(x => x.netId === craft.recipe_network_id)
-      if (!o || o.uses >= o.max || nameOf(inv[src]?.network_id) !== o.a || inv[src].count < o.n) { setTimeout(() => m.client.emit('item_stack_response', { responses: [{ status: 'error', request_id: r.request_id, containers: [] }] }), 20); continue }
+      if (!o || o.refuse || consumes.reduce((n, a) => n + a.count, 0) !== priceNow(o) || o.uses >= o.max || consumes.some(a => nameOf(inv[a.source.slot]?.network_id) !== o.a || inv[a.source.slot].count < a.count)) { setTimeout(() => m.client.emit('item_stack_response', { responses: [{ status: 'error', request_id: r.request_id, containers: [] }] }), 20); continue }
       o.uses++; made = { name: o.sell, count: o.k }
     }
-    inv[src] = inv[src].count - consume.count > 0 ? { ...inv[src], count: inv[src].count - consume.count } : EMPTY
+    for (const a of consumes) { const i = a.source.slot; inv[i] = inv[i].count - a.count > 0 ? { ...inv[i], count: inv[i].count - a.count } : EMPTY }
     inv[dst] = inv[dst]?.network_id ? { ...inv[dst], count: inv[dst].count + made.count } : item(made.name, made.count)
-    const slots = [{ slot: src, hotbar_slot: src, count: inv[src].count || 0, item_stack_id: inv[src].stack_id || 0, custom_name: '', filtered_custom_name: '', durability_correction: 0 }, { slot: dst, hotbar_slot: dst, count: inv[dst].count, item_stack_id: inv[dst].stack_id, custom_name: '', filtered_custom_name: '', durability_correction: 0 }]
+    const slots = [...consumes.map(a => a.source.slot).map(i => ({ slot: i, hotbar_slot: i, count: inv[i].count || 0, item_stack_id: inv[i].stack_id || 0, custom_name: '', filtered_custom_name: '', durability_correction: 0 })), { slot: dst, hotbar_slot: dst, count: inv[dst].count, item_stack_id: inv[dst].stack_id, custom_name: '', filtered_custom_name: '', durability_correction: 0 }]
     setTimeout(() => {
       m.client.emit('item_stack_response', { responses: [{ status: 'ok', request_id: r.request_id, containers: [{ slot_type: { container_id: 'inventory' }, slots }] }] })
       if (craft.recipe_network_id !== 77) sendTrade(openWith) // (the offers again, uses up by one)
@@ -203,6 +212,64 @@ m.hooks.push((name, p) => {
     m.say('Eking The God', '!trade now'); await m.waitFor(() => opened.includes(next), 15000)
     check('the next stall along: opened from right in front of it', opened.includes(next), `at ${m.botState().me.pos.x.toFixed(1)}, ${m.botState().me.pos.z.toFixed(1)}`)
     m.say('Eking The God', '!stop'); await m.wait(300)
+  }
+  { // what stalled bot_1 in the real shop (live 2026-12-31)
+    for (const id of villagers.keys()) m.client.emit('remove_entity', { entity_id_self: -BigInt(id) })
+    villagers.clear(); const count = name => inv.reduce((a, it) => a + (nameOf(it?.network_id) === name ? it.count : 0), 0)
+    const run = async (cmd = '!trade now') => { const n = m.chats().length; m.say('Eking The God', cmd); return await m.waitFor(() => m.chats().slice(n).find(c => c.includes('주민 거래 끝') || c.includes('칸이 없') || c.includes('실패')), 40000) || '' }
+    await ask('!save shop -12 64 0')
+    { // a place saved in whole numbers, stopped 1.004 from it at the end of the path: there
+      const me = m.botState().me; me.pos = { ...me.pos, x: 5.71, z: 5.71 }; const n = m.chats().length
+      m.say('Eking The God', '!goto 5 64 5'); check('a hair over 1 block from it at the end of the path: arrived', !!await m.waitFor(() => m.chats().slice(n).some(c => c.includes('도착했어요')), 4000), JSON.stringify(m.botState().me.pos))
+      m.say('Eking The God', '!stop'); await m.wait(300)
+    }
+    const T = global.__botData.settings.trade
+    { // on our way somewhere: a round asked for takes over; the automatic one waits
+      inv = Array(36).fill(EMPTY); inv[0] = item('rotten_flesh', 64); send(); T.deals[0].from = []; await m.wait(200)
+      m.say('Eking The God', '!goto 5 64 30'); await m.waitFor(() => global.__botKit.gotoTarget, 3000)
+      T.enabled = true; T.times = [3000]; m.client.emit('set_time', { time: 51100 }); await m.wait(2500)
+      check('the automatic round: not while we are on our way somewhere', !m.botState().tradeRun && global.__botKit.gotoTarget?.z === 30, JSON.stringify(global.__botKit.gotoTarget))
+      T.enabled = false; m.say('Eking The God', '!trade now')
+      check('a round asked for: off to the shop at once, the walk before it dropped', !!await m.waitFor(() => global.__botKit.gotoTarget?.trade, 2500), JSON.stringify(global.__botKit.gotoTarget))
+      m.say('Eking The God', '!stop'); await m.wait(300)
+    }
+    { // the bag full of flesh: two stacks back into its chest (the smallest), none taken
+      T.deals[0].from = ['함1']; inv = Array.from({ length: 36 }, (_, i) => item('rotten_flesh', i === 3 || i === 7 ? 32 : 64)); send(); await m.wait(200)
+      m.say('Eking The God', '!trade now'); const c = await m.waitFor(() => m.botState().chestTask?.c, 5000); m.say('Eking The God', '!stop'); await m.wait(300)
+      check('a full bag: two stacks back first, room for what it gets', c?.putSlots?.join() === '3,7' && !c.take.rotten_flesh, JSON.stringify(c))
+      // … only one stack to trade with, the rest our own things: that one stays
+      inv = Array.from({ length: 36 }, (_, i) => item(i === 5 ? 'rotten_flesh' : 'coal', 64)); send(); await m.wait(200)
+      addVillager('cleric', -11.5, 1.5, [{ a: 'rotten_flesh', n: 32, sell: 'emerald', k: 1, uses: 0, max: 16, netId: 701 }]); opened.length = 0
+      const end = await run()
+      check('… no room at all: says so at once, nobody opened, nothing lost', end.includes('칸이 없') && !opened.length && count('rotten_flesh') === 64, end)
+    }
+    T.deals[0].from = []
+    { // the shop's place gone
+      inv = Array(36).fill(EMPTY); send(); T.area = '없는 곳'; await m.wait(200); const n = m.chats().length; m.say('Eking The God', '!trade now')
+      check('no such place: says so', !!await m.waitFor(() => m.chats().slice(n).some(c => c.includes('저장돼 있지 않아요')), 4000), m.chats().at(-1)); T.area = 'shop'
+    }
+    { // sold out and restocked: the price up with the demand (buyCountA stays the base: live 2026-12-31, 32 → 57)
+      villagers.values().next().value.offers[0].demand = 5
+      inv = Array(36).fill(EMPTY); inv[0] = item('rotten_flesh', 64); inv[1] = item('rotten_flesh', 64); send(); await m.wait(200)
+      const end = await run(); check('a price raised by demand (32 → 40): paid', count('emerald') === 3 && count('rotten_flesh') === 8, `${end} / flesh ${count('rotten_flesh')}`)
+    }
+    { // only half stacks left (from the trades at 32): out of several at once
+      inv = Array(36).fill(EMPTY); [32, 32, 7, 9].forEach((n, i) => { inv[i] = item('rotten_flesh', n) }); send(); await m.wait(200)
+      const end = await run(); check('no stack holds the raised price: paid from several', count('emerald') === 2 && count('rotten_flesh') === 0, `${end} / flesh ${count('rotten_flesh')}`)
+    }
+    { // up to twice the base price, no more: that one is left for when it's down again
+      const v = villagers.values().next().value; const o = { a: 'gold_ingot', n: 3, sell: 'emerald', k: 1, uses: 0, max: 12, netId: 702, demand: 25 }; v.offers.push(o); T.deals.push({ prof: 'cleric', give: 'gold_ingot', get: 'emerald', count: 64, from: [] })
+      const go = async () => { inv = Array(36).fill(EMPTY); inv[0] = item('gold_ingot', 12); send(); await m.wait(200); return await run() }
+      const twice = await go(); check('twice the base price (3 → 6): still traded', count('emerald') === 2 && !twice.includes('2배'), twice)
+      o.demand = 30; const more = await go(); check('… more than that (7): kept, and says so', count('emerald') === 0 && count('gold_ingot') === 12 && more.includes('2배') && more.includes('1명'), more)
+      o.demand = 0; const down = await go(); check('… down again: traded', count('emerald') === 4 && !down.includes('2배'), down)
+      v.offers.pop(); T.deals.pop()
+    }
+    { // refused whatever the way: the flesh back where it was, no slot filled with half a stack
+      const o = villagers.values().next().value.offers[0]; o.demand = 0; o.refuse = true
+      inv = Array(36).fill(EMPTY); for (let i = 0; i < 34; i++) inv[i] = item('rotten_flesh', 64); send(); await m.wait(200); requests.length = 0
+      const end = await run(); check('a refused trade: the cost back onto its own stack', requests.length >= 3 && inv.filter(it => it.network_id).length === 34 && count('rotten_flesh') === 34 * 64, `${end} / ${inv.filter(it => it.network_id).length} slots, ${requests.length} requests`)
+    }
   }
   m.cleanup()
   process.exit(done() ? 1 : 0)
