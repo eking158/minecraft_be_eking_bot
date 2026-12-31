@@ -14,7 +14,7 @@ const world = (x, z) => [
   ...(FRAME(x, z) ? [64, 65, 66].map(y => ({ y, name: 'obsidian' })) : []),
   ...(x === 6 && z >= -1 && z <= 2 ? [{ y: 67, name: 'obsidian' }] : [])
 ]
-let inPortalSince = 0; let acks = 0; let serverDim = 0; let waitOut = false; let portalOff = false; let pullBack = false
+let inPortalSince = 0; let acks = 0; let serverDim = 0; let waitOut = false; let portalOff = false; let pullBack = false; let portalMs = 1000
 // items lying in the nether (they come back into view when we arrive there): { id, x, z, it }
 const netherGround = []; let nextId = 2000n
 const IDS = { diamond_sword: 801 }
@@ -37,7 +37,7 @@ m.hooks.push((name, p) => {
     if (!inside && waitOut && pullBack) { pullBack = false; setTimeout(() => m.client.emit('move_player', { runtime_id: 1n, position: { x: 6.5, y: 64 + 1.62, z: 0.5 }, mode: 'teleport' }), 1500) } // (live: 5 s after the step)
     if (!inside || portalOff) { inPortalSince = 0; waitOut = false } else if (!waitOut) {
       if (!inPortalSince) inPortalSince = Date.now()
-      if (Date.now() - inPortalSince > 1000) { waitOut = true; sendOver(serverDim === 0 ? 1 : 0) } // (not again until we leave it)
+      if (Date.now() - inPortalSince > portalMs) { waitOut = true; sendOver(serverDim === 0 ? 1 : 0) } // (not again until we leave it)
     }
     if (serverDim === 1 && !m.botState().dead) { // (a dead player picks nothing up)
       for (const g of [...netherGround]) {
@@ -180,6 +180,20 @@ m.hooks.push((name, p) => {
     r = await ask('!portal del 집 문', ['지웠어요', '없어요'], 3000)
     check('!portal del: gone', r.includes('지웠어요') && !B()['집 문'], r)
     for (const n of ['집 앞', '지옥 요새', '도착']) delete B()[n]
+  }
+
+  { // a slow server (live, 2026-12-31: half speed): 14 s in the portal to be sent, and a late correction puts us out of it once
+    serverDim = 0; portalMs = 14000
+    m.client.emit('change_dimension', { dimension: 0, position: { x: 2.5, y: 64, z: 0.5 }, respawn: false })
+    await m.sendTerrain(-1, -1, 0, 0, world)
+    await m.waitFor(() => !m.botState().dimChange, 20000)
+    const pending = ask('!portal', ['에 왔어요', '못 갔어요'], 60000)
+    await m.waitFor(() => inPortalSince, 10000); await m.wait(1000)
+    m.client.emit('correct_player_move_prediction', { prediction_type: 'player', position: { x: 8.3, y: 65.62, z: 0.5 }, delta: { x: 0, y: 0, z: 0 }, on_ground: true, tick: 1n })
+    await m.wait(500); const still = m.botState().me.pos.x
+    const r = await pending; portalMs = 1000
+    check('put out of the portal by a late correction: waits for it to settle, then back in', Math.abs(still - 8.3) < 0.05, still)
+    check('a slow server: stands in the portal until it is sent', r.startsWith('지옥에 왔어요') && m.botState().world.dimension === 'nether', r)
   }
 
   { // the frame sits a block above the floor (live, 2026-12-22: Main Base's portal, bot_3 said none was there): the

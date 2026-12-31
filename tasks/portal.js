@@ -54,8 +54,11 @@ module.exports = function install (bot) {
     t.job.ph.start() // walk now (as before), not on the Brain's next tick
     return null
   }
+  // How long to stand in the portal before stepping out and in again, which starts the server's count anew. Live, 2026-12-31: the
+  // host's world ran at 10 ticks a second, half speed: 12-13 s to be sent, and with 12 s here we gave up 1 s too early
+  const PORTAL_MS = 30000
   // the portal trip as a Brain job (docs/statemachine-plan.md, step 5): walk (to the cell in front) → in (step into
-  // the portal, wait to be sent; 12s without → walk again, 3 times) → out (arrived: step out of the portal there).
+  // the portal, wait to be sent; PORTAL_MS without → walk again, 3 times) → out (arrived: step out of the portal there).
   // Moving on comes from events: arriving in front (goto's onDone) → in; changing dimension → out; stepped out → done.
   class PortalJob extends Job {
     constructor (t) {
@@ -67,14 +70,14 @@ module.exports = function install (bot) {
         in: {
           enter: () => {
             t.phase = 'in'; t.since = Date.now()
-            bot.state.stepIn = { to: { ...t.cell }, since: Date.now() }
+            bot.state.stepIn = { to: { ...t.cell }, since: Date.now(), portal: true }
             bot.log('move', `지옥문 안으로 들어가요 (${t.cell.x}, ${t.cell.y}, ${t.cell.z})`)
           },
           tick: () => {
-            if (Date.now() - t.since <= 12000) return
+            if (Date.now() - t.since <= PORTAL_MS) return
             t.tries++
             if (t.tries >= 3) return endPortalTrip('지옥문 안에 서 있어도 넘어가지지 않아요')
-            bot.log('move', `지옥문에서 12초 기다려도 안 넘어가서 다시 들어가요 (${t.tries}번째)`)
+            bot.log('move', `지옥문에서 ${PORTAL_MS / 1000}초 기다려도 안 넘어가서 다시 들어가요 (${t.tries}번째)`)
             bot.state.stepIn = null
             return 'walk'
           }
@@ -200,6 +203,13 @@ module.exports = function install (bot) {
       else if (st.vy < 0 && feetY <= st.y0) { me.pos.y = st.y0 + bot.EYE_HEIGHT; st.vy = null; st.jumped = false }
     }
     const d = bot.dist2d(me.pos, c)
+    // in the portal: stand, anywhere in it. A slow server's corrections come late, and walking back at once after each one carried us
+    // out the other side, over and over (live, 2026-12-31) — put out of it, wait for them to stop first
+    if (st.portal && st.vy == null && feetY >= st.to.y - 0.1) {
+      if ((st.been || d <= 0.3) && inPortalAt(feetCell())) { st.been = true; return false }
+      const s = bot.state.moveDiag.lastServer
+      if (st.been && s?.off > 0.3 && Date.now() - s.at < 1000) return false
+    }
     me.yaw = bot.yawTo(me.pos, c); me.pitch = 0; bot.state.faceUntil = Date.now() + 1000
     if (st.to.y < feetY - 0.001 && d < 0.5) { me.pos.y = Math.max(st.to.y, feetY - 0.5) + bot.EYE_HEIGHT } // stepping down
     if (d <= 0.1 && Math.abs(me.pos.y - bot.EYE_HEIGHT - st.to.y) < 0.6) {
