@@ -3979,12 +3979,38 @@ async function v3dArrow (t) {
   m.position.set(0, -0.22, -0.31); g.add(m); g.userData = { flies: true, top: 0.3 }
   return g
 }
-async function v3dItem (id) { // (a dropped item: its icon, floating)
-  const T = v3d.three; const tex = await v3dTexture(`mc/item/${encodeURIComponent(id)}.png`)
-  let mat = T.icons.get(id)
-  if (!mat) { const t = tex?.clone(); if (t) { t.flipY = true; t.needsUpdate = true } mat = new T.THREE.SpriteMaterial(t ? { map: t, alphaTest: 0.1 } : { color: 0xc9a24a }); T.icons.set(id, mat) }
-  const s = new T.THREE.Sprite(mat); s.scale.set(0.45, 0.45, 1); s.center.set(0.5, -0.1); s.userData.top = 0.6
+// a flat picture that always faces us, as the game draws these (null: no such picture). cell: only this one of a sheet's
+// 4×4; y: where its middle is, over where the thing is
+async function v3dSprite (url, size, { y = size / 2, color = 0xffffff, cell = null } = {}) {
+  const T = v3d.three; const tex = await v3dTexture(url); if (!tex) return null
+  let mat = T.icons.get(url)
+  if (!mat) {
+    const t = tex.clone(); t.flipY = true; t.needsUpdate = true
+    if (cell !== null) { t.repeat.set(0.25, 0.25); t.offset.set(cell % 4 / 4, 0.75 - Math.floor(cell / 4) / 4) }
+    mat = new T.THREE.SpriteMaterial({ map: t, color, alphaTest: 0.1 }); T.icons.set(url, mat)
+  }
+  const s = new T.THREE.Sprite(mat); s.scale.set(size, size, 1); s.center.set(0.5, 0.5 - y / size); s.userData.top = y + size / 2
   return s
+}
+// a block that isn't in the terrain (falling, dropped): y: its bottom, over where the thing is
+async function v3dLoose (state, size, y) {
+  const T = v3d.three; const shape = await v3dBlock(state); const g = new T.THREE.Group(); const m = new T.THREE.Mesh(shape.geometry, shape.materials)
+  m.scale.setScalar(size); m.rotation.y = Math.PI; m.position.set(size / 2, y, size / 2) // (turned round: v3dFigure turns the group back)
+  g.add(m); g.userData.top = y + size; return g
+}
+// a dropped item: its icon, floating (none: a small block, of its shape or its map colour)
+const v3dItem = async id => await v3dSprite(`mc/item/${encodeURIComponent(id)}.png`, 0.45, { y: 0.27 }) || v3dLoose(id, 0.25, 0.1)
+// things the game draws as a flat picture: [picture, size, …] (sizes and heights: their files in assets/bedrock)
+// shortcut: an orb is always the second of its 11 sizes, until the bot sends its worth; its colour is the middle of the yellow and green it pulses between
+const V3D_SPRITES = {
+  xp_orb: ['entity/experience_orb', 0.3, { color: 0x80ff1a, cell: 1 }],
+  fireball: ['items/fireball', 2, { y: 0.5 }], small_fireball: ['items/fireball', 0.5, { y: 0.125 }], dragon_fireball: ['items/dragon_fireball', 2, { y: 0.5 }]
+}
+async function v3dThing (t) {
+  if (t.type === 'arrow') return v3dArrow(t)
+  if (t.block) return v3dLoose(t.block, 1, -0.5) // (a falling block: it is where its middle is)
+  const [file, size, how] = V3D_SPRITES[t.type] || []
+  return file && await v3dSprite(`mc/bedrock/textures/${file}.png`, size, how) || v3dEntity(t, { type: t.type, color: 0xc9a24a })
 }
 // the fast answer: who and what is there now
 // a name on a coloured strip, with its picture: { mat, w: how wide for its height }. A chest's is a thing in the world,
@@ -4038,7 +4064,7 @@ function v3dShow (d, dur) {
     const tag = m.hp != null ? [`${nm} ${m.hp}/${m.maxHp}`.trim(), m.hp / m.maxHp, m.hp <= m.maxHp / 2 ? '#c026d3' : '#a855f7'] : hl ? [nm, m.horse.hp != null ? m.horse.hp / m.horse.maxHp : null, '#dc2626', hl] : nm ? [nm] : null
     put(`m:${m.u}`, m, `${m.type} ${variant} ${m.baby ? 1 : 0} ${m.size || ''}`, () => v3dEntity(m, { type: m.type, variant, baby: m.baby, color: m.kind === 'hostile' ? 0xd23c3c : 0xeeeeee, query: /^(cat|wolf|ocelot|fox|polar_bear|llama|trader_llama)$/.test(m.type) ? '?2' : '' }), tag)
   }
-  for (const t of d.things) put(`t:${t.u}`, t, t.type, () => t.type === 'arrow' ? v3dArrow(t) : v3dEntity(t, { type: t.type, color: 0xc9a24a }))
+  for (const t of d.things) put(`t:${t.u}`, t, t.block || t.type, () => v3dThing(t))
   for (const it of d.items) put(`i:${it.u}`, it, it.id, () => v3dItem(it.id))
   for (const [key, e] of v3d.ents) if (!seen.has(key)) { v3d.three.scene.remove(e.g); v3d.ents.delete(key) }
   v3dDrop(v3d.three.leads)

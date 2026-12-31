@@ -310,4 +310,7 @@ function beacons (w) {
   return out
 }
 
-module.exports = { voxelSections, beacons }
+// a block's Java state from its id on the wire (a falling block's); undefined: air or unknown
+function stateName (w, rid) { const i = infoOf(w, w.runtimeToState[rid]); return i ? stateString(i) : undefined }
+
+module.exports = { voxelSections, beacons, stateName }

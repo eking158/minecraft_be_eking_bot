@@ -379,7 +379,7 @@ function entityModel (type, variant = '', baby = false) {
     else if (/boat|raft/.test(type)) out = { quads: BOAT() } // (the boat's model is built into the game)
     else if (short(type) === 'tnt') out = { quads: blockModel('tnt').quads.map(q => ({ ...q, p: q.p.map((v, i) => round(v - (i % 3 === 1 ? 0 : 0.5))) })) }
     else if (/^(lightning_bolt|area_effect_cloud)$/.test(short(type))) out = { quads: [] }
-    else if (/^(xp_orb|fireball|small_fireball|dragon_fireball)$/.test(short(type))) out = null // (flat sheets: the page's small box is closer)
+    else if (/^(xp_orb|fireball|small_fireball|dragon_fireball)$/.test(short(type))) out = null // (flat sheets: the page draws their pictures itself, V3D_SPRITES)
     else if (d) {
       const gid = (baby && d.geometry?.baby) || d.geometry?.default || Object.values(d.geometry || {})[0]
       const g = geometry(gid)
