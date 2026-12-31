@@ -270,6 +270,10 @@ async function flood () {
   check('… then on with the work', !!on && hot < 5000, `${hot} ms · ${saved().mine.done}/${done0}\n` + m.logs.slice(l0).filter(l => /모으기|move|dig|brain/.test(l)).slice(-25).join('\n'))
   check('… the source shut', !isLava(src), nameAt(src.x, src.y, src.z))
   clearInterval(spread); clearInterval(burn)
+  { // said it could not get to the nether, and was sent there right after (live, 2026-12-31): no 5 minutes of waiting there
+    const R = m.botState().road; R.waitUntil = Date.now() + 300000; R.waitWhy = 'trip'
+    check('in the nether after all: on with the work at once', await m.waitFor(() => !R.waitUntil, 3000), R.waitUntil)
+  }
   { // the way out: not through a seal with lava on its other side, though it's the shorter one (live, 2026-12-31: a dozen of those in a row, dead)
     const p = m.botState().me.pos; const [x, y, z] = [Math.floor(p.x), Math.floor(p.y - 1.62 + 0.05), Math.floor(p.z)]
     const cells = [[-1, 0, 0], [-1, 1, 0], [0, 0, 1], [0, 1, 1], [-1, 0, 1], [-1, 1, 1], [0, 0, -1], [0, 1, -1], [-1, 0, -1], [0, 0, 0]].map(([a, b, c]) => [x + a, y + b, z + c]); const was = cells.map(c => nameAt(...c))

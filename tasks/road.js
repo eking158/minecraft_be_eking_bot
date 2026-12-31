@@ -772,7 +772,7 @@ module.exports = function install (bot) {
     if (bot.state.road !== R) return
     if (kind === 'toChest') return r === 'ok' ? waitAtChest(R, extra.c) : roadFree(R)
     roadFree(R) // toNether
-    if (r !== 'ok') { roadSay(`${bot.withRo(bot.DIM_KO[workDim()])} 못 가요: ${r}. 5분 뒤에 다시 해볼게요`); R.waitUntil = Date.now() + 5 * 60000 }
+    if (r !== 'ok') { roadSay(`${bot.withRo(bot.DIM_KO[workDim()])} 못 가요: ${r}. 5분 뒤에 다시 해볼게요`); R.waitUntil = Date.now() + 5 * 60000; R.waitWhy = 'trip' }
   }
 
   // ---- the work loop ----
@@ -915,7 +915,8 @@ module.exports = function install (bot) {
       if (now - R.busySince > (R.why === 'supply' || R.why === 'travel' ? 30 * 60000 : 90000)) { bot.log('warn', `[${workName()}] '${R.why}' 단계가 너무 오래 걸려서 다시 시작해요`); roadFree(R); bot.state.dig = null; bot.state.place = null; bot.state.stepIn = null; bot.gotoTarget = null; bot.state.nav = null }
       return
     }
-    if (R.waitUntil && now < R.waitUntil) return
+    // (sent over after all, just after giving up: on at once. Live, 2026-12-31: it stood in the nether for those 5 minutes)
+    if (R.waitUntil && now < R.waitUntil && !(R.waitWhy === 'trip' && bot.state.world.dimension === workDim())) return
     if (R.waitUntil) { R.waitUntil = 0; if (R.waitWhy === 'supply') return roadResupply(R, D) }
     if (Date.now() - (bot.state.aliveAt || 0) < 5000) return // just respawned
     if (bot.state.deathLoot && !bot.state.recoverAfterSupply) return // getting our things back comes first
