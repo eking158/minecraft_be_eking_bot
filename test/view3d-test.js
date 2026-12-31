@@ -291,6 +291,22 @@ const blocks = d => {
     const gone = await after(2000, 'a')
     check('… missing for 10 s: its blocks are taken away', gone === '1 a', gone)
   }
+  { // the health panels over the 3D picture: every bot of the world shown, also those in another dimension
+    const html = fs.readFileSync(path.join(__dirname, '..', 'status.html'), 'utf8')
+    const from = html.indexOf('function v3dHud (d)'); const src = html.match(/const worldBots = .*/)[0] + '\n' + html.slice(from, html.indexOf('\n}\n', from) + 3)
+    const bot = (name, health, dim, o) => ({ name, health, dim, world: 'w', online: true, ...o })
+    const shown = (managed, botStats, bots) => {
+      let got; const ctx = { clearRect () {} }; const cv = { getContext: () => ctx }
+      const stand = { MV: { world: 'w', botStats }, $: () => cv, devicePixelRatio: 1, bossSeen () {}, bossBars () {}, drawClock () {}, v3dManaged: () => managed, botBars: list => { got = list } }
+      new Function(...Object.keys(stand), `${src}; return v3dHud`)(...Object.values(stand))({ bots, mobs: [] })
+      return got.map(b => `${b.name} ${b.health}`).join()
+    }
+    const all = [bot('a', 20, 'overworld'), bot('b', 9, 'nether'), bot('c', 20, 'overworld', { world: 'other' }), bot('d', 20, 'end', { online: false })]
+    const near = [{ name: 'a', me: { name: 'GT-a', health: 15 } }]
+    check('3D page: health bars of every dimension\'s bots, the ones in view with their newest health', shown(true, all, near) === 'a 15,b 9', shown(true, all, near))
+    check('… no bot in the dimension shown: the others still there', shown(true, all, []) === 'a 20,b 9', shown(true, all, []))
+    check('… a bot on its own: itself', shown(false, undefined, [{ name: '', me: { name: 'GT-a', health: 15 } }]) === 'GT-a 15')
+  }
   { // a click on a block, the ray's hits made up (nearest first): which block, where one stands there, a double chest's other half
     const html = fs.readFileSync(path.join(__dirname, '..', 'status.html'), 'utf8')
     const from = html.indexOf('function v3dBlockAt (e)'); const src = html.slice(from, html.indexOf('function v3dPickClose', from))
