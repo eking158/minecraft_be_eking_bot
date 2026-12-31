@@ -25,6 +25,7 @@ const CHEST = DIAMOND ? { x: -3, y: 16, z: 2 } : { x: -5, y: 64, z: 3 }
 const FOOD_CHEST = { x: -5, y: 64, z: -3 } // (the lava scene's second supply chest)
 const DEBRIS = FLOOD ? [] : [[5, 67, -1], [3, 64, 3], [2, 64, -4]] // in the first lane, in its wall, in the second lane's wall
 const [LAVA, HOLE, GLOW] = FLOOD ? [[0, 0, 0], [0, 0, 0], [0, 0, 0]] : [[7, 66, 0], [4, 63, 0], [4, 68, 2]]
+const SHROOM = [6, 63, 0] // growing where the lane's floor should be, on the ground below it
 const nameAt = (x, y, z) => m.botState().world.blockAt(x, y, z)?.name?.replace('minecraft:', '')
 const broken = []; const at = [] // every block the bot broke
 const lying = new Map(); let entity = 500n
@@ -78,6 +79,7 @@ m.hooks.push((name, p) => {
     const held = inv[d.hotbar_slot]
     const block = nameOf(held); if (!/^(cobble|dirt)/.test(block || '')) return
     const [dx, dy, dz] = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]][d.face ?? 1]
+    if (nameAt(b.x + dx, b.y + dy, b.z + dz) === 'red_mushroom') return // (as live: nothing goes into its cell)
     if (FLOOD && bodyIn({ x: b.x + dx, y: b.y + dy, z: b.z + dz })) return // (as live: nothing goes where we stand)
     places++
     inv[d.hotbar_slot] = held.count > 1 ? { ...held, count: held.count - 1 } : EMPTY
@@ -122,7 +124,7 @@ const saved = () => JSON.parse(require('fs').readFileSync(require('path').join(m
       if (x >= -5 && x <= 0 && Math.abs(z) <= 3 && y >= 64 && y <= 68) continue
       if (x >= 4 && x <= 8 && z <= -4 && z >= -9 && y >= 64 && y <= 68) continue // (most of the way across is a cave: quicker)
       if (is(HOLE, y) || (is([HOLE[0], HOLE[1] - 1, HOLE[2]], y))) continue
-      col.push({ y, name: DEBRIS.some(d => is(d, y)) ? 'ancient_debris' : is(LAVA, y) ? 'lava' : is(GLOW, y) ? 'glowstone' : z === 12 ? 'nether_brick' : z === 11 || (x === -7 && z === 4 && (y === 62 || y === 66)) ? 'blackstone' : 'netherrack' })
+      col.push({ y, name: DEBRIS.some(d => is(d, y)) ? 'ancient_debris' : is(LAVA, y) ? 'lava' : !FLOOD && is(SHROOM, y) ? 'red_mushroom' : is(GLOW, y) ? 'glowstone' : z === 12 ? 'nether_brick' : z === 11 || (x === -7 && z === 4 && (y === 62 || y === 66)) ? 'blackstone' : 'netherrack' })
     }
     if (x === CHEST.x && z === CHEST.z) col.push({ y: CHEST.y, name: 'chest' })
     if (FLOOD && x === FOOD_CHEST.x && z === FOOD_CHEST.z) col.push({ y: FOOD_CHEST.y, name: 'chest' })
@@ -173,8 +175,9 @@ async function gathers () {
     check('… in the second lane too', saved().mine.lane === 2, saved().mine.lane)
     check('… the lava pocket sealed', !/lava/.test(nameAt(...LAVA) || ''), nameAt(...LAVA))
     check('… the hole in the floor bridged with cobblestone', nameAt(...HOLE) === 'cobblestone', nameAt(...HOLE))
+    check('… a mushroom in the floor picked, then bridged (live: it stopped the job)', broken.includes('red_mushroom') && nameAt(...SHROOM) === 'cobblestone', nameAt(...SHROOM))
     check('… the walls left as they are (cobblestone only for lava and floor)', placed.length <= 6, JSON.stringify(placed))
-    check('… only netherrack, debris and its own cobblestone broken, the glowstone still there', broken.every(n => ['netherrack', 'ancient_debris', 'cobblestone', 'air'].includes(n)) && nameAt(...GLOW) === 'glowstone', [...new Set(broken)].join(', '))
+    check('… only netherrack, debris and its own cobblestone broken, the glowstone still there', broken.every(n => ['netherrack', 'ancient_debris', 'cobblestone', 'red_mushroom', 'air'].includes(n)) && nameAt(...GLOW) === 'glowstone', [...new Set(broken)].join(', '))
     check('… nothing left running', !m.botState().road && !saved().mine.active)
     const st = await ask('!mine status', ['잔해']); check('!mine status: done', st.includes('완료'), st)
   }
