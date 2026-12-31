@@ -2,10 +2,12 @@
 // planks, all cut and put into the storage chest; nothing without an axe; the pillar we climbed on taken down again, once with the
 // bag full halfway up.
 // CHOP_SCENE=wide (test/chop-wide-test.js): a box far wider than what the server keeps loaded round us, its chunks coming and going.
+// CHOP_SCENE=ledge (test/chop-ledge-test.js): shut in on a ledge, a drop on one side and a wall too high to jump on the other.
 // Run: node test/chop-area-test.js
 const { loadBot, tester } = require('./mock')
 const WIDE = process.env.CHOP_SCENE === 'wide'
-const m = loadBot({ port: WIDE ? 18344 : 18343 })
+const LEDGE = process.env.CHOP_SCENE === 'ledge'
+const m = loadBot({ port: WIDE ? 18344 : LEDGE ? 18345 : 18343 })
 const { check, done } = tester(m.print)
 const EMPTY = { network_id: 0 }
 const IDS = { oak_log: 601, spruce_log: 602, bread: 603, iron_axe: 604, iron_pickaxe: 605, netherite_sword: 606, cobblestone: 607, stripped_oak_log: 608 }
@@ -15,21 +17,23 @@ const nameOf = it => Object.entries(IDS).find(([, id]) => id === it?.network_id)
 const count = (arr, re) => arr.reduce((a, it) => a + (re.test(nameOf(it) || '') ? it.count : 0), 0)
 const inv = Array(36).fill(EMPTY)
 const send = () => m.client.emit('inventory_content', { window_id: 'inventory', input: inv })
-const CHESTS = { 창고: { x: -3, y: 65, z: -3, box: Array(27).fill(EMPTY) }, 보관함: { x: -3, y: 65, z: 1, box: Array(54).fill(EMPTY) } }
+const CHESTS = LEDGE ? { 창고: { x: 20, y: 67, z: -6, box: Array(27).fill(EMPTY) }, 보관함: { x: 20, y: 67, z: -3, box: Array(54).fill(EMPTY) } } : { 창고: { x: -3, y: 65, z: -3, box: Array(27).fill(EMPTY) }, 보관함: { x: -3, y: 65, z: 1, box: Array(54).fill(EMPTY) } }
 const [supply, store] = Object.values(CHESTS).map(c => c.box); let open = null
 // the ground's top is y 64 (we walk on 65)
 const BOX = WIDE ? { x1: 2, y1: 60, z1: -6, x2: 140, y2: 100, z2: 8 } : { x1: 2, y1: 65, z1: -6, x2: 12, y2: 85, z2: 8 }
 const SPECIAL = {}; const set = (x, y, z, name) => { SPECIAL[`${x},${y},${z}`] = name }
-const tree = (x, z, h, log, leaf) => {
-  for (let y = 65 + h - 3; y <= 65 + h; y++) for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) if (Math.abs(dx) + Math.abs(dz) < (y > 65 + h - 2 ? 2 : 4)) set(x + dx, y, z + dz, leaf)
-  for (let y = 65; y < 65 + h; y++) set(x, y, z, log)
+const tree = (x, z, h, log, leaf, at = 65) => {
+  for (let y = at + h - 3; y <= at + h; y++) for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) if (Math.abs(dx) + Math.abs(dz) < (y > at + h - 2 ? 2 : 4)) set(x + dx, y, z + dz, leaf)
+  for (let y = at; y < at + h; y++) set(x, y, z, log)
 }
-tree(4, 5, 5, 'oak_log', 'oak_leaves')
-tree(9, 3, 16, 'spruce_log', 'spruce_leaves')
+if (LEDGE) { // one tree over 25 blocks off (walked to), one close by (a place to stand is looked for)
+  tree(34, 0, 5, 'oak_log', 'oak_leaves', 67); tree(9, 20, 5, 'oak_log', 'oak_leaves', 67)
+  for (const z of [19, 20, 21]) set(1, 65, z, 'oak_planks') // (someone's wall, straight ahead)
+} else { tree(4, 5, 5, 'oak_log', 'oak_leaves'); tree(9, 3, 16, 'spruce_log', 'spruce_leaves') }
 if (WIDE) { tree(70, 0, 5, 'oak_log', 'oak_leaves'); tree(132, 2, 5, 'oak_log', 'oak_leaves') }
-for (const x of [6, 7, 8]) set(x, 75, 3, 'spruce_log') // (a branch, from the ground out of reach too)
-set(10, 65, -5, 'stripped_oak_log'); set(10, 66, -5, 'oak_planks'); set(11, 65, -5, 'oak_planks')
-if (!WIDE) set(15, 65, 0, 'oak_log') // (outside)
+if (!LEDGE) for (const x of [6, 7, 8]) set(x, 75, 3, 'spruce_log') // (a branch, from the ground out of reach too)
+if (!LEDGE) { set(10, 65, -5, 'stripped_oak_log'); set(10, 66, -5, 'oak_planks'); set(11, 65, -5, 'oak_planks') }
+if (!WIDE && !LEDGE) set(15, 65, 0, 'oak_log') // (outside)
 for (const c of Object.values(CHESTS)) set(c.x, c.y, c.z, 'chest')
 const LOG = /_log$/
 const nameAt = (x, y, z) => m.botState().world.blockAt(x, y, z)?.name?.replace('minecraft:', '')
@@ -90,8 +94,11 @@ const saidSince = (n, w, ms) => m.waitFor(() => m.chats().slice(n).find(c => c.i
 const tail = () => m.logs.slice(-30).join('\n')
 const ARGS = `${BOX.x2} ${BOX.y1} ${BOX.z1} ${BOX.x1} ${BOX.y2} ${BOX.z2}`
 
+// (the ledges: x -1 and 0, five long, at z 0 and z 20)
+const ledgeTop = (x, z) => (x > 0 ? 66 : x >= -1 && (Math.abs(z) <= 2 || Math.abs(z - 20) <= 2) ? 64 : 50)
 const column = (x, z) => {
   const col = []
+  if (LEDGE) { for (let y = 48; y <= 90; y++) { const s = SPECIAL[`${x},${y},${z}`]; if (s || y <= ledgeTop(x, z)) col.push({ y, name: s || (y >= 65 ? 'dirt' : 'gravel') }) } return col }
   for (let y = 58; y <= 90; y++) { const s = SPECIAL[`${x},${y},${z}`]; if (s) col.push({ y, name: s }); else if (y <= 64) col.push({ y, name: y >= 63 ? 'dirt' : 'stone' }) }
   return col
 }
@@ -126,6 +133,22 @@ async function wide () {
   check('every log is in the storage chest', count(store, LOG) === TOTAL && !count(inv, LOG), `${count(store, LOG)}/${TOTAL}, ${count(inv, LOG)}`)
 }
 
+async function ledge () {
+  const to = async z => { m.client.emit('move_player', { runtime_id: 1n, position: { x: -0.5, y: 65 + 1.62, z }, mode: 'teleport' }); await m.wait(300) }
+  await m.sendTerrain(2, -2, 2, 1, column); await to(0.5)
+  for (const [n, c] of Object.entries(CHESTS)) await ask(`!chest add ${n} ${c.x} ${c.y} ${c.z}`, ['정했어요', '없어요'])
+  await ask('!chop to 보관함', ['보관 상자:']); await ask('!chop chest 창고', ['보급 상자:'])
+  inv[2] = item('iron_axe', 1); send(); await m.wait(300)
+  for (const [what, z, box] of [['a tree far off', 0.5, '30 67 -4 38 75 4'], ['a tree close by, planks in between', 20.5, '5 67 16 13 75 24']]) {
+    await to(z); broken = []; const n = m.chats().length; const from = m.logs.length
+    { const r = await ask(`!chop ${box}`, ['모두 캘게요']); check(`on a ledge, ${what}: it starts`, r.includes('원목 5개'), r) }
+    const end = await saidSince(n, '캤어요!', 80000)
+    check('… it digs its way up and cuts the tree', !!end && end.includes('다 캤어요') && !end.includes('남긴 것'), end || m.logs.slice(from).filter(l => !/\[inv\]/.test(l)).slice(-25).join('\n'))
+    const ground = broken.filter(b => !/_(log|leaves)$/.test(b)); check('… through natural ground only, and not much of it', ground.length > 0 && ground.length <= 8 && ground.every(b => /^(dirt|gravel)$/.test(b)), ground.join(' '))
+  }
+  check('every log is in the storage chest', count(store, LOG) === TOTAL && !count(inv, LOG), `${count(store, LOG)}/${TOTAL}`)
+}
+
 ;(async () => {
   await m.spawn()
   await m.chatAll()
@@ -136,7 +159,7 @@ async function wide () {
   m.client.emit('move_player', { runtime_id: 1n, position: { x: 0.5, y: 65 + 1.62, z: 0.5 }, mode: 'teleport' }); await m.wait(300)
   inv[0] = item('iron_pickaxe', 1); inv[1] = item('bread', 20); send(); await m.wait(300)
 
-  if (WIDE) { await wide(); if (process.env.CHOP_LOG) require('fs').writeFileSync(process.env.CHOP_LOG, m.logs.join('\n')); m.cleanup(); process.exit(done() ? 1 : 0) }
+  if (WIDE || LEDGE) { await (WIDE ? wide() : ledge()); if (process.env.CHOP_LOG) require('fs').writeFileSync(process.env.CHOP_LOG, m.logs.join('\n')); m.cleanup(); process.exit(done() ? 1 : 0) }
   { const r = await ask('!chop 1 2 3', ['사용법']); check('!chop with too few numbers: how to use it', r.includes('원목') && !r.includes('버리기'), r) }
   { const r = await ask(`!chop ${ARGS}`, ['보관 상자가 아직']); check('without a storage chest: refused', r.includes('!chop to'), r) }
   for (const [n, c] of Object.entries(CHESTS)) await ask(`!chest add ${n} ${c.x} ${c.y} ${c.z}`, ['정했어요', '없어요'])
