@@ -8,7 +8,7 @@ const os = require('os')
 const path = require('path')
 
 // shortcut: hand-kept list of the slowest files so they start first; update it when another test grows past a minute
-const SLOW = ['combat', 'dig-area', 'dig-keep', 'fill-area', 'replace-area', 'chop-area', 'chop-wide', 'chop-ledge', 'escape', 'nav', 'portal', 'mine', 'road', 'recover', 'boat', 'suicide']
+const SLOW = ['combat', 'dig-area', 'dig-keep', 'fill-area', 'replace-area', 'chop-area', 'chop-wide', 'chop-ledge', 'escape', 'nav', 'portal', 'mine', 'mine-worn', 'road', 'recover', 'boat', 'suicide']
 const rank = f => { const i = SLOW.findIndex(s => f === `${s}-test.js`); return i < 0 ? SLOW.length : i }
 
 const words = process.argv.slice(2)
