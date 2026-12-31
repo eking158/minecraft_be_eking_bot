@@ -4031,20 +4031,30 @@ function v3dTag (kind, name) {
 }
 // what is saved in this world and dimension, in its place: places and portals the same size however far (they are for
 // finding the way), chests' names as things in the world, so a storage room is only full of them from near by
+const V3D_MARK_COLORS = { portal: 0xd946ef, chest: 0xfb923c, place: 0x22c55e } // (as their name strips, lighter: seen through)
+// a see-through block over a saved place's own cell; clicks go through it, to the block or the name
+function v3dMarkBlock (kind) {
+  const T = v3d.three; const color = V3D_MARK_COLORS[kind]
+  let m = T.savedMats.get(kind); if (!m) T.savedMats.set(kind, m = { fill: new T.THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.4, depthWrite: false }), edge: new T.THREE.LineBasicMaterial({ color }), lines: T.markLines ||= new T.THREE.EdgesGeometry(T.cube) })
+  const g = new T.THREE.Group(); g.add(new T.THREE.Mesh(T.cube, m.fill), new T.THREE.LineSegments(m.lines, m.edge))
+  for (const o of g.children) { o.raycast = () => {}; o.renderOrder = 7 }
+  g.scale.setScalar(1.02); return g // (a little over the cell, or it flickers with a block's own faces)
+}
 function v3dMarks () {
   const T = v3d.three; const O = v3d.origin; if (!O) return
   const mine = MAP_ONLY ? last?.world === MV.world : !MV.meta?.current || MV.world === MV.meta.current // (the lists are this world's)
   const here = o => mine ? Object.entries(o || {}).filter(([, p]) => dimOf(p) === MV.dim && [p.x, p.y, p.z].every(Number.isFinite)) : []
-  const all = [...here(placesData?.places).map(([name, p]) => p.portal ? ['portal', name, Math.floor(p.x) + 0.5, p.y + 3, Math.floor(p.z) + 0.5] : ['place', name, p.x, p.y + 1, p.z]),
-    ...here(chestsData?.chests).map(([name, c]) => ['chest', name, c.x + 0.5, c.y + 1.05, c.z + 0.5])]
+  const all = [...here(placesData?.places).map(([name, p]) => p.portal ? ['portal', name, Math.floor(p.x) + 0.5, p.y + 3, Math.floor(p.z) + 0.5, p.y] : ['place', name, p.x, p.y + 1, p.z, p.y]),
+    ...here(chestsData?.chests).map(([name, c]) => ['chest', name, c.x + 0.5, c.y + 1.05, c.z + 0.5, c.y])]
   const h = $('v3dBox').clientHeight; const sig = JSON.stringify([all, O, h])
   if (sig === v3d.markSig) return
-  v3d.markSig = sig; v3dDrop(T.saved)
-  for (const [kind, name, x, y, z] of all) {
+  v3d.markSig = sig; T.saved.clear() // (their pictures and shapes are kept)
+  for (const [kind, name, x, y, z, foot] of all) {
     const key = `${kind}|${name}`; let m = T.savedMats.get(key); if (!m) T.savedMats.set(key, m = v3dTag(kind, name))
     const sp = new T.THREE.Sprite(m.mat); const size = kind === 'chest' ? 0.45 : v3dTagSize(12)
     sp.scale.set(size * m.w, size, 1); sp.center.set(0.5, 0); sp.position.set(x - O.x, y - O.y, z - O.z); sp.renderOrder = 8; sp.userData = { kind, name }
-    T.saved.add(sp)
+    const block = v3dMarkBlock(kind); block.position.set(Math.floor(x) - O.x - 0.01, Math.floor(foot) - O.y - 0.01, Math.floor(z) - O.z - 0.01)
+    T.saved.add(sp, block)
   }
 }
 function v3dShow (d, dur) {
