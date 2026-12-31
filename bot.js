@@ -254,7 +254,7 @@ const mobLabel = id => MOB_KO.get(id) || OTHER_MOB_KO[id] || id
 // kinds of one mob (the web map's icon and name): what the server sends → [key, Korean word in front of the name].
 // Sources: live (2026-12-18, 2025 Survival: pig/cow/chicken climate, cat 0–10, wolf, horse, llama, fox, mooshroom,
 // panda) and Mojang's bedrock-samples behavior_pack/entities/*.json for the numbers (wolf, horse markings,
-// parrot, rabbit, axolotl, frog, villager, sheep wool = dye order, zombie nautilus) — see docs/mob-variants.md
+// parrot, rabbit, axolotl, frog, goat, villager, sheep wool = dye order, zombie nautilus) — see docs/mob-variants.md
 const CLIMATE = { temperate: '온대', warm: '열대', cold: '한대' }
 const VARIANT_OF = {
   cat: ['white', 'tuxedo', 'red', 'siamese', 'british', 'calico', 'persian', 'ragdoll', 'tabby', 'black', 'jellie'],
@@ -266,7 +266,7 @@ const VARIANT_OF = {
   parrot: ['red', 'blue', 'green', 'cyan', 'silver'],
   rabbit: ['brown', 'white', 'black', 'splotched', 'desert', 'salt'],
   axolotl: ['lucy', 'cyan', 'gold', 'wild', 'blue'],
-  frog: ['temperate', 'cold', 'warm'],
+  frog: ['temperate', 'cold', 'warm'], goat: ['normal', 'screaming'],
   villager_v2: ['unskilled', 'farmer', 'fisherman', 'shepherd', 'fletcher', 'librarian', 'cartographer', 'cleric', 'armorer', 'weaponsmith', 'toolsmith', 'butcher', 'leatherworker', 'mason', 'nitwit']
 }
 const VARIANT_KO = {
@@ -279,6 +279,7 @@ const VARIANT_KO = {
   parrot: { red: '빨간', blue: '파란', green: '초록', cyan: '하늘색', silver: '회색' },
   rabbit: { brown: '갈색', white: '흰', black: '검은', splotched: '흰 얼룩', desert: '금색', salt: '소금후추' },
   axolotl: { lucy: '분홍', cyan: '청록', gold: '금색', wild: '야생', blue: '파란' },
+  goat: { normal: '', screaming: '울부짖는' },
   frog: CLIMATE, pig: CLIMATE, cow: CLIMATE, chicken: CLIMATE,
   villager_v2: { unskilled: '직업 없는', farmer: '농부', fisherman: '어부', shepherd: '양치기', fletcher: '화살 제조인', librarian: '사서', cartographer: '지도 제작자', cleric: '성직자', armorer: '갑옷 제조인', weaponsmith: '무기 대장장이', toolsmith: '도구 대장장이', butcher: '도살업자', leatherworker: '가죽 세공인', mason: '석공', nitwit: '멍청이' },
   zombie_nautilus: { default: '', coral: '산호' }
