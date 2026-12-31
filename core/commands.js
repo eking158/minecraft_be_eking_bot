@@ -24,6 +24,7 @@ module.exports = function install (bot) {
         reply(`지옥: ${bot.PREFIX}portal [nether|overworld|<저장한 지옥문>] (지옥문으로 넘어가기), ${bot.PREFIX}portal save <이름> [x y z] / list / del <이름> (지옥문 저장), ${bot.PREFIX}road <x1> <y> <z1> <x2> <z2> [over] (지옥 도로 파기), ${bot.PREFIX}road stop|status|cancel, ${bot.PREFIX}road chest <상자...>`)
         reply(`광물 모으기: ${bot.PREFIX}mine <잔해|다이아> <개수> <직진 칸수> [왼쪽|오른쪽] [동|서|남|북] [x z] [높이 <n>] (굴을 ㄹ자로 파며 지옥에서 고대의 잔해, 지상에서 다이아몬드 모으기), ${bot.PREFIX}mine stop|status|cancel, ${bot.PREFIX}mine chest <상자...>`)
         reply(`파기: ${bot.PREFIX}dig <x1> <y1> <z1> <x2> <y2> <z2> [버리기|보관] [지상|지옥|엔드] (두 점 사이의 모든 블록 파기), ${bot.PREFIX}dig stop|status|cancel, ${bot.PREFIX}dig chest <보급 상자...>, ${bot.PREFIX}dig to <보관 상자...>`)
+        reply(`채우기: ${bot.PREFIX}fill <x1> <y1> <z1> <x2> <y2> <z2> <블록> [버리기|보관] [지상|지옥|엔드] (두 점 사이를 그 블록으로 채우기), ${bot.PREFIX}replace <x1> <y1> <z1> <x2> <y2> <z2> <원래 블록> <새 블록> [버리기|보관] [지상|지옥|엔드] (두 점 사이의 한 블록만 다른 블록으로 바꾸기), ${bot.PREFIX}fill stop|status|cancel, ${bot.PREFIX}fill chest <보급 상자...>, ${bot.PREFIX}fill to <보관 상자...>`)
         reply(`곡괭이 수선: ${bot.PREFIX}mend (보급 상자의 닳은 수선 곡괭이를 경험치 농장에서 고치기), ${bot.PREFIX}mend here [x y z] (농장에서 때릴 자리 정하기)`)
         reply(`이동 설정: ${bot.PREFIX}move [time <초|off> | sprint/swim/avoid/boat on/off]`)
         reply(`타기: ${bot.PREFIX}ride [보트|마인카트|말|당나귀|노새|돼지|낙타|라마|스트라이더|...] (근처에 보이는 것에 타기, 기본 보트), ${bot.PREFIX}ride leave (내리기), 보트 조종은 ${bot.PREFIX}boat`)
@@ -294,6 +295,8 @@ module.exports = function install (bot) {
       }
       case 'mine': case '광물': case '채굴': bot.mineCommand(arg, reply); break // tasks/mine.js
       case 'dig': case '파기': case '땅파기': bot.digCommand(arg, reply); break // tasks/area.js
+      case 'fill': case '채우기': case '메우기': bot.digCommand(arg, reply, 'fill'); break
+      case 'replace': case '교체': case '바꾸기': bot.digCommand(arg, reply, 'replace'); break
       case 'portal': case '지옥문': case '포탈': { // !portal [nether|overworld]: through the nearest nether portal
         const a = (arg || '').toLowerCase()
         const sub = (args[0] || '').toLowerCase()

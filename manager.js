@@ -56,7 +56,7 @@ const LEGACY_DIR = path.resolve(process.env.MANAGER_LEGACY_DIR || ROOT) // where
 const RESERVED = new Set(('all 모두 bots 봇 host 월드 use web 웹 webpass tunnel webapp discord worlds connect disconnect help 상태 내리기 add air autoeat chat 채팅 ' +
   'biome block boat del delplace drop eat explore find follow go goto health inv leave list mobs move none off on place places players ' +
   'pos range remind reminders remove rename ride route save sleep status stay stop take time timeout tp unstay wake weather where world say ' +
-  'chest 상자 combat armor recover suicide road 도로 지옥도로 mine 광물 채굴 dig 파기 땅파기 portal 지옥문 포탈').split(' '))
+  'chest 상자 combat armor recover suicide road 도로 지옥도로 mine 광물 채굴 dig 파기 땅파기 fill 채우기 메우기 replace 교체 바꾸기 portal 지옥문 포탈').split(' '))
 const ALIAS_RE = /^[A-Za-z0-9가-힣_-]{1,16}$/
 
 // ---------- logging ----------
@@ -232,7 +232,7 @@ function cleanChests (chests) {
     const take = {}
     for (const [k, v] of Object.entries(c.take || {}).slice(0, 50)) if (k && k.length <= 40 && Number.isFinite(v) && v > 0) take[k] = Math.min(2304, Math.round(v))
     const dim = ['overworld', 'nether', 'end'].includes(c.dim) ? c.dim : undefined // which dimension it's in
-    const jobs = Object.fromEntries(['road', 'mine', 'dig', 'digTo', 'tradeFrom', 'tradeTo', 'wither'].filter(k => Number.isInteger(c.jobs?.[k]) && c.jobs[k] > 0).map(k => [k, c.jobs[k]])) // whose supply chest it is
+    const jobs = Object.fromEntries(['road', 'mine', 'dig', 'digTo', 'fill', 'fillTo', 'tradeFrom', 'tradeTo', 'wither'].filter(k => Number.isInteger(c.jobs?.[k]) && c.jobs[k] > 0).map(k => [k, c.jobs[k]])) // whose supply chest it is
     out[name] = { x: Math.floor(c.x), y: Math.floor(c.y), z: Math.floor(c.z), ...(dim ? { dim } : {}), put, take, ...(Object.keys(jobs).length ? { jobs } : {}) }
   }
   return out
@@ -627,7 +627,7 @@ function startWeb () {
         sendJson(503, { error: '아이템 목록을 알려 줄 봇이 없어요' })
       })()
     }
-    if ((url.pathname === '/map/api/places' || url.pathname === '/map/api/chests' || url.pathname === '/map/api/goto' || url.pathname === '/map/api/mine' || url.pathname === '/map/api/dig') && req.method === 'POST') return mapEdit(req, url.pathname.slice(4), sendJson)
+    if ((url.pathname === '/map/api/places' || url.pathname === '/map/api/chests' || url.pathname === '/map/api/goto' || url.pathname === '/map/api/mine' || url.pathname === '/map/api/dig' || url.pathname === '/map/api/fill') && req.method === 'POST') return mapEdit(req, url.pathname.slice(4), sendJson)
     // the map tab's shared settings: alerts & chat for every bot, the shared config.json, Discord, the web password, the tunnel
     if (url.pathname === '/map/api/common' && req.method === 'GET') return commonInfo(req, sendJson)
     if (url.pathname === '/map/api/common' && req.method === 'POST') return readJson(b => commonSet(b, req))
@@ -837,11 +837,14 @@ function mapEdit (req, target, sendJson) {
       const r = await postBot(b, '/api/console', { line: `!mine ${rest.ore || 'debris'} ${n[0]} ${n[1]} ${rest.side} ${rest.dir} ${n[2]} ${n[4]} 높이 ${n[3]}` })
       return sendJson(r.status, { ok: r.status === 200, message: `[${b.alias}] ${(r.body?.replies || []).join(' ') || '보냈어요'}` })
     }
-    // two clicks on the map → everything between them dug away: !dig (the bot checks the numbers)
-    if (target === '/api/dig') {
+    // two clicks on the map → everything between them dug away: !dig, made into one block: !fill, or one block changed for another:
+    // !replace (the bot checks the numbers and the blocks; a way of its own, so a manager that doesn't know it doesn't dig instead)
+    if (target === '/api/dig' || target === '/api/fill') {
+      const what = target === '/api/dig' ? 'dig' : rest.what; const blocks = what === 'dig' ? [] : what === 'fill' ? [rest.block] : [rest.from, rest.block]
       const n = ['x1', 'y1', 'z1', 'x2', 'y2', 'z2'].map(k => Math.floor(Number(rest[k] ?? NaN)))
       if (!n.every(Number.isFinite) || !['drop', 'keep'].includes(rest.mode) || !['overworld', 'nether', 'end'].includes(rest.dim)) return sendJson(400, { error: '좌표·높이를 확인해 주세요' })
-      const r = await postBot(b, '/api/console', { line: `!dig ${n.join(' ')} ${rest.mode} ${rest.dim}` })
+      if (!['dig', 'fill', 'replace'].includes(what) || !blocks.every(b => typeof b === 'string' && /^[a-z0-9_]{1,60}$/.test(b))) return sendJson(400, { error: '블록 이름을 확인해 주세요' })
+      const r = await postBot(b, '/api/console', { line: `!${[what, ...n, ...blocks, rest.mode, rest.dim].join(' ')}` })
       return sendJson(r.status, { ok: r.status === 200, message: `[${b.alias}] ${(r.body?.replies || []).join(' ') || '보냈어요'}` })
     }
     if (line || (target === '/api/places' && ['go', 'tp', 'through'].includes(rest.action))) {
