@@ -22,6 +22,7 @@ module.exports = function install (bot) {
   const SPOT_TOL = 0.3 // (live: 0.7 blocks behind the spot the hits still landed but no experience came, and a pickaxe broke)
   const MIN_LEFT = 25 // uses left below which a pickaxe is never hit with: it could break before the next experience
 
+  const supplyChests = () => [...new Set([...bot.jobChests('road'), ...bot.jobChests('mine')])]
   const slots = () => bot.state.inventory.slice(0, 36)
   const mends = it => /_pickaxe$/.test(it?.name || '') && bot.armorEnchants(it.raw).some(e => e.id === MENDING)
   const usesLeft = it => bot.toolLeft(it) * (bot.state.world?.registry?.itemsByName?.[it.name]?.maxDurability || 0)
@@ -155,9 +156,9 @@ module.exports = function install (bot) {
     // the pickaxes that go back into a chest: all but the ones we keep (the best of them)
     spare () { return withSlot(mends).sort((a, b) => /^(netherite|diamond)_/.test(b.it.name) - /^(netherite|diamond)_/.test(a.it.name) || bot.toolLeft(b.it) - bot.toolLeft(a.it)).slice(this.keep).map(p => p.slot) }
 
-    // into the pickaxe chest if one is called that, else where they came from
+    // into the pickaxe chest if a supply chest is called that (also one that had no worn ones), else where they came from
     nextBack () {
-      if (!this.backTo) this.backTo = [...new Set([...this.names.filter(n => /곡괭이|pickaxe/i.test(n)), ...this.from, ...this.names])]
+      if (!this.backTo) this.backTo = [...new Set([...supplyChests().filter(n => /곡괭이|pickaxe/i.test(n)), ...this.from, ...this.names])]
       while (this.spare().length && this.backTo.length) {
         const c = bot.data.chests[this.cur = this.backTo.shift()]
         if (c) return this.goTo({ x: c.x, y: c.y, z: c.z, dim: c.dim || 'overworld' }, 'put')
@@ -268,7 +269,7 @@ module.exports = function install (bot) {
     if (args.length) return reply(`사용법: ${bot.PREFIX}mend (닳은 곡괭이 고치기) / ${bot.PREFIX}mend here [x y z] (고칠 자리 정하기) / 그만두기는 ${bot.PREFIX}stop`)
     if (job()) return reply(job().status())
     if (!mendPlace()) return reply(`고칠 자리가 아직 없어요. 경험치 농장에서 몹을 때리는 자리에 봇을 세우고 ${bot.PREFIX}mend here 로 정해 주세요`)
-    const names = [...new Set([...bot.jobChests('road'), ...bot.jobChests('mine')])]
+    const names = supplyChests()
     if (!names.length && !withSlot(mendable).length) return reply(`보급 상자도, 가진 닳은 곡괭이도 없어요 (보급 상자: ${bot.PREFIX}road chest <상자 이름>)`)
     bot.cancelTasks(); bot.followTarget = ''; bot.gotoTarget = null
     bot.brain.start(new MendJob({ names }))

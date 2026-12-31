@@ -108,11 +108,13 @@ const atStand = () => Math.hypot(m.botState().me.pos.x - 10.5, m.botState().me.p
   { // the mine finds only worn pickaxes in its chest: mends them by itself, keeps one, puts the other back, carries on
     xp = true; box = Array(27).fill(EMPTY); box[0] = worn(); box[1] = worn()
     ;['iron_helmet', 'iron_chestplate', 'iron_leggings', 'iron_boots'].forEach((k, i) => { inv[9 + i] = item(k) }); inv[2] = item('cobblestone', 64); send(); await m.wait(300)
+    await ask('!chest add 곡괭이통 4 64 0', ['정했어요']); await ask('!road chest 곡괭이통', ['보급 상자']) // (the same chest by another name, not one the mine takes from)
     const n = m.logs.length; const f = flips.length
     await ask('!mine 다이아 1 10 왼쪽 동 0 64 -20', ['모', '게요'])
     check('a mine with only worn pickaxes: goes to mend them by itself', !!await logged(n, '닳은 곡괭이 2개를 고치러 가요', 60000), m.logs.slice(n).slice(-6).join(' | '))
     check('… done', !!await logged(n, '곡괭이 2개를 다 고쳤어요', 60000), m.logs.slice(n).filter(l => /수선|보급/.test(l)).slice(-5).join(' | '))
     check('… one kept for the work, one in the chest, both whole, the lever down', picks(inv).length === 1 && picks(box).length === 1 && [...picks(inv), ...picks(box)].every(it => damageOf(it) === 0) && !leverOn && flips.length === f + 2, `bag ${picks(inv).map(damageOf)}, chest ${picks(box).map(damageOf)}`)
+    check('… put back into the supply chest called pickaxe', m.logs.slice(n).some(l => l.includes("'곡괭이통' 상자 정리 끝 / 넣은 것")))
     await m.wait(1000)
     check('… and the mine goes on, asking for nothing', !!m.botState().road && m.botState().road.why !== 'mend' && !m.logs.slice(n).some(l => l.includes('필요한데')), `${m.botState().road?.why}`)
   }
