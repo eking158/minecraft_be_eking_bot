@@ -10,7 +10,7 @@ module.exports = function install (bot) {
   // exploration that died with us goes on afterwards). Not when the items are gone anyway (lava, fire, the void),
   // when the world keeps inventories, or when it's been too long. !recover on|off|add|remove|list|reset.
   const isEnchanted = it => bot.armorEnchants(it.raw).length > 0
-  const valuableMatch = (it, list = bot.data.settings.recover.items) => it && list.some(k => (k === '인챈트' ? isEnchanted(it) : it.name.includes(k)))
+  const valuableMatch = (it, list = bot.data.settings.recover.items) => it && list.some(k => (k === '인챈트' ? isEnchanted(it) : it.name.includes(k) || (k === 'netherite' && it.name === 'ancient_debris'))) // (what netherite is made of)
   // (during the nether road everything we carry counts — cobblestone, pickaxes, armor, food — except the nether junk:
   //  asked for, the bots lost a chest's worth of supplies at every death)
   const valuablesNow = () => [...(bot.state.inventory || []), ...(bot.state.windows?.armor || []), ...(bot.state.windows?.offhand || [])]
@@ -35,6 +35,9 @@ module.exports = function install (bot) {
     bot.state.deathLoot = items.length ? { pos: bot.toFeet(bot.state.me.pos), dim: bot.state.world.dimension, items, at: Date.now(), cause: cause || null } : null
     if (items.length) bot.log('info', `죽을 때 가진 귀한 아이템: ${items.map(i => `${bot.itemLabel(i.name)} x${i.count}${i.ench ? '(인챈트)' : ''}`).join(', ')} / 위치 ${bot.fmt(bot.state.deathLoot.pos)}`)
   }
+  // what lava and fire leave whole: it floats there until it's fetched (asked for, 2026-12-31: 17 ancient debris given up as burnt)
+  const FIREPROOF = /^(ancient_debris|netherite_(?!upgrade)\w+)$/
+  const lavaAt = p => [-1, 0, 1].some(dx => [-1, 0, 1].some(dz => [-1, 0].some(dy => /lava/.test(bot.blockInfo(Math.floor(p.x) + dx, Math.floor(p.y) + dy, Math.floor(p.z) + dz)?.name || ''))))
   const lootText = items => items.map(i => `${bot.itemLabel(i.name)}${i.count > 1 ? ` x${i.count}` : ''}`).join(', ')
   const countOf = name => [...bot.state.inventory, ...(bot.state.windows?.armor || []), ...(bot.state.windows?.offhand || [])].reduce((n, it) => n + (it?.name === name ? it.count : 0), 0)
   bot.state.recover = null // { pos, items, phase: 'portal' | 'walk' | 'pick', startedAt }
@@ -44,17 +47,22 @@ module.exports = function install (bot) {
     const L = bot.state.deathLoot
     bot.state.deathLoot = null
     if (!L || bot.data.settings.recover.enabled === false) return false
+    const all = L.items
     // died again on the way back for the last lot (live, bot_test 2026-12-12: magma cubes at the spot, it went back
     // into them with nothing): not a third time
     if (L.onRecover) { bot.notify(`아이템 찾으러 가다가 또 죽어서 다시 가지 않아요 (${bot.fmt(L.pos)}): ${lootText(L.items)}`); return false }
-    if (/lava|fire|onFire|inFire|outOfWorld|void/i.test(L.cause || '')) { bot.notify(`죽은 곳의 아이템은 ${/outOfWorld|void/i.test(L.cause) ? '세상 밖으로 떨어져서' : '불에 타서'} 못 찾아요: ${lootText(L.items)}`); return false }
+    const lost = /outOfWorld|void/i.test(L.cause || ''); const burnt = /lava|fire/i.test(L.cause || '')
+    if (burnt) L.items = L.items.filter(i => FIREPROOF.test(i.name))
+    if (lost || (burnt && !L.items.length)) { bot.notify(`죽은 곳의 아이템은 ${lost ? '세상 밖으로 떨어져서' : '불에 타서'} 못 찾아요: ${lootText(all)}`); return false }
     const missing = L.items.filter(i => countOf(i.name) < i.count)
     if (!missing.length) { bot.log('info', '죽었는데 귀한 아이템이 그대로 있어요 (인벤토리 유지)'); return false }
-    const leftMs = 5 * 60000 - (Date.now() - L.at)
+    // (the 5 minutes only run while someone is near: live, 2026-12-31, they lay there 12 minutes after the death, with the bot away for supplies)
+    const away = L.dim !== bot.state.world.dimension || bot.dist2d(L.pos, bot.state.me.pos) > 200
+    const leftMs = away ? 30 * 60000 : 5 * 60000 - (Date.now() - L.at)
     if (leftMs < 30000) { bot.notify(`죽은 지 너무 오래돼서 아이템이 사라졌을 거예요: ${lootText(missing)}`); return false }
     const before = Object.fromEntries(missing.map(i => [i.name, countOf(i.name)]))
-    const R = bot.state.recover = { pos: L.pos, dim: L.dim, items: missing, before, phase: 'walk', startedAt: Date.now(), until: Date.now() + leftMs }
-    bot.notify(`죽은 자리 (${bot.fmt(L.pos)}) 로 먼저 가서 아이템을 찾아올게요: ${lootText(missing)} (${Math.floor(leftMs / 60000)}분 안에 가야 해요)`)
+    const R = bot.state.recover = { pos: L.pos, dim: L.dim, items: missing, before, phase: 'walk', startedAt: Date.now(), until: Date.now() + leftMs, burnt }
+    bot.notify(`죽은 자리 (${bot.fmt(L.pos)}) 로 먼저 가서 아이템을 찾아올게요: ${lootText(missing)}${away ? '' : ` (${Math.floor(leftMs / 60000)}분 안에 가야 해요)`}`)
     bot.log('info', `아이템 찾으러 죽은 자리로: ${bot.fmt(L.pos)}, ${bot.dist2d(L.pos, bot.toFeet(bot.state.me.pos)).toFixed(0)}블록`)
     bot.brain.start(new RecoverJob(R), { parent: bot.brain.canParent(parent) ? parent : null })
     // died in the other dimension (e.g. the nether, respawned in the overworld): back through the portal first
@@ -109,7 +117,10 @@ module.exports = function install (bot) {
     // died working on the nether road: the way there may be our own stairs and tunnels the path search can't find
     // a way through — dig our way like the road does (live: "no way" and a whole load of supplies lost)
     const t = { x: Math.floor(L.pos.x), y: Math.round(L.pos.y), z: Math.floor(L.pos.z) }
-    if (bot.mineReturn(t, r => recoverWalked(r))) return
+    // (died in lava: no need to stand in it. What floated clear is seen on the way, then straight to that)
+    const seen = () => bot.state.recover === R && R.phase === 'walk' && [...bot.state.droppedItems.values()].some(it => FIREPROOF.test(it.name) && nearSpot(R, it))
+    const keepOn = R.burnt ? () => { if (!seen()) return true; setImmediate(() => { if (bot.state.recover === R && R.phase === 'walk') R.job.ph.go('pick') }); return false } : null
+    if (bot.mineReturn(t, r => recoverWalked(r), keepOn)) return
     if (bot.workData()?.active && bot.workHere() && (bot.state.world.dimension === 'nether' || (bot.workData().kind === 'area' && bot.workDim() === bot.state.world.dimension))) { // (!dig: down in its hole)
       return bot.digWalkTo(t, r => recoverWalked(r === 'ok' ? 'arrived' : 'noway'), { maxSteps: 600 })
     }
@@ -122,6 +133,7 @@ module.exports = function install (bot) {
     if (result === 'arrived' || (bot.state.me.pos && bot.dist2d(R.pos, bot.state.me.pos) < 8)) return R.job.ph.go('pick')
     finishRecover(`죽은 자리까지 못 갔어요 (${result === 'noway' ? '길이 없어요' : result === 'timeout' ? '시간이 다 됐어요' : '멈췄어요'})`)
   }
+  const nearSpot = (R, it) => bot.dist2d(it.pos, R.pos) <= 10 && Math.abs(it.pos.y - R.pos.y) <= 6
   // every 10 ticks: at the spot, walk over the nearest item lying around it
   function recoverPick (R) {
     const now = Date.now()
@@ -129,7 +141,7 @@ module.exports = function install (bot) {
     if (bot.gotoTarget) return
     let best = null
     for (const it of bot.state.droppedItems.values()) {
-      if (bot.dist2d(it.pos, R.pos) > 10 || Math.abs(it.pos.y - R.pos.y) > 6) continue
+      if (!nearSpot(R, it) || (R.burnt && !FIREPROOF.test(it.name) && lavaAt(it.pos))) continue // (not into lava for a bit of cobblestone)
       if ((R.tried?.get(it) || 0) >= 2) continue
       if (!best || bot.dist3d(it.pos, bot.toFeet(bot.state.me.pos)) < bot.dist3d(best.pos, bot.toFeet(bot.state.me.pos))) best = it
     }
