@@ -1159,6 +1159,9 @@ async function start () {
     get startRoute () { return startRoute },
     get startSleep () { return startSleep },
     get fishCommand () { return fishCommand },
+    get mendCommand () { return mendCommand },
+    get mendForWork () { return mendForWork },
+    get mendable () { return mendable },
     get startSuicide () { return startSuicide },
     get startTradeRun () { return startTradeRun },
     get state () { return state },
@@ -2264,6 +2267,7 @@ async function start () {
       tags: ['holdsHunt', 'letsDefend', 'holdsShield', 'roadStallOk', 'roadWaits', 'work'] // (letsDefend: only while walking, onlyDefend)
     }],
     ['구덩이 탈출', { show: 'hidden', active: () => state.escape, tags: ['holdsHunt', 'holdsShield', 'roadWaits', 'work'] }], // (shown by the EscapeJob)
+    ['수선 자리', { show: 'hidden', active: () => mendHolds(), tags: ['holdsHunt', 'holdsShield', 'work'] }], // (at the farm, shown by the MendJob: it does the hitting)
     ['스스로 죽기', { show: 'hidden', active: () => state.suicide, tags: ['holdsHunt', 'holdsShield'] }], // (shown by the SuicideJob)
     ['지옥문 이동', { show: 'hidden', order: 2, text: () => `지옥문으로 ${state.portalTrip.want === 'nether' ? '지옥에' : '지상으로'} 가는 중`, active: () => state.portalTrip, cancel: () => { log('info', '지옥문 이동 중지'); state.portalTrip = null; state.stepIn = null }, tags: ['holdsHunt', 'letsDefend', 'holdsShield', 'roadStallOk', 'roadWaits', 'work'] }],
     ['좌표로 이동', { order: 13, text: () => (gotoTarget.hunt ? '몹에게 가는 중' : `(${Math.round(gotoTarget.x)}, ${Math.round(gotoTarget.z)}) 로 이동 중`), active: () => gotoTarget, tags: ['roadStallOk', 'roadWaits', 'work'] }],
@@ -2353,6 +2357,7 @@ async function start () {
   const { PROFS, craftCommand, dealText, finishTradeRequest, listVillagers, startTradeRun, tradeLook, tradeSchedule, tradeSettings } = require('./tasks/trade')(bot)
   const { mapTick, worldMapRequest } = require('./tasks/mapper')(bot)
   const { fishCommand, fishStatus, fishHookAdded, fishEvent } = require('./tasks/fish')(bot)
+  const { mendCommand, mendForWork, mendHolds, mendable } = require('./tasks/mend')(bot)
 
   // a new order / !stop: what each task does is in its row of the task table (brain.track, near busyOtherwise)
   function cancelTasks () {
