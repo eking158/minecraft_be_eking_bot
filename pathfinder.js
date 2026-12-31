@@ -356,6 +356,8 @@ class Pathfinder {
           const a = this.stepTo(cur.x, cur.z, cur.y, cur.F, nx, cur.z)
           const b = this.stepTo(cur.x, cur.z, cur.y, cur.F, cur.x, nz)
           if (!a || !b || Math.abs(a.F - cur.F) > 0.6 || Math.abs(b.F - cur.F) > 0.6 || Math.abs(step.dh) > 0.6) continue
+          // (leaves count as passable, but only those in the way itself get broken: past these we'd hang on their corner)
+          if (this.breakLeaves && [[nx, a.F, cur.z], [cur.x, b.F, nz]].some(([x, F, z]) => this.leafCells(x, Math.floor(F + 0.01), Math.floor(F + 1.79), z).length)) continue
         }
         const door = this.doorIn(nx, step.F, nz)
         if (door && dx && dz) continue // go through doors straight, not diagonally

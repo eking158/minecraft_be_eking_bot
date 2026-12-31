@@ -25,6 +25,7 @@ module.exports = function install (bot) {
         reply(`광물 모으기: ${bot.PREFIX}mine <잔해|다이아> <개수> <직진 칸수> [왼쪽|오른쪽] [동|서|남|북] [x z] [높이 <n>] (굴을 ㄹ자로 파며 지옥에서 고대의 잔해, 지상에서 다이아몬드 모으기), ${bot.PREFIX}mine stop|status|cancel, ${bot.PREFIX}mine chest <상자...>`)
         reply(`파기: ${bot.PREFIX}dig <x1> <y1> <z1> <x2> <y2> <z2> [버리기|보관] [지상|지옥|엔드] (두 점 사이의 모든 블록 파기), ${bot.PREFIX}dig stop|status|cancel, ${bot.PREFIX}dig chest <보급 상자...>, ${bot.PREFIX}dig to <보관 상자...>`)
         reply(`채우기: ${bot.PREFIX}fill <x1> <y1> <z1> <x2> <y2> <z2> <블록> [버리기|보관] [지상|지옥|엔드] (두 점 사이를 그 블록으로 채우기), ${bot.PREFIX}replace <x1> <y1> <z1> <x2> <y2> <z2> <원래 블록> <새 블록> [버리기|보관] [지상|지옥|엔드] (두 점 사이의 한 블록만 다른 블록으로 바꾸기), ${bot.PREFIX}fill stop|status|cancel, ${bot.PREFIX}fill chest <보급 상자...>, ${bot.PREFIX}fill to <보관 상자...>`)
+        reply(`벌목: ${bot.PREFIX}chop <x1> <y1> <z1> <x2> <y2> <z2> [지상|지옥|엔드] (두 점 사이의 나무 원목을 모두 캐서 상자에 넣기, 도끼 필요), ${bot.PREFIX}chop stop|status|cancel, ${bot.PREFIX}chop chest <보급 상자...>, ${bot.PREFIX}chop to <보관 상자...>`)
         reply(`곡괭이 수선: ${bot.PREFIX}mend (보급 상자의 닳은 수선 곡괭이를 경험치 농장에서 고치기), ${bot.PREFIX}mend here [x y z] (농장에서 때릴 자리 정하기)`)
         reply(`이동 설정: ${bot.PREFIX}move [time <초|off> | sprint/swim/avoid/boat on/off]`)
         reply(`타기: ${bot.PREFIX}ride [보트|마인카트|말|당나귀|노새|돼지|낙타|라마|스트라이더|...] (근처에 보이는 것에 타기, 기본 보트), ${bot.PREFIX}ride leave (내리기), 보트 조종은 ${bot.PREFIX}boat`)
@@ -297,6 +298,7 @@ module.exports = function install (bot) {
       case 'dig': case '파기': case '땅파기': bot.digCommand(arg, reply); break // tasks/area.js
       case 'fill': case '채우기': case '메우기': bot.digCommand(arg, reply, 'fill'); break
       case 'replace': case '교체': case '바꾸기': bot.digCommand(arg, reply, 'replace'); break
+      case 'chop': case '벌목': case '나무': bot.digCommand(arg, reply, 'chop'); break
       case 'portal': case '지옥문': case '포탈': { // !portal [nether|overworld]: through the nearest nether portal
         const a = (arg || '').toLowerCase()
         const sub = (args[0] || '').toLowerCase()

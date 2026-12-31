@@ -52,6 +52,13 @@ const onPath = (r, pred) => r.path.some(pred)
   check('leaf wall: no way through without breaking leaves', !off.complete)
   check('leaf wall: breakLeaves goes through, marking the two leaf blocks', on.complete && leafStep && leafStep.x === 4 && leafStep.leaves.length === 2, JSON.stringify(leafStep))
 }
+{ // leaves at head height beside the way: no diagonal step past them (we'd hang on their corner — live 2026-12-31, in a wood)
+  const w = makeWorld(set => { for (let i = 0; i < 6; i++) set(i + 1, 65, i, 'oak_leaves') })
+  const r = Object.assign(new Pathfinder(w), { breakLeaves: true }).find(feet(0, 0), { x: 6.5, y: 64, z: 6.5 }, { maxNodes: 3000 })
+  const leaf = (x, z) => z >= 0 && z < 6 && x === z + 1
+  const clip = r.path.find((p, i) => { const q = r.path[i - 1] || { x: 0, z: 0 }; return p.x !== q.x && p.z !== q.z && (leaf(p.x, q.z) || leaf(q.x, p.z)) })
+  check('leaves beside the way: never diagonally past their corner', r.complete && !clip, JSON.stringify(clip || r.path.length))
+}
 { // the search a slice at a time gives the same answer as all at once, and a deep budget finds a long detour
   const w = makeWorld(set => { for (let z = -29; z <= 29; z++) if (z !== 28) for (let y = 64; y <= 66; y++) set(5, y, z, 'stone') })
   const pf = new Pathfinder(w)

@@ -43,14 +43,14 @@ module.exports = function install (bot) {
   const goodPick = () => bot.state.inventory.some(it => it && (bot.kindOf(workData())?.pick || (workData()?.kind === 'diamond' ? /^(iron|diamond|netherite)_pickaxe$/ : /^(diamond|netherite)_pickaxe$/)).test(it.name) && !(bot.toolLeft(it) <= WORN_SWAP)) // (diamonds: an iron one will do)
   const swordWorn = () => { const w = bot.bestWeapon(); return !!w && bot.toolLeft(w.it) <= WORN_SWAP }
   const roadHere = () => bot.data.road && bot.data.road.worldKey === bot.shared.worldKey
-  // what this loop works on: the area being filled or dug away (!fill, !replace, !dig: tasks/area.js) or the mine (!mine, tasks/mine.js) while that's active in this world, else the road
-  const workData = () => (bot.data.fill?.active && bot.digHere('fill') ? bot.data.fill : bot.data.dig?.active && bot.digHere() ? bot.data.dig : bot.data.mine?.active && bot.mineHere() ? bot.data.mine : bot.data.road)
+  // what this loop works on: the area being filled, cut or dug away (!fill, !replace, !chop, !dig: tasks/area.js) or the mine (!mine, tasks/mine.js) while that's active in this world, else the road
+  const workData = () => (bot.data.fill?.active && bot.digHere('fill') ? bot.data.fill : bot.data.chop?.active && bot.digHere('chop') ? bot.data.chop : bot.data.dig?.active && bot.digHere() ? bot.data.dig : bot.data.mine?.active && bot.mineHere() ? bot.data.mine : bot.data.road)
   const workHere = () => !!workData() && workData().worldKey === bot.shared.worldKey
   const isArea = D => D?.kind === 'area'
   const isMine = D => !!D?.kind && !isArea(D)
   const workProgress = D => (isArea(D) ? bot.digProgress(D) : D.kind ? bot.mineProgress(D) : `${D.done}/${D.len}블록`)
   // one of them at a time: the others wait until they're told to go on
-  const pauseWork = () => { for (const k of ['road', 'mine', 'dig', 'fill']) if (bot.data[k] && bot.data[k].worldKey === bot.shared.worldKey) bot.data[k].active = false }
+  const pauseWork = () => { for (const k of ['road', 'mine', 'dig', 'fill', 'chop']) if (bot.data[k] && bot.data[k].worldKey === bot.shared.worldKey) bot.data[k].active = false }
   const workName = () => bot.kindOf(workData())?.name || (workData()?.kind ? `${bot.kindOf(workData()).ko} 모으기` : '지옥 도로')
   const workDim = () => bot.kindOf(workData())?.dim || 'nether'
   const isOre = n => (bot.kindOf(workData())?.ore || /^ancient_debris$/).test(n || '')
@@ -293,7 +293,7 @@ module.exports = function install (bot) {
   const TOOL_RE = /_(pickaxe|axe|shovel|hoe|sword)$|^(shears|bow|crossbow|flint_and_steel|fishing_rod|trident|shield)$/
   function wornOutTool (limit = 0.05) {
     for (const it of [...bot.state.inventory, ...(bot.state.windows.offhand || [])]) {
-      if (!it || !TOOL_RE.test(it.name) || (workData()?.kind && /_shovel$/.test(it.name))) continue // (!mine goes on without a shovel)
+      if (!it || !TOOL_RE.test(it.name) || (workData()?.kind && /_shovel$/.test(it.name)) || (workData()?.chop && !/_axe$/.test(it.name))) continue // (!mine goes on without a shovel; !chop needs only the axe — live 2026-12-31: a worn shield ended it)
       const max = bot.state.world.registry.itemsByName[it.name]?.maxDurability
       if (!max) continue
       const left = (max - (Number(bot.nbtVal(bot.itemNbt(it.raw).Damage)) || 0)) / max
@@ -576,18 +576,18 @@ module.exports = function install (bot) {
     if (armorGaps().length >= 2) need.push('armor')
     return need
   }
-  const NEED_KO = { cobblestone: '조약돌', diamond_pickaxe: '다이아몬드(이상) 곡괭이', pickaxe: '곡괭이', food: '음식', diamond_sword: '다이아몬드(이상) 검', armor: '철 이상 방어구', space: '가방 빈칸' }
+  const NEED_KO = { cobblestone: '조약돌', log: '원목', diamond_pickaxe: '다이아몬드(이상) 곡괭이', pickaxe: '곡괭이', axe: '철 이상 도끼', food: '음식', diamond_sword: '다이아몬드(이상) 검', armor: '철 이상 방어구', space: '가방 빈칸' }
   const FOOD_FULL = 16
   // what to take out of the road's chests: fill up, not just the minimum
   function roadTakeList () {
     const take = {}
     const free = freeSlots() + Math.floor(cobbleCount() / 64)
     if (!bot.kindOf(workData())?.keep) take.cobblestone = Math.max(64, Math.min(64 * 12, (free - 6) * 64)) // (12 stacks a trip: the bots share the chests)
-    else if (cobbleCount() < 30) take.cobblestone = 64
-    if (!goodPick()) take._pickaxe = 1
+    else if (cobbleCount() < 30 && !workData().chop) take.cobblestone = 64
+    if (!goodPick()) take[workData().chop ? '_axe' : '_pickaxe'] = 1
     if (bot.foodCount() < FOOD_FULL) for (const f of ['cooked_beef', 'cooked_porkchop', 'golden_carrot', 'cooked_mutton', 'cooked_chicken', 'bread', 'baked_potato', 'cooked_salmon', 'cooked_cod']) take[f] = 16
     if (!(bot.bestWeapon()?.tier >= 4) || swordWorn()) take._sword = 1
-    if (workData()?.kind && !bot.state.inventory.some(it => it && /_shovel$/.test(it.name))) take._shovel = 1 // (if there is one: a gravel pit by hand is a second a block)
+    if (workData()?.kind && !workData().chop && !bot.state.inventory.some(it => it && /_shovel$/.test(it.name))) take._shovel = 1 // (if there is one: a gravel pit by hand is a second a block)
     // one per missing piece, whichever iron-or-better one the chest has (live: one key per material took three
     // helmets per bot and the chest's armor ran out at once)
     for (const piece of armorGaps()) take['_' + piece] = 1
@@ -620,7 +620,7 @@ module.exports = function install (bot) {
     tick () {
       if (bot.state.road !== this.R) return { result: 'failed', why: `${workName()} 작업이 멈췄어요` }
       if (this.result) return this.result
-      if (!bot.state.dead) this.ph.tick()
+      if (!bot.state.dead) { this.watchWalk(); this.ph.tick() }
       return this.result || 'running'
     }
 
@@ -636,6 +636,15 @@ module.exports = function install (bot) {
       if (r === null) return 'travel'
       if (r !== 'ok') { bot.log('warn', `[${workName()}] 상자 보급 실패: ${r}`); return 'pause' }
       return 'walk'
+    }
+
+    // a walk to the chest that nothing drives any more (cleared by a rest at low health, its "done" never comes): set off again
+    // (live 2026-12-31: stood there with a full bag; the road's own check leaves supply trips alone for 30 minutes)
+    watchWalk () {
+      const f = bot.feetCell(); const at = `${f.x},${f.y},${f.z}`; const now = Date.now()
+      if (at !== this.at || this.ph.name !== 'walk' || this.R.retreat || bot.brain.any('roadStallOk')) { this.at = at; this.atSince = now; return }
+      if (now - this.atSince < 20000) return
+      this.atSince = now; bot.log('warn', `[${workName()}] 상자로 가다가 멈춰 있어서 다시 가요`); this.walk()
     }
 
     closeBy (c) { return !!c && (c.dim || 'overworld') === bot.state.world.dimension && bot.dist3d(bot.state.me.pos, { x: c.x + 0.5, y: c.y + 0.5, z: c.z + 0.5 }) < 16 }
@@ -732,10 +741,11 @@ module.exports = function install (bot) {
     // waiting for supplies after a death: don't let our things vanish meanwhile (5 minutes) — go and get them now
     if (bot.state.recoverAfterSupply && bot.state.deathLoot) { bot.state.recoverAfterSupply = false; R.busy = false; if (bot.startRecover()) return }
     const list = need.map(n => NEED_KO[n] || bot.itemLabel(n)).join(', ')
+    const full = !why && !bot.freeSlots()
     const now = Date.now()
     if (!R.askedAt || now - R.askedAt >= 15 * 60000 || R.askedWhat !== list) {
       R.askedAt = now; R.askedWhat = list
-      bot.say(`${bot.withEul(workName())} 계속하려면 ${bot.withI(list)} 필요한데 ${why || '인벤토리에도 보급 상자에도 없어요'}. ${isArea(workData()) && R.bagFull ? '자리가 나면 넣고 이어서 할게요' : '보급 상자 앞에서 기다리다가 채워지면 바로 가져갈게요'}`)
+      bot.say(`${bot.withEul(workName())} 계속하려면 ${bot.withI(list)} 필요한데 ${why || (full ? '없어요. 가방이 꽉 차서 보급 상자에 있어도 못 꺼내요' : '인벤토리에도 보급 상자에도 없어요')}. ${full ? '자리가 나면 꺼내서 이어서 할게요' : isArea(workData()) && R.bagFull ? '자리가 나면 넣고 이어서 할게요' : '보급 상자 앞에서 기다리다가 채워지면 바로 가져갈게요'}`)
     }
     R.busy = false; R.waitUntil = now + 60000; R.waitWhy = 'supply'
     const c = bot.data.chests[workChests()[0]]
