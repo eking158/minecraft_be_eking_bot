@@ -179,14 +179,15 @@ module.exports = function install (bot) {
     }
     const item = bot.debrisItemNear(D, s)
     if (item) return { type: 'collect', item }
+    const put = c => ({ type: toDig(c) ? 'dig' : 'place', cell: c }) // (a mushroom or the like growing there comes out first. Live: nothing goes into its cell, and the job stopped)
     for (const l of [0, -1, 1, -2, 2].filter(v => v >= lo && v <= hi)) { // the floor, where it's missing or hurts: cobblestone, the middle first
       const c = bot.roadCell(D, s, l, y - 1); const under = { ...c, y: c.y - 1 }
       if (bot.blockInfo(c.x, c.y, c.z)?.solid) { if (bot.hurtFloor(c) && toDig(c)) return { type: 'dig', cell: c }; continue }
-      if (bot.placeable(c)) return { type: 'place', cell: c }
+      if (bot.placeable(c)) return put(c)
       // (stairs down through the open: a block under the step we stand on first, the next step hangs on that)
       const below = bot.roadCell(D, s - 1, l, y - 1)
-      if (D.slope && !bot.blockInfo(below.x, below.y, below.z)?.solid && bot.placeable(below)) return { type: 'place', cell: below }
-      if (!l) return bot.placeable(under) ? { type: 'place', cell: under } : { type: 'blocked', cell: c, why: `(${c.x}, ${c.y}, ${c.z})에 발판을 놓을 수 없는 빈 곳이` }
+      if (D.slope && !bot.blockInfo(below.x, below.y, below.z)?.solid && bot.placeable(below)) return put(below)
+      if (!l) return bot.placeable(under) ? put(under) : { type: 'blocked', cell: c, why: `(${c.x}, ${c.y}, ${c.z})에 발판을 놓을 수 없는 빈 곳이` }
     }
     // lava still running where we'd walk: it dries up once its source is shut. It doesn't: this lane ends here
     const hot = [-1, 0, 1].flatMap(l => [y, y + 1].map(h => bot.roadCell(D, s, l, h))).find(c => /lava/.test(nameAt(c) || ''))
