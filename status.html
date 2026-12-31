@@ -3658,13 +3658,13 @@ async function v3dMat (url, tint, clear) {
 }
 // a shape from the bot (mc/model/…: textured quads) → { geometry, materials }, or null (none: the caller draws a box).
 // Each is asked once; skin: a player's own picture instead of the model's
-function v3dShape (path, { clear = false, skin = null, limbs = false } = {}) {
+function v3dShape (path, { clear = false, skin = null, limbs = false, tint = null } = {}) {
   const T = v3d.three; const key = path + (skin || '') + (limbs ? ' limbs' : '')
   let p = T.shapes.get(key)
   if (!p) {
     p = (async () => {
       const r = await fetch(path); if (!r.ok) return null
-      const quads = await r.json()
+      const quads = await r.json(); if (tint !== null) for (const q of quads) if (q.c) q.c = tint
       const build = async all => {
         const groups = new Map()
         for (const q of all) { const k = `${q.t} ${q.c} ${q.a || 0}`; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(q) }
@@ -3687,10 +3687,15 @@ function v3dShape (path, { clear = false, skin = null, limbs = false } = {}) {
   }
   return p
 }
+// redstone dust's colour at a signal of 0-15, as the game works it out
+const v3dDust = power => {
+  const f = power / 15; const by = n => Math.round(Math.max(0, Math.min(1, n)) * 255)
+  return by(f * 0.6 + (f ? 0.4 : 0.3)) << 16 | by(f * f * 0.7 - 0.5) << 8 | by(f * f * 0.6 - 0.7)
+}
 // a block's shape, or a cube of its map colour when we have none
 async function v3dBlock (state) {
   const name = state.replace(/\[.*/, '')
-  const shape = await v3dShape(`mc/model/block/${encodeURIComponent(state)}.json`, { clear: /water|^ice$|frosted_ice|stained_glass|slime|honey_block|nether_portal/.test(name) })
+  const shape = await v3dShape(`mc/model/block/${encodeURIComponent(state)}.json`, { clear: /water|^ice$|frosted_ice|stained_glass|slime|honey_block|nether_portal/.test(name), tint: name === 'redstone_wire' ? v3dDust(Number(/power=(\d+)/.exec(state)?.[1] || 0)) : null })
   if (shape) return shape
   const T = v3d.three; let c = T.plain.get(name)
   if (!c) { c = { geometry: T.cube, materials: new T.THREE.MeshLambertMaterial({ color: cssHex(blockColor(name)) }) }; T.plain.set(name, c) }

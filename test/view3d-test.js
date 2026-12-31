@@ -46,7 +46,13 @@ const blocks = d => {
     // a weeping vine hanging three long, a vine under a ceiling, redstone climbing a step
     ...(x === -12 && z === 5 ? [{ y: 66, name: 'weeping_vines' }, { y: 67, name: 'weeping_vines' }, { y: 68, name: 'weeping_vines' }, { y: 69, name: 'netherrack' }] : []),
     ...(x === -12 && z === 8 ? [{ y: 66, name: 'vine' }, { y: 67, name: 'stone' }] : []),
-    ...(x === -12 && z === 10 ? [{ y: 64, name: 'redstone_wire' }] : []),
+    ...(x === -12 && z === 10 ? [{ y: 64, name: 'redstone_wire', states: { redstone_signal: 11 } }] : []),
+    // pistons: one out to the side, one out upwards, one in, one with another's arm before it
+    ...(x === -14 && z === 12 ? [{ y: 64, name: 'piston', states: { facing_direction: 4 } }] : []),
+    ...(x === -13 && z === 12 ? [{ y: 64, name: 'piston_arm_collision', states: { facing_direction: 4 } }] : []),
+    ...(x === -14 && z === 14 ? [{ y: 64, name: 'sticky_piston', states: { facing_direction: 1 } }, { y: 65, name: 'sticky_piston_arm_collision', states: { facing_direction: 1 } }] : []),
+    ...(x === -12 && z === 14 ? [{ y: 64, name: 'piston', states: { facing_direction: 1 } }] : []),
+    ...(x === -12 && z === 12 ? [{ y: 64, name: 'piston', states: { facing_direction: 5 } }] : []),
     ...(x === -11 && z === 10 ? [{ y: 64, name: 'stone' }, { y: 65, name: 'redstone_wire' }] : [])
   ])
   m.client.emit('add_entity', { runtime_id: 902n, unique_id: -902n, entity_type: 'minecraft:cow', position: { x: -2.5, y: 64, z: 4.5 }, yaw: 90, metadata: [] })
@@ -117,6 +123,8 @@ const blocks = d => {
   check('… a chorus plant: down to the end stone, up the trunk, out to both branches and up to their flowers',
     on('-10,65,2') === 'down up' && on('-10,66,2') === 'down east up west' && on('-11,66,2') === 'east up' && on('-9,66,2') === 'up west', ['-10,65,2', '-10,66,2', '-11,66,2', '-9,66,2'].map(on).join(' | '))
   check('… weeping vines: the tip at the bottom, stalk above; a vine under a block lies on it', /^weeping_vines(\[|$)/.test(st('-12,66,5')) && st('-12,67,5') === 'weeping_vines_plant' && on('-12,66,8') === 'up', [st('-12,66,5'), st('-12,67,5'), st('-12,66,8')].join(' · '))
+  check('… redstone says how strong its signal is', /power=11/.test(st('-12,64,10')) && /power=0/.test(st('-11,65,10')), `${st('-12,64,10')} · ${st('-11,65,10')}`)
+  check('… a piston is out when its own arm is before it', ['-14,64,12', '-14,64,14', '-12,64,14', '-12,64,12'].map(k => /extended=(\w+)/.exec(st(k))?.[1]).join() === 'true,true,false,false', ['-14,64,12', '-14,64,14', '-12,64,14', '-12,64,12'].map(st).join(' · '))
   check('… redstone climbs to the wire on the block beside it', /east=up/.test(st('-12,64,10')) && /west=side/.test(st('-11,65,10')), `${st('-12,64,10')} · ${st('-11,65,10')}`)
   check('lead: the tied cow to its knot (the let-off one not)', d.leads.length === 1 && d.leads[0].u === '-911' && d.leads[0].p[0] === -5.5 && d.leads[0].p[3] === -7.5 && Math.abs(d.leads[0].p[4] - 64.775) < 0.01, JSON.stringify(d.leads))
   const beam = d.beacons.find(x => x.x === 3)
