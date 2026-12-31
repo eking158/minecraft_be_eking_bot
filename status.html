@@ -551,7 +551,7 @@
       <div id="mapSpawn" class="mapspawn maponlyshow only2d" hidden title="고른 월드·보고 있는 차원에서 우리 봇들 주변에 보이는 몹을 한 마리씩 센 수예요. +@ 는 봇 주변이 아닌 곳의 몹: 봇이 못 봐서 셀 수 없어요. 200 은 Bedrock 전체 몹 한도: 돌아가는 청크(플레이어에게서 시뮬레이션 거리 6청크, 약 96블록 안)에 있는, 스폰 규칙이 있는 종류의 몹이 자연 스폰이든 아니든(번식·이름표·스폰 알) 다 들어가요. 주민·골렘·상인·벡스처럼 스폰 규칙이 없는 몹은 한도 밖. 안 사라짐: 플레이어가 멀어져도 남아서 한도를 계속 차지하는 몹. 서버가 알려 주지 않아서 이름표·길들임·목줄·번식, 원래 안 사라지는 종류, 봇이 보는 동안 아이템을 주웠는지, 플레이어 24블록 안에서 갑자기 나타났는지(스폰 알·명령어·번식)로 짐작해요. 번식해서 다 자란 동물은 구분 못 해요"><div id="mapSpawnTotal"></div><div id="mapSpawnSplit" class="sub"></div></div>
       <div id="v3dBox" class="only3d" hidden><canvas id="v3dHud"></canvas><div id="v3dNet" title="최근 10초. 위치·블록: 요청하고 답을 받을 때까지(화면이 멈춰 있던 시간 포함). 그리기: 바뀐 블록을 화면에 새로 만드는 데 걸린 시간(그동안 화면이 멈춰요). 멈춤: 화면 한 장이 가장 오래 걸린 시간"></div><button type="button" id="v3dUnfull">전체 화면 끝내기</button><div id="v3dStick" class="v3dtouch" role="application" aria-label="조이스틱: 고른 봇 움직이기"><i></i></div><button type="button" id="v3dJump" class="v3dtouch">점프</button><div id="v3dDriveMsg" role="status"></div><div id="v3dPick" class="mappick" hidden></div></div>
       <div class="sub only3d">끌어서 돌리고, 휠·두 손가락으로 크게·작게, 오른쪽 끌기·세 손가락으로 옮겨요. 고른 봇은 WASD로 움직이고 스페이스로 점프시킬 수 있어요 (휴대폰은 전체 화면에서 조이스틱·점프 버튼).</div>
-      <details class="help sub only3d"><summary>3D 지도 자세히</summary><p>봇을 고르면 카메라가 그 봇을 따라가요. 하던 일은 손을 떼고 3초 뒤에 이어서 해요.</p><p>블록을 누르면 그 위에 좌표가 나오고, 그 자리를 장소·지옥문으로(상자·통·셜커 상자는 상자로도) 저장할 수 있어요.</p><p>먼 땅은 봇들이 본 청크의 지도 자료로 만든 지형이라 동굴·건물 안·나무 밑은 안 보이고, 봇이 다시 가 보기 전까지는 예전 모습이에요.</p><p>이 월드·차원에 있는 모든 봇의 주변(반경)은 봇이 받은 청크의 실제 블록·몹·플레이어를 게임의 모델과 텍스처로 그려요.</p></details>
+      <details class="help sub only3d"><summary>3D 지도 자세히</summary><p>봇을 고르면 카메라가 그 봇을 따라가요. 하던 일은 손을 떼고 3초 뒤에 이어서 해요.</p><p>블록을 누르면 그 위에 좌표가 나오고, 그 자리를 장소·지옥문으로(상자·통·셜커 상자는 상자로도) 저장할 수 있어요.</p><p>파기·채우기·블록 교체·벌목 범위는 주황색 반투명 상자로 보여요.</p><p>먼 땅은 봇들이 본 청크의 지도 자료로 만든 지형이라 동굴·건물 안·나무 밑은 안 보이고, 봇이 다시 가 보기 전까지는 예전 모습이에요.</p><p>이 월드·차원에 있는 모든 봇의 주변(반경)은 봇이 받은 청크의 실제 블록·몹·플레이어를 게임의 모델과 텍스처로 그려요.</p></details>
       <canvas id="map" class="only2d" width="760" height="760" aria-label="지도: 봇들이 다녀간 곳과 이 봇 주변" style="display:block;width:100%;max-width:760px;aspect-ratio:1/1;height:auto;border:2px solid #000;background:#1d1d1d;image-rendering:pixelated;cursor:grab;touch-action:none"></canvas>
       <div id="mapPick" class="mappick only2d" hidden></div>
       <div class="mapbots maponlyshow" id="mapBots"></div>
@@ -4077,14 +4077,24 @@ function v3dTag (kind, name) {
 }
 // what is saved in this world and dimension, in its place: places and portals the same size however far (they are for
 // finding the way), chests' names as things in the world, so a storage room is only full of them from near by
-const V3D_MARK_COLORS = { portal: 0xd946ef, chest: 0xfb923c, place: 0x22c55e } // (as their name strips, lighter: seen through)
+const V3D_MARK_COLORS = { portal: 0xd946ef, chest: 0xfb923c, place: 0x22c55e, area: 0xfb923c } // (as their name strips, lighter: seen through; area: the 2D map's 작업 범위)
 // a see-through block over a saved place's own cell; clicks go through it, to the block or the name
 function v3dMarkBlock (kind) {
   const T = v3d.three; const color = V3D_MARK_COLORS[kind]
-  let m = T.savedMats.get(kind); if (!m) T.savedMats.set(kind, m = { fill: new T.THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.18, depthWrite: false }), edge: new T.THREE.LineBasicMaterial({ color }), lines: T.markLines ||= new T.THREE.EdgesGeometry(T.cube) })
+  const depthTest = kind !== 'area' // (most of a work area is under the ground: seen through it)
+  let m = T.savedMats.get(kind); if (!m) T.savedMats.set(kind, m = { fill: new T.THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.18, depthWrite: false, depthTest }), edge: new T.THREE.LineBasicMaterial({ color, depthTest, transparent: !depthTest }), lines: T.markLines ||= new T.THREE.EdgesGeometry(T.cube) })
   const g = new T.THREE.Group(); g.add(new T.THREE.Mesh(T.cube, m.fill), new T.THREE.LineSegments(m.lines, m.edge))
   for (const o of g.children) { o.raycast = () => {}; o.renderOrder = 7 }
   g.scale.setScalar(1.02); return g // (a little over the cell, or it flickers with a block's own faces)
+}
+// the boxes of !dig, !fill, !replace and !chop: every bot's jobs in this dimension, and the one being chosen on the 2D map
+// once its heights are in. The same box once → [[x1, y1, z1, x2, y2, z2] (lowest and highest cells) …]
+function v3dAreas () {
+  const G = digHere(); const all = (v3d.live?.areas || []).filter(a => v3dDim(a.dim) === MV.dim)
+  if (G?.n === 2) all.push(G.B)
+  const boxes = all.map(a => [a.x1, a.y1, a.z1, a.x2, a.y2, a.z2]).filter(p => p.every(v => v != null && v !== '' && Number.isFinite(Number(v)))).map(p => p.map(Number))
+    .map(p => [0, 1, 2, 3, 4, 5].map(i => Math[i < 3 ? 'min' : 'max'](p[i % 3], p[i % 3 + 3])))
+  return [...new Map(boxes.map(p => [p.join(), p])).values()]
 }
 function v3dMarks () {
   const T = v3d.three; const O = v3d.origin; if (!O) return
@@ -4092,7 +4102,7 @@ function v3dMarks () {
   const here = o => mine ? Object.entries(o || {}).filter(([, p]) => dimOf(p) === MV.dim && [p.x, p.y, p.z].every(Number.isFinite)) : []
   const all = [...here(placesData?.places).map(([name, p]) => p.portal ? ['portal', name, Math.floor(p.x) + 0.5, p.y + 3, Math.floor(p.z) + 0.5, p.y] : ['place', name, p.x, p.y + 1, p.z, p.y]),
     ...here(chestsData?.chests).map(([name, c]) => ['chest', name, c.x + 0.5, c.y + 1.05, c.z + 0.5, c.y])]
-  const h = $('v3dBox').clientHeight; const sig = JSON.stringify([all, O, h])
+  const areas = v3dAreas(); const h = $('v3dBox').clientHeight; const sig = JSON.stringify([all, areas, O, h])
   if (sig === v3d.markSig) return
   v3d.markSig = sig; T.saved.clear() // (their pictures and shapes are kept)
   for (const [kind, name, x, y, z, foot] of all) {
@@ -4101,6 +4111,9 @@ function v3dMarks () {
     sp.scale.set(size * m.w, size, 1); sp.center.set(0.5, 0); sp.position.set(x - O.x, y - O.y, z - O.z); sp.renderOrder = 8; sp.userData = { kind, name }
     const block = v3dMarkBlock(kind); block.position.set(Math.floor(x) - O.x - 0.01, Math.floor(foot) - O.y - 0.01, Math.floor(z) - O.z - 0.01)
     T.saved.add(sp, block)
+  }
+  for (const [x1, y1, z1, x2, y2, z2] of areas) {
+    const box = v3dMarkBlock('area'); box.scale.set(x2 - x1 + 1.02, y2 - y1 + 1.02, z2 - z1 + 1.02); box.position.set(x1 - O.x - 0.01, y1 - O.y - 0.01, z1 - O.z - 0.01); T.saved.add(box)
   }
 }
 function v3dShow (d, dur) {
@@ -4174,7 +4187,7 @@ async function v3dAsk () {
     let d = await res.json()
     v3dNote('pos', performance.now() - asked)
     if (!res.ok) d = { bots: [], players: [], mobs: [], things: [], items: [], leads: [] }
-    else if (!v3dManaged()) d = (MV.meta?.current && world !== MV.meta.current) || v3dDim(d.dimension) !== dim ? { bots: [], players: [], mobs: [], things: [], items: [], leads: [] } : { ...d, bots: [{ name: '', me: d.me }] }
+    else if (!v3dManaged()) d = MV.meta?.current && world !== MV.meta.current ? { bots: [], players: [], mobs: [], things: [], items: [], leads: [] } : v3dDim(d.dimension) !== dim ? { bots: [], players: [], mobs: [], things: [], items: [], leads: [], areas: d.areas } : { ...d, bots: [{ name: '', me: d.me }] }
     if (!v3d.on || world !== MV.world || dim !== MV.dim) return
     const before = v3d.liveAt; v3d.liveAt = performance.now(); v3d.live = d
     const anew = v3d.view !== `${world}|${dim}`

@@ -333,6 +333,30 @@ const blocks = d => {
     check('… a double chest: each half knows the other', half(10)?.x === 11 && half(10).z === 4 && half(11)?.x === 10 && half(11).z === 4, JSON.stringify([half(10), half(11)]))
   }
 
+  { // work areas: the box of a job set with a command, until it is cancelled or finished
+    const areas = async () => JSON.stringify((await live()).areas)
+    check('areas: none without a job', await areas() === '[]', await areas())
+    await m.say('Steve', '!dig 40 63 -20 30 58 -10'); await m.wait(200)
+    const box = '[{"dim":"overworld","x1":30,"y1":58,"z1":-20,"x2":40,"y2":63,"z2":-10}]'
+    check('… !dig: its box, lowest and highest cells', await areas() === box, await areas())
+    await m.say('Steve', '!dig stop'); await m.wait(200)
+    check('… stopped: still there', await areas() === box, await areas())
+    await m.say('Steve', '!dig cancel'); await m.wait(200)
+    check('… cancelled: gone', await areas() === '[]', await areas())
+    // the page: the jobs' boxes and the one being chosen on the 2D map, each box once, only this dimension's
+    const html = fs.readFileSync(path.join(__dirname, '..', 'status.html'), 'utf8')
+    const v3d = {}; const MV = { world: 'w', dim: 'overworld', dig: null }
+    const boxes = new Function('v3d', 'MV', `${html.match(/const digHere = .*/)[0]}\n${html.match(/const v3dDim = .*/)[0]}\n${html.match(/function v3dAreas \(\) \{[\s\S]*?\n\}/)[0]}; return v3dAreas`)(v3d, MV)
+    const job = { dim: 'overworld', x1: 1, y1: 60, z1: 1, x2: 4, y2: 63, z2: 9 }
+    v3d.live = {}; check('page: a bot not restarted yet sends none', boxes().length === 0)
+    v3d.live = { areas: [job, job, { ...job, dim: 'nether' }] }
+    check('page: one box for two bots on the same, none of another dimension', JSON.stringify(boxes()) === '[[1,60,1,4,63,9]]', JSON.stringify(boxes()))
+    MV.dig = { world: 'w', dim: 'overworld', n: 2, B: { x1: 20, y1: '70', z1: 5, x2: 10, y2: '', z2: 0 } }
+    check('… being chosen, a height still missing: not yet', boxes().length === 1)
+    MV.dig.B.y2 = '65'
+    check('… being chosen: whichever way round it was clicked', JSON.stringify(boxes()[1]) === '[10,65,0,20,70,5]', JSON.stringify(boxes()))
+  }
+
   m.cleanup()
   process.exit(done() ? 1 : 0)
 })()

@@ -126,7 +126,9 @@ const term = line => { const out = []; M.terminalLine(line, x => out.push(x)); r
       const after = await (await ask()).json()
       check('… a bot that left: gone from the answer, with what only it saw', after.bots.map(b => b.name).join() === 'bot1' && after.mobs.length === 2, JSON.stringify(after))
       term('!봇2 away3d off'); await wait(200)
-      check('… another dimension: no bots', (await (await req(`/map/api/entities3d?world=${encodeURIComponent(meta.current)}&dim=nether`)).json()).bots.length === 0)
+      const nether = await (await req(`/map/api/entities3d?world=${encodeURIComponent(meta.current)}&dim=nether`)).json()
+      check('… another dimension: no bots', nether.bots.length === 0)
+      check('… each dimension\'s work areas, of a bot that is elsewhere now too', e.areas.length === 1 && e.areas[0].dim === 'overworld' && nether.areas.length === 1 && nether.areas[0].dim === 'nether', JSON.stringify([e.areas, nether.areas]))
     }
     const mmeta = await (await req('/map/api/worldmap/meta')).json()
     check('map tab: the world map (meta) without any bot\'s address', mmeta.worlds.length === 1)
