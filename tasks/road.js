@@ -315,7 +315,7 @@ module.exports = function install (bot) {
     return out
   }
   const freeSlots = () => bot.state.inventory.slice(0, 36).filter(x => !x).length
-  const extraSlots = () => { if (isArea(workData())) return bot.state.road?.bagFull ? bot.lootSlots().map(s => s.slot) : []; const x = bot.kindOf(workData())?.extra; return x ? bot.state.inventory.flatMap((it, i) => (i < 36 && it && x.test(it.name) ? [i] : [])) : [] }
+  const extraSlots = () => { if (isArea(workData())) return bot.state.road?.bagFull ? bot.lootSlots().map(s => s.slot) : []; const K = bot.kindOf(workData()); return K?.extra ? bot.state.inventory.flatMap((it, i) => (i < 36 && it && (K.extra.test(it.name) || (K.store && K.item.test(it.name))) ? [i] : [])) : [] }
   const junkKo = () => bot.kindOf(workData())?.junkKo || '지옥 부산물'
   const roadSay = msg => { bot.log('info', `[${workName()}] ${msg}`); bot.notify(`${workName()}: ${msg}`) }
   // blocks we put down ourselves on the way (lava fills, floors): ours to dig again if they're in the way
@@ -656,6 +656,7 @@ module.exports = function install (bot) {
         bot.log('warn', `[${workName()}] 상자 보급 실패: ${child.why || child.result}`); return this.ph.go('pause')
       }
       if (child.job instanceof bot.ChestJob && this.ph.name === 'chest') {
+        bot.noteStored(child.job.T.put)
         if (child.job.T.left?.some(bot.mendable) && !this.mendAt.includes(this.cur)) this.mendAt.push(this.cur)
         this.ph.go('pause') // (its report is in the log)
       }
@@ -675,7 +676,7 @@ module.exports = function install (bot) {
       const take = this.store ? {} : roadTakeList()
       const putSlots = [] // nearly broken pickaxes/swords go into the chest
       bot.state.inventory.forEach((it, i) => { if (i < 36 && it && /_(pickaxe|sword|axe|shovel)$/.test(it.name) && bot.toolLeft(it) <= WORN_SWAP) putSlots.push(i) })
-      putSlots.push(...extraSlots()) // (the coal, iron … the diamond mine came by)
+      putSlots.push(...extraSlots()) // (the diamonds, and the coal, iron … the diamond mine came by)
       bot.log('info', `[${workName()}] '${name}' 상자에서 보급: ${Object.entries(take).map(([k, v]) => `${k} ${v}`).join(', ')}`)
       bot.startChestJob({ name, pos: { x: c.x, y: c.y, z: c.z }, c: { ...c, put: [], putSlots, take }, reply: msg => bot.log('info', `[${workName()}] ${msg}`) }, { parent: this })
     }
@@ -1085,6 +1086,7 @@ module.exports = function install (bot) {
     }
     if (a.type === 'unknown') { roadBusy(R, 'wait'); return setTimeout(() => roadFree(R), 1000) } // terrain not here yet
     if (a.type === 'seal') { // (any block we hold does for lava; cobblestone when there's no other)
+      if (!bot.placeableSlot() && !cobbleCount()) { R.wantFill = true; return roadResupply(R, D) } // (nothing at all to shut it with. Live, 2026-12-31: it stood there without a word)
       if (!bot.placeableSlot() && !toHotbar(fill())) return
       const what = a.cell.wet ? 'water' : 'lava'; R.sealSaid = R.sealSaid || {}
       if (!R.sealSaid[what] || now - R.sealSaid[what] > 60000) { R.sealSaid[what] = now; roadSay(`${a.cell.wet ? '물이' : '용암이'} 나와서 블록으로 막아요${a.cell.src ? " (근원지)" : ""} (${a.cell.x}, ${a.cell.y}, ${a.cell.z})`) }
