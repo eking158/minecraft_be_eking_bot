@@ -302,7 +302,7 @@ module.exports = function install (bot) {
     return null
   }
   // what to throw away when the bag is full: slots. The diamond mine keeps some of its stone to build with; its other ores go
-  // into the supply chest (bagFull), and out too once there's no room for them there
+  // into a chest (bagFull), and out too once there's no room for them there
   const isJunk = n => { const K = bot.kindOf(workData()); if (isArea(workData())) return bot.digIsJunk(n); return K?.junk ? K.junk.test(n) || !!(bot.state.road?.chestFull && K.extra.test(n)) : ROAD_JUNK.test(n) }
   function junkSlots () {
     if (isArea(workData())) return bot.digJunk()
@@ -315,7 +315,7 @@ module.exports = function install (bot) {
     return out
   }
   const freeSlots = () => bot.state.inventory.slice(0, 36).filter(x => !x).length
-  const extraSlots = () => { if (isArea(workData())) return bot.state.road?.bagFull ? bot.lootSlots().map(s => s.slot) : []; const K = bot.kindOf(workData()); return K?.extra ? bot.state.inventory.flatMap((it, i) => (i < 36 && it && (K.extra.test(it.name) || (K.store && K.item.test(it.name))) ? [i] : [])) : [] }
+  const extraSlots = () => { if (isArea(workData())) return bot.state.road?.bagFull ? bot.lootSlots().map(s => s.slot) : []; const K = bot.kindOf(workData()); return K?.store ? bot.state.inventory.flatMap((it, i) => (i < 36 && it && (K.extra?.test(it.name) || K.item.test(it.name)) ? [i] : [])) : [] }
   const junkKo = () => bot.kindOf(workData())?.junkKo || '지옥 부산물'
   const roadSay = msg => { bot.log('info', `[${workName()}] ${msg}`); bot.notify(`${workName()}: ${msg}`) }
   // blocks we put down ourselves on the way (lava fills, floors): ours to dig again if they're in the way
@@ -606,6 +606,7 @@ module.exports = function install (bot) {
       super('보급', { everyTicks: 5, offset: 2 })
       this.store = isArea(workData()) && !!R.bagFull // (!dig: only to put things into the storage chests)
       this.R = R; this.names = names; this.i = 0; this.order = 1.5; this.result = null
+      this.to = isMine(workData()) ? bot.jobChests('mineTo') : [] // (!mine: what's gathered into these first; what doesn't fit goes into the supply chests)
       this.mendAt = [] // the chests with worn pickaxes that can be mended (tasks/mend.js)
       this.ph = new Phases({
         next: { tick: () => this.next() },
@@ -627,9 +628,10 @@ module.exports = function install (bot) {
     next () {
       // (got what we came for, but short of food: into the other chests close by for that. Live: four trips for a pickaxe, which
       // lay in a chest before the food's, and the food went from 14 to 4)
-      if (!roadNeeds().length) this.i = bot.foodCount() < FOOD_FULL && !this.store ? this.names.findIndex((n, i) => i >= this.i && this.closeBy(bot.data.chests[n])) : -1
-      if (this.i < 0 || this.i >= this.names.length) return this.finish()
-      const name = this.cur = this.names[this.i++]
+      this.putting = this.to.length > 0 && extraSlots().length > 0
+      if (!this.putting && !roadNeeds().length) this.i = bot.foodCount() < FOOD_FULL && !this.store ? this.names.findIndex((n, i) => i >= this.i && this.closeBy(bot.data.chests[n])) : -1
+      if (!this.putting && (this.i < 0 || this.i >= this.names.length)) return this.finish()
+      const name = this.cur = this.putting ? this.to.shift() : this.names[this.i++]
       const c = this.c = bot.data.chests[name]
       if (!c) { bot.log('warn', `[${workName()}] 상자 보급 실패: '${name}' 상자가 없어요`); return 'pause' }
       const r = bot.travelDim(c.dim || 'overworld', null, { parent: this, near: c })
@@ -673,11 +675,11 @@ module.exports = function install (bot) {
 
     open () {
       const c = this.c; const name = this.cur
-      const take = this.store ? {} : roadTakeList()
+      const take = this.store || this.putting ? {} : roadTakeList()
       const putSlots = [] // nearly broken pickaxes/swords go into the chest
-      bot.state.inventory.forEach((it, i) => { if (i < 36 && it && /_(pickaxe|sword|axe|shovel)$/.test(it.name) && bot.toolLeft(it) <= WORN_SWAP) putSlots.push(i) })
-      putSlots.push(...extraSlots()) // (the diamonds, and the coal, iron … the diamond mine came by)
-      bot.log('info', `[${workName()}] '${name}' 상자에서 보급: ${Object.entries(take).map(([k, v]) => `${k} ${v}`).join(', ')}`)
+      if (!this.putting) bot.state.inventory.forEach((it, i) => { if (i < 36 && it && /_(pickaxe|sword|axe|shovel)$/.test(it.name) && bot.toolLeft(it) <= WORN_SWAP) putSlots.push(i) })
+      putSlots.push(...extraSlots()) // (the debris or diamonds, and the coal, iron … the diamond mine came by)
+      bot.log('info', `[${workName()}] '${name}' 상자${this.putting ? '에 보관' : '에서 보급'}: ${Object.entries(take).map(([k, v]) => `${k} ${v}`).join(', ')}`)
       bot.startChestJob({ name, pos: { x: c.x, y: c.y, z: c.z }, c: { ...c, put: [], putSlots, take }, reply: msg => bot.log('info', `[${workName()}] ${msg}`) }, { parent: this })
     }
 
@@ -697,7 +699,7 @@ module.exports = function install (bot) {
       roadFree(R)
     }
 
-    status () { return this.cur ? `'${this.cur}' 상자로 ${this.store ? '보관' : '보급'}하러 가는 중 (${this.i}/${this.names.length})` : '보급하러 가는 중' }
+    status () { return this.cur ? `'${this.cur}' 상자로 ${this.store || this.putting ? '보관' : '보급'}하러 가는 중${this.putting ? '' : ` (${this.i}/${this.names.length})`}` : '보급하러 가는 중' }
   }
   function roadResupply (R, D) {
     const names = workChests()
@@ -1055,9 +1057,9 @@ module.exports = function install (bot) {
         })
       }
     }
-    if (!junk.length && freeSlots() <= 2 && extraSlots().length && !R.chestFull) { // only ores left to put away: into the supply chest
+    if (!junk.length && freeSlots() <= 2 && extraSlots().length && !R.chestFull) { // only what's gathered left to put away: into the chests
       if (!workChests().length) { R.chestFull = true; return }
-      R.bagFull = true; roadSay('가방이 꽉 차서 다른 광물을 보급 상자에 넣고 올게요'); return roadResupply(R, D)
+      R.bagFull = true; roadSay('가방이 꽉 차서 모은 것을 상자에 넣고 올게요'); return roadResupply(R, D)
     }
     // cobblestone at hand before anything is opened up: lava is only shut with that (live: a stack of netherrack that
     // grew with every block we dug was refused, 3s each time, and the bot stood in the lava down to 3 health)

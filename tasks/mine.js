@@ -33,13 +33,13 @@ const OVERWORLD_ALSO_BUILT = /^(\w+_log|\w*terracotta|sandstone|red_sandstone|ra
 const KINDS = {
   debris: {
     ko: '고대의 잔해', dim: 'nether', floor: 14, min: 7, max: 116, ore: /^ancient_debris$/, item: /^ancient_debris$/, words: /^(debris|ancient_debris|고대의?|(고대의?)?잔해)$/i,
-    natural: NETHER_NATURAL, alsoBuilt: ALSO_BUILT, leave: /^glowstone$/, fill: 'cobblestone', fillKo: '조약돌', junkKo: '지옥 부산물'
+    natural: NETHER_NATURAL, alsoBuilt: ALSO_BUILT, leave: /^glowstone$/, fill: 'cobblestone', fillKo: '조약돌', junkKo: '지옥 부산물', store: true
   },
   diamond: {
     ko: '다이아몬드', dim: 'overworld', floor: -58, min: -59, max: 14, stairs: true, ore: /^(deepslate_)?diamond_ore$/, item: /^(diamond|(deepslate_)?diamond_ore)$/, words: /^(diamonds?|다이아|다이아몬드)$/i,
     natural: OVERWORLD_NATURAL, alsoBuilt: OVERWORLD_ALSO_BUILT, leave: /^(obsidian|crying_obsidian|bedrock)$/, water: true, // (water is shut out like lava)
     fill: /^(cobblestone|cobbled_deepslate|stone|deepslate|granite|diorite|andesite|tuff)$/, fillLast: /^(dirt|coarse_dirt)$/, fillKo: '돌 블록', keep: 256, junkKo: '남는 돌', // (keep: of the stone it digs, the rest goes when the bag is full)
-    store: true, // (what's gathered goes into the supply chest on every trip, and still counts: hours of it in the bag were one lava death from gone)
+    store: true, // (both kinds: what's gathered goes into a chest on every supply trip, `!mine to`'s or else the supply chest, and still counts: hours of it in the bag were one lava death from gone)
     junk: /^(cobblestone|cobbled_deepslate|stone|deepslate|granite|diorite|andesite|tuff|calcite|smooth_basalt|dripstone_block|pointed_dripstone|sulfur|cinnabar|dirt|coarse_dirt|gravel|flint|sand|red_sand|sandstone|red_sandstone|clay|clay_ball|mud|moss_block|moss_carpet|magma|snowball|\w+_sapling|azalea|glow_lichen|wheat_seeds)$/,
     extra: /^(coal|raw_(iron|copper|gold)|redstone|lapis_lazuli|emerald|amethyst_shard)$/ // (into the supply chest)
   }
@@ -56,7 +56,7 @@ module.exports = function install (bot) {
   const keyOf = c => `${c.x},${c.y},${c.z}`
   const mineHere = () => !!bot.data.mine && bot.data.mine.worldKey === bot.shared.worldKey
   const mineGot = D => bot.state.inventory.reduce((n, it) => n + (it && kindOf(D).item.test(it.name) ? it.count : 0), D.stored || 0) // (all that's in the bag, what it started with too, and what this job put in the chest)
-  const storedKo = D => (D.stored ? ` (${D.stored}개는 보급 상자에)` : '')
+  const storedKo = D => (D.stored ? ` (${D.stored}개는 상자에)` : '')
   function noteStored (put) { // put: what a chest job put away, { item: count }
     const D = bot.data.mine; if (!D?.active || !kindOf(D).store) return
     for (const [name, n] of Object.entries(put)) if (kindOf(D).item.test(name)) D.stored = (D.stored || 0) + n
@@ -367,7 +367,7 @@ module.exports = function install (bot) {
   }
 
   // ---- commands ----
-  const mineUsage = () => `사용법: ${bot.PREFIX}mine <잔해|다이아> <모을 개수> <직진 칸수> [왼쪽|오른쪽] [동|서|남|북] [x z | x y z] [높이 <굴 높이>] (비우면 왼쪽, 봇이 보는 방향, 봇 자리, 높이는 잔해 ${KINDS.debris.floor}·다이아 ${KINDS.diamond.floor}. 다이아는 그 자리에서 굴 높이까지 계단을 만들어요) / ${bot.PREFIX}mine stop|status|cancel / ${bot.PREFIX}mine chest <상자 이름...>`
+  const mineUsage = () => `사용법: ${bot.PREFIX}mine <잔해|다이아> <모을 개수> <직진 칸수> [왼쪽|오른쪽] [동|서|남|북] [x z | x y z] [높이 <굴 높이>] (비우면 왼쪽, 봇이 보는 방향, 봇 자리, 높이는 잔해 ${KINDS.debris.floor}·다이아 ${KINDS.diamond.floor}. 다이아는 그 자리에서 굴 높이까지 계단을 만들어요) / ${bot.PREFIX}mine stop|status|cancel / ${bot.PREFIX}mine chest <상자 이름...> / ${bot.PREFIX}mine to <보관 상자 이름...>`
   const DIRS = { x1: /^(동|동쪽|east|e)$/i, 'x-1': /^(서|서쪽|west|w)$/i, z1: /^(남|남쪽|south|s)$/i, 'z-1': /^(북|북쪽|north|n)$/i }
   const DIR_KO = { x1: '동쪽', 'x-1': '서쪽', z1: '남쪽', 'z-1': '북쪽' }
   function setupMine (words, reply) {
@@ -410,9 +410,9 @@ module.exports = function install (bot) {
     const D = bot.data.mine
     if (!D || !mineHere()) return '광물 모으기 작업이 없어요'
     const how = D.finishedAt ? '완료' : !D.active ? '멈춤' : bot.state.road?.waitUntil > Date.now() ? '보급 기다리는 중' : D.home ? '돌아가는 중' : '작업 중'
-    return `${mineProgress(D)} (${how}) / 지금까지 ${D.stats.slices || 0}칸 / ${kindOf(D).fillKo} ${bot.cobbleCount()}개 / 보급 상자: ${mineChests().join(', ') || '없음'}`
+    return `${mineProgress(D)} (${how}) / 지금까지 ${D.stats.slices || 0}칸 / ${kindOf(D).fillKo} ${bot.cobbleCount()}개 / 보급 상자: ${mineChests().join(', ') || '없음'} / 보관 상자: ${bot.jobChests('mineTo').join(', ') || '없음 (모은 것은 보급 상자에 넣어요)'}`
   }
-  function mineCommand (arg, reply) { // !mine [잔해 …] | stop | status | cancel | chest <names>
+  function mineCommand (arg, reply) { // !mine [잔해 …] | stop | status | cancel | chest <names> | to <names>
     const words = arg ? arg.split(/\s+/) : []; const sub = (words[0] || '').toLowerCase(); const D = mineHere() ? bot.data.mine : null
     if (!sub) {
       if (!D || D.finishedAt) return reply(mineUsage())
@@ -426,13 +426,16 @@ module.exports = function install (bot) {
     }
     if (['status', '상태'].includes(sub)) return reply(mineStatus())
     if (['cancel', '취소', '삭제'].includes(sub)) { if (D?.active) bot.stopRoad(true); bot.data.mine = null; bot.saveData(); return reply('광물 모으기 작업을 지웠어요') }
-    if (['chest', '상자'].includes(sub)) {
+    const to = ['to', '보관'].includes(sub)
+    if (to || ['chest', '상자'].includes(sub)) {
       const list = words.slice(1).join(' ').split(/\s*,\s*|\s+/).filter(Boolean)
+      if (to && !list.length) return reply(`광물 모으기 보관 상자: ${bot.jobChests('mineTo').join(', ') || '없음'} (바꾸기: ${bot.PREFIX}mine to <상자 이름> [이름...], 지우기: ${bot.PREFIX}mine to none. 안 정하면 모은 것을 보급 상자에 넣어요)`)
       if (!list.length) return reply(`광물 모으기 보급 상자: ${mineChests().join(', ') || '없음'} (바꾸기: ${bot.PREFIX}mine chest <상자 이름> [이름...], 지우기: ${bot.PREFIX}mine chest none. 안 정하면 지옥 도로 보급 상자를 써요)`)
-      if (/^(none|없음)$/i.test(list[0])) { bot.setJobChests('mine', [], '!mine'); return reply('광물 모으기 보급 상자를 지웠어요') }
+      if (/^(none|없음)$/i.test(list[0])) { bot.setJobChests(to ? 'mineTo' : 'mine', [], '!mine'); return reply(`광물 모으기 ${to ? '보관' : '보급'} 상자를 지웠어요`) }
       const real = list.map(n => bot.findChestName(n)); const bad = list.filter((n, i) => !real[i])
       if (bad.length) return reply(`없는 상자예요: ${bad.join(', ')} (${bot.PREFIX}chest add <이름> 으로 먼저 정해요)`)
-      bot.setJobChests('mine', real, '!mine')
+      bot.setJobChests(to ? 'mineTo' : 'mine', real, '!mine')
+      if (to) return reply(`광물 모으기 보관 상자: ${bot.jobChests('mineTo').map(n => `${n}(${bot.DIM_KO[bot.data.chests[n].dim || 'overworld']})`).join(', ')}. 보급하러 갈 때마다 모은 잔해·다이아를 여기에 먼저 넣어요`)
       return reply(`광물 모으기 보급 상자: ${mineChests().map(n => `${n}(${bot.DIM_KO[bot.data.chests[n].dim || 'overworld']})`).join(', ')}. 조약돌·다이아몬드 곡괭이·음식·무기·방어구를 여기서 꺼내 오고, 다 모으면 여기로 돌아와요`)
     }
     setupMine(words, reply)
