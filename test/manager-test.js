@@ -163,6 +163,8 @@ const term = line => { const out = []; M.terminalLine(line, x => out.push(x)); r
     check('… or fill it with a block: !fill sent', rr.status === 200 && (await received('봇2', 'consoleApi')).some(x => x.line === '!fill 4 67 4 12 60 9 oak_planks drop overworld'))
     rr = await req('/map/api/fill', boxOf({ what: 'replace', from: 'dirt', block: 'stone' }))
     check('… or one block for another: !replace sent', rr.status === 200 && (await received('봇2', 'consoleApi')).some(x => x.line === '!replace 4 67 4 12 60 9 dirt stone drop overworld'))
+    rr = await req('/map/api/fill', boxOf({ what: 'chop' }))
+    check('… or its logs cut: !chop sent', rr.status === 200 && (await received('봇2', 'consoleApi')).some(x => x.line === '!chop 4 67 4 12 60 9 overworld'))
     rr = await req('/map/api/fill', boxOf({ what: 'fill', block: 'stone; !stop' }))
     const noBlock = await req('/map/api/fill', boxOf({ what: 'replace', block: 'stone' }))
     check('… an odd block, or none: refused', rr.status === 400 && noBlock.status === 400)

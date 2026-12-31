@@ -488,7 +488,7 @@ module.exports = function install (bot) {
   function archerOnUs () {
     const feet = bot.toFeet(bot.state.me.pos); let best = null
     for (const [id, mob] of bot.state.mobs) {
-      if (!/skeleton|stray|bogged|parched|pillager/.test(bot.shortName(mob.type)) || mob.named || !bot.canSeeMob(mob)) continue
+      if (!/skeleton(?!_horse)|stray|bogged|parched|pillager/.test(bot.shortName(mob.type)) || mob.named || !bot.canSeeMob(mob)) continue
       if ((bot.state.huntGaveUp?.get(id) || 0) > Date.now()) continue
       const d = bot.dist3d(mob.pos, feet)
       if (d < 16 && (!best || d < best.d)) best = { d, id, mob }

@@ -694,7 +694,7 @@ function findChestName (text) {
 }
 // each job's supply chests, the same for every bot of the world: kept on the chest itself (jobs: { mine: 1 }, the number
 // is the order they're gone to), so they're shared, renamed and deleted with it
-const JOB_CHESTS = ['road', 'mine', 'dig', 'digTo', 'fill', 'fillTo', 'tradeFrom', 'tradeTo', 'wither']
+const JOB_CHESTS = ['road', 'mine', 'dig', 'digTo', 'fill', 'fillTo', 'chop', 'chopTo', 'tradeFrom', 'tradeTo', 'wither']
 const jobChests = job => Object.entries(data.chests).filter(([, c]) => c.jobs?.[job]).sort((a, b) => a[1].jobs[job] - b[1].jobs[job]).map(([n]) => n)
 function setJobChests (job, names, by) {
   chestsReady()
@@ -3077,6 +3077,7 @@ async function start () {
         mine: { text: mineStatus(), on: !!(mineHere() && data.mine.active), can: !!(mineHere() && !data.mine.finishedAt) },
         dig: { text: digStatus(), on: !!(digHere() && data.dig.active), can: !!(digHere() && !data.dig.finishedAt) },
         fill: { text: digStatus('fill'), on: !!(digHere('fill') && data.fill.active), can: !!(digHere('fill') && !data.fill.finishedAt) },
+        chop: { text: digStatus('chop'), on: !!(digHere('chop') && data.chop.active), can: !!(digHere('chop') && !data.chop.finishedAt) },
         trade: (() => { const t = tradeSettings(); return { text: `${state.tradeRun ? '거래하는 중' : '지금은 거래하고 있지 않아요'} · 자동 거래 ${t.enabled ? `켜짐 (게임 시간 ${t.times.join(', ')})` : '꺼짐'} · 상점 '${t.area}' (반경 ${t.radius}블록)`, on: !!state.tradeRun, can: true, auto: t.enabled, profs: PROFS } })()
       },
       road: data.road && roadHere() ? { done: data.road.done, len: data.road.len, active: !!data.road.active, finished: !!data.road.finishedAt, start: roadCell(data.road, 0, 0, data.road.y), end: roadCell(data.road, data.road.len - 1, 0, data.road.y), cobble: cobbleCount(), debris: data.road.stats?.debrisPicked || 0, waiting: !!(state.road?.waitUntil > Date.now()), doing: state.road?.why || null, chests: data.roadChests || [] } : null

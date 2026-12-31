@@ -1,0 +1,160 @@
+// !chop against a fake world: an oak, a trunk far higher than we reach with a branch out to the side, and a log under a hut's
+// planks, all cut and put into the storage chest; nothing without an axe; the pillar we climbed on taken down again, once with the
+// bag full halfway up.
+// Run: node test/chop-area-test.js
+const { loadBot, tester } = require('./mock')
+const m = loadBot({ port: 18343 })
+const { check, done } = tester(m.print)
+const EMPTY = { network_id: 0 }
+const IDS = { oak_log: 601, spruce_log: 602, bread: 603, iron_axe: 604, iron_pickaxe: 605, netherite_sword: 606, cobblestone: 607, stripped_oak_log: 608 }
+let stackId = 900
+const item = (name, count) => ({ network_id: IDS[name], count, metadata: 0, has_stack_id: true, stack_id: stackId++, block_runtime_id: 0, extra: { has_nbt: false, can_place_on: [], can_destroy: [] } })
+const nameOf = it => Object.entries(IDS).find(([, id]) => id === it?.network_id)?.[0]
+const count = (arr, re) => arr.reduce((a, it) => a + (re.test(nameOf(it) || '') ? it.count : 0), 0)
+const inv = Array(36).fill(EMPTY)
+const send = () => m.client.emit('inventory_content', { window_id: 'inventory', input: inv })
+const CHESTS = { 창고: { x: -3, y: 65, z: -3, box: Array(27).fill(EMPTY) }, 보관함: { x: -3, y: 65, z: 1, box: Array(54).fill(EMPTY) } }
+const [supply, store] = Object.values(CHESTS).map(c => c.box); let open = null
+// the ground's top is y 64 (we walk on 65)
+const BOX = { x1: 2, y1: 65, z1: -6, x2: 12, y2: 85, z2: 8 }
+const SPECIAL = {}; const set = (x, y, z, name) => { SPECIAL[`${x},${y},${z}`] = name }
+const tree = (x, z, h, log, leaf) => {
+  for (let y = 65 + h - 3; y <= 65 + h; y++) for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) if (Math.abs(dx) + Math.abs(dz) < (y > 65 + h - 2 ? 2 : 4)) set(x + dx, y, z + dz, leaf)
+  for (let y = 65; y < 65 + h; y++) set(x, y, z, log)
+}
+tree(4, 5, 5, 'oak_log', 'oak_leaves')
+tree(9, 3, 16, 'spruce_log', 'spruce_leaves')
+for (const x of [6, 7, 8]) set(x, 75, 3, 'spruce_log') // (a branch, from the ground out of reach too)
+set(10, 65, -5, 'stripped_oak_log'); set(10, 66, -5, 'oak_planks'); set(11, 65, -5, 'oak_planks')
+set(15, 65, 0, 'oak_log') // (outside)
+for (const c of Object.values(CHESTS)) set(c.x, c.y, c.z, 'chest')
+const LOG = /_log$/
+const nameAt = (x, y, z) => m.botState().world.blockAt(x, y, z)?.name?.replace('minecraft:', '')
+const cells = b => { const out = []; for (let y = b.y1; y <= b.y2; y++) for (let x = b.x1; x <= b.x2; x++) for (let z = b.z1; z <= b.z2; z++) out.push([x, y, z]); return out }
+const TOTAL = Object.entries(SPECIAL).filter(([k, n]) => LOG.test(n) && k !== '15,65,0').length
+let broken = []; let placed = 0
+function give (n) {
+  let i = inv.findIndex(x => nameOf(x) === n && x.count < 64)
+  if (i >= 0) inv[i] = { ...inv[i], count: inv[i].count + 1 }; else { i = inv.findIndex(x => !x.network_id); if (i < 0) return; inv[i] = item(n, 1) }
+  send()
+}
+m.hooks.push((name, p) => {
+  if (name === 'player_auth_input') {
+    for (const a of p.block_action || []) {
+      if (a.action !== 'predict_break') continue
+      const { x, y, z } = a.position; const was = nameAt(x, y, z); broken.push(was)
+      setTimeout(() => { m.put(x, y, z, 'air'); if (IDS[was]) give(was) }, 30)
+    }
+  }
+  if (name === 'inventory_transaction' && p.transaction.transaction_type === 'item_use' && p.transaction.transaction_data.action_type === 'click_block') {
+    const d = p.transaction.transaction_data; const b = d.block_position
+    const chest = Object.values(CHESTS).find(c => b.x === c.x && b.y === c.y && b.z === c.z)
+    if (chest) {
+      open = chest.box
+      return setTimeout(() => { m.client.emit('container_open', { window_id: 2, window_type: 'container', coordinates: { x: b.x, y: b.y, z: b.z }, runtime_entity_id: -1n }); m.client.emit('inventory_content', { window_id: 2, input: open }) }, 30)
+    }
+    const held = inv[d.hotbar_slot]; const block = nameOf(held); if (!LOG.test(block || '')) return
+    const [dx, dy, dz] = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]][d.face ?? 1]; const at = [b.x + dx, b.y + dy, b.z + dz]
+    if (nameAt(...at) !== 'air') return
+    placed++; inv[d.hotbar_slot] = held.count > 1 ? { ...held, count: held.count - 1 } : EMPTY
+    setTimeout(() => { m.put(...at, block); send() }, 30)
+  }
+  if (name === 'item_stack_request') {
+    for (const r of p.requests) {
+      const touched = []; let ok = true
+      for (const a of r.actions) {
+        const arr = side => (side.slot_type.container_id === 'container' ? open : inv)
+        const src = arr(a.source); const s = src[a.source.slot]
+        if (!s?.network_id) { ok = false; break }
+        touched.push([a.source, src])
+        if (a.type_id === 'drop') { src[a.source.slot] = s.count > a.count ? { ...s, count: s.count - a.count } : EMPTY; continue }
+        const dst = arr(a.destination); const dd = dst[a.destination.slot]; touched.push([a.destination, dst])
+        if (a.type_id === 'swap') { dst[a.destination.slot] = s; src[a.source.slot] = dd } else if (!dd?.network_id || dd.network_id === s.network_id) {
+          dst[a.destination.slot] = dd?.network_id ? { ...dd, count: dd.count + a.count } : { ...s, count: a.count, stack_id: stackId++ }
+          src[a.source.slot] = s.count > a.count ? { ...s, count: s.count - a.count } : EMPTY
+        } else ok = false
+      }
+      setTimeout(() => {
+        m.client.emit('item_stack_response', { responses: [{ status: ok ? 'ok' : 'error', request_id: r.request_id, containers: ok ? touched.map(([side, x]) => ({ slot_type: { container_id: side.slot_type.container_id }, slots: [{ slot: side.slot, hotbar_slot: side.slot, count: x[side.slot]?.count || 0, item_stack_id: x[side.slot]?.stack_id || 0, custom_name: '', filtered_custom_name: '', durability_correction: 0 }] })) : [] }] })
+        if (ok && r.actions[0].type_id !== 'place') send()
+      }, 20)
+    }
+  }
+})
+const ask = async (cmd, words, ms = 5000) => { const n = m.chats().length; m.say('Eking The God', cmd); return (await m.waitFor(() => m.chats().slice(n).find(c => words.some(w => c.includes(w))), ms)) || '(답 없음)' }
+const saidSince = (n, w, ms) => m.waitFor(() => m.chats().slice(n).find(c => c.includes(w)), ms)
+const tail = () => m.logs.slice(-30).join('\n')
+const ARGS = `${BOX.x2} ${BOX.y1} ${BOX.z1} ${BOX.x1} ${BOX.y2} ${BOX.z2}`
+
+;(async () => {
+  await m.spawn()
+  await m.chatAll()
+  m.client.emit('item_registry', { itemstates: Object.entries(IDS).map(([name, id]) => ({ runtime_id: id, name: `minecraft:${name}`, component_based: false, version: 0, nbt: { type: 'compound', name: '', value: {} } })) })
+  m.client.opts.world.pickSession([{ customProperties: { hostName: 'Host', worldName: 'World' } }])
+  m.say('Eking The God', '!armor off'); await m.wait(200)
+  await m.sendTerrain(-2, -2, 1, 1, (x, z) => {
+    const col = []
+    for (let y = 58; y <= 90; y++) { const s = SPECIAL[`${x},${y},${z}`]; if (s) col.push({ y, name: s }); else if (y <= 64) col.push({ y, name: y >= 63 ? 'dirt' : 'stone' }) }
+    return col
+  })
+  m.client.emit('move_player', { runtime_id: 1n, position: { x: 0.5, y: 65 + 1.62, z: 0.5 }, mode: 'teleport' }); await m.wait(300)
+  inv[0] = item('iron_pickaxe', 1); inv[1] = item('bread', 20); send(); await m.wait(300)
+
+  { const r = await ask('!chop 1 2 3', ['사용법']); check('!chop with too few numbers: how to use it', r.includes('원목') && !r.includes('버리기'), r) }
+  { const r = await ask(`!chop ${ARGS}`, ['보관 상자가 아직']); check('without a storage chest: refused', r.includes('!chop to'), r) }
+  for (const [n, c] of Object.entries(CHESTS)) await ask(`!chest add ${n} ${c.x} ${c.y} ${c.z}`, ['정했어요', '없어요'])
+  await ask('!chop to 보관함', ['보관 상자:'])
+  { const r = await ask(`!chop ${ARGS}`, ['보급 상자가 아직']); check('without a supply chest: refused', r.includes('!chop chest'), r) }
+  { const r = await ask('!chop chest 창고', ['보급 상자:']); check('!chop chest: the supply chest', r.includes('창고') && r.includes('도끼'), r) }
+  { const r = await ask('!chop -8 65 -8 -5 70 -5', ['없어요']); check('no log in the box: said so', r.includes('원목이 없어요'), r) }
+
+  let n = m.chats().length
+  { // the bag full of our own things from the start: it says that, not that the chest has no axe
+    const own = inv.slice(); supply[0] = item('iron_axe', 1); inv.forEach((it, i) => { if (!it.network_id) inv[i] = item('cobblestone', 64) }); send(); await m.wait(300)
+    await ask(`!chop ${ARGS}`, ['모두 캘게요'])
+    const c = await saidSince(n, '필요한데', 60000); check('a full bag, an axe in the chest: it says the bag is full', /가방이 꽉 차서/.test(c || '') && !c.includes('보급 상자에도 없어요'), c || tail())
+    await ask('!chop cancel', ['지웠어요']); own.forEach((it, i) => { inv[i] = it }); supply[0] = EMPTY; send(); await m.wait(300)
+  }
+  n = m.chats().length
+  { const r = await ask(`!벌목 ${ARGS}`, ['모두 캘게요']); check('it starts, and counts the logs', r.includes(`원목 ${TOTAL}개`) && r.includes('도끼가 없어서'), r) }
+  { const c = await saidSince(n, '필요한데', 60000); check('no axe anywhere (only a pickaxe): it asks for one', /도끼/.test(c || ''), c || tail()) }
+  check('… and has broken nothing', !broken.length, broken.join(' '))
+  supply[0] = item('iron_pickaxe', 1); supply[1] = item('iron_axe', 1); supply[2] = item('cobblestone', 64)
+  await ask('!chop stop', ['멈췄어요']); await ask('!chop', ['이어서']) // (else it looks into the chest again only a minute later)
+  await m.waitFor(() => broken.length >= 4, 60000)
+  { // some other tool nearly broken: no reason to stop cutting
+    const i = inv.findIndex(it => nameOf(it) === 'iron_pickaxe'); const k = broken.length
+    inv[i] = { ...inv[i], extra: { has_nbt: true, nbt: { version: 1, nbt: { type: 'compound', name: '', value: { Damage: { type: 'int', value: 245 } } } }, can_place_on: [], can_destroy: [] } }; send()
+    check('a worn pickaxe in the bag: it cuts on', !!await m.waitFor(() => broken.length >= k + 3, 15000) && !m.logs.some(l => l.includes('멈추고 돌아갈게요')), tail())
+  }
+  { const r = await ask('!chop stop', ['멈췄어요']); check('!chop stop', r.includes('이어서 해요'), r) }
+  await m.wait(500); { const k = broken.length; await m.wait(2000); check('stopped: nothing done', broken.length === k) }
+  { const r = await ask('!chop status', ['멈춤']); check('!chop status', r.includes('보관 상자: 보관함') && r.includes('보급 상자: 창고'), r) }
+  n = m.chats().length
+  { const r = await ask('!chop', ['이어서']); check('!chop carries on', r.includes('이어서 할게요'), r) }
+  await m.waitFor(() => placed >= 4, 60000); const n2 = m.chats().length
+  inv.forEach((it, i) => { if (!it.network_id && i !== 35) inv[i] = item('cobblestone', 64) }); const stones = count(inv, /cobblestone/); send()
+  { // hurt on the way to the chest: a rest, which drops the walk under way. It must set off again (live: stood there for minutes)
+    const from = m.logs.length; await m.waitFor(() => m.logs.slice(from).some(l => l.includes('보급 단계: next → walk')), 60000); await m.wait(300)
+    m.client.emit('set_health', { health: 7 }); const rest = await m.waitFor(() => m.logs.slice(from).some(l => l.includes('회복할게요')), 5000); m.client.emit('set_health', { health: 20 })
+    const again = await m.waitFor(() => m.logs.slice(from).some(l => l.includes('상자로 가다가 멈춰 있어서')), 40000)
+    check('a rest on the way to the chest: it sets off again', !!rest && !!again, `${!!rest} ${!!again}`)
+  }
+  { const c = await m.waitFor(() => count(store, /cobblestone/) === stones, 60000); check('the bag full up on the pillar: down, and into the storage chest', !!c && !m.chats().slice(n2).some(x => x.includes('다 캤어요')) && LOG.test(nameAt(9, 80, 3)) && !LOG.test(nameAt(9, 65, 3)), tail()) }
+  { // no log left on us, the trunk cut and the rest too high (as after a death): some come back out of the storage chest
+    const from = m.logs.length
+    inv.forEach((it, i) => { if (LOG.test(nameOf(it) || '')) { store[store.findLastIndex(x => !x.network_id)] = it; inv[i] = EMPTY } }); send()
+    const l = await m.waitFor(() => m.logs.slice(from).find(x => /상자 빼기: .*(log|원목)/.test(x)), 60000); check('no log to climb on: fetched from the storage chest', !!l, l || tail())
+  }
+  const end = await saidSince(n, '캤어요!', 240000)
+  check('it is done and reported', !!end && end.includes('다 캤어요') && !end.includes('남긴 것'), end || tail())
+  { const l = cells({ ...BOX, x1: 0, x2: 14, z1: -8, z2: 10 }).filter(c => LOG.test(nameAt(...c))); check('no log is left, nor our pillar', !l.length, l.map(c => `${nameAt(...c)} ${c}`).join(' / ')) }
+  check('we did climb', placed >= 5, String(placed))
+  { const odd = broken.filter(b => !/_(log|leaves)$/.test(b)); check('only logs and leaves were broken', !odd.length, odd.join(' ')) }
+  check('the log outside is still there', nameAt(15, 65, 0) === 'oak_log')
+  check('every log is in the storage chest', count(store, LOG) === TOTAL && !count(inv, LOG), `${count(store, LOG)}/${TOTAL}, ${count(inv, LOG)}`)
+  check('only the axe came out of the supply chest', count(supply, /cobblestone/) === 64 && count(supply, /pickaxe/) === 1 && !count(supply, /_axe$/))
+  if (process.env.CHOP_LOG) require('fs').writeFileSync(process.env.CHOP_LOG, m.logs.join('\n'))
+  m.cleanup()
+  process.exit(done() ? 1 : 0)
+})().catch(e => { m.print('ERROR', e.stack); m.cleanup(); process.exit(1) })
