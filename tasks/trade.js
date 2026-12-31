@@ -53,12 +53,17 @@ module.exports = function install (bot) {
       netId: r.netId != null ? Number(r.netId) : null
     }))
   }
-  // how many of an offer's buyA it really takes (economy trades: buyCountA is the price now, buyA.Count the base)
-  const priceA = o => o.buyCountA > 0 ? o.buyCountA : o.buyA?.count || 0
+  // how many of an offer's buyA it takes now. buyCountA is only the base price (live 2026-12-31: 32 while buyA.Count said 57,
+  // sold out once and restocked; paying the base is refused with status 19)
+  const priceA = o => o.buyA?.count || o.buyCountA
+  // sold a lot of late, the price is up with the demand: at most this many times the base price (user, 2026-12-31). It comes
+  // down as the villager restocks, so we leave it for a later round
+  const MAX_RISE = 2
+  const tooDear = o => o.buyCountA > 0 && priceA(o) > o.buyCountA * MAX_RISE
   bot.client.on('update_trade', p => {
     const offers = readOffers(p.offers)
     const T = bot.state.trade = { ...(bot.state.trade || {}), windowId: p.window_id, windowType: p.window_type, villagerUid: String(p.villager_unique_id), tier: p.trade_tier, displayName: p.display_name, offers, at: Date.now() }
-    bot.log('trade', `거래 창: ${p.display_name} (창 ${p.window_id}, 단계 ${p.trade_tier}, 거래 ${offers.length}개): ${offers.map(o => `${o.buyA?.name} ${priceA(o)}→${o.sell?.name} ${o.sell?.count} ${o.uses}/${o.maxUses} #${o.netId}`).join(' | ')}`)
+    bot.log('trade', `거래 창: ${p.display_name} (창 ${p.window_id}, 단계 ${p.trade_tier}, 거래 ${offers.length}개): ${offers.map(o => `${o.buyA?.name} ${priceA(o)}→${o.sell?.name} ${o.sell?.count} ${o.uses}/${o.maxUses} #${o.netId}${priceA(o) !== o.buyCountA ? ` (기본 ${o.buyCountA})` : ''}`).join(' | ')}`)
     const f = T.onOpen; T.onOpen = null; f?.(T)
   })
   bot.client.on('container_close', p => { const T = bot.state.trade; if (T && T.windowId != null && String(p.window_id) === String(T.windowId)) { T.closedByServer = true } })
@@ -171,6 +176,13 @@ module.exports = function install (bot) {
   }
   // the inventory slot with the most of `name` (at least n)
   const slotWith = (name, n) => { let best = -1; bot.state.inventory.forEach((it, i) => { if (i < 36 && it?.name === name && it.count >= n && (best < 0 || it.count > bot.state.inventory[best].count)) best = i }); return best }
+  // … or, when no stack holds n, out of several, the smallest first: [{ slot, count }] ([]: not enough)
+  const slotsWith = (name, n) => {
+    const one = slotWith(name, n); if (one >= 0) return [{ slot: one, count: n }]
+    const out = []; let left = n
+    for (const { it, i } of bot.state.inventory.slice(0, 36).map((it, i) => ({ it, i })).filter(x => x.it?.name === name).sort((a, b) => a.it.count - b.it.count)) { if (!left) break; const k = Math.min(left, it.count); out.push({ slot: i, count: k }); left -= k }
+    return left ? [] : out
+  }
   const count = name => bot.state.inventory.reduce((a, it, i) => a + (i < 36 && it?.name === name ? it.count : 0), 0)
   // one request: craft_recipe(netId), consume(cost from `from`), [results], the made item → our slot `to`
   function makeRequest (netId, consumes, made, to, withResults) {
@@ -264,27 +276,28 @@ module.exports = function install (bot) {
     const T = bot.state.trade
     if (!T || T.windowId == null) return done(false, '거래 창이 닫혔어요')
     const cost = priceA(o)
-    const from = slotWith(o.buyA.name, cost)
-    if (from < 0) return done(false, `${bot.itemLabel(o.buyA.name)}이(가) 모자라요`)
+    const pay = slotsWith(o.buyA.name, cost)
+    if (!pay.length) return done(false, `${bot.itemLabel(o.buyA.name)}이(가) 모자라요`)
     if (o.buyB?.name) return done(false, '두 가지를 내는 거래는 아직 못 해요')
     const to = slotFor(o.sell.name, o.sell.count)
     if (to < 0) return done(false, '인벤토리가 가득 찼어요')
-    const methods = (bot.data.tradeMethod ? [bot.data.tradeMethod, ...TRADE_METHODS.filter(x => x !== bot.data.tradeMethod)] : TRADE_METHODS).filter(x => x === bot.data.tradeMethod || !badMethods('trade').includes(x))
+    const methods = (bot.data.tradeMethod ? [bot.data.tradeMethod, ...TRADE_METHODS.filter(x => x !== bot.data.tradeMethod)] : TRADE_METHODS).filter(x => (x === bot.data.tradeMethod || !badMethods('trade').includes(x)) && !(pay.length > 1 && x.startsWith('slots'))) // (that window slot takes one stack)
     const m = methods[tryNo]
     if (!m) return done(false, '서버가 거래를 받아 주지 않았어요')
     if (o.netId == null) return done(false, '거래 번호(netId)가 없어요')
-    const it = bot.state.inventory[from]
-    const go = consumeFrom => {
-      const req = makeRequest(o.netId, [{ count: cost, source: consumeFrom }], o.sell, to, m.endsWith('_results'))
+    const from = pay[0].slot; const it = bot.state.inventory[from]
+    const go = consumes => {
+      const req = makeRequest(o.netId, consumes, o.sell, to, m.endsWith('_results'))
       const entry = sendReq(req, { kind: 'trade', methodName: m, made: o.sell, to })
       request(entry, ok => {
         if (ok) { if (bot.data.tradeMethod !== m) { bot.data.tradeMethod = m; bot.saveData(); bot.log('trade', `거래 방식: ${m} (서버가 받아줬어요)`) } return done(true) }
         const retry = () => { bot.askInventory?.(); setTimeout(() => tradeOnce(o, done, tryNo + 1), 800) }
         // the cost left in the window's slot (live: 32 rotten flesh sat in it after a refused trade): back first
+        const consumeFrom = consumes[0].source
         if (consumeFrom.slot_type.container_id === 'trade2_ingredient1') {
-          const back = emptySlot()
+          const back = slotFor(o.buyA.name, cost) // (onto its own stack: live 2026-12-31, each refusal put half a stack in an empty slot until the bag was full)
           if (back < 0) return retry()
-          const req2 = { request_id: newId(), actions: [{ type_id: 'place', legacy_type_id: ACT.place, count: cost, source: consumeFrom, destination: invRef(back, 0) }], custom_names: [], cause: 'chat_public' }
+          const req2 = { request_id: newId(), actions: [{ type_id: 'place', legacy_type_id: ACT.place, count: cost, source: consumeFrom, destination: invRef(back, bot.state.inventory[back]?.raw?.stack_id) }], custom_names: [], cause: 'chat_public' }
           return request(sendReq(req2, { kind: 'trade-back', methodName: m, made: o.buyA, to: back }), retry)
         }
         retry()
@@ -297,9 +310,9 @@ module.exports = function install (bot) {
       request(entry, ok => {
         if (!ok) { bot.askInventory?.(); return setTimeout(() => tradeOnce(o, done, tryNo + 1), 800) }
         const stackId = (entry.response?.containers || []).flatMap(c => c.slots || []).find(s => s.slot === 4)?.item_stack_id
-        go(ref('trade2_ingredient1', 4, stackId ?? 0))
+        go([{ count: cost, source: ref('trade2_ingredient1', 4, stackId ?? 0) }])
       })
-    } else go(invRef(from, it.raw?.stack_id))
+    } else go(pay.map(p => ({ count: p.count, source: invRef(p.slot, bot.state.inventory[p.slot].raw?.stack_id) })))
   }
 
   // ---- the trading round: a Brain job ----
@@ -356,7 +369,8 @@ module.exports = function install (bot) {
         if (bot.gotoTarget?.trade) { bot.gotoTarget = null; bot.state.nav = null }
         this.ph.go('deposit'); return
       }
-      return this.ph.tick()
+      const r = this.ph.tick()
+      return r === 'failed' ? { result: r, why: this.why } : r
     }
 
     exit (result) { closeTrade(); if (bot.gotoTarget?.trade) { bot.gotoTarget = null; bot.state.nav = null } if (result === 'cancelled') bot.log('info', '주민 거래 중지') }
@@ -367,9 +381,15 @@ module.exports = function install (bot) {
 
     // each source chest in turn (live: the flesh and the gold blocks were in different chests), taking what's still
     // short of the deals' counts (the chest job counts what we already hold)
-    fetch () { this.R.want = this.O.fetch ? wants(this.O.deals.filter(D => D.from?.some(n => bot.findChestName(n)))) : {}; this.R.sources = this.O.fetch ? sourcesOf(this.O) : []; this.R.srcI = 0; if (this.O.fetch && !this.R.sources.length) bot.log('trade', '재료 상자가 정해지지 않았어요: 가진 것으로만 거래해요'); setTimeout(() => this.ph.name === 'fetch' && this.fetchNext(), 0) }
+    fetch () { this.R.backI = 0; this.R.back = new Set(); this.R.sources = this.O.fetch ? sourcesOf(this.O) : []; this.R.srcI = 0; if (this.O.fetch && !this.R.sources.length) bot.log('trade', '재료 상자가 정해지지 않았어요: 가진 것으로만 거래해요'); setTimeout(() => this.ph.name === 'fetch' && this.fetchNext(), 0) }
     fetchNext () {
       const R = this.R; const take = {}
+      while (R.backI < R.sources.length) { // the bag too full for what we get: some of what we pay with back first
+        const [name, gives] = R.sources[R.backI++]; const putSlots = this.spare(gives); if (!putSlots.length) continue
+        for (const i of putSlots) R.back.add(bot.state.inventory[i].name)
+        const c = bot.data.chests[name]; bot.startChestJob({ name, pos: { x: c.x, y: c.y, z: c.z }, c: { ...c, exact: true, put: [], putSlots, take: {} }, reply: msg => bot.log('trade', `[재료 상자 ${name}] 가방이 꽉 차서 되돌려 놓기: ${msg}`) }, { parent: this }); return
+      }
+      if (!R.want) { R.want = this.O.fetch ? wants(this.O.deals.filter(D => D.from?.some(n => bot.findChestName(n)))) : {}; for (const g of R.back) R.want[g] = Math.min(R.want[g], held(g)) } // (not out again)
       for (const g in R.want) if (held(g) < R.want[g]) take[g] = R.want[g] - (g === 'gold_block' ? asBlocks() : 0)
       while (R.srcI < R.sources.length && !R.sources[R.srcI][1].some(g => take[g])) R.srcI++ // (nothing short that is kept in it)
       if (R.srcI >= R.sources.length) return this.ph.go('craft')
@@ -378,10 +398,22 @@ module.exports = function install (bot) {
       bot.startChestJob({ name, pos: { x: c.x, y: c.y, z: c.z }, c: { ...c, exact: true, put: [], take }, reply: msg => bot.log('trade', `[재료 상자 ${name}] ${msg}`) }, { parent: this })
     }
 
+    // the slots to put back (the smallest stacks of `gives`, one of each kept) for a free slot per thing we get and one to spare
+    spare (gives) {
+      const inv = bot.state.inventory.slice(0, 36); const last = new Set(gives)
+      const short = 1 + new Set(this.O.deals.map(D => D.get)).size - Array.from({ length: 36 }, (_, i) => inv[i]).filter(it => !it).length
+      if (short <= 0) return []
+      return inv.map((it, i) => ({ it, i })).filter(x => x.it && gives.includes(x.it.name)).sort((a, b) => b.it.count - a.it.count || b.i - a.i)
+        .filter(x => !last.delete(x.it.name)).reverse().slice(0, short).map(x => x.i)
+    }
+
     craft () {
       const R = this.R
       if (R.crafting) return
-      if (!this.O.craft || !count('gold_block') || R.craftFailed) return this.ph.go('walk')
+      if (!this.O.craft || !count('gold_block') || R.craftFailed) {
+        if (this.O.deals.every(D => slotFor(D.get, 1) < 0)) { this.why = '가방에 받은 물건을 넣을 빈칸이 없어서 거래하러 가지 않았어요. 한 칸 이상 비워 주세요'; return 'failed' }
+        return this.ph.go('walk')
+      }
       R.crafting = true
       craftGoldIngots((ok, why) => {
         R.crafting = false
@@ -392,7 +424,7 @@ module.exports = function install (bot) {
 
     walk () {
       const R = this.R; const c = areaCenter(this.O.area)
-      if (!c) return { result: 'failed', why: `상점 장소 '${this.O.area}'가 저장돼 있지 않아요 (${bot.PREFIX}save ${this.O.area})` }
+      if (!c) { this.why = `상점 장소 '${this.O.area}'가 저장돼 있지 않아요 (${bot.PREFIX}save ${this.O.area})`; return 'failed' }
       if (bot.dist2d(bot.state.me.pos, c) <= 6 && Math.abs(bot.toFeet(bot.state.me.pos).y - c.y) < 4) { if (bot.gotoTarget) { bot.gotoTarget = null; bot.state.nav = null } return this.ph.go('next') }
       if (bot.gotoTarget) return
       if (R.walks++ >= 3) return this.ph.go('next') // (as close as we got: look from here)
@@ -465,7 +497,9 @@ module.exports = function install (bot) {
       for (D of this.O.deals) {
         if (!withProf(D, R.prof)) continue
         const pay = payOf(D); const left = leftOf(D, R)
-        o = T.offers.find(x => x.buyA && (!pay || x.buyA.name === pay) && !x.buyB?.name && x.sell?.name === D.get && x.uses < x.maxUses && !R.badOffer.has(`${R.target}:${x.i}`) && priceA(x) <= Math.min(left, count(x.buyA.name)))
+        const fits = T.offers.filter(x => x.buyA && (!pay || x.buyA.name === pay) && !x.buyB?.name && x.sell?.name === D.get && x.uses < x.maxUses && !R.badOffer.has(`${R.target}:${x.i}`))
+        if (fits.some(tooDear)) R.dear.add(R.target)
+        o = fits.find(x => !tooDear(x) && priceA(x) <= Math.min(left, count(x.buyA.name)))
         if (o) break
       }
       if (!o) { R.done.set(R.target, R.prof); bot.log('trade', `${PROFS[R.prof] || '주민'} ${R.target}: 거래 끝`); closeTrade(); return this.ph.go('next') }
@@ -502,7 +536,7 @@ module.exports = function install (bot) {
   function summary (R, O, short) {
     const by = {}; for (const p of R.done.values()) { const ko = PROFS[p] || '주민'; by[ko] = (by[ko] || 0) + 1 }
     const who = Object.entries(by).map(([ko, n]) => `${ko} ${n}명`).join('·') || `${O.profKo} 0명`
-    return `${who}, ${list(R.got) || '받은 것 없음'}${short ? '' : `${Object.keys(R.used).length ? ` (${list(R.used)} 씀)` : ''}${R.ingotsMade ? `, 금 주괴 ${R.ingotsMade}개 만듦` : ''}`}`
+    return `${who}, ${list(R.got) || '받은 것 없음'}${short ? '' : `${Object.keys(R.used).length ? ` (${list(R.used)} 씀)` : ''}${R.ingotsMade ? `, 금 주괴 ${R.ingotsMade}개 만듦` : ''}${R.dear.size ? ` · 가격이 원래의 ${MAX_RISE}배를 넘은 주민 ${R.dear.size}명은 건너뛰었어요 (내리면 다음 거래 때 다시 해요)` : ''}`}`
   }
   const dealText = D => `${PROFS[D.prof]}: ${D.give ? bot.itemLabel(D.give) : '가진 것'}${D.count === 'max' ? ' 가득' : Number.isFinite(D.count) ? ` ${D.count}개` : ''} → ${bot.itemLabel(D.get)}`
   // the !trade settings as a trading round's options (opts: another round — a plan's trade step: tasks/plan.js)
@@ -518,8 +552,8 @@ module.exports = function install (bot) {
     if (bot.state.tradeRun) { reply('이미 주민 거래 중이에요'); onDone?.('failed', '이미 주민 거래 중이에요'); return }
     const O = { ...tradeOpts(opts, only), say: reply }
     if (!O.deals.length) { const why = `거래할 것이 정해지지 않았어요 (웹의 거래 설정 또는 ${bot.PREFIX}trade add)`; reply(why); onDone?.('failed', why); return }
-    const R = bot.state.tradeRun = { startedAt: Date.now(), done: new Map(), skip: new Set(), seen: new Set(), badOffer: new Set(), got: {}, used: {}, paid: new Map(), own: bot.state.inventory.map(it => it?.name), ingotsMade: 0, auto }
-    bot.cancelTasks()
+    const R = bot.state.tradeRun = { startedAt: Date.now(), done: new Map(), skip: new Set(), seen: new Set(), badOffer: new Set(), dear: new Set(), got: {}, used: {}, paid: new Map(), own: bot.state.inventory.map(it => it?.name), ingotsMade: 0, auto }
+    bot.gotoTarget = null; bot.followTarget = ''; bot.cancelTasks(); bot.state.nav = null // (a walk left over: the round waited for it to end, live 2026-12-31)
     bot.brain.start(new TradeRunJob(R, O), {
       onEnd: ({ result, why }) => {
         bot.state.tradeRun = null; closeTrade()
@@ -545,7 +579,7 @@ module.exports = function install (bot) {
     for (const at of s.times) {
       const key = `${day}:${at}`
       if (t < at || t > at + 6000 || D[key]) continue
-      if (bot.busyOtherwise?.()) return // (after what we're doing)
+      if (bot.busyOtherwise?.() || bot.gotoTarget) return // (after what we're doing)
       D[key] = true; for (const k of Object.keys(D)) if (Number(k.split(':')[0]) < day - 2) delete D[k]
       bot.saveData()
       bot.log('trade', `주민 거래 시간이에요 (${day}일째, ${at})`)

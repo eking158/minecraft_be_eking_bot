@@ -2689,6 +2689,11 @@ async function start () {
           endGoto('noway')
         } else if (nav.failed === 3) log('move', `${followTarget} 님에게 가는 길이 없어서 기다려요`)
         state.nav = null
+      } else if (nav.pathEnd && nav.complete && exact && !onRoute && dist2d(me.pos, target.pos) <= stopDistance + 0.3 && Math.abs(toFeet(me.pos).y - (gotoTarget.y ?? toFeet(me.pos).y)) <= (gotoTarget.yTol ?? 0.5)) {
+        // at the end of a whole path, a hair short (its last cell counts from 0.3 off): there (live 2026-12-31: stood 1.004 from a place saved in whole numbers for good)
+        if (!gotoTarget.silent) say(`도착했어요: ${fmt(toFeet(me.pos))}`)
+        log('info', `좌표 도착 (길 끝): ${fmt(toFeet(me.pos))}`)
+        endGoto('arrived')
       }
       // (pathEnd of a partial path / blocked: stand still this tick; the next tick plans again)
     } else if (!(state.holdUntil > Date.now())) state.nav = null // (held for a moment: the path is still good)
