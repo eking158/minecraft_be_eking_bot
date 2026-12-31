@@ -227,16 +227,17 @@ module.exports = function install (bot) {
 
   // ---- going home ----
   // out of the tunnels to where they start (straight through the lanes' walls when the way round is much longer; walked
-  // once, it's a shortcut in the trail). Everything after that knows the way from there. false: already out
+  // once, it's a shortcut in the trail; with a pickaxe nearly worn out always the way round). Everything after that knows the way from there. false: already out
   function leaveMine (R, D, then) {
     const f = bot.feetCell(); const K = kindOf(D)
     if (D.approach || bot.state.world.dimension !== K.dim || Date.now() - (R.leftAt || 0) < 60000 || bot.dist3d(f, D.start) <= 3 || !inMine(D, f)) return false // (well away from the tunnels: live, on its way home it was sent back to them)
     bot.roadBusy(R, 'travel')
     // (stuck on the way: go on from there. Live: taken for out, it dropped 900 stone on the stairs and picked them up again)
     const out = r => { if (bot.state.road !== R) return; if (r === 'ok' || noHeadway(R)) R.leftAt = Date.now(); bot.roadFree(R); then?.() }
-    if (!K.stairs) bot.digWalkTo(D.start, out, { direct: true })
+    const direct = bot.goodPick() // (live 2027-01-01: straight through and up to the top, 439 blocks dug with the pickaxe it was going to change)
+    if (!K.stairs) bot.digWalkTo(D.start, out, { direct })
     else if (onStairs(D, f)) bot.digWalkTo(D.start, out)
-    else bot.digWalkTo(D.foot, () => { if (bot.state.road === R) bot.digWalkTo(D.start, out) }, { direct: true }) // to the foot of the stairs, then up them
+    else bot.digWalkTo(D.foot, r => { if (bot.state.road === R && r === 'ok') bot.digWalkTo(D.start, out); else out(r) }, { direct }) // to the foot of the stairs, then up them (not from where falling gravel stopped it. Live: a new way to the top from there)
     return true
   }
   // a way that ended short: true once it got us nowhere three times running (live: given up 20 steps below the chest, two
