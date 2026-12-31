@@ -3,7 +3,7 @@
 // instead of data.road. Here: the shape of the tunnel, what may be broken, and going home at the end.
 //
 // data.mine (saved) = one leg of the tunnel in the road's terms { axis, dir, sx, sz, lat, y, len, done } plus the job:
-// { kind: a key of KINDS, want, base (debris carried at the start), laneLen, ls (±1: which side, on the other axis), d0
+// { kind: a key of KINDS, want (in the bag), laneLen, ls (±1: which side, on the other axis), d0
 // (the first lane's direction), la (the lanes' axis), a0 (where the lanes start on it), start (the cell we work from
 // first), lane, laneLat, laneDir, turn, back (the lowest slice before this leg that's dug too), link (joining the
 // lane's end to the last lane: the lane to go on from after it), linked, home, … }
@@ -54,7 +54,7 @@ module.exports = function install (bot) {
   const nameAt = c => bot.blockInfo(c.x, c.y, c.z)?.name
   const keyOf = c => `${c.x},${c.y},${c.z}`
   const mineHere = () => !!bot.data.mine && bot.data.mine.worldKey === bot.shared.worldKey
-  const mineGot = D => Math.max(0, bot.state.inventory.reduce((n, it) => n + (it && kindOf(D).item.test(it.name) ? it.count : 0), 0) - D.base)
+  const mineGot = D => bot.state.inventory.reduce((n, it) => n + (it && kindOf(D).item.test(it.name) ? it.count : 0), 0) // (all that's in the bag, what it started with too)
   const mineChests = () => { const own = bot.jobChests('mine'); return own.length ? own : bot.jobChests('road') }
 
   // ---- what may be broken ----
@@ -383,6 +383,7 @@ module.exports = function install (bot) {
     const y = floorAsked ?? (K.stairs ? K.floor : sy ?? K.floor)
     if (Math.abs(x) > 3750000 || Math.abs(z) > 3750000) return reply('좌표가 월드 밖이에요')
     if (y < K.min || y > K.max) return reply(K.stairs ? `${K.ko}는 높이 ${K.min}~${K.max} 사이에서 캐요` : `높이가 지옥 기반암에 너무 가까워요 (y ${K.min}~${K.max} 사이로 해주세요)`)
+    const have = mineGot({ kind }); if (have >= want) return reply(`가방에 이미 ${bot.withI(K.ko)} ${have}개 있어요. 가방에 든 개수로 세니 그보다 많이 적어 주세요`)
     const yaw = (((bot.state.me.yaw || 0) % 360) + 360) % 360 // 0 south, 90 west, 180 north, 270 east
     const to = way || ['z1', 'x-1', 'z-1', 'x1'][Math.round(yaw / 90) % 4]
     const la = to[0]; const d0 = Number(to.slice(1))
@@ -390,8 +391,7 @@ module.exports = function install (bot) {
     const a0 = (la === 'x' ? x : z) + d0; const lat = la === 'x' ? z : x
     bot.cancelTasks()
     bot.pauseWork()
-    bot.data.mine = { kind, worldKey: bot.shared.worldKey, want, base: 0, laneLen, ls, d0, la, a0, start: { x, y: K.stairs ? sy : y, z }, ...(K.stairs ? { approach: true, floor: y } : {}), lane: 1, laneLat: lat, laneDir: d0, turn: false, back: 0, y, ...leg(la, d0, a0, lat, laneLen), active: true, startedAt: Date.now(), stats: {} }
-    bot.data.mine.base = mineGot(bot.data.mine)
+    bot.data.mine = { kind, worldKey: bot.shared.worldKey, want, laneLen, ls, d0, la, a0, start: { x, y: K.stairs ? sy : y, z }, ...(K.stairs ? { approach: true, floor: y } : {}), lane: 1, laneLat: lat, laneDir: d0, turn: false, back: 0, y, ...leg(la, d0, a0, lat, laneLen), active: true, startedAt: Date.now(), stats: {} }
     bot.saveData()
     const at = `${where} (${[x, K.stairs ? sy : y, z].filter(v => v != null).join(', ')})에서 `
     reply(`${K.ko} ${want}개를 모을게요: ${at}${K.stairs ? `높이 ${y}까지 계단(폭 2칸, 높이 3칸)을 만든 뒤 ` : ''}${DIR_KO[to]}으로 ${laneLen}칸씩, 줄이 끝나면 ${right ? '오른쪽' : '왼쪽'}(${DIR_KO[(la === 'x' ? 'z' : 'x') + ls]})으로 옮겨 가며 5×5 굴을 파요`)
