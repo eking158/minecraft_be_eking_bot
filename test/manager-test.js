@@ -321,6 +321,9 @@ const term = line => { const out = []; M.terminalLine(line, x => out.push(x)); r
   fromDiscord('!bot1 addchest 은 3 wither')
   check("chests: a job's supply chest reaches the other bot too, anything unknown dropped", await waitFor(async () => JSON.stringify((await received('봇2', 'chests')).at(-1)?.chests?.은?.jobs) === '{"wither":1}'), JSON.stringify(M.mgr.chests['host|w1'].은))
 
+  fromDiscord('!bot1 addchest 곡 4 farmTo')
+  check('chests: a farm chest too', await waitFor(async () => (await received('봇2', 'chests')).at(-1)?.chests?.곡?.jobs?.farmTo === 1), JSON.stringify(M.mgr.chests['host|w1'].곡))
+
   // terminal
   const b1before = (await received('bot1', 'console')).length // (the map's sendmap above went to it)
   term('!봇2 ping')

@@ -280,9 +280,9 @@
   #tradeDeals { width: 100%; display: grid; gap: 8px; } #tradeDeals > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } #tradeDeals > div + div { border-top: 1px solid #0003; padding-top: 8px; } #tradeDeals input[list] { width: 11em; }
   .chestFold { width: 100%; } .chestFold > summary { cursor: pointer; padding: 8px 0; overflow-wrap: anywhere; }
   .picksave .xz { display: flex; flex-wrap: wrap; gap: 8px; } .picksave .xz label { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-  #roadChests, #mineChests, #digChests, #fillChests, #tradeChests, #witherChests { margin-top: 16px; }
+  #roadChests, #mineChests, #digChests, #fillChests, #farmChests, #tradeChests, #witherChests { margin-top: 16px; }
   @media (min-width: 880px) { #workCard { grid-column: span 2; } }
-  @media (max-width: 520px) { #jobTabs button { flex: 1; padding: 8px 2px; } #jobTabs .tabIco { display: block; margin: 0 auto 4px; } }
+  @media (max-width: 520px) { #jobTabs { flex-wrap: wrap; } #jobTabs button { flex: 1 0 22%; padding: 8px 2px; } #jobTabs .tabIco { display: block; margin: 0 auto 4px; } }
   .jobTiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; margin: 8px 0 16px; }
   .jobTiles .chestTile { gap: 8px; padding: 8px 8px; } .jobTiles .chestTile span { white-space: normal; overflow-wrap: anywhere; }
   .jobTiles .chestTile[aria-pressed=false] { opacity: .7; }
@@ -502,12 +502,11 @@
         <form id="farmForm" class="picksave" autocomplete="off">
           <label class="sub">농경지 <select name="field" required></select></label>
           <label class="sub">작물 <select name="crop"><option value="밀">밀</option><option value="당근">당근</option><option value="감자">감자</option><option value="비트">비트</option></select></label>
-          <label class="sub">보관 상자 <select name="chest" required></select></label>
-          <label class="sub">씨앗 상자 <select name="seedChest" title="밀 씨앗·비트 씨앗만 따로 넣어요"></select></label>
-          <button type="submit" class="primary" title="!farm &lt;농경지&gt; &lt;작물&gt; &lt;보관 상자&gt; 씨앗 &lt;씨앗 상자&gt;">농사 시작</button>
+          <button type="submit" class="primary" title="!farm &lt;농경지&gt; &lt;작물&gt;">농사 시작</button>
         </form>
-        <div class="sub">다 자란 칸부터 바로 수확하고 다시 심어요. 다시 심고 남은 것은 보관 상자에 넣고, 심을 것이 모자라면 그 상자에서 꺼내요. 씨앗 상자를 고르면 밀 씨앗과 비트 씨앗은 그 상자에만 넣어요.</div>
+        <div class="sub">다 자란 칸부터 바로 수확하고 다시 심어요. 다시 심고 남은 것은 보관 상자에 넣고, 심을 것이 모자라면 그 상자에서 꺼내요.</div>
         <details class="help sub"><summary>농사 자세히</summary><p>농경지는 장소·상자 목록의 농경지 탭에서 저장해요.</p><p>빈 경작지에는 고른 작물을 심어요. 다른 작물이 있으면 다 자란 뒤에 수확하고 고른 작물로 바꿔요. 흙으로 된 칸은 갈지 않고 몇 칸인지 알려만 줘요.</p><p>씨앗이 모자라면 씨앗 상자에서 먼저 꺼내고, 그래도 모자라면 보관 상자에서 꺼내요. 당근과 감자는 씨앗이 따로 없어서 언제나 보관 상자를 써요.</p><p>상자에도 심을 것이 없으면 한 번 알리고 있는 만큼 계속해요. 5분마다 상자를 다시 봐요.</p><p>상자가 꽉 차면 알리고 가방이 찰 때까지 계속해요.</p><p>작물은 봇이 가까이 있어야 자라서, 봇은 할 일이 없어도 밭 옆에서 기다려요. 다른 일을 시키면 농사를 멈춰요. 죽거나 다시 접속하면 돌아와서 이어서 해요.</p></details>
+        <div id="farmChests"></div>
       </div>
       <div class="workPane" data-work="trade" hidden>
         <div id="tradeState">–</div>
@@ -1527,6 +1526,8 @@ const JOBS = [ // (the jobs of one tab at a time: tab, job, what it is, what it 
   ['채우기', 'fillTo', '보관 상자', '보관을 고르면 부순 블록을 여기에 넣어요. 가득 차면 다음 상자로 가요 (!fill to)'],
   ['벌목', 'chop', '보급 상자', '도끼(철 이상)·음식을 꺼내 와요. 꼭 골라야 해요 (!chop chest)'],
   ['벌목', 'chopTo', '보관 상자', '캔 원목을 여기에 넣어요. 꼭 골라야 해요. 가득 차면 다음 상자로 가요 (!chop to)'],
+  ['농사', 'farmTo', '보관 상자', '수확한 작물을 여기에 넣고, 심을 것이 모자라면 꺼내요. 꼭 골라야 해요. 농경지와 같은 차원의 상자만 쓰고, 가득 차면 다음 상자로 가요 (!farm to)'],
+  ['농사', 'farmSeed', '씨앗 상자', '밀 씨앗과 비트 씨앗을 여기에만 넣어요. 안 고르면 보관 상자에 같이 넣어요 (!farm seed)'],
   ['주민 거래', 'tradeTo', '받은 물건 상자', '에메랄드 등 받은 물건을 넣어요. 상자가 가득 차면 다음 상자로 가요 (!trade to)'],
   ['위더 전투', 'wither', '보급 상자', '혼자 싸우다 우유·황금 사과·화살이 모자라거나 죽으면 챙겨요. 200블록 안에서 가까운 상자부터 가요. 꺼낼 것을 정하지 않은 상자에서는 황금 사과 64, 우유 24, 화살 192, 익힌 음식 16, 없는 장비를 꺼내요 (!combat wither chest)']
 ]
@@ -1556,7 +1557,7 @@ function jobChestTiles (d, all, which, msg) {
     return [fold]
   })
 }
-const JOB_TAB_ICONS = { '지옥 도로': 'mc/item/netherrack.png', '광물 모으기': 'mc/item/diamond_pickaxe.png', '파기': 'mc/item/iron_shovel.png', '채우기': 'mc/item/brick.png', '벌목': 'mc/item/iron_axe.png', '주민 거래': 'mc/item/emerald.png', '위더 전투': 'mc/item/nether_star.png' }
+const JOB_TAB_ICONS = { '지옥 도로': 'mc/item/netherrack.png', '광물 모으기': 'mc/item/diamond_pickaxe.png', '파기': 'mc/item/iron_shovel.png', '채우기': 'mc/item/brick.png', '벌목': 'mc/item/iron_axe.png', '농사': 'mc/item/wheat.png', '주민 거래': 'mc/item/emerald.png', '위더 전투': 'mc/item/nether_star.png' }
 let jobChestsShown = null; let jobTab = '지옥 도로'
 function renderJobChests (d) {
   const all = Object.entries(d.chests || {}).sort((a, b) => a[0].localeCompare(b[0], 'ko'))
@@ -1604,7 +1605,7 @@ function renderWork (d) {
     $(`${k}Go`).disabled = !d.connected || !!w[k]?.on || !w[k]?.can; $(`${k}Stop`).disabled = !w[k]?.on
   }
   const all = Object.entries(d.chests || {}).sort((a, b) => a[0].localeCompare(b[0], 'ko')); const s = JSON.stringify(all)
-  for (const k of ['road', 'mine', 'dig', 'fill', 'chop', 'trade', 'wither']) {
+  for (const k of ['road', 'mine', 'dig', 'fill', 'chop', 'farm', 'trade', 'wither']) {
     if (s !== workChests[k]) { workChests[k] = s; $(`${k}Chests`).replaceChildren(...jobChestTiles(d, all, WORKS.find(([id]) => id === k)[1], $('workMsg')), el('div', 'sub', `${k === 'trade' ? '받은 물건 ' : ''}상자는 같은 월드의 봇이 모두 같이 써요.${k === 'wither' ? '' : ' 여러 개를 고르면 번호 순서대로 들러요.'}`)) }
   }
   renderTradeForm(d); renderFarmForm(d)
@@ -1617,20 +1618,17 @@ $('digGo').onclick = () => workCmd('!dig'); $('digStop').onclick = () => workCmd
 $('fillGo').onclick = () => workCmd('!fill'); $('fillStop').onclick = () => workCmd('!fill stop')
 $('chopGo').onclick = () => workCmd('!chop'); $('chopStop').onclick = () => workCmd('!chop stop')
 $('farmGo').onclick = () => workCmd('!farm'); $('farmStop').onclick = () => workCmd('!farm stop')
-$('farmForm').addEventListener('submit', e => { e.preventDefault(); const f = e.target.elements; workCmd(`!farm ${f.field.value} ${f.crop.value} ${f.chest.value}${f.seedChest.value ? ` 씨앗 ${f.seedChest.value}` : ''}`) })
-// 농사: the world's fields and chests to choose from (drawn again only when they change, the choice kept)
+$('farmForm').addEventListener('submit', e => { e.preventDefault(); const f = e.target.elements; workCmd(`!farm ${f.field.value} ${f.crop.value}`) })
+// 농사: the world's fields to choose from (drawn again only when they change, the choice kept)
 let farmShown = null; let farmJob = null
 function renderFarmForm (d) {
-  const f = $('farmForm').elements; const sorted = o => Object.keys(o || {}).sort((a, b) => a.localeCompare(b, 'ko')); const F = d.bot?.works?.farm || {}
-  const lists = { field: sorted(d.fields), chest: sorted(d.chests) }; lists.seedChest = ['', ...lists.chest] // ('': the same chest)
-  $('farmForm').querySelector('[type=submit]').disabled = !d.connected || !lists.field.length || !lists.chest.length
-  const job = JSON.stringify([F.field, F.crop, F.chest, F.seedChest]); const sig = JSON.stringify(lists) + job; if (sig === farmShown) return
+  const f = $('farmForm').elements; const F = d.bot?.works?.farm || {}; const names = Object.keys(d.fields || {}).sort((a, b) => a.localeCompare(b, 'ko'))
+  $('farmForm').querySelector('[type=submit]').disabled = !d.connected || !names.length
+  const job = JSON.stringify([F.field, F.crop]); const sig = JSON.stringify(names) + job; if (sig === farmShown) return
   const other = job !== farmJob; farmShown = sig; farmJob = job // (other: another job than last seen, so its choices are shown)
-  for (const [k, none] of [['field', '저장된 농경지가 없어요'], ['chest', '저장된 상자가 없어요'], ['seedChest', '보관 상자에 같이']]) {
-    const was = other && F.field ? F[k] : f[k].value
-    f[k].replaceChildren(...(lists[k].length ? lists[k] : ['']).map(n => { const o = el('option', null, n || none); o.value = n; return o }))
-    if (lists[k].includes(was)) f[k].value = was
-  }
+  const was = other && F.field || f.field.value
+  f.field.replaceChildren(...(names.length ? names : ['']).map(n => { const o = el('option', null, n || '저장된 농경지가 없어요'); o.value = n; return o }))
+  if (names.includes(was)) f.field.value = was
   if (other && F.crop) f.crop.value = { wheat: '밀', carrot: '당근', potato: '감자', beetroot: '비트' }[F.crop]
 }
 $('tradeGo').onclick = () => workCmd('!trade now'); $('tradeStop').onclick = () => workCmd('!stop')

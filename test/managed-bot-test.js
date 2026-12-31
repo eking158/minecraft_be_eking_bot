@@ -176,8 +176,11 @@ const api = (port, p, { body, key = process.env.BOT_WEB_KEY } = {}) => fetch(`ht
   check('… changed by another bot: this one follows', (await all()).join('|') === '새 창고|창고,새 창고|새 창고|새 창고|새 창고', (await all()).join('|'))
   // the lists a bot kept for itself before: moved to the world's chests, a name this world hasn't got waits for its own world
   global.__botData.roadChests = ['다른 월드 상자', '창고']; global.__botData.settings.trade = { source: '창고', dest: '창고' }; global.__botData.settings.combat.witherChests = ['다른 월드 상자', '창고']
+  global.__botData.farm = { worldKey: 'host friend|my world', field: '앞밭', crop: 'wheat', chest: '창고', active: false, gives: [], stats: { cut: 0, planted: 0, stored: {} } }
   n = ipcOut.length; fromManager({ t: 'chests', worldKey: 'host friend|my world', chests: here }); js = await all()
   check("job chests: a bot's old own lists become the world's", js[0] === '창고,새 창고' && js[3] === '창고,새 창고' && js[4] === '창고,새 창고' && global.__botData.settings.combat.witherChests.join() === '다른 월드 상자' && global.__botData.roadChests.join() === '다른 월드 상자' && global.__botData.settings.trade.source === '' && global.__botData.settings.trade.dest === '', JSON.stringify([js, global.__botData.roadChests, global.__botData.settings.trade]))
+
+  check('… and so does the chest of a farm begun before farm chests were the world\'s', (await jobs('farmTo')) === '창고' && !('chest' in global.__botData.farm), await jobs('farmTo')); global.__botData.farm = null
 
   // shared alerts / chat (the map tab): followed until this bot changes one itself; back to the shared ones on asking
   fromManager({ t: 'common', settings: { alertRadius: 20, chat: 'all' } }); await m.wait(50)

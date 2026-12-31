@@ -678,12 +678,11 @@ function cleanDeals (deals) {
     return { prof: d.prof, give, get, count, from }
   })
 }
-// chests renamed (here or by another bot; before: as they were): the trades that take from them and the farm follow, by where they are
+// chests renamed (here or by another bot; before: as they were): the trades that take from them follow, by where they are
 function followChests (before) {
   const at = c => `${c.x},${c.y},${c.z},${c.dim || 'overworld'}`
   const now = n => (!data.chests[n] && before[n] && Object.keys(data.chests).find(k => at(data.chests[k]) === at(before[n]))) || n
   for (const d of data.settings.trade?.deals || []) if (d.from) d.from = d.from.map(now)
-  if (data.farm?.worldKey === shared.worldKey) for (const k of ['chest', 'seedChest']) if (data.farm[k]) data.farm[k] = now(data.farm[k])
 }
 function chestsChanged () {
   data.chestsVersion++
@@ -697,7 +696,7 @@ function findChestName (text) {
 }
 // each job's supply chests, the same for every bot of the world: kept on the chest itself (jobs: { mine: 1 }, the number
 // is the order they're gone to), so they're shared, renamed and deleted with it
-const JOB_CHESTS = ['road', 'mine', 'dig', 'digTo', 'fill', 'fillTo', 'chop', 'chopTo', 'tradeFrom', 'tradeTo', 'wither']
+const JOB_CHESTS = ['road', 'mine', 'dig', 'digTo', 'fill', 'fillTo', 'chop', 'chopTo', 'farmTo', 'farmSeed', 'tradeFrom', 'tradeTo', 'wither']
 const jobChests = job => Object.entries(data.chests).filter(([, c]) => c.jobs?.[job]).sort((a, b) => a[1].jobs[job] - b[1].jobs[job]).map(([n]) => n)
 function setJobChests (job, names, by) {
   chestsReady()
@@ -712,14 +711,15 @@ function setJobChests (job, names, by) {
 }
 // the lists each bot kept for itself until 2026-12-29: the names this world has become the world's (the rest wait for theirs)
 function moveOldJobChests () {
-  const t = data.settings.trade || {}
-  const old = { road: data.roadChests, mine: data.mineChests, tradeFrom: String(t.source || '').split(','), tradeTo: [t.dest], wither: data.settings.combat.witherChests }
+  const t = data.settings.trade || {}; const F = data.farm?.worldKey === shared.worldKey && data.farm // (its own chest until 2027-01-01)
+  const old = { road: data.roadChests, mine: data.mineChests, tradeFrom: String(t.source || '').split(','), tradeTo: [t.dest], farmTo: F ? [F.chest] : [], wither: data.settings.combat.witherChests }
   const left = {}
   for (const job of JOB_CHESTS) {
     const names = (old[job] || []).filter(Boolean); const here = names.map(findChestName).filter(Boolean)
     left[job] = names.filter(n => !findChestName(n)); if (!here.length) continue
     setJobChests(job, [...new Set([...jobChests(job), ...here])], '예전 설정')
   }
+  if (F) delete F.chest
   data.roadChests = left.road; data.mineChests = left.mine; data.settings.combat.witherChests = left.wither
   if (data.settings.trade) { t.source = left.tradeFrom.join(','); t.dest = left.tradeTo[0] || '' }
   saveData()
