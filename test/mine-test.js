@@ -346,10 +346,10 @@ async function diamonds () {
     await ask('!mine 다이아 7 8 동 높이 9', ['모을게요', '사용법'])
     const put = await m.waitFor(() => count(mainBox, 'diamond') === 6 && count(inv, 'bread') >= 16 && saved().mine.stored === 6, 40000)
     check('a supply trip: the diamonds into the chest, food out of it', !!put && count(inv, 'diamond') === 0, `${count(mainBox, 'diamond')} ${count(inv, 'diamond')} ${count(inv, 'bread')} ${saved().mine.stored}\n` + m.logs.filter(l => /모으기|상자/.test(l)).slice(-12).join('\n'))
-    const s = await ask('!mine status', ['다이아몬드']); check('… they still count, and it goes on', s.includes('다이아몬드 6/7개 (6개는 보급 상자에)') && saved().mine.active, s)
+    const s = await ask('!mine status', ['다이아몬드']); check('… they still count, and it goes on', s.includes('다이아몬드 6/7개 (6개는 상자에)') && saved().mine.active, s)
     const n = m.chats().length; give('diamond')
     const over = await m.waitFor(() => m.chats().slice(n).find(c => c.includes('분 동안')), 60000)
-    check('… the last one found: done, with what is in the chest', !!over && over.includes('다이아몬드 7개를 다 모았어요 (6개는 보급 상자에)'), over || m.logs.slice(-12).join('\n'))
+    check('… the last one found: done, with what is in the chest', !!over && over.includes('다이아몬드 7개를 다 모았어요 (6개는 상자에)'), over || m.logs.slice(-12).join('\n'))
     const h = await ask('!mine 다이아 1 8 동 높이 9', ['이미', '모을게요']); check('… a new job counts its own only: the one in the bag', h.includes('다이아몬드가 1개') || h.includes('1개 있어요'), h)
   }
   { // water right under the first step and not one block to shut it with: some fetched for it (live, 2026-12-31: it stood there without a word)

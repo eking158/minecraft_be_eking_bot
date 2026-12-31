@@ -696,7 +696,7 @@ function findChestName (text) {
 }
 // each job's supply chests, the same for every bot of the world: kept on the chest itself (jobs: { mine: 1 }, the number
 // is the order they're gone to), so they're shared, renamed and deleted with it
-const JOB_CHESTS = ['road', 'mine', 'dig', 'digTo', 'fill', 'fillTo', 'chop', 'chopTo', 'farmTo', 'farmSeed', 'tradeFrom', 'tradeTo', 'wither']
+const JOB_CHESTS = ['road', 'mine', 'mineTo', 'dig', 'digTo', 'fill', 'fillTo', 'chop', 'chopTo', 'farmTo', 'farmSeed', 'tradeFrom', 'tradeTo', 'wither']
 const jobChests = job => Object.entries(data.chests).filter(([, c]) => c.jobs?.[job]).sort((a, b) => a[1].jobs[job] - b[1].jobs[job]).map(([n]) => n)
 function setJobChests (job, names, by) {
   chestsReady()
