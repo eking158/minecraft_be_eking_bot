@@ -157,6 +157,11 @@ module.exports = function install (bot) {
       if (!r) { T.full = true; break }
       return { from: 'inv', slot: i, to: r.i, n: Math.min(it.count, r.space), name: it.name }
     }
+    // every item a job asks for by what it is, not its name (tasks/mend.js: worn pickaxes). One slot stays free: moving things to the hotbar needs it
+    if (T.c.takeIf && inv.slice(0, 36).filter(x => !x).length > 1) {
+      const j = box.findIndex((it, k) => it && !T.skip.has(`chest:${k}`) && T.c.takeIf(it))
+      if (j >= 0) return { from: 'chest', slot: j, to: room(inv, box[j], invRange).i, n: 1, name: box[j].name }
+    }
     // take out, up to the wanted count
     // what we have counts what we wear too (live: armor taken out got put on at once, and then more was taken)
     const worn = [...(bot.state.windows.armor || []), ...(bot.state.windows.offhand || [])]
@@ -235,6 +240,7 @@ module.exports = function install (bot) {
     const T = bot.state.chestTask
     if (!T) return
     bot.state.chestTask = null
+    T.left = [...(bot.state.windows[String(T.windowId)] || [])] // (what's in it now)
     T.result = why ? 'failed' : 'done'
     if (T.job) bot.brain.end(T.job, T.result, why) // (the job that wanted it, if any, carries on next tick)
     if (bot.gotoTarget) { bot.gotoTarget = null; bot.state.nav = null }

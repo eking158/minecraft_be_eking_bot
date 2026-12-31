@@ -588,6 +588,7 @@ module.exports = function install (bot) {
       super('보급', { everyTicks: 5, offset: 2 })
       this.store = isArea(workData()) && !!R.bagFull // (!dig: only to put things into the storage chests)
       this.R = R; this.names = names; this.i = 0; this.order = 1.5; this.result = null
+      this.mendAt = [] // the chests with worn pickaxes that can be mended (tasks/mend.js)
       this.ph = new Phases({
         next: { tick: () => this.next() },
         travel: {}, // (resume moves on)
@@ -627,7 +628,10 @@ module.exports = function install (bot) {
         if (child.result === 'done') return this.ph.go('walk')
         bot.log('warn', `[${workName()}] 상자 보급 실패: ${child.why || child.result}`); return this.ph.go('pause')
       }
-      if (child.job instanceof bot.ChestJob && this.ph.name === 'chest') this.ph.go('pause') // (its report is in the log)
+      if (child.job instanceof bot.ChestJob && this.ph.name === 'chest') {
+        if (child.job.T.left?.some(bot.mendable) && !this.mendAt.includes(this.cur)) this.mendAt.push(this.cur)
+        this.ph.go('pause') // (its report is in the log)
+      }
     }
 
     walk () {
@@ -659,6 +663,7 @@ module.exports = function install (bot) {
       }
       if (R.bagFull) { R.bagFull = false; if (freeSlots() <= 2) R.chestFull = true }
       const still = roadNeeds()
+      if (still.includes('diamond_pickaxe') && bot.mendForWork(R, this.mendAt, roadJob)) return // (no good pickaxe anywhere, but worn ones to mend)
       if (still.length) return roadMissing(R, still)
       roadSay(`보급 끝: ${fillKo()} ${cobbleCount()}개${debrisPick() ? `, ${bot.itemLabel(debrisPick().it.name)}` : ''}, 음식 ${bot.foodCount()}개. 작업하러 돌아가요`)
       roadFree(R)
@@ -847,11 +852,12 @@ module.exports = function install (bot) {
     // a way back up — the bots had jumped down ledges they could never climb again)
     if (bot.state.pf) bot.state.pf.maxDrop = 1.25
     const now = Date.now()
-    if (bot.state.world.dimension === workDim() && (fleeLava(R, D, now) || lavaGuard(R))) return
+    const mending = R.why === 'mend' // (tasks/mend.js: nowhere near the work, and a farm may have lava that belongs there)
+    if (bot.state.world.dimension === workDim() && !mending && (fleeLava(R, D, now) || lavaGuard(R))) return
     // low on health (magma cubes come in swarms when they split): back off 6 blocks into what's already dug, eat
     // there and wait for the health to come back, then carry on (asked for: it fought on until it died)
     const hp = bot.state.me.health
-    if (hp != null && hp <= 8 && !R.retreat && bot.state.world.dimension === workDim() && !D.approach) {
+    if (hp != null && hp <= 8 && !R.retreat && !mending && bot.state.world.dimension === workDim() && !D.approach) {
       const cur = !D.kind && roadPhase(D) === 'dig' ? D.dug : D.done
       if (isArea(D) || cur > 3) {
         R.retreat = { since: now }
@@ -868,6 +874,7 @@ module.exports = function install (bot) {
         return
       }
     }
+    if (mending) return // (frees the road itself, however it ends)
     if (R.busy) {
       // a walk that nothing drives any more (its target was cleared by a fight, a retreat...): its "done" never
       // comes — free it after 20s of standing still with nothing going on (live: stood there 20 minutes)
