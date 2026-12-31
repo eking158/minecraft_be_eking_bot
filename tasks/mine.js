@@ -5,7 +5,8 @@
 // data.mine (saved) = one leg of the tunnel in the road's terms { axis, dir, sx, sz, lat, y, len, done } plus the job:
 // { kind: a key of KINDS, want, base (debris carried at the start), laneLen, ls (±1: which side, on the other axis), d0
 // (the first lane's direction), la (the lanes' axis), a0 (where the lanes start on it), start (the cell we work from
-// first), lane, laneLat, laneDir, turn, back (the lowest slice before this leg that's dug too), home, … }
+// first), lane, laneLat, laneDir, turn, back (the lowest slice before this leg that's dug too), link (joining the
+// lane's end to the last lane: the lane to go on from after it), linked, home, … }
 //
 // 5 wide × 5 high, no walls. Lanes run there and back (ㄹ), 7 apart: the two blocks left between them are each seen
 // from one side, so no debris is passed by. A lane ends where something built comes up; the next one starts from there.
@@ -130,8 +131,26 @@ module.exports = function install (bot) {
     const b = blockedIn(D, s)
     return b && { cell: b, why: `(${b.x}, ${b.y}, ${b.z})에 ${bot.withI(inRoadBox(b) ? '지옥 도로' : bot.itemLabel(nameAt(b)))}` }
   }
-  // the leg after this one, into D: lane → across to the next lane's place → back the other way. false: no way across
+  // the end of lane n joined to lane n - 1 too, so both ends are ways across (asked for: walking home it had to follow the ㄹ):
+  // through the wall between them, as near this end as both are dug, on to the middle of that lane. null: nothing to join
+  function linkLeg (D) {
+    if (D.turn || D.lane < 2 || D.linked === D.lane) return null
+    const from = D.axis === 'x' ? D.sx : D.sz
+    for (let c = D.done - WIDE - 1; c >= PITCH + WIDE; c--) { // (nearer its start the way over from the last lane is there already)
+      const T = { ...leg(D.la === 'x' ? 'z' : 'x', -D.ls, D.laneLat - (WIDE + 1) * D.ls, from + c * D.laneDir, PITCH - WIDE), y: D.y, kind: D.kind }
+      const open = [0, 1].every(h => AIR_OR_LIQUID.test(nameAt(bot.roadCell(T, PITCH - 2 * WIDE - 1, 0, D.y + h)) || ''))
+      if (open && ![0, 1].some(s => stopAt(T, s))) return T
+    }
+    return null
+  }
+  // the leg after this one, into D: lane → (joined to the last lane) → across to the next lane's place → back the other way.
+  // false: no way across
   function nextLeg (D) {
+    if (D.link) Object.assign(D, D.link, { link: null }) // (joined: on from the lane's end)
+    else {
+      const T = linkLeg(D); D.linked = D.lane
+      if (T) { const { axis, dir, sx, sz, lat, len, done, back } = D; Object.assign(D, T, { link: { axis, dir, sx, sz, lat, len, done, back }, back: -5 }); return true }
+    }
     if (D.slope) { // down the stairs: the lanes start here
       Object.assign(D, leg(D.la, D.d0, D.a0, D.laneLat, D.laneLen), { slope: 0, y: D.floor, back: 0 })
       return true
@@ -164,9 +183,10 @@ module.exports = function install (bot) {
     if (debris) return { type: 'debris', cell: debris }
     const { lo, hi, high } = shapeOf(D); const y = floorAt(D, s)
     const toDig = c => mayMine(c) && !R.skipDig?.has(keyOf(c))
+    const dig = c => { const L = bot.lavaBehind(c); return L?.fill ? { type: 'seal', cell: L.fill } : { type: 'dig', cell: c, held: !!L } } // (the lava on it first)
     for (let ps = Math.max(D.back, s - 3); ps < s; ps++) { // gravel that fell in behind
       const py = floorAt(D, ps)
-      for (let l = lo; l <= hi; l++) for (let h = py + high; h >= py; h--) { const c = bot.roadCell(D, ps, l, h); if (toDig(c) && bot.reach(c) <= 5.3) return { type: 'dig', cell: c } }
+      for (let l = lo; l <= hi; l++) for (let h = py + high; h >= py; h--) { const c = bot.roadCell(D, ps, l, h); if (toDig(c) && bot.reach(c) <= 5.3) { const a = dig(c); if (!a.held) return a } } // (held: lava on it we can't get at, it stays)
     }
     const b = stopAt(D, s)
     if (b) return { type: 'blocked', ...b }
@@ -174,7 +194,7 @@ module.exports = function install (bot) {
       for (let h = y + high; h >= y; h--) {
         const c = bot.roadCell(D, s, s % 2 ? lo + hi - i : i, h)
         if (nameAt(c) == null) return { type: 'unknown', cell: c }
-        if (toDig(c)) return { type: 'dig', cell: c }
+        if (toDig(c)) return dig(c)
       }
     }
     const item = bot.debrisItemNear(D, s)
@@ -259,10 +279,10 @@ module.exports = function install (bot) {
     return true
   }
   // back to where we died in the tunnels: to the stairs on foot, the rest the way we made. false: not our tunnels
-  function mineReturn (t, done) {
+  function mineReturn (t, done, keepOn = null) {
     const D = bot.data.mine
     if (!mineHere() || !D.active || D.approach || bot.state.world.dimension !== kindOf(D).dim || (kindOf(D).stairs && !inMine(D, t))) return false
-    const dig = () => bot.digWalkTo(t, r => done(r === 'ok' ? 'arrived' : 'noway'), { maxSteps: 600 })
+    const dig = () => bot.digWalkTo(t, r => done(r === 'ok' ? 'arrived' : 'noway'), { maxSteps: 600, keepOn })
     if (!mineEntry(r => (r === 'arrived' ? dig() : done(r)))) dig()
     return true
   }
@@ -377,7 +397,7 @@ module.exports = function install (bot) {
     reply(`${K.ko} ${want}개를 모을게요: ${at}${K.stairs ? `높이 ${y}까지 계단(폭 2칸, 높이 3칸)을 만든 뒤 ` : ''}${DIR_KO[to]}으로 ${laneLen}칸씩, 줄이 끝나면 ${right ? '오른쪽' : '왼쪽'}(${DIR_KO[(la === 'x' ? 'z' : 'x') + ls]})으로 옮겨 가며 5×5 굴을 파요`)
     if (!mineChests().length) reply(`보급 상자가 아직 없어요: ${bot.PREFIX}mine chest <상자 이름> [이름...] (${K.stairs ? '' : '조약돌·'}곡괭이·음식·무기·방어구를 꺼내 와요)`)
   }
-  const mineProgress = D => `${kindOf(D).ko} ${mineGot(D)}/${D.want}개, ${D.approach ? '시작할 곳으로 가는 중' : D.slope ? `계단 ${D.done}/${D.len}칸` : `${D.lane}번째 줄 ${D.turn ? '끝에서 옆으로 옮기는 중' : `${D.done}/${D.len}칸`}`}`
+  const mineProgress = D => `${kindOf(D).ko} ${mineGot(D)}/${D.want}개, ${D.approach ? '시작할 곳으로 가는 중' : D.slope ? `계단 ${D.done}/${D.len}칸` : `${D.lane}번째 줄 ${D.link ? '끝을 옆 줄과 잇는 중' : D.turn ? '끝에서 옆으로 옮기는 중' : `${D.done}/${D.len}칸`}`}`
   function mineStatus () {
     const D = bot.data.mine
     if (!D || !mineHere()) return '광물 모으기 작업이 없어요'

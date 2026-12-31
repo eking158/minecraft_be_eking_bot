@@ -4,7 +4,7 @@ const { loadBot, tester } = require('./mock')
 const m = loadBot({ port: 18101 })
 const { check, done } = tester(m.print)
 const EMPTY = { network_id: 0 }
-const IDS = { diamond_sword: 801, dirt: 802, iron_pickaxe: 803, golden_apple: 804 }
+const IDS = { diamond_sword: 801, dirt: 802, iron_pickaxe: 803, golden_apple: 804, ancient_debris: 805 }
 let stackId = 500
 const nbt = value => ({ has_nbt: true, nbt: { version: 1, nbt: { type: 'compound', name: '', value } }, can_place_on: [], can_destroy: [] })
 const item = (name, count = 1, enchanted = false) => ({
@@ -85,6 +85,15 @@ const nameOf = it => Object.entries(IDS).find(([, id]) => id === it.network_id)?
     await dieAt(-12.5, 3.5, 'death.attack.lava')
     await m.waitFor(() => m.chats().slice(n).some(c => c.includes('불에 타서')), 6000)
     check('died in lava: the enchanted pickaxe burnt, doesn\'t go back', m.chats().slice(n).some(c => c.includes('불에 타서') && c.includes('철 곡괭이')) && !m.botState().recover, m.chats().slice(n).join(' | '))
+    ground.length = 0
+  }
+  { // ancient debris doesn't burn (live, 2026-12-31: 17 of them given up): back for that, the burnt sword isn't waited for
+    inv = Array(36).fill(EMPTY); inv[0] = item('ancient_debris', 17); inv[1] = item('diamond_sword'); send(); await m.wait(200)
+    const n = m.chats().length
+    await dieAt(-12.5, 3.5, 'death.attack.lava')
+    for (const g of ground.filter(g => nameOf(g.it) === 'diamond_sword')) { ground.splice(ground.indexOf(g), 1); m.client.emit('remove_entity', { entity_id_self: -g.id }) }
+    const r = await m.waitFor(() => m.chats().slice(n).find(c => c.includes('되찾았어요') || c.includes('못 찾아요')), 30000)
+    check('died in lava with ancient debris: goes back for it', (r || '').includes('되찾았어요') && r.includes('고대의 잔해') && !r.includes('검') && inv.some(x => nameOf(x) === 'ancient_debris' && x.count === 17), m.chats().slice(n).join(' | '))
     ground.length = 0
   }
   { // died again on the way back (live, bot_test 2026-12-12: it then sat "going back" for 25 minutes): that trip
