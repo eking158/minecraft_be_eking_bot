@@ -1,6 +1,6 @@
-// farming (asked for 2027-01-01, docs/farm-plan.md): a saved field (!field: a box between two corners), a crop and a chest
-// (!farm). Ripe cells are cut as soon as they're ripe and planted again; what's left over goes into the chest, seeds we're
-// short of come out of it. Runs alongside like the road (tasks/road.js): it goes on by itself after a death, a reconnect or
+// farming (asked for 2027-01-01, docs/farm-plan.md): a saved field (!field: a box between two corners) and a crop (!farm).
+// Ripe cells are cut as soon as they're ripe and planted again; what's left over goes into the world's farm chests (job
+// chests 'farmTo', and 'farmSeed' for the seeds alone), seeds we're short of come out of them. Runs alongside like the road (tasks/road.js): it goes on by itself after a death, a reconnect or
 // an automatic trading round, until !farm stop, !stop or a new order.
 // It keeps no step: every tick looks at the field and picks what to do next (FarmJob.next).
 // bot is the bot's kit (start()): everything this file uses from the rest of the bot goes through it.
@@ -34,6 +34,9 @@ module.exports = function install (bot) {
   const free = () => slots().concat(Array(36)).slice(0, 36).filter(it => !it).length
   const crop = () => CROPS[S().crop]
   const dimOf = o => o.dim || 'overworld'
+  // the chests of a kind, in the order they're gone to (only those in the field's dimension), and those a thing is kept in
+  const chestsOf = kind => bot.jobChests(kind).filter(n => dimOf(bot.data.chests[n]) === dimOf(bot.data.fields[S().field] || {}))
+  const homesOf = name => { const seeds = /_seeds$/.test(name) ? chestsOf('farmSeed') : []; return seeds.length ? seeds : chestsOf('farmTo') }
   const key = c => `${c.x},${c.y},${c.z}`
   const boxText = f => `(${f.x1}, ${f.y1}, ${f.z1}) ~ (${f.x2}, ${f.y2}, ${f.z2})`
   const feet = () => bot.toFeet(bot.state.me.pos)
@@ -85,17 +88,16 @@ module.exports = function install (bot) {
       if (!this.on()) { this.R = null; return }
       if (!s.spawned || s.dead || s.dimChange || !s.me.pos || !s.inventory.length) return
       s.stayCooldownUntil = now + 5000 // (!stay: back to the spot after this)
-      const R = this.R = this.R?.F === F ? this.R : { F, said: new Set(), skip: new Map(), tries: new Map(), at: 0, putAt: now, chestAt: 0, seedAt: 0, fails: 0 }
+      const R = this.R = this.R?.F === F ? this.R : { F, said: new Set(), skip: new Map(), tries: new Map(), full: new Map(), lost: new Map(), at: 0, putAt: now, chestAt: 0, seedAt: 0, fails: 0 }
       if (now < (R.until || 0) || s.sleeping || bot.brain.stack.length || bot.followTarget || bot.brain.any('roadWaits')) return
-      const f = bot.data.fields[F.field]; const c = bot.data.chests[F.chest]
-      if (!f || !c) return stop(`${f ? `보관 상자 '${F.chest}'` : `농경지 '${F.field}'`}의 저장 정보가 없어져서 멈췄어요`)
-      if (dimOf(f) !== dimOf(c)) return stop(`농경지와 보관 상자가 서로 다른 차원에 있어서 멈췄어요`)
+      const f = bot.data.fields[F.field]
+      if (!f) return stop(`농경지 '${F.field}'의 저장 정보가 없어져서 멈췄어요`)
       if (s.world.dimension !== dimOf(f)) {
         const r = bot.travelDim(dimOf(f), null, { parent: this, near: { x: f.x1, y: f.y1, z: f.z1 } })
         if (r && r !== 'ok') this.noWay(r)
         return
       }
-      this.next(R, f, c, now)
+      this.next(R, f, now)
     }
 
     // the counts, so a restart doesn't lose them
@@ -103,8 +105,8 @@ module.exports = function install (bot) {
 
     noWay (why) { this.say('way', `농경지로 가지 못해서 5분 뒤에 다시 해 볼게요 (${why})`); this.R.until = Date.now() + RETRY_MS }
 
-    next (R, f, c, now) {
-      if (R.trip) return this.toChest(R, c)
+    next (R, f, now) {
+      if (R.trip) return this.toChest(R)
       if (now - R.at > 10000 || !R.found?.cells.length) { R.at = now; R.found = findCells(f); this.save() }
       const { cells, unseen, dirt } = R.found
       if (away(f) > AWAY) return this.walk(nearest(cells) || { x: Math.floor(Math.min(Math.max(feet().x, f.x1), f.x2)), z: Math.floor(Math.min(Math.max(feet().z, f.z1), f.z2)) })
@@ -123,6 +125,7 @@ module.exports = function install (bot) {
       }
       R.view = { ripe: ripe.length, empty: empty.length, growing }
       const can = list => list.filter(q => !R.skip.has(key(q)))
+      if (chestsOf('farmTo').length) this.clear('none'); else this.say('none', '농경지와 같은 차원에 보관 상자가 없어요. 웹의 농사 칸에서 고르거나 !farm to 로 정해 주세요. 그동안 가방이 찰 때까지 계속할게요')
       const seeds = count(seed); const room = free() >= FREE
       if (room) this.clear('bag')
       const plant = seeds ? can(empty) : []; const cut = room ? can(ripe) : []
@@ -140,9 +143,9 @@ module.exports = function install (bot) {
       R.idleAt = R.idleAt || now
       R.until = now + 500
       if (now - R.idleAt < 1500 || now < R.chestAt) return // (a cut crop's drops take a moment to appear)
-      const left = this.leftOver(R, empty.length); const n = left.items + left.seeds
+      const n = this.leftOver(empty.length).n
       const short = empty.length > seeds && now >= R.seedAt
-      if (short || (n && (!room || n >= LOAD || now - R.putAt >= PUT_MS))) { R.trip = true; R.empty = empty.length; R.until = 0 }
+      if (short || (n && (!room || n >= LOAD || now - R.putAt >= PUT_MS))) { R.trip = [...new Set([...homesOf(seed), ...chestsOf('farmTo'), ...chestsOf('farmSeed')])]; R.empty = empty.length; R.until = 0 }
     }
 
     plant (R, q, seed) {
@@ -185,40 +188,61 @@ module.exports = function install (bot) {
       })
     }
 
-    // what goes into the chest: all our crops but the seeds the empty cells need and a few spare (whole stacks of them)
-    leftOver (R, empty) {
-      const seed = crop().seed; const names = S().gives.filter(n => n !== seed); let have = count(seed); const put = []
-      slots().map((it, i) => ({ it, i })).filter(({ it }) => it?.name === seed).sort((a, b) => a.it.count - b.it.count)
+    // what goes into the chests (one: only into that one; not into one just found full or out of reach): all our crops but the seeds the empty cells need and a few spare (whole stacks of them)
+    leftOver (empty, one) {
+      const mine = n => homesOf(n).some(h => (!one || h === one) && !this.shut('full', h) && !this.shut('lost', h))
+      const seed = crop().seed; const names = S().gives.filter(n => n !== seed && mine(n)); let have = count(seed); const put = []
+      if (mine(seed)) slots().map((it, i) => ({ it, i })).filter(({ it }) => it?.name === seed).sort((a, b) => a.it.count - b.it.count)
         .forEach(({ it, i }) => { if (have - it.count >= empty + SPARE) { have -= it.count; put.push(i) } })
-      return { names, putSlots: put, items: names.reduce((n, x) => n + count(x), 0), seeds: count(seed) - have }
+      return { names, putSlots: put, n: names.reduce((n, x) => n + count(x), 0) + count(seed) - have }
     }
 
-    toChest (R, c) {
+    // a chest left alone for a while: full, or lost (we couldn't get to it or open it)
+    shut (how, name) { return this.R[how].get(name) > Date.now() }
+
+    // the chests of this trip (R.trip), one after the other; one with nothing to do in it is left out
+    toChest (R) {
+      const name = R.trip[0]; const seed = crop().seed; const c = bot.data.chests[name]
+      if (!R.trip.length) return this.tripDone(R)
+      const { names, putSlots, n } = this.leftOver(R.empty, name)
+      const take = count(seed) < R.empty && (homesOf(seed).includes(name) || chestsOf('farmTo').includes(name)) ? { [seed]: R.empty + SPARE } : {}
+      if (!c || this.shut('lost', name) || (!n && !take[seed])) { R.trip.shift(); return }
       if (bot.dist2d(feet(), { x: c.x + 0.5, z: c.z + 0.5 }) > 24) { // (the chest job allows itself 2 minutes)
         const at = bot.chestStandCell(c) || { x: c.x + 0.5, y: c.y, z: c.z + 0.5 }
         return bot.startGoto(at, { silent: true, task: true, yTol: 2, timeoutSec: 600, onDone: r => { if (r !== 'arrived') this.noChest(R, `상자까지 가지 못했어요 (${r})`) } })
       }
-      const { names, putSlots } = this.leftOver(R, R.empty); const seed = crop().seed
-      bot.startChestJob({ name: S().chest, pos: { x: c.x, y: c.y, z: c.z }, c: { ...c, exact: true, put: names, putSlots, take: R.empty ? { [seed]: R.empty + SPARE } : {} }, reply: msg => bot.log('info', `[농사] ${msg}`) }, { parent: this })
+      bot.startChestJob({ name, pos: { x: c.x, y: c.y, z: c.z }, c: { ...c, exact: true, put: names, putSlots, take }, reply: msg => bot.log('info', `[농사] ${msg}`) }, { parent: this })
     }
 
-    noChest (R, why) { R.trip = false; R.chestAt = Date.now() + RETRY_MS; this.say('chest', `보관 상자 '${S().chest}' 정리에 실패해서 5분 뒤에 다시 해 볼게요 (${why})`) }
+    noChest (R, why) { const name = R.trip.shift(); R.lost.set(name, Date.now() + RETRY_MS); this.say(`chest ${name}`, `상자 '${name}' 정리에 실패해서 5분 뒤에 다시 해 볼게요 (${why})`) }
 
     // the chest trip or the way through a portal is over
     resume (ctx, child) {
       const R = this.R; if (!R || !this.on()) return
       if (child.job instanceof bot.TravelJob) { if (child.result === 'failed') this.noWay(child.why || '다른 차원으로 못 넘어갔어요'); else this.clear('way'); return }
-      if (!(child.job instanceof bot.ChestJob) || child.result === 'cancelled') return
-      const T = child.job.T; const st = S().stats; const now = Date.now()
+      if (!(child.job instanceof bot.ChestJob) || child.result === 'cancelled' || !R.trip) return
+      const T = child.job.T; const st = S().stats
       for (const [n, k] of Object.entries(T.put)) st.stored[n] = (st.stored[n] || 0) + k
       for (const [n, k] of Object.entries(T.took)) st.stored[n] = (st.stored[n] || 0) - k
       bot.saveData()
       if (child.result === 'failed') return this.noChest(R, child.why)
-      R.trip = false; R.putAt = now; this.clear('chest')
-      if (T.full) { R.chestAt = now + RETRY_MS; this.say('full', `보관 상자 '${S().chest}'가 꽉 찼어요. 가방이 찰 때까지 계속할게요`) } else this.clear('full')
+      const name = R.trip.shift(); this.clear(`chest ${name}`)
+      if (T.full) R.full.set(name, Date.now() + RETRY_MS); else R.full.delete(name)
+    }
+
+    tripDone (R) {
+      const now = Date.now(); const seed = crop().seed; const all = [...chestsOf('farmTo'), ...chestsOf('farmSeed')]
+      R.trip = null; R.putAt = now
+      if (this.leftOver(R.empty).n) R.chestAt = now + 10000 // (something the chest wouldn't take, or it came in since: not straight back)
+      for (const [kind, ko] of [['farmTo', '보관'], ['farmSeed', '씨앗']]) {
+        const list = chestsOf(kind)
+        if (list.length && list.every(n => this.shut('full', n))) this.say(`full ${kind}`, `${ko} 상자(${list.join(', ')})가 꽉 찼어요. 가방이 찰 때까지 계속할게요`); else this.clear(`full ${kind}`)
+      }
       if (free() < FREE) this.say('bag', '가방이 꽉 차서 자리가 날 때까지 수확을 쉴게요')
-      const short = R.empty - count(crop().seed)
-      if (short > 0) { R.seedAt = now + RETRY_MS; this.say('seed', `심을 ${bot.withI(bot.itemLabel(crop().seed))} ${short}개 모자라요. 보관 상자에도 없어서 있는 만큼만 심고 계속할게요`) } else this.clear('seed')
+      const short = R.empty - count(seed)
+      if (short <= 0) return this.clear('seed')
+      R.seedAt = now + RETRY_MS
+      if (!all.some(n => this.shut('lost', n))) this.say('seed', `심을 ${bot.withI(bot.itemLabel(seed))} ${short}개 모자라요. 상자에도 없어서 있는 만큼만 심고 계속할게요`)
     }
 
     text () { const v = this.R?.view; return `농사 중 ('${S().field}' ${crop().ko}${v ? `, 익은 것 ${v.ripe} · 자라는 중 ${v.growing} · 빈칸 ${v.empty}` : ''})` }
@@ -234,22 +258,31 @@ module.exports = function install (bot) {
   }
 
   function summary () {
-    const F = S(); const st = F.stats; const kept = Object.entries(st.stored).filter(([, n]) => n > 0).map(([n, k]) => `${bot.itemLabel(n)} ${k}개`).join(', ')
-    return `'${F.field}'에서 ${CROPS[F.crop].ko}, 상자 '${F.chest}' / 수확 ${st.cut}칸, 심기 ${st.planted}칸${kept ? `, 상자에 넣은 것: ${kept}` : ''}`
+    const F = S(); const st = F.stats; const [to, seeds] = [chestsOf('farmTo'), chestsOf('farmSeed')]; const kept = Object.entries(st.stored).filter(([, n]) => n > 0).map(([n, k]) => `${bot.itemLabel(n)} ${k}개`).join(', ')
+    return `'${F.field}'에서 ${CROPS[F.crop].ko} (보관 상자: ${to.join(', ') || '없음'}${seeds.length ? `, 씨앗 상자: ${seeds.join(', ')}` : ''}) / 수확 ${st.cut}칸, 심기 ${st.planted}칸${kept ? `, 상자에 넣은 것: ${kept}` : ''}`
   }
   // for !farm status and the web page (can: there's one to go on with)
   function farmStatus () {
     if (!here()) return { text: '농사 작업이 없어요', on: false, can: false }
     const F = S(); const v = F.active && job.R?.view
-    return { text: `${F.active ? '농사 중' : '멈춤'}: ${summary()}${v ? ` / 지금 익은 것 ${v.ripe}, 자라는 중 ${v.growing}, 빈칸 ${v.empty}` : ''}`, on: !!F.active, can: true, field: F.field, crop: F.crop, chest: F.chest }
+    return { text: `${F.active ? '농사 중' : '멈춤'}: ${summary()}${v ? ` / 지금 익은 것 ${v.ripe}, 자라는 중 ${v.growing}, 빈칸 ${v.empty}` : ''}`, on: !!F.active, can: true, field: F.field, crop: F.crop }
   }
 
-  // !farm <field> <crop> <chest> | (nothing: go on) | stop | status. Names may have spaces: the crop word in between tells them apart
+  // !farm <field> <crop> | to <chests> | seed <chests> | (nothing: go on) | stop | status. (a field's name may have spaces: the crop comes last)
   function farmCommand (args, reply) {
-    const usage = `사용법: ${bot.PREFIX}farm <농경지> <밀|당근|감자|비트> <보관 상자> / ${bot.PREFIX}farm stop|status (농경지 저장: ${bot.PREFIX}field)`
+    const cmd = `${bot.PREFIX}farm`; const usage = `사용법: ${cmd} <농경지> <밀|당근|감자|비트> / ${cmd} to <보관 상자...> / ${cmd} seed <씨앗 상자...> / ${cmd} stop|status (농경지 저장: ${bot.PREFIX}field)`
     const sub = args.length === 1 ? args[0].toLowerCase() : ''
     if (['stop', '멈춰', '정지', '그만'].includes(sub)) { if (!job.on()) return reply('농사 중이 아니에요'); stop(); return reply(`농사를 멈췄어요: ${summary()}. ${bot.PREFIX}farm 으로 이어서 해요`) }
     if (['status', '상태'].includes(sub)) return reply(farmStatus().text)
+    const crop = cropOf(args.at(-1) || ''); const name = args.slice(0, -1).join(' ')
+    const kind = /^(to|보관)$/i.test(args[0] || '') ? ['farmTo', '보관 상자', 'to'] : /^(seeds?|씨앗)$/i.test(args[0] || '') ? ['farmSeed', '씨앗 상자', 'seed'] : null
+    if (kind && !(crop && bot.findFieldName(name))) { // (a field called '씨앗 밭' can still be farmed)
+      const [job, ko, word] = kind; const now = () => bot.jobChests(job).join(', ') || '없음'; const list = args.slice(1).join(' ').split(/[,\s]+/).filter(Boolean)
+      if (!list.length) return reply(`농사 ${ko}: ${now()} (바꾸기: ${cmd} ${word} <상자 이름> [이름...], 지우기: ${cmd} ${word} none)`)
+      const real = /^(none|없음)$/i.test(list[0]) ? [] : list.map(n => bot.findChestName(n)); const bad = list.filter((n, i) => real.length && !real[i])
+      if (bad.length) return reply(`없는 상자예요: ${bad.join(', ')} (${bot.PREFIX}chest add <이름> 으로 먼저 정해요)`)
+      bot.setJobChests(job, real, cmd); return reply(`농사 ${ko}: ${now()}`)
+    }
     if (!bot.state.me.pos || !bot.state.spawned) return reply('아직 월드에 다 들어오지 않았어요')
     if (!args.length) {
       if (!here()) return reply(usage)
@@ -257,18 +290,16 @@ module.exports = function install (bot) {
       const F = S(); bot.cancelTasks(); bot.pauseWork(); bot.followTarget = ''; bot.gotoTarget = null
       F.active = true; bot.saveData(); return reply(`농사를 이어서 할게요: ${summary()}`)
     }
-    const splits = args.map((w, i) => ({ crop: cropOf(w), field: args.slice(0, i).join(' '), chest: args.slice(i + 1).join(' ') })).filter(s => s.crop && s.field && s.chest)
-    if (!splits.length) return reply(usage)
-    const pick = splits.find(s => bot.findFieldName(s.field) && bot.findChestName(s.chest)) || splits[0]
-    const field = bot.findFieldName(pick.field); const chest = bot.findChestName(pick.chest)
-    if (!field) return reply(`'${pick.field}' 농경지가 없어요 (${bot.PREFIX}field 로 저장해요)`)
-    if (!chest) return reply(`'${pick.chest}' 상자가 없어요 (${bot.PREFIX}chest add <이름> 으로 먼저 정해요)`)
-    const f = bot.data.fields[field]
-    if (dimOf(f) !== dimOf(bot.data.chests[chest])) return reply(`농경지는 ${bot.DIM_KO[dimOf(f)]}, 상자는 ${bot.DIM_KO[dimOf(bot.data.chests[chest])]}에 있어요. 같은 차원의 상자를 골라 주세요`)
+    if (!crop || !name) return reply(usage)
+    const field = bot.findFieldName(name)
+    if (!field) return reply(`'${name}' 농경지가 없어요 (${bot.PREFIX}field 로 저장해요)`)
+    const dim = dimOf(bot.data.fields[field]); const to = bot.jobChests('farmTo')
+    if (!to.some(n => dimOf(bot.data.chests[n]) === dim)) return reply(to.length ? `농경지는 ${bot.DIM_KO[dim]}에 있는데 거기에는 보관 상자가 없어요. 같은 차원의 상자를 골라 주세요 (${cmd} to <상자 이름>)` : `보관 상자가 아직 없어요: ${cmd} to <상자 이름> [이름...] 으로 먼저 정해 주세요`)
     bot.cancelTasks(); bot.pauseWork(); bot.followTarget = ''; bot.gotoTarget = null
-    bot.data.farm = { worldKey: bot.shared.worldKey, field, crop: pick.crop, chest, active: true, startedAt: Date.now(), gives: [...CROPS[pick.crop].gives], stats: { cut: 0, planted: 0, stored: {} } }
+    bot.data.farm = { worldKey: bot.shared.worldKey, field, crop, active: true, startedAt: Date.now(), gives: [...CROPS[crop].gives], stats: { cut: 0, planted: 0, stored: {} } }
     bot.saveData()
-    reply(`'${field}' 농경지에서 ${CROPS[pick.crop].ko} 농사를 시작해요. 다 자란 칸부터 수확하고 다시 심고, 남은 것은 '${chest}' 상자에 넣을게요`)
+    const seeds = chestsOf('farmSeed')
+    reply(`'${field}' 농경지에서 ${CROPS[crop].ko} 농사를 시작해요. 다 자란 칸부터 수확하고 다시 심고, 남은 것은 보관 상자(${chestsOf('farmTo').join(', ')})에${seeds.length ? `, 씨앗은 씨앗 상자(${seeds.join(', ')})에` : ''} 넣을게요`)
   }
 
   // !field | start | end <name> | add <name> <x1 y1 z1 x2 y2 z2> | rename <old> <new> | del <name>
