@@ -19,8 +19,9 @@ module.exports = function install (bot) {
     if (k === '인챈트') return false
     return name === k || name.includes(k) || bot.itemLabel(name).replace(/\s+/g, '').includes(key.replace(/_/g, ''))
   }
-  // (a job with c.exact names whole ids: a trade's 'coal' isn't charcoal, 'diamond' isn't a diamond sword)
-  const jobMatches = (c, name, key) => c.exact ? name === key : itemMatches(name, key)
+  // (a job with c.exact names whole ids: a trade's 'coal' isn't charcoal, 'diamond' isn't a diamond sword; so does a key
+  // with = before it: 'stone' to build with isn't cobblestone)
+  const jobMatches = (c, name, key) => c.exact ? name === key : key[0] === '=' ? name === key.slice(1) : itemMatches(name, key)
   bot.state.chestTask = null
   bot.client.on('container_open', p => {
     if (p.window_type === 'inventory') { bot.state.invScreen = p.window_id; bot.log('inv', `인벤토리 화면 열림 (창 ${p.window_id})`); return }

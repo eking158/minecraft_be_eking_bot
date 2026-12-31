@@ -694,7 +694,7 @@ function findChestName (text) {
 }
 // each job's supply chests, the same for every bot of the world: kept on the chest itself (jobs: { mine: 1 }, the number
 // is the order they're gone to), so they're shared, renamed and deleted with it
-const JOB_CHESTS = ['road', 'mine', 'dig', 'digTo', 'tradeFrom', 'tradeTo', 'wither']
+const JOB_CHESTS = ['road', 'mine', 'dig', 'digTo', 'fill', 'fillTo', 'tradeFrom', 'tradeTo', 'wither']
 const jobChests = job => Object.entries(data.chests).filter(([, c]) => c.jobs?.[job]).sort((a, b) => a[1].jobs[job] - b[1].jobs[job]).map(([n]) => n)
 function setJobChests (job, names, by) {
   chestsReady()
@@ -985,6 +985,7 @@ async function start () {
     get AREA () { return AREA },
     get areaHoming () { return areaHoming },
     get areaLava () { return areaLava },
+    get areaTake () { return areaTake },
     get areaTick () { return areaTick },
     get bodyCells () { return bodyCells },
     get digChests () { return digChests },
@@ -1002,6 +1003,7 @@ async function start () {
     get isLavaSource () { return isLavaSource },
     get lootSlots () { return lootSlots },
     get mayDig () { return mayDig },
+    get noteWay () { return noteWay },
     get pauseWork () { return pauseWork },
     get roadResupply () { return roadResupply },
     get roadTick () { return roadTick },
@@ -1070,6 +1072,7 @@ async function start () {
     get ipcSend () { return ipcSend },
     get isNight () { return isNight },
     get isSibling () { return isSibling },
+    get itemIdOf () { return itemIdOf },
     get itemLabel () { return itemLabel },
     get itemNbt () { return itemNbt },
     get leaveBoat () { return leaveBoat },
@@ -1172,6 +1175,7 @@ async function start () {
     get takeBoat () { return takeBoat },
     get surfaceFeet () { return surfaceFeet },
     get teleportTo () { return teleportTo },
+    get takesUse () { return takesUse },
     get toFeet () { return toFeet },
     get toolLeft () { return toolLeft },
     get tradeLook () { return tradeLook },
@@ -1191,6 +1195,7 @@ async function start () {
     get wildAnimal () { return wildAnimal },
     get withEul () { return withEul },
     get withI () { return withI },
+    get withEun () { return withEun },
     get withRo () { return withRo },
     get yawTo () { return yawTo }
   }
@@ -2339,7 +2344,7 @@ async function start () {
 
   const { aimAt, airBubbles, airText, biomeOf, checkBiomes, checkFlee, checkStuck, closeDoorsBehind, endGoto, handleDoor, keepPath, navigate, noteDoorsWeAreIn, startGoto, underWaterByServer, watchAir, waterWayOut } = require('./core/movement')(bot)
 
-  const { DIRS4, FACE_DIRS, NATURAL, bestToolFor, blockInfo, canSeeBlock, canSeeMob, checkDig, checkPlace, clearLine, clearShot, clickBlock, digBlock, digFace, digSec, digTick, feetCell, findVisible, placeAt, placeTick, placeUnderFeet, placeableSlot, selectSlot, toolLeft } = require('./core/blocks')(bot)
+  const { DIRS4, FACE_DIRS, NATURAL, bestToolFor, blockInfo, canSeeBlock, canSeeMob, checkDig, checkPlace, clearLine, clearShot, clickBlock, digBlock, digFace, digSec, digTick, feetCell, findVisible, placeAt, placeTick, placeUnderFeet, placeableSlot, selectSlot, toolLeft, takesUse } = require('./core/blocks')(bot)
 
   const { boatSlot, boatTick, cantSteer, checkBoatTrip, isBoatType, leaveBoat, maybeBoatTrip, mountTick, onBoatAdded, onEntityLink, rideLabel, rideTick, startBoatRide, startRide, takeBoat } = require('./tasks/boat')(bot)
 
@@ -2351,7 +2356,7 @@ async function start () {
 
   const { bodyCells, fill, freeSlots, goodPick, isLavaSource, pauseWork, roadResupply, roadTick, standable, toHotbar, workCmd, workProgress, cobbleCount, debrisInSight, debrisItemNear, digWalkTo, hurtFloor, inRoad, isJunk, isOreItem, lavaToSeal, noteTrail, placeable, reach, roadBusy, roadCell, roadFree, roadHere, roadNeeds, roadSay, roadStatus, roadTrip, setupRoad, stopRoad, trailRoute, workData, workDim, workHere, workName } = require('./tasks/road')(bot)
   const { aboveMine, floorAt, goHome, inTunnels, isGround, kindOf, leaveMine, mayMine, mineApproach, mineChests, mineCommand, mineEntry, mineGot, mineHere, mineHoming, mineNext, mineProgress, mineReturn, mineStatus, nextLeg, noteMinePlaced, onOurWay, shapeOf } = require('./tasks/mine')(bot)
-  const { AREA, areaHoming, areaLava, areaTick, digChests, digCommand, digHere, digIsJunk, digJunk, digNeeds, digProgress, digStatus, lootSlots, mayDig } = require('./tasks/area')(bot)
+  const { AREA, areaHoming, areaLava, areaTake, areaTick, digChests, digCommand, digHere, digIsJunk, digJunk, digNeeds, digProgress, digStatus, lootSlots, mayDig, noteWay } = require('./tasks/area')(bot)
 
   const { deadlyDrop, startSuicide, suicidePlan, suicideTick } = require('./tasks/suicide')(bot)
   const { PROFS, craftCommand, dealText, finishTradeRequest, listVillagers, startTradeRun, tradeLook, tradeSchedule, tradeSettings } = require('./tasks/trade')(bot)
@@ -3071,6 +3076,7 @@ async function start () {
         road: { text: roadStatus(), on: !!(roadHere() && data.road.active), can: !!(roadHere() && !data.road.finishedAt) },
         mine: { text: mineStatus(), on: !!(mineHere() && data.mine.active), can: !!(mineHere() && !data.mine.finishedAt) },
         dig: { text: digStatus(), on: !!(digHere() && data.dig.active), can: !!(digHere() && !data.dig.finishedAt) },
+        fill: { text: digStatus('fill'), on: !!(digHere('fill') && data.fill.active), can: !!(digHere('fill') && !data.fill.finishedAt) },
         trade: (() => { const t = tradeSettings(); return { text: `${state.tradeRun ? '거래하는 중' : '지금은 거래하고 있지 않아요'} · 자동 거래 ${t.enabled ? `켜짐 (게임 시간 ${t.times.join(', ')})` : '꺼짐'} · 상점 '${t.area}' (반경 ${t.radius}블록)`, on: !!state.tradeRun, can: true, auto: t.enabled, profs: PROFS } })()
       },
       road: data.road && roadHere() ? { done: data.road.done, len: data.road.len, active: !!data.road.active, finished: !!data.road.finishedAt, start: roadCell(data.road, 0, 0, data.road.y), end: roadCell(data.road, data.road.len - 1, 0, data.road.y), cobble: cobbleCount(), debris: data.road.stats?.debrisPicked || 0, waiting: !!(state.road?.waitUntil > Date.now()), doing: state.road?.why || null, chests: data.roadChests || [] } : null

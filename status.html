@@ -279,7 +279,7 @@
   #tradeDeals { width: 100%; display: grid; gap: 8px; } #tradeDeals > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } #tradeDeals > div + div { border-top: 1px solid #0003; padding-top: 8px; } #tradeDeals input[list] { width: 11em; }
   .chestFold { width: 100%; } .chestFold > summary { cursor: pointer; padding: 8px 0; overflow-wrap: anywhere; }
   .picksave .xz { display: flex; flex-wrap: wrap; gap: 8px; } .picksave .xz label { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-  #roadChests, #mineChests, #digChests, #tradeChests, #witherChests { margin-top: 16px; }
+  #roadChests, #mineChests, #digChests, #fillChests, #tradeChests, #witherChests { margin-top: 16px; }
   @media (min-width: 880px) { #workCard { grid-column: span 2; } }
   @media (max-width: 520px) { #jobTabs button { flex: 1; padding: 8px 2px; } #jobTabs .tabIco { display: block; margin: 0 auto 4px; } }
   .jobTiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; margin: 8px 0 16px; }
@@ -479,6 +479,14 @@
         <details class="help sub"><summary>파기 자세히</summary><p>상자, 통, 화로처럼 물건이 들어 있을 수 있는 블록과 기반암은 남기고 알려 줘요.</p><p>물과 용암은 돌로 메운 뒤 파요.</p><p>지도 탭의 2D 지도에서 두 점을 눌러 고를 수도 있어요.</p></details>
         <div id="digChests"></div>
       </div>
+      <div class="workPane" data-work="fill" hidden>
+        <div id="fillState">–</div>
+        <div class="workBtns"><button type="button" id="fillGo" title="멈춘 채우기나 블록 교체를 이어서 해요 (!fill)">이어서 하기</button><button type="button" id="fillStop" title="!fill stop">멈추기</button></div>
+        <div id="fillForm"></div>
+        <div class="sub">두 점을 모서리로 하는 상자 안을 한 블록으로 채우거나, 그 안의 한 블록만 다른 블록으로 바꿔요 (봇이 있는 차원).</div>
+        <details class="help sub"><summary>채우기 자세히</summary><p>채우기: 빈칸과 물에 블록을 놓고, 다른 블록은 부순 뒤 놓아요. 이미 그 블록인 칸은 그대로 둬요.</p><p>블록 교체: 원래 블록만 부수고 새 블록을 놓아요. 다른 블록과 빈칸은 건드리지 않아요.</p><p>닿지 않는 칸은 놓은 블록에 계단을 파서 가고, 마무리할 때 그 자리를 다시 채워요. 채우기에서 범위 밖 땅을 팠으면 그것도 메워요. 그래도 닿지 않는 칸은 남기고 알려 줘요.</p><p>상자, 통, 화로처럼 물건이 들어 있을 수 있는 블록과 기반암은 남기고 알려 줘요.</p><p>블록이 모자라면 보급 상자에서 꺼내 와요.</p><p>지도 탭의 2D 지도에서 두 점을 눌러 고를 수도 있어요.</p></details>
+        <div id="fillChests"></div>
+      </div>
       <div class="workPane" data-work="trade" hidden>
         <div id="tradeState">–</div>
         <div class="workBtns"><button type="button" id="tradeGo" title="아래 거래를 모두 하러 가요 (!trade now)">모든 거래 하러 가기</button><button type="button" id="tradeStop" title="!stop">멈추기</button><button type="button" id="tradeAuto" title="정한 게임 시간마다 스스로 거래하러 가요 (!trade on / off)">자동 거래 켜기</button></div>
@@ -524,7 +532,7 @@
         <select id="mapFollowBot" class="maponlyshow" title="봇: 지도가 이 봇을 따라가고, 장소·지옥문·상자의 저장·이동·지나가기도 이 봇이 해요"></select>
         <label class="only2d" title="봇 주변의 몹·플레이어·아이템·경로를 2초마다 새로 받아요"><input type="checkbox" id="mapOn" checked> 실시간</label>
         <label class="only2d" title="봇 주변 몇 블록까지 볼지 (지도에 점선 네모로 표시). 서버가 봇에게 약 160블록(10청크)까지 알려 줘요. 봇 페이지의 최신 블록은 64블록까지">반경 <select id="mapRadius"><option>16</option><option>32</option><option>48</option><option selected>64</option><option>96</option><option>128</option><option>160</option></select> 블록</label>
-        <button type="button" id="digPick" class="only2d" aria-pressed="false" title="지도에서 시작점과 끝점을 눌러 그 사이의 모든 블록을 파게 해요 (!dig)">파기 범위</button>
+        <button type="button" id="digPick" class="only2d" aria-pressed="false" title="지도에서 시작점과 끝점을 눌러 그 사이를 파거나 채우거나 블록을 바꾸게 해요 (!dig, !fill, !replace)">작업 범위</button>
         <button type="button" id="mobTotalBtn" class="only2d" title="봇마다 주변(고른 반경) 몹 수와 종류별 마릿수">현재 몹 토탈</button>
         <span id="mapInfo" class="only2d"></span>
       </div>
@@ -1465,6 +1473,8 @@ const JOBS = [ // (the jobs of one tab at a time: tab, job, what it is, what it 
   ['광물 모으기', 'mine', '보급 상자 (잔해·다이아)', '곡괭이·음식·무기·방어구를 꺼내 오고, 다 모으면 첫 상자로 돌아와요. 안 고르면 지옥 도로 상자를 써요 (!mine chest)'],
   ['파기', 'dig', '보급 상자', '곡괭이·음식을 꺼내 와요. 안 고르면 지옥 도로 상자를 써요 (!dig chest)'],
   ['파기', 'digTo', '보관 상자', '보관을 고르면 파낸 블록을 여기에 넣어요. 가득 차면 다음 상자로 가요 (!dig to)'],
+  ['채우기', 'fill', '보급 상자', '채울 블록·곡괭이·음식을 꺼내 와요. 블록 교체도 같이 써요. 안 고르면 지옥 도로 상자를 써요 (!fill chest)'],
+  ['채우기', 'fillTo', '보관 상자', '보관을 고르면 부순 블록을 여기에 넣어요. 가득 차면 다음 상자로 가요 (!fill to)'],
   ['주민 거래', 'tradeTo', '받은 물건 상자', '에메랄드 등 받은 물건을 넣어요. 상자가 가득 차면 다음 상자로 가요 (!trade to)'],
   ['위더 전투', 'wither', '보급 상자', '혼자 싸우다 우유·황금 사과·화살이 모자라거나 죽으면 챙겨요. 200블록 안에서 가까운 상자부터 가요. 꺼낼 것을 정하지 않은 상자에서는 황금 사과 64, 우유 24, 화살 192, 익힌 음식 16, 없는 장비를 꺼내요 (!combat wither chest)']
 ]
@@ -1494,7 +1504,7 @@ function jobChestTiles (d, all, which, msg) {
     return [fold]
   })
 }
-const JOB_TAB_ICONS = { '지옥 도로': 'mc/item/netherrack.png', '광물 모으기': 'mc/item/diamond_pickaxe.png', '파기': 'mc/item/iron_shovel.png', '주민 거래': 'mc/item/emerald.png', '위더 전투': 'mc/item/nether_star.png' }
+const JOB_TAB_ICONS = { '지옥 도로': 'mc/item/netherrack.png', '광물 모으기': 'mc/item/diamond_pickaxe.png', '파기': 'mc/item/iron_shovel.png', '채우기': 'mc/item/brick.png', '주민 거래': 'mc/item/emerald.png', '위더 전투': 'mc/item/nether_star.png' }
 let jobChestsShown = null; let jobTab = '지옥 도로'
 function renderJobChests (d) {
   const all = Object.entries(d.chests || {}).sort((a, b) => a[0].localeCompare(b[0], 'ko'))
@@ -1511,7 +1521,7 @@ function renderJobChests (d) {
 }
 
 // each bot's tab, 시킬 일: one card for every job, the tab chosen says which (asked for 2026-12-29: no card per job)
-const WORKS = [['fish', '낚시', 'fishing_rod'], ['wither', '위더 전투', 'nether_star'], ['road', '지옥 도로', 'netherrack'], ['mine', '광물 모으기', 'diamond_pickaxe'], ['dig', '파기', 'iron_shovel'], ['trade', '주민 거래', 'emerald'], ['plan', '블록 계획', 'paper']]
+const WORKS = [['fish', '낚시', 'fishing_rod'], ['wither', '위더 전투', 'nether_star'], ['road', '지옥 도로', 'netherrack'], ['mine', '광물 모으기', 'diamond_pickaxe'], ['dig', '파기', 'iron_shovel'], ['fill', '채우기', 'brick'], ['trade', '주민 거래', 'emerald'], ['plan', '블록 계획', 'paper']]
 let workTab = null; let workShown = null; const workChests = {}
 function showWork (k) {
   workTab = k; $('workMsg').textContent = ''; try { localStorage.setItem('workTab', k) } catch {}
@@ -1523,7 +1533,7 @@ const workCmd = async line => {
   refresh()
 }
 function renderWork (d) {
-  const w = d.bot?.works || {}; const on = { fish: d.bot?.fish?.on, wither: d.bot?.combat?.wither, road: w.road?.on, mine: w.mine?.on, dig: w.dig?.on, trade: w.trade?.on, plan: d.plan?.running }
+  const w = d.bot?.works || {}; const on = { fish: d.bot?.fish?.on, wither: d.bot?.combat?.wither, road: w.road?.on, mine: w.mine?.on, dig: w.dig?.on, fill: w.fill?.on, trade: w.trade?.on, plan: d.plan?.running }
   if (!workTab) { // the first time: what it's doing, else the tab chosen last
     let k = null; try { k = localStorage.getItem('workTab') } catch {}
     showWork((WORKS.find(([id]) => on[id]) || WORKS.find(([id]) => id === k) || WORKS[0])[0])
@@ -1537,12 +1547,12 @@ function renderWork (d) {
       return b
     }))
   }
-  for (const k of ['road', 'mine', 'dig', 'trade']) {
+  for (const k of ['road', 'mine', 'dig', 'fill', 'trade']) {
     $(`${k}State`).textContent = w[k]?.text || '–'
     $(`${k}Go`).disabled = !d.connected || !!w[k]?.on || !w[k]?.can; $(`${k}Stop`).disabled = !w[k]?.on
   }
   const all = Object.entries(d.chests || {}).sort((a, b) => a[0].localeCompare(b[0], 'ko')); const s = JSON.stringify(all)
-  for (const k of ['road', 'mine', 'dig', 'trade', 'wither']) {
+  for (const k of ['road', 'mine', 'dig', 'fill', 'trade', 'wither']) {
     if (s !== workChests[k]) { workChests[k] = s; $(`${k}Chests`).replaceChildren(...jobChestTiles(d, all, WORKS.find(([id]) => id === k)[1], $('workMsg')), el('div', 'sub', `${k === 'trade' ? '받은 물건 ' : ''}상자는 같은 월드의 봇이 모두 같이 써요.${k === 'wither' ? '' : ' 여러 개를 고르면 번호 순서대로 들러요.'}`)) }
   }
   renderTradeForm(d)
@@ -1552,6 +1562,7 @@ function renderWork (d) {
 $('roadGo').onclick = () => workCmd('!road'); $('roadStop').onclick = () => workCmd('!road stop')
 $('mineGo').onclick = () => workCmd('!mine'); $('mineStop').onclick = () => workCmd('!mine stop')
 $('digGo').onclick = () => workCmd('!dig'); $('digStop').onclick = () => workCmd('!dig stop')
+$('fillGo').onclick = () => workCmd('!fill'); $('fillStop').onclick = () => workCmd('!fill stop')
 $('tradeGo').onclick = () => workCmd('!trade now'); $('tradeStop').onclick = () => workCmd('!stop')
 $('tradeAuto').onclick = () => workCmd(`!trade ${last?.bot?.works?.trade?.auto ? 'off' : 'on'}`)
 // 주민 거래: where, when and how much (filled in again when the bot's own change, not over what is being typed)
@@ -1650,7 +1661,7 @@ function mineOre (dim) {
   }, null, dim, '캐기 시작'))
 }
 setTimeout(() => mineOre('overworld')) // (ORES is further down)
-setTimeout(() => $('digForm').replaceChildren(digForm({}, null))) // (DIG too)
+setTimeout(() => { $('digForm').replaceChildren(digForm({}, null, ['dig'])); $('fillForm').replaceChildren(digForm({}, null, ['fill', 'replace'])) }) // (AREAS too)
 
 // each bot's tab, 위더 전투: how it fights one
 function renderWither (d) {
@@ -3142,7 +3153,7 @@ function drawMap () {
   if (MAP_ONLY) { for (const b of MV.others?.bots || []) if (b.online && b.x != null && b.world === MV.world && b.dim === MV.dim) ring(b.x, b.z) } else if (m && sameWorld()) ring(m.me.x, m.me.z)
   // the spot clicked: a yellow square
   if (MV.pick && MV.pick.world === MV.world && MV.pick.dim === MV.dim) { ctx.lineWidth = 3 * dpr; ctx.strokeStyle = '#ffe27a'; const sz = Math.max(ppb, 10 * dpr); ctx.strokeRect(X(MV.pick.x + 0.5) - sz / 2, Z(MV.pick.z + 0.5) - sz / 2, sz, sz) }
-  // 파기 범위: the start (a square), then the whole of it
+  // 작업 범위: the start (a square), then the whole of it
   const G = digHere()
   if (G?.n) {
     const { x1, z1, x2 = x1, z2 = z1 } = G.B; const [ax, bx, az, bz] = [Math.min(x1, x2), Math.max(x1, x2) + 1, Math.min(z1, z2), Math.max(z1, z2) + 1].map(Number)
@@ -3267,45 +3278,60 @@ function mineForm (spot, bots, dim = MV.dim, label = '여기서 캐기') {
     pick('dir', [['east', '동'], ['west', '서'], ['south', '남'], ['north', '북']], '처음 파 나갈 방향'), pick('side', [['left', '왼쪽으로'], ['right', '오른쪽으로']], '한 줄을 다 파면 옮겨 갈 쪽'), ...btns, msg)
   return f
 }
-// everything between two points dug away (!dig): their coordinates (B, changed as they're typed), what to do with what comes out, a
-// button per bot (null: this page's own bot)
+// everything between two points dug away (!dig), made into one block (!fill), or one block in it changed for another (!replace):
+// their coordinates (B, changed as they're typed; the job and its blocks too), what to do with what comes out, a button per bot
+// (null: this page's own bot). whats: the jobs to choose from
 const DIG = { mode: 'drop' }
-function digForm (B, bots, dim = null, changed = () => {}) {
+const AREAS = { dig: ['파기', '두 점 사이의 모든 블록을 파요 (!dig)'], fill: ['채우기', '두 점 사이를 한 블록으로 채워요. 다른 블록은 부수고 놓아요 (!fill)'], replace: ['블록 교체', '두 점 사이의 한 블록만 다른 블록으로 바꿔요 (!replace)'] }
+function digForm (B, bots, whats, dim = null, changed = () => {}) {
+  if (!whats.includes(B.what)) B.what = whats[0]
   const f = el('form', 'picksave'); f.autocomplete = 'off'; const size = el('span', 'sub'); const msg = el('span', 'sub'); const KEYS = ['x1', 'y1', 'z1', 'x2', 'y2', 'z2']
   const show = () => {
     const n = KEYS.map(k => (B[k] === '' || B[k] == null ? NaN : Number(B[k]))); const d = [0, 1, 2].map(i => Math.abs(n[i] - n[i + 3]) + 1)
     size.textContent = d.every(Number.isFinite) ? `가로 ${d[0]} × 세로 ${d[2]} × 높이 ${d[1]} = ${d[0] * d[1] * d[2]}칸` : ''
   }
   const num = (k, ko) => { const i = el('input'); i.type = 'number'; i.step = 1; i.required = true; i.name = k; i.value = B[k] ?? ''; i.style.width = '5.5em'; i.oninput = () => { B[k] = i.value; show(); changed() }; const l = el('label', 'sub'); l.append(`${ko} `, i); return l }
-  const bar = el('span', 'watchpick'); bar.title = '파낸 블록을 어떻게 할지'
-  const modes = () => { for (const b of bar.children) { const on = b.dataset.v === DIG.mode; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)) } }
-  for (const [v, ko, how] of [['drop', '버리기', '파낸 블록은 버려요. 귀한 것(!recover list)은 가방에 남겨요'], ['keep', '상자에 보관', '파낸 블록을 보관 상자에 넣어요 (먼저 보관 상자를 정해 두세요)']]) { const b = el('button', '', ko); b.type = 'button'; b.dataset.v = v; b.title = how; b.onclick = () => { DIG.mode = v; modes() }; bar.append(b) }
+  const choice = (title, O, k, opts, then = () => {}) => {
+    const bar = el('span', 'watchpick'); bar.title = title
+    const show = () => { for (const b of bar.children) { const on = b.dataset.v === O[k]; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)) } }
+    for (const [v, ko, how] of opts) { const b = el('button', '', ko); b.type = 'button'; b.dataset.v = v; b.title = how; b.onclick = () => { O[k] = v; show(); then() }; bar.append(b) }
+    show(); return bar
+  }
+  const blockIn = (k, ko) => { const i = el('input'); i.setAttribute('list', 'itemList'); i.name = k; i.value = B[k] ?? ''; i.autocomplete = 'off'; i.placeholder = '블록 이름'; i.style.width = '11em'; i.oninput = () => { B[k] = i.value }; const l = el('label', 'sub'); const name = el('span', '', ko); l.append(name, ' ', i); return { l, i, name } }
+  const from = blockIn('from', '원래 블록'); const block = blockIn('block', '채울 블록')
+  const starts = (bots || [null]).map(b => { const btn = el('button', bots ? '' : 'primary'); btn.type = 'button'; btn.onclick = () => send(b); return btn })
+  const jobShown = () => {
+    from.l.hidden = B.what !== 'replace'; block.l.hidden = B.what === 'dig'; from.i.required = !from.l.hidden; block.i.required = !block.l.hidden; block.name.textContent = B.what === 'replace' ? '새 블록' : '채울 블록'
+    starts.forEach((btn, i) => { btn.textContent = `${bots ? `${bots[i]} ` : ''}${AREAS[B.what][0]} 시작`; btn.title = AREAS[B.what][1] })
+  }
   const send = async bot => {
     if (!f.reportValidity()) return
-    if (!bots && last?.bot?.works?.dig?.can && !confirm('하던 파기가 있어요. 지우고 새로 시작할까요?')) return
+    const what = B.what; const key = what === 'dig' ? 'dig' : 'fill'; const blocks = {}
+    for (const k of what === 'replace' ? ['from', 'block'] : what === 'fill' ? ['block'] : []) { const { id, error } = resolveItem(B[k] || ''); if (!id) { msg.className = 'err'; msg.textContent = error || '블록을 적어 주세요'; return } blocks[k] = id }
+    if (!bots && last?.bot?.works?.[key]?.can && !confirm(`하던 ${key === 'dig' ? '파기가' : '채우기나 블록 교체가'} 있어요. 지우고 새로 시작할까요?`)) return
     msg.className = 'sub'; msg.textContent = '…'
     try {
-      const r = await fetch(bot ? 'api/dig' : 'api/console', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(bot ? { world: MV.world, bot, dim, mode: DIG.mode, ...Object.fromEntries(KEYS.map(k => [k, Number(B[k])])) } : { line: `!dig ${KEYS.map(k => B[k]).join(' ')} ${DIG.mode}${dim ? ` ${dim}` : ''}` }) })
+      const r = await fetch(bot ? `api/${key}` : 'api/console', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(bot ? { world: MV.world, bot, dim, mode: DIG.mode, what, ...blocks, ...Object.fromEntries(KEYS.map(k => [k, Number(B[k])])) } : { line: `!${[what, ...KEYS.map(k => B[k]), ...Object.values(blocks)].join(' ')} ${DIG.mode}${dim ? ` ${dim}` : ''}` }) })
       const res = await r.json()
       msg.className = r.ok ? 'ok' : 'err'; msg.textContent = r.ok ? (res.message || (res.replies || []).join(' ') || '보냈어요') : (res.error || '실패')
     } catch (err) { msg.className = 'err'; msg.textContent = err.message }
   }
   f.onsubmit = ev => { ev.preventDefault() } // (Enter in a box doesn't start it)
   const xyz = (...a) => { const s = el('span', 'xz'); s.append(...a); return s }
-  f.append(xyz(num('x1', '시작 X'), num('y1', dim ? '위 높이' : '높이'), num('z1', 'Z')), xyz(num('x2', '끝 X'), num('y2', dim ? '아래 높이' : '높이'), num('z2', 'Z')), bar,
-    ...(bots || [null]).map(b => { const btn = el('button', bots ? '' : 'primary', b ? `${b} 파기 시작` : '파기 시작'); btn.type = 'button'; btn.title = '두 점 사이의 모든 블록을 파요'; btn.onclick = () => send(b); return btn }), size, msg)
-  modes(); show(); return f
+  f.append(xyz(num('x1', '시작 X'), num('y1', dim ? '위 높이' : '높이'), num('z1', 'Z')), xyz(num('x2', '끝 X'), num('y2', dim ? '아래 높이' : '높이'), num('z2', 'Z')), ...(whats.length > 1 ? [choice('이 범위에서 할 일', B, 'what', whats.map(w => [w, ...AREAS[w]]), jobShown)] : []), from.l, block.l,
+    choice('나온 블록을 어떻게 할지', DIG, 'mode', [['drop', '버리기', '나온 블록은 버려요. 귀한 것(!recover list)은 가방에 남겨요'], ['keep', '상자에 보관', '나온 블록을 보관 상자에 넣어요 (먼저 보관 상자를 정해 두세요)']]), ...starts, size, msg)
+  jobShown(); show(); return f
 }
-// 파기 범위 on: a click on the 2D map picks the start, the next one the end, then the form
+// 작업 범위 on: a click on the 2D map picks the start, the next one the end, then the form
 const digHere = () => (MV.dig?.world === MV.world && MV.dig.dim === MV.dim ? MV.dig : null)
-$('digPick').onclick = () => { const on = !MV.dig; MV.dig = on ? { world: MV.world, dim: MV.dim, B: {}, n: 0 } : null; $('digPick').classList.toggle('on', on); $('digPick').setAttribute('aria-pressed', String(on)); MV.pick = null; $('mapPick').hidden = !on; if (on) digPanel(); requestDraw() }
+$('digPick').onclick = () => { const on = !MV.dig; MV.dig = on ? { world: MV.world, dim: MV.dim, B: {}, n: 0 } : null; $('digPick').classList.toggle('on', on); $('digPick').setAttribute('aria-pressed', String(on)); MV.pick = null; $('mapPick').hidden = !on; if (on) { digPanel(); if (!itemsLoadedAt) loadItems() } requestDraw() }
 const xyz = (icon, text) => { const s = el('span', 'xyz', text); s.prepend(gameIcon(icon)); return s } // (the head of the box under the map)
 function digPanel () {
   const box = $('mapPick'); const { B, n, dim } = MV.dig
-  const again = el('button', '', '다시 고르기'); again.type = 'button'; again.onclick = () => { MV.dig.B = {}; MV.dig.n = 0; digPanel(); requestDraw() }
-  if (n < 2) return box.replaceChildren(xyz('item/iron_shovel', n ? `시작점 ${B.x1}, ${B.z1}` : '파기 범위'), el('span', '', `지도에서 ${n ? '끝점을' : '시작점을'} 누르세요`), ...(n ? [again] : []))
+  const again = el('button', '', '다시 고르기'); again.type = 'button'; again.onclick = () => { const { what, from, block } = MV.dig.B; MV.dig.B = { what, from, block }; MV.dig.n = 0; digPanel(); requestDraw() }
+  if (n < 2) return box.replaceChildren(xyz('item/iron_shovel', n ? `시작점 ${B.x1}, ${B.z1}` : '작업 범위'), el('span', '', `지도에서 ${n ? '끝점을' : '시작점을'} 누르세요`), ...(n ? [again] : []))
   const bots = MAP_ONLY ? (MV.others?.bots || []).filter(b => b.online && b.world === MV.world).map(b => b.name) : null
-  box.replaceChildren(xyz('item/iron_shovel', `(${B.x1}, ${B.z1}) ~ (${B.x2}, ${B.z2})`), el('span', '', '위 높이는 두 점 가운데 더 높은 땅이에요. 아래 높이를 적고 시작하세요'), digForm(B, bots, dim, requestDraw), again)
+  box.replaceChildren(xyz('item/iron_shovel', `(${B.x1}, ${B.z1}) ~ (${B.x2}, ${B.z2})`), el('span', '', '위 높이는 두 점 가운데 더 높은 땅이에요. 아래 높이를 적고 시작하세요'), digForm(B, bots, ['dig', 'fill', 'replace'], dim, requestDraw), again)
   if (bots && !bots.length) box.append(el('span', 'sub', '이 월드에 접속한 봇이 없어요'))
 }
 async function digClick (e) {

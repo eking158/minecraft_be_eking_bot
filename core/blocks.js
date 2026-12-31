@@ -62,9 +62,8 @@ module.exports = function install (bot) {
   }
   const eyes = () => bot.state.me.pos // our position is at eye level
   // we can see block b: one of its faces that isn't covered has a clear line from our eyes
-  function canSeeBlock (b, maxDist = 64) {
-    if (!bot.state.me.pos) return false
-    const e = eyes()
+  function canSeeBlock (b, maxDist = 64, e = eyes()) { // (e: from there instead)
+    if (!e) return false
     for (const [fx, fy, fz] of [[0, 1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, -1, 0]]) {
       if (opaqueAt(b.x + fx, b.y + fy, b.z + fz)) continue // that face is covered
       const p = { x: b.x + 0.5 + fx * 0.52, y: b.y + 0.5 + fy * 0.52, z: b.z + 0.5 + fz * 0.52 } // just outside that face
@@ -237,6 +236,9 @@ module.exports = function install (bot) {
   // put a block into cell `spot` (air or water/lava) by clicking the side of a solid neighbour facing it, standing still
   const FACE_DIRS = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]] // face index → direction
   // quick: no answer in 0.7s counts as refused (lava runs a block every 0.5s in the nether; an answer takes 0.1s)
+  // a click on one of these opens or works it, nothing is placed against it (live: a barrel's window opened, the block was refused,
+  // and with that window open the next chest didn't open either)
+  const takesUse = name => /chest|barrel|shulker_box|furnace|smoker|hopper|dispenser|dropper|crafter|brewing_stand|_table$|stonecutter|^loom$|grindstone|anvil|beacon|door|fence_gate|button|lever|^bed$|cake|noteblock|jukebox|repeater|comparator|daylight_detector|lectern|^bell$|composter|respawn_anchor|command_block|_sign|flower_pot|decorated_pot|chiseled_bookshelf|campfire/.test(name)
   function placeAt (spot, done = () => {}, { block, quick = false } = {}) {
     if (!bot.state.me.pos) return done('아직 위치를 몰라요')
     const item = placeableSlot(block)
@@ -246,7 +248,7 @@ module.exports = function install (bot) {
     FACE_DIRS.forEach(([dx, dy, dz], face) => { // the support sits at spot - dir, and we click its face pointing at spot
       const sup = { x: spot.x - dx, y: spot.y - dy, z: spot.z - dz }
       const info = blockInfo(sup.x, sup.y, sup.z)
-      if (!info?.solid || /water|lava/.test(info.name)) return
+      if (!info?.solid || /water|lava/.test(info.name) || takesUse(info.name)) return
       const d = bot.dist3d(e, { x: spot.x + 0.5 - dx * 0.5, y: spot.y + 0.5 - dy * 0.5, z: spot.z + 0.5 - dz * 0.5 })
       if (d <= 4.5 && (!best || d < best.d)) best = { sup, face, d, clickPos: { x: 0.5 + dx * 0.5, y: 0.5 + dy * 0.5, z: 0.5 + dz * 0.5 } }
     })
@@ -350,5 +352,5 @@ module.exports = function install (bot) {
   const NATURAL = /^(\w*leaves\d?|\w+_ore|\w+_log|\w+_stem|soul_sand|gravel|sand|red_sand|dirt|grass_block|coarse_dirt|podzol|rooted_dirt|dirt_with_roots|mud|clay|mycelium|moss_block|stone|andesite|diorite|granite|tuff|calcite|deepslate|cobbled_deepslate|sandstone|red_sandstone|netherrack|soul_soil|dripstone_block|snow_block|(\w+_)?terracotta)$/
   const DIRS4 = [[1, 0], [-1, 0], [0, 1], [0, -1]]
 
-  return { DIRS4, FACE_DIRS, NATURAL, bestToolFor, blockInfo, canSeeBlock, canSeeMob, checkDig, checkPlace, clearLine, clearShot, clickBlock, digBlock, digFace, digSec, digTick, feetCell, findVisible, placeAt, placeTick, placeUnderFeet, placeableSlot, selectSlot, toolLeft }
+  return { DIRS4, FACE_DIRS, NATURAL, bestToolFor, blockInfo, canSeeBlock, canSeeMob, checkDig, checkPlace, clearLine, clearShot, clickBlock, digBlock, digFace, digSec, digTick, feetCell, findVisible, placeAt, placeTick, placeUnderFeet, placeableSlot, selectSlot, toolLeft, takesUse }
 }

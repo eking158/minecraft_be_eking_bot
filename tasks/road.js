@@ -43,21 +43,21 @@ module.exports = function install (bot) {
   const goodPick = () => bot.state.inventory.some(it => it && (bot.kindOf(workData())?.pick || (workData()?.kind === 'diamond' ? /^(iron|diamond|netherite)_pickaxe$/ : /^(diamond|netherite)_pickaxe$/)).test(it.name) && !(bot.toolLeft(it) <= WORN_SWAP)) // (diamonds: an iron one will do)
   const swordWorn = () => { const w = bot.bestWeapon(); return !!w && bot.toolLeft(w.it) <= WORN_SWAP }
   const roadHere = () => bot.data.road && bot.data.road.worldKey === bot.shared.worldKey
-  // what this loop works on: the area being dug away (!dig, tasks/area.js) or the mine (!mine, tasks/mine.js) while that's active in this world, else the road
-  const workData = () => (bot.data.dig?.active && bot.digHere() ? bot.data.dig : bot.data.mine?.active && bot.mineHere() ? bot.data.mine : bot.data.road)
+  // what this loop works on: the area being filled or dug away (!fill, !replace, !dig: tasks/area.js) or the mine (!mine, tasks/mine.js) while that's active in this world, else the road
+  const workData = () => (bot.data.fill?.active && bot.digHere('fill') ? bot.data.fill : bot.data.dig?.active && bot.digHere() ? bot.data.dig : bot.data.mine?.active && bot.mineHere() ? bot.data.mine : bot.data.road)
   const workHere = () => !!workData() && workData().worldKey === bot.shared.worldKey
   const isArea = D => D?.kind === 'area'
   const isMine = D => !!D?.kind && !isArea(D)
   const workProgress = D => (isArea(D) ? bot.digProgress(D) : D.kind ? bot.mineProgress(D) : `${D.done}/${D.len}블록`)
-  // one of the three at a time: the others wait until they're told to go on
-  const pauseWork = () => { for (const k of ['road', 'mine', 'dig']) if (bot.data[k] && bot.data[k].worldKey === bot.shared.worldKey) bot.data[k].active = false }
+  // one of them at a time: the others wait until they're told to go on
+  const pauseWork = () => { for (const k of ['road', 'mine', 'dig', 'fill']) if (bot.data[k] && bot.data[k].worldKey === bot.shared.worldKey) bot.data[k].active = false }
   const workName = () => bot.kindOf(workData())?.name || (workData()?.kind ? `${bot.kindOf(workData()).ko} 모으기` : '지옥 도로')
   const workDim = () => bot.kindOf(workData())?.dim || 'nether'
   const isOre = n => (bot.kindOf(workData())?.ore || /^ancient_debris$/).test(n || '')
   const isOreItem = n => (bot.kindOf(workData())?.item || /^ancient_debris$/).test(n || '')
   const oreKo = () => bot.kindOf(workData())?.ko || '고대의 잔해'
   const floorAt = (D, s) => (D.kind ? bot.floorAt(D, s) : D.y) // (the diamond mine's stairs go down as they go)
-  const workCmd = () => `${bot.PREFIX}${isArea(workData()) ? 'dig' : workData()?.kind ? 'mine' : 'road'}`
+  const workCmd = () => `${bot.PREFIX}${isArea(workData()) ? bot.AREA.cmd : workData()?.kind ? 'mine' : 'road'}`
   const workChests = () => (isArea(workData()) ? bot.digChests() : workData()?.kind ? bot.mineChests() : bot.jobChests('road'))
   // standing inside this world's road tunnel (finished or not): its 5 wide × 4 high inside, one below for the ground of a
   // slice still only dug out. (A finished road is a closed tube between two portals — the walkable-area check calls
@@ -99,7 +99,7 @@ module.exports = function install (bot) {
   function placeable (c) {
     for (const [dx, dy, dz] of bot.FACE_DIRS) {
       const info = bot.blockInfo(c.x - dx, c.y - dy, c.z - dz)
-      if (!info?.solid || isLiquidName(info.name)) continue
+      if (!info?.solid || isLiquidName(info.name) || bot.takesUse(info.name)) continue
       if (bot.dist3d(bot.state.me.pos, { x: c.x + 0.5 - dx * 0.5, y: c.y + 0.5 - dy * 0.5, z: c.z + 0.5 - dz * 0.5 }) <= 4.5) return true
     }
     return false
@@ -392,6 +392,8 @@ module.exports = function install (bot) {
   function digWalkTo (to, done, { maxSteps = 400, noWalk = false, keepOn = null, direct = false } = {}) {
     // whoever asked (the road's work, or going back for our things after a death): stop when that's over
     const owner = () => bot.state.road || bot.state.recover
+    const laid = c => { notePlaced(c); if (workHere() && isArea(workData())) bot.noteWay(c, true) } // (a step, not what shuts out lava)
+    const digIt = (c, cb) => { if (workHere() && isArea(workData())) bot.noteWay(c); bot.digBlock(c, cb) }
     const R = owner()
     if (workHere() && workData().active && workData().kind) { const f = bot.feetCell(); maxSteps = 200 + 4 * (Math.abs(to.x - f.x) + Math.abs(to.y - f.y) + Math.abs(to.z - f.z)) } // (the mine may be far off; blocked, it doesn't go round for ever)
     let steps = 0; let tried = noWalk; let trailTried = noWalk
@@ -443,7 +445,7 @@ module.exports = function install (bot) {
       if (!dx && !dz) {
         if (dy > 0) {
           const head = { x: cx, y: fy + 2, z: cz }
-          if (!AIRISH.test(nameAt(head) || 'air')) return bot.digBlock(head, () => setTimeout(step, 150))
+          if (!AIRISH.test(nameAt(head) || 'air')) return digIt(head, () => setTimeout(step, 150))
           if (!toHotbar(fill())) return cobbleCount() ? setTimeout(step, 400) : done(`놓을 ${bot.withI(fillKo())} 없어요`)
           return bot.placeUnderFeet(r => setTimeout(r === 'ok' ? step : () => done(`블록을 쌓지 못했어요 (${r})`), 300), { block: fill() })
         }
@@ -484,17 +486,17 @@ module.exports = function install (bot) {
         }
       }
       const solid = clear.find(c => { const nm = nameAt(c); return nm && !AIRISH.test(nm) && !isLiquidName(nm) })
-      if (solid) return bot.digBlock(solid, r => setTimeout(r === 'ok' || r === '비어 있어요' ? step : () => done(`길을 못 팠어요 (${r})`), 150))
+      if (solid) return digIt(solid, r => setTimeout(r === 'ok' || r === '비어 있어요' ? step : () => done(`길을 못 팠어요 (${r})`), 150))
       let floor = { ...n, y: ny - 1 }
       // level step onto nothing, but there's ground one lower: step down onto it instead of laying a block
       if (dy === 0 && !bot.blockInfo(floor.x, floor.y, floor.z)?.solid && bot.blockInfo(n.x, fy - 2, n.z)?.solid && !hurtFloor({ x: n.x, y: fy - 2, z: n.z }) && !isLiquidName(nameAt(floor))) {
         dy = -1; ny = fy - 1; floor = { ...n, y: ny - 1 }
         clear.length = 0; clear.push(...cellsFor(n))
         const s2 = clear.find(c => { const nm = nameAt(c); return nm && !AIRISH.test(nm) && !isLiquidName(nm) })
-        if (s2) return bot.digBlock(s2, r => setTimeout(r === 'ok' || r === '비어 있어요' ? step : () => done(`길을 못 팠어요 (${r})`), 150))
+        if (s2) return digIt(s2, r => setTimeout(r === 'ok' || r === '비어 있어요' ? step : () => done(`길을 못 팠어요 (${r})`), 150))
       }
       if (hurtFloor(floor)) { // no way round it: dig the magma (etc.) out — the floor check below puts a block in its place
-        return bot.digBlock(floor, r => setTimeout(r === 'ok' || r === '비어 있어요' ? step : () => done(`${bot.itemLabel(nameAt(floor) || '?')}을(를) 못 바꿨어요 (${r})`), 150))
+        return digIt(floor, r => setTimeout(r === 'ok' || r === '비어 있어요' ? step : () => done(`${bot.itemLabel(nameAt(floor) || '?')}을(를) 못 바꿨어요 (${r})`), 150))
       }
       // going down into open air with nothing to put the step's floor against (a big cave): build the stair out of
       // blocks — first one under the block we stand on, then the step next to it hangs on that (asked for: when
@@ -503,14 +505,14 @@ module.exports = function install (bot) {
       if (dy < 0 && !bot.blockInfo(floor.x, floor.y, floor.z)?.solid && !placeable(floor) && bot.blockInfo(cx, fy - 1, cz)?.solid &&
           !bot.blockInfo(helper.x, helper.y, helper.z)?.solid && placeable(helper)) {
         if (!toHotbar(fill())) return cobbleCount() ? setTimeout(step, 400) : done(`놓을 ${bot.withI(fillKo())} 없어요`)
-        return bot.placeAt(helper, r => { if (r === 'ok') notePlaced(helper); setTimeout(r === 'ok' ? step : () => done(`계단 블록을 못 놓았어요 (${r})`), 200) }, { block: fill() })
+        return bot.placeAt(helper, r => { if (r === 'ok') laid(helper); setTimeout(r === 'ok' ? step : () => done(`계단 블록을 못 놓았어요 (${r})`), 200) }, { block: fill() })
       }
       // still nowhere to attach it: bridge across at our own level and go down further on
       if (dy < 0 && !bot.blockInfo(floor.x, floor.y, floor.z)?.solid && !placeable(floor)) {
         dy = 0; ny = fy; floor = { ...n, y: fy - 1 }
         clear.length = 0; clear.push(...cellsFor(n))
         const solid2 = clear.find(c => { const nm = nameAt(c); return nm && !AIRISH.test(nm) && !isLiquidName(nm) })
-        if (solid2) return bot.digBlock(solid2, r => setTimeout(r === 'ok' || r === '비어 있어요' ? step : () => done(`길을 못 팠어요 (${r})`), 150))
+        if (solid2) return digIt(solid2, r => setTimeout(r === 'ok' || r === '비어 있어요' ? step : () => done(`길을 못 팠어요 (${r})`), 150))
       }
       if (!bot.blockInfo(floor.x, floor.y, floor.z)?.solid) {
         // the mine, with nothing left to lay (back for our things after a death; live: a creeper's hole one block deep in
@@ -522,7 +524,7 @@ module.exports = function install (bot) {
         }
         if (!toHotbar(fill())) return cobbleCount() ? setTimeout(step, 400) : done(`놓을 ${bot.withI(fillKo())} 없어요`)
         return bot.placeAt(floor, r => {
-          if (r === 'ok') { notePlaced(floor); return setTimeout(step, 200) }
+          if (r === 'ok') { laid(floor); return setTimeout(step, 200) }
           // refused (live: the server still had us partly in that cell): stand in the middle of ours and try once more,
           // then give up on that way and take another
           const fk = `${floor.x},${floor.y},${floor.z}`
@@ -574,6 +576,7 @@ module.exports = function install (bot) {
     // one per missing piece, whichever iron-or-better one the chest has (live: one key per material took three
     // helmets per bot and the chest's armor ran out at once)
     for (const piece of armorGaps()) take['_' + piece] = 1
+    if (isArea(workData())) Object.assign(take, bot.areaTake()) // (!fill, !replace: the block itself)
     return take
   }
   // an empty armour slot we carry a piece for
