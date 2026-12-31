@@ -42,7 +42,7 @@
 | `#a8a8a8` | 카드 안 목록과 묶음 사이의 선 |
 | `#6f6f6f` / `#59639c` | 버튼 바탕 / 마우스를 올렸을 때 |
 | `#4a4a4a` / `#7a2c24` | 삭제·끊기 버튼 바탕 / 마우스를 올렸을 때 |
-| `#498127` | 주 버튼, 고른 것(`.watchpick .on`), 체크박스 |
+| `#498127` / `#3d6c20` | 주 버튼 바탕 / 마우스를 올렸을 때. `#498127` 은 체크박스와 라디오 버튼에도 써요 |
 | `#a6a6a6` | 칸에 마우스를 올렸을 때 |
 | `#e0e0e0` / `#a0a0a0` | 입력 칸의 글씨 / 테두리 |
 | `#ffe27a` | 어두운 판 위의 강조: 봇 이름, 좌표, 지도에서 고른 곳 |
@@ -77,26 +77,25 @@
 ## 글꼴
 
 - 글꼴: `'Galmuri11', system-ui, "Noto Sans KR", sans-serif`. 굵기 파일은 보통(400)과 굵게(700)뿐이라 `600` 도 굵게로 보여요. 로그인 코드(`.code`)만 고정폭 글꼴이에요.
-- 본문은 14px, 줄 높이 1.5.
+- 본문은 14px, 줄 높이 1.5. 한국어는 단어 단위로 줄을 바꿔요 (`body` 의 `word-break: keep-all`).
 
 | 크기 | 쓰는 곳 |
 |---|---|
 | 22px | 페이지 제목 `h1`, 큰 값 `.big` |
-| 18px | 계정 이름 `.acct-name` |
-| 16px | 대화창 제목 `.dlghead b` |
-| 14px | 본문, 카드 제목 `h2`(700), 봇 탭 |
+| 16px | 대화창 제목 `.dlghead b`, 계정 이름 `.acct-name` |
+| 14px | 본문, 카드 제목 `h2`(700), 봇 탭, 입력 칸 |
 | 13px | 버튼, 보조 글씨 `.sub`, 소제목 `h3`, 칩, 기록, 대화창 줄 `.cdrow` |
-| 12px | 타일의 좌표 `.cc`, 범례, 작은 버튼, 칸의 개수 |
-| 11px | 탭 안의 둘째 줄(`.gt`, `하는 중`) |
-| 8~10px | 인벤토리 칸 안에서만 |
+| 12px | 타일의 좌표 `.cc`, 범례, 칸의 개수, 탭 안의 둘째 줄(`.gt`, `하는 중`) |
+| 10px | 인벤토리 칸 안의 번호와 이름, 3D 지도 연결 표시(좁은 화면) |
 
 - 바뀌는 숫자와 좌표에는 `font-variant-numeric: tabular-nums` (`.num`, `.pcoord`, `.cc`, `.xyz`).
 - 버튼과 어두운 바탕의 글씨에는 `text-shadow: 1px 1px 0 #3f3f3f`, 머리글은 `2px 2px`. 회색 판 위 글씨에는 그림자가 없어요.
 
 ## 간격, 모서리, 그림자
 
-- 가장 많이 쓰는 `gap` 은 4px, 6px, 8px. 카드 사이는 12px, 줄바꿈되는 줄은 `세로 가로` 로 따로 정해요 (`.row` 는 `8px 16px`).
-- 안쪽 여백: 카드와 대화창 `12px 14px`, 어두운 판 `6px 10px`, 타일 `8px 10px`, 버튼 `5px 12px`, 작은 버튼 `3px 8px`, 탭 `6px 14px`.
+- 간격은 4px 단위예요 (4, 8, 12, 16, 20). 작은 조각 안에서만 1~2px 을 써요. 카드 사이는 12px, 줄바꿈되는 줄은 `세로 가로` 로 따로 정해요 (`.row` 는 `8px 16px`).
+- 안쪽 여백: 카드와 대화창 `12px 16px`, 어두운 판과 타일 `8px`, 버튼 `4px 12px`, 탭 `4px 16px`, 입력 칸 `4px 8px`.
+- 버튼, 입력 칸, `<select>` 의 높이는 모두 32px(전역 `min-height`), 칩의 ✕ 는 24px 이에요.
 - `main` 은 폭 1100px까지, 여백 `20px 16px 40px`. 지도 탭은 폭 제한이 없어요.
 - 모서리는 `0`. 둥글게 하는 것은 상태 점, 범례의 점, 3D 조이스틱·점프 버튼(50%)이에요.
 - 테두리는 `2px solid #000`. 입력 칸은 `#a0a0a0`, 지도에서 누른 자리의 창(`.mappick`)은 `#ffe27a`, 인벤토리 칸은 테두리 없이 그림자만.
@@ -107,6 +106,7 @@
 | 튀어나온 판·타일 | `inset 2px 2px 0 #fff, inset -2px -2px 0 #555` |
 | 버튼 | `inset 2px 2px 0 #aaaaaa, inset -2px -2px 0 #3f3f3f` |
 | 주 버튼 | `inset 2px 2px 0 #8fd067, inset -2px -2px 0 #2c4f17` |
+| 누르고 있는 버튼 | `inset 2px 2px 0 #2b2b2b, inset -2px -2px 0 #aaaaaa` (빛과 그늘을 뒤집어 눌려 들어간 모양) |
 | 파인 칸 | `inset 2px 2px 0 var(--slotLo), inset -2px -2px 0 var(--slotHi)` |
 
 - 게임 그림에는 `image-rendering: pixelated`. 크기: 글씨 옆 16px(`.tabIco`), 타일 28px(`.placeIco`, `.chestIco`), HUD 18px(`.icons i`), 칸 안 72%(`.slot .icon`).
@@ -127,11 +127,12 @@
 
 ### 카드
 
-`.grid` 안에 `<section class="card">`. 전체 폭이면 `wide` 를 더해요. 제목은 `h2`, 덧붙이는 설명은 제목 안의 `<span class="sub">(…)</span>`. 카드 안을 여러 묶음으로 나눌 때는 `.cmsec` + `h3`, 체크박스 묶음의 이름은 `.group`.
+`.grid` 안에 `<section class="card">`. 전체 폭이면 `wide` 를 더해요. 제목은 `h2` 에 이름만 적고, 설명은 그 아래 `<div class="sub note">` 에 문장으로 적어요. 제목 안의 `<span class="sub">(…)</span>` 은 바뀌는 상태나 아주 짧은 말에만 써요. 긴 도움말은 `<details class="help sub">` 로 접고 한 가지를 한 `<p>` 에 적어요. 카드 안을 여러 묶음으로 나눌 때는 `.cmsec` + `h3`, 체크박스 묶음의 이름은 `.group`.
 
 ```html
 <section class="card wide" id="xCard">
-  <h2>제목 <span class="sub">(짧은 설명)</span></h2>
+  <h2>제목</h2>
+  <div class="sub note">설명 문장이에요.</div>
   <div class="row"><label>값 <input type="number" id="x"> 블록</label></div>
   <div class="savebar"><button type="button" class="primary" id="xSave">저장</button><span id="xMsg"></span></div>
 </section>
@@ -157,10 +158,11 @@
 | 용도 | 클래스 | 고른 표시 |
 |---|---|---|
 | 카드·대화창 안의 탭 | `.cdtabs` (작업 탭은 `#workTabs`, 차원 탭은 `.dimTabs`) | `on`: `--lo` 바탕 + 안쪽 흰 테두리 |
-| 몇 개 중 하나 | `.watchpick` | `on`: 초록 + 안쪽 흰 테두리 |
+| 몇 개 중 하나 | `.watchpick` | `on`: 탭과 같아요 |
 | 상자 고르기 (여러 개) | `.jobTiles` 안의 `.chestTile` | `aria-pressed=true`: 초록 바깥 테두리, 나머지는 투명도 .7 |
 | 봇 탭 | `.botbar` > `a.bot-tab` (`.nm` 이름, `.gt` 상태, `.dot` 점) | `on` + `aria-current="page"` |
 
+- 초록은 그 자리의 주된 행동(`primary`)에만 써요. 고른 것은 어두운 바탕과 흰 테두리로 보여요.
 - 고른 버튼에는 `on` 과 함께 `aria-pressed` 를 넣어요.
 - 아이콘은 이모지가 아니라 게임 그림이에요: `<img class="tabIco" src="mc/item/….png" alt="">`, 스크립트에서는 `gameIcon('item/…')`, 지옥은 `.portalIco`.
 - 글씨는 바탕과 대비 4.5:1 이상으로 골라요. 마우스를 올렸을 때도 같아요.
@@ -174,7 +176,7 @@
 
 ### 입력
 
-- 색과 테두리는 전역 규칙이 `!important` 로 정해요(검은 바탕, 2px `#a0a0a0`, 포커스는 흰 테두리). 새로 정할 것은 폭뿐이에요. 단, 글자 칸과 `<select>` 의 크기는 [지금 어긋난 곳](#지금-어긋난-곳)을 봐요.
+- 색과 테두리는 전역 규칙이 `!important` 로 정해요(검은 바탕, 2px `#a0a0a0`, 포커스는 흰 테두리). 크기도 전역으로 같아서 새로 정할 것은 폭뿐이에요.
 - 배치: 이름과 칸이 나란한 줄 `.row`, 이름·값 두 열 `.kv`, 한 줄 추가 폼 `.addplace`, 대화창 안 `.cdrow`, 작업·지도에서 누른 자리의 폼 `.picksave`.
 - `<label>` 로 감싸고 단위는 칸 뒤에 글로 적어요. 이름표가 없는 칸은 `placeholder` 로 이름을 보여요 (거래 폼과 3D 지도의 창은 `aria-label` 도 넣어요). 좌표는 `x`, `y`, `z` 세 칸.
 - 아이템 여러 개는 `itemPicker()` 를 써요 (`.picker`, `.chip`, `.pickadd`).
@@ -242,24 +244,19 @@
 
 - 회색 판(`#c6c6c6`) 위의 `--ok`(3.0:1), `--warn`(2.8:1), `--bad`(3.8:1) 글씨와 칸의 번호 `.slot .n`(2.4:1), 개수 `.slot .c`(3.4:1)는 대비가 낮아요.
 - `hidden` 이 안 듣는 곳: `#botbar`, `#botTools`, `#commonNote`. 매니저 없이 봇 하나만 켠 페이지에도 `이 봇 다시 켜기` 같은 버튼이 보여요.
-- `.addplace input { width: 80px }` 가 스킨 카드의 파일 칸과 라디오 버튼에도 걸려요.
 - 오류인데 빨갛지 않음: `#connMsg`, `#botToolsMsg`, `#fishMsg`, `#planMsg`, `#hostMsg`, `#hostUpMsg`, `#wsMsg`, 터널을 켜고 끌 때의 `#cmWebMsg` 는 실패해도 글만 바꾸고 `err` 를 넣지 않아요.
 - 고른 버튼에 `aria-pressed` 가 없는 탭: `#listTabs`, `.dimTabs`, 상자 대화창의 `넣을 것`/`뺄 것`, 지도의 `2D`/`3D`.
-- 주 버튼에 마우스를 올리면 초록이 아니라 일반 버튼의 파란색이 돼요.
 
 **크기와 간격**
 
-- 입력 칸 크기가 제각각이에요. 숫자 칸은 `4px 6px` 인데, 크기를 정하지 않은 글자 칸(`#pdName`, `#cdSearch`, `#wsName`, `#cmDcToken` 등)은 브라우저 기본값 13.33px에 `1px 2px`, `<select>`(`#addDim`, `#cmChat`, `#hostWorld` 등)는 여백 0이라 나란히 두면 높이가 달라요.
 - 알림 글씨: `.sub` 가 붙은 `#…Msg` 는 13px인데 `err` 로 바뀌면서 `sub` 가 빠져 14px이 돼요. `#pdMsg`, `#cdMsg`, `#chestMsg` 등은 처음부터 14px, `#placeMsg`, `#portalMsg`, `#blockMsg`, `#saveMsg` 는 id 규칙으로 13px이에요.
 - 좁은 화면 기준이 560px, 520px(`#jobTabs`), 500px(`#v3dNet`) 세 가지예요.
-- `.picksave` 가 `.workPane` 안(`8px 12px`)과 `.mappick` 안(`6px`)에서 간격이 달라요.
-- `margin-top` 을 `style="…"` 로 직접 적은 곳이 많아요 (4, 6, 8, 10, 14px).
+- `margin-top` 을 `style="…"` 로 직접 적은 곳이 많아요 (4, 8, 16px).
 
 **색과 모양**
 
-- 옛 모양이 남은 곳: `.plan`(모서리 8px, 1px 테두리), `.pstep`(6px, 1px), `#v3dBox`(8px), `#v3dNet`(4px). `.bot-tab.on` 은 테두리가 `--accent` 파란색이에요.
 - 변수와 같은 값을 직접 적은 곳: `.mcdlg` 와 `.cdcats .on` 의 `#c6c6c6`, `.num` 과 `.cc` 의 `#4f4f4f`, `.chestTile` 의 `#2b2b2b`, 여러 곳의 `#8b8b8b`.
-- 고른 표시의 초록이 `#498127` 와 `#3c8527`(`.jobTiles`) 두 가지예요. `#mineOre` 와 `#digPick` 은 고른 표시로 `primary` 를 써요.
+- 고른 표시의 초록이 `#498127`(`.cdgrid`) 와 `#3c8527`(`.jobTiles`) 두 가지예요.
 - 어두운 바탕용 초록이 `#7cfc5a`, `#8fe07a`, `#e0ffd4`, 빨강이 `#ff6b5a`, `#ff7b6b`, `#ff9a8a` 세 가지씩이에요.
 - 내구도 막대는 `--ok` 다음 단계가 `--warn`, `--bad` 가 아니라 `#d9a400`, `#d33` 이에요.
 - 지옥문 색 `#d946ef` 는 2D 지도 범례에 없어요. 3D 지도의 이름표는 장소 초록, 지옥문 보라, 상자 갈색이라 2D의 장소 보라와 달라요.

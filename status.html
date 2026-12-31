@@ -19,15 +19,15 @@
   body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Noto Sans KR", sans-serif; }
   main { max-width: 1100px; margin: 0 auto; padding: 20px 16px 40px; }
   header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; margin-bottom: 16px; }
-  h1 { font-size: 20px; margin: 0; }
+  h1 { font-size: 22px; margin: 0; }
   .status { font-weight: 600; }
   .status.on { color: var(--ok); } .status.off { color: var(--bad); }
   .sub { color: var(--muted); font-size: 13px; }
   .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; min-width: 0; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px 16px; min-width: 0; }
   .card h2 { font-size: 13px; font-weight: 600; color: var(--muted); margin: 0 0 8px; text-transform: none; }
   .big { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
-  .bar { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin: 4px 0 10px; }
+  .bar { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin: 4px 0 8px; }
   .bar > span { display: block; height: 100%; background: var(--ok); }
   .bar.food > span { background: var(--warn); }
   .bar.air > span { background: #4a9fe0; }
@@ -38,75 +38,77 @@
   .num { font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; }
   .empty { color: var(--muted); }
   .alert { color: var(--bad); font-weight: 600; }
-  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-  .chip { background: var(--chip); border-radius: 999px; padding: 2px 10px; font-size: 13px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { background: var(--chip); border-radius: 999px; padding: 2px 8px; font-size: 13px; }
   .log { grid-column: 1 / -1; }
   .log ol { list-style: none; margin: 0; padding: 0; max-height: 420px; overflow-y: auto; font-size: 13px; }
   .log li { display: block; }
-  .log .t { color: var(--muted); font-variant-numeric: tabular-nums; margin-right: 6px; }
-  .log .k { font-weight: 600; margin-right: 6px; }
+  .log .t { color: var(--muted); font-variant-numeric: tabular-nums; margin-right: 8px; }
+  .log .k { font-weight: 600; margin-right: 8px; }
   .k-chat { color: var(--accent); } .k-join { color: var(--ok); } .k-leave, .k-warn, .k-error, .k-alert { color: var(--bad); }
-  .filters { display: flex; gap: 12px; font-size: 13px; margin-bottom: 6px; color: var(--muted); }
+  .filters { display: flex; gap: 12px; font-size: 13px; margin-bottom: 8px; color: var(--muted); }
   .settings, .wide { grid-column: 1 / -1; }
   .listTabs { margin: 0; }
-  .skinrow { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 8px; }
+  .skinrow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
   .skinrow .sub { flex: 1 1 140px; }
   .skinrow canvas { image-rendering: pixelated; background: #8b8b8b; border: 2px solid #373737; }
-  .tabIco { width: 16px; height: 16px; image-rendering: pixelated; vertical-align: -3px; margin-right: 5px; }
+  .tabIco { width: 16px; height: 16px; image-rendering: pixelated; vertical-align: -3px; margin-right: 4px; }
   /* the nether: a little portal — the game's portal texture in an obsidian frame */
-  .portalIco { display: inline-block; box-sizing: content-box; width: 8px; height: 12px; border: 2px solid #1a1026; background: #6a1fb8 url('mc/tex/blocks/nether_portal.png') 0 0 / 100% auto; image-rendering: pixelated; vertical-align: -3px; margin-right: 5px; }
+  .portalIco { display: inline-block; box-sizing: content-box; width: 8px; height: 12px; border: 2px solid #1a1026; background: #6a1fb8 url('mc/tex/blocks/nether_portal.png') 0 0 / 100% auto; image-rendering: pixelated; vertical-align: -3px; margin-right: 4px; }
   /* (장소 · 지옥문 · 상자: one at a time, by the tabs above them; the hidden ones keep their dialogs, which the others open) */
   .grid > section.listOff { display: contents !important; }
   .grid > section.listOff > :not(dialog) { display: none !important; }
   .ptable { display: grid; grid-template-columns: minmax(90px, 1.2fr) minmax(150px, 1.4fr) auto; gap: 0 12px; align-items: center; }
-  .ptable > div { padding: 6px 0; border-bottom: 1px solid var(--line); min-width: 0; }
+  .ptable > div { padding: 8px 0; border-bottom: 1px solid var(--line); min-width: 0; }
   .ptable .pname { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ptable .pcoord { font-variant-numeric: tabular-nums; color: var(--muted); }
   .ptable .pact { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
-  .ptable input { width: 100%; min-width: 0; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; }
+  .ptable input { width: 100%; min-width: 0; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; }
   .ptable .coords { display: flex; gap: 4px; }
   .ptable .coords input { width: 33%; }
-  .ptable button, .addplace button { font-size: 12px; padding: 3px 8px; }
   button.danger { color: var(--bad); }
-  .maphead { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-bottom: 8px; font-size: 13px; color: var(--muted); }
+  .maphead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 8px; font-size: 13px; color: var(--muted); }
   .maphead h2 { margin: 0; }
-  .maphead select { font: inherit; padding: 2px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); }
+  .maphead select { font: inherit; padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); }
   .mapwrap { position: relative; width: 100%; max-width: 640px; }
   #map { display: block; width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--line); background: var(--line); image-rendering: pixelated; cursor: crosshair; touch-action: manipulation; }
-  #mapTip { min-height: 1.5em; font-size: 13px; font-variant-numeric: tabular-nums; margin-top: 6px; }
-  .legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--muted); margin-top: 6px; }
+  #mapTip { min-height: 1.5em; font-size: 13px; font-variant-numeric: tabular-nums; margin-top: 8px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--muted); margin-top: 8px; }
   .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
   /* blocks of what to do (tasks/plan.js) */
-  .plan { border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin-bottom: 10px; }
-  .plan .phead, .plan .pfoot, .pstep, .padd { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-  .plan input, .plan select { font: inherit; font-size: 13px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); min-width: 0; }
+  .plan { border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-bottom: 8px; }
+  .plan .phead, .plan .pfoot, .pstep, .padd { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .plan input, .plan select { font: inherit; font-size: 13px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); min-width: 0; }
+  .plan .until { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
   .plan .pname { font-weight: 600; width: 12em; }
   .plan .psteps { margin: 8px 0; display: flex; flex-direction: column; gap: 4px; }
-  .pstep { border: 1px solid var(--line); border-left: 6px solid var(--pc, var(--muted)); border-radius: 6px; padding: 5px 8px; background: var(--bg); }
+  .pstep { border: 1px solid var(--line); border-left: 6px solid var(--pc, var(--muted)); border-radius: 6px; padding: 4px 8px; background: var(--bg); }
+  .pstep { gap: 4px; } .pstep button { padding: 4px 8px; }
   .pstep.on { outline: 2px solid var(--accent); }
   .pstep .pn { font-variant-numeric: tabular-nums; color: var(--muted); width: 1.6em; }
-  .pstep .pk { font-weight: 600; min-width: 5.5em; }
+  .pstep .pk { font-weight: 600; min-width: 4em; }
   .pstep .sp { flex: 1; }
-  .pstep button, .padd button, .plan .pfoot button { font-size: 12px; padding: 2px 8px; }
   .pstep[data-t=go] { --pc: #3b82f6; } .pstep[data-t=take] { --pc: #f59e0b; } .pstep[data-t=put] { --pc: #a16207; }
   .pstep[data-t=trade] { --pc: #10b981; } .pstep[data-t=wait] { --pc: #9ca3af; } .pstep[data-t=cmd] { --pc: #8b5cf6; }
   .padd button { border-left: 4px solid var(--pc); }
-  .addplace { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 12px; }
-  .addplace input { padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; width: 80px; }
-  .addplace #addName { width: 150px; }
+  .addplace { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
+  .addplace input { padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; }
+  .addplace input:not([type=file]):not([type=radio]) { width: 80px; } .addplace input[type=file] { flex: 1 1 100%; width: 100%; min-width: 0; }
+  .addplace label { display: inline-flex; align-items: center; gap: 4px; }
+  .addplace #addName, .addplace #ptName, .addplace #chestName { width: 160px; }
   #placeMsg, #portalMsg { font-size: 13px; }
-  .slots { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 4px; margin: 4px 0 10px; }
-  .slot { border: 1px solid var(--line); border-radius: 6px; min-height: 48px; padding: 3px 4px; font-size: 11px; line-height: 1.25;
+  .slots { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 4px; margin: 4px 0 8px; }
+  .slot { border: 1px solid var(--line); border-radius: 6px; min-height: 48px; padding: 4px 4px; font-size: 12px; line-height: 1.25;
           display: flex; flex-direction: column; justify-content: space-between; background: var(--bg); min-width: 0; }
   .slot .n { color: var(--muted); font-size: 10px; }
   .slots.armorSlots { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .picker { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .picker { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .chips { display: flex; flex-wrap: wrap; gap: 4px; }
   .chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); font-size: 13px; }
-  .chip button { border: 0; background: none; color: inherit; padding: 0 4px; font-size: 14px; line-height: 1; cursor: pointer; }
+  .chip button { border: 0; background: none; color: inherit; padding: 0 4px; font-size: 14px; line-height: 1; min-width: 24px; min-height: 24px; cursor: pointer; }
   .chip input.cnt, .pickadd input.cnt { width: 4.2em; padding: 1px 4px; }
   .pickadd { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
-  .pickadd input[list] { flex: 1; min-width: 140px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; }
+  .pickadd input[list] { flex: 1; min-width: 140px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; }
   .chestRow { display: grid; gap: 4px; padding: 8px 0; border-bottom: 1px solid var(--line); }
   .slot .i { overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; word-break: keep-all; }
   .slot .c { font-variant-numeric: tabular-nums; text-align: right; font-weight: 600; }
@@ -116,8 +118,8 @@
   #dropMsg { font-size: 13px; }
   .slot.food { border-color: var(--ok); }
   .slot.sel { outline: 2px solid var(--accent); outline-offset: -1px; }
-  .invlog { list-style: none; margin: 6px 0 0; padding: 0; font-size: 12px; max-height: 220px; overflow-y: auto; }
-  .invlog li { display: block; padding: 3px 0; }
+  .invlog { list-style: none; margin: 8px 0 0; padding: 0; font-size: 12px; max-height: 220px; overflow-y: auto; }
+  .invlog li { display: block; padding: 4px 0; }
   .slot .dur { height: 3px; background: var(--line); border-radius: 2px; margin-top: 2px; overflow: hidden; }
   .slot .durFill { height: 100%; }
   @media (max-width: 560px) { .slot { min-height: 40px; font-size: 10px; } }
@@ -126,33 +128,33 @@
   .ok { color: var(--ok); } .err { color: var(--bad); }
   @media (max-width: 560px) { .ptable { grid-template-columns: 1fr auto; } .ptable .pact { grid-column: 1 / -1; justify-content: flex-start; } }
   .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 12px; }
-  .row label { display: inline-flex; align-items: center; gap: 6px; }
-  input[type=number] { width: 72px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; }
+  .row label { display: inline-flex; align-items: center; gap: 8px; }
+  input[type=number] { width: 80px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; }
   .mobgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 2px 12px; margin: 4px 0 12px; }
-  .mobgrid label { display: flex; align-items: center; gap: 6px; padding: 3px 0; font-size: 14px; min-width: 0; }
+  .mobgrid label { min-height: 28px; display: flex; align-items: center; gap: 8px; padding: 4px 0; font-size: 14px; min-width: 0; }
   .mobgrid label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .group { font-size: 13px; color: var(--muted); margin: 8px 0 2px; }
-  button { font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--text); cursor: pointer; }
+  button { font: inherit; font-size: 13px; padding: 4px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--text); cursor: pointer; }
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
   button:disabled { opacity: .5; cursor: default; }
   .savebar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   #saveMsg { font-size: 13px; }
   #saveMsg.ok { color: var(--ok); } #saveMsg.err { color: var(--bad); }
-  .acct-name { font-size: 18px; font-weight: 600; overflow-wrap: anywhere; }
-  .codebox { margin-top: 10px; padding: 10px 12px; border: 1px dashed var(--accent); border-radius: 8px; background: var(--bg); }
+  .acct-name { font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+  .codebox { margin-top: 8px; padding: 8px 12px; border: 1px dashed var(--accent); border-radius: 8px; background: var(--bg); }
   .codebox ol { list-style: decimal; padding-left: 20px; margin: 0 0 8px; font-size: 13px; word-break: keep-all; overflow-wrap: anywhere; }
   .codebox ol li { display: list-item; border: 0; padding: 1px 0; }
   .code { font: 600 clamp(20px, 7vw, 28px)/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .08em; overflow-wrap: anywhere; user-select: all; }
-  .botbar { display: flex; gap: 6px; overflow-x: auto; margin: -4px 0 14px; padding-bottom: 4px; align-items: stretch; scrollbar-width: thin; }
-  .bot-tab { flex: 0 0 auto; display: flex; flex-direction: column; justify-content: center; gap: 1px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px;
+  .botbar { display: flex; gap: 8px; overflow-x: auto; margin: -4px 0 16px; padding-bottom: 4px; align-items: stretch; scrollbar-width: thin; }
+  .bot-tab { flex: 0 0 auto; display: flex; flex-direction: column; justify-content: center; gap: 1px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px;
              background: var(--card); color: var(--text); text-decoration: none; font-size: 14px; line-height: 1.25; max-width: 180px; }
   .bot-tab.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
   .bot-tab .nm { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .bot-tab .gt { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); margin-right: 6px; vertical-align: 1px; }
+  .bot-tab .gt { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); margin-right: 8px; vertical-align: 1px; }
   .dot.ok { background: var(--ok); } .dot.mid { background: var(--warn); } .dot.bad { background: var(--bad); }
   .botbar button { flex: 0 0 auto; }
-  .linkbtn { display: inline-block; font-size: 13px; padding: 5px 12px; border-radius: 6px; background: var(--accent); color: #fff; text-decoration: none; font-weight: 600; }
+  .linkbtn { display: inline-block; font-size: 13px; padding: 4px 12px; border-radius: 6px; background: var(--accent); color: #fff; text-decoration: none; font-weight: 600; }
 
   /* ---- Minecraft look (asked for 2026-12-14): the game's grey GUI panels with bevels, a dirt background, slots
      like the inventory, stone buttons, the Galmuri pixel font (Korean included) ---- */
@@ -170,7 +172,7 @@
     font-family: 'Galmuri11', system-ui, "Noto Sans KR", sans-serif; font-size: 14px; color: var(--text);
     background-color: #3b2a1e;
     background-image: linear-gradient(rgba(0,0,0,.55), rgba(0,0,0,.55)), url('mc/tex/blocks/dirt.png');
-    background-size: auto, 64px 64px; image-rendering: pixelated;
+    background-size: auto, 64px 64px; image-rendering: pixelated; word-break: keep-all;
   }
   header h1, header .sub, header .status { text-shadow: 2px 2px 0 #3f3f3f; }
   header h1 { color: #ffffff; font-size: 22px; letter-spacing: .02em; }
@@ -179,9 +181,13 @@
   .card {
     background: var(--card); border: 2px solid #000; border-radius: 0;
     box-shadow: inset 2px 2px 0 var(--hi), inset -2px -2px 0 var(--lo);
-    padding: 12px 14px;
+    padding: 12px 16px;
   }
   .card h2 { color: #3f3f3f; font-size: 14px; font-weight: 700; }
+  h2 .sub, h3 .sub { font-weight: 400; }
+  .note { margin: -4px 0 8px; }
+  .help > summary { cursor: pointer; width: fit-content; padding: 4px 0; } .help p { margin: 4px 0; } .picksave > .help { flex-basis: 100%; } .picksave > label { max-width: 100%; }
+  .group .sub { margin-left: 8px; } .cmsec .savebar, .kv + .savebar, #planList, .plan .pfoot { margin-top: 8px; }
   li, .ptable > div, .chestRow { border-bottom-color: #a8a8a8; }
   .chip { background: #b4b4b4; border: 2px solid #000; border-radius: 0; box-shadow: inset 1px 1px 0 #fff, inset -1px -1px 0 #555; color: #2b2b2b; }
   button, .linkbtn, .bot-tab {
@@ -190,12 +196,19 @@
     box-shadow: inset 2px 2px 0 #aaaaaa, inset -2px -2px 0 #3f3f3f;
   }
   button:hover:not(:disabled), .bot-tab:hover, .linkbtn:hover { background: #59639c; box-shadow: inset 2px 2px 0 #b5bdf0, inset -2px -2px 0 #3c4270; }
+  /* one height for what is pressed or typed into; a press goes in: the bevel turned over, like the game's buttons */
+  button, .linkbtn, select, input:not([type=checkbox]):not([type=radio]) { min-height: 32px; }
+  select, input:not([type=checkbox]):not([type=radio]):not([type=file]) { padding: 4px 8px !important; font-size: 14px !important; line-height: 20px !important; max-width: 100%; }
+  input[type=file] { height: 32px; max-width: 100%; padding: 0 8px 0 0 !important; font-size: 14px; line-height: 28px; }
+  input[type=file]::file-selector-button { height: 28px; box-sizing: border-box; margin: 0 8px 0 0; vertical-align: top; padding: 0 12px; font: inherit; color: #fff; background: #6f6f6f; border: 0; border-right: 2px solid #a0a0a0; cursor: pointer; }
   button.primary { background: #498127; box-shadow: inset 2px 2px 0 #8fd067, inset -2px -2px 0 #2c4f17; border-color: #000; }
+  button.primary:hover:not(:disabled) { background: #3d6c20; box-shadow: inset 2px 2px 0 #8fd067, inset -2px -2px 0 #2c4f17; }
   button.danger { color: #ffb4a8; background: #4a4a4a; }
   button.danger:hover:not(:disabled) { color: #fff; background: #7a2c24; box-shadow: inset 2px 2px 0 #c0685e, inset -2px -2px 0 #43150f; }
+  button:active:not(:disabled), .bot-tab:active, .linkbtn:active { box-shadow: inset 2px 2px 0 #2b2b2b, inset -2px -2px 0 #aaaaaa !important; }
   .bot-tab { color: #fff; }
   .bot-tab .gt { color: #fff; }
-  .bot-tab.on { background: var(--lo); box-shadow: inset 2px 2px 0 #fff, inset -2px -2px 0 #3f3f3f; outline: 2px solid #fff; outline-offset: -4px; }
+  .bot-tab.on { border-color: #000; background: var(--lo); box-shadow: inset 2px 2px 0 #fff, inset -2px -2px 0 #3f3f3f; outline: 2px solid #fff; outline-offset: -4px; }
   input, select, textarea, .ptable input, .addplace input, .pickadd input[list], input[type=number], .maphead select, #worldSel {
     font-family: inherit; background: #000 !important; color: #e0e0e0 !important; border: 2px solid #a0a0a0 !important; border-radius: 0 !important;
   }
@@ -203,9 +216,9 @@
   /* the browser's own ring (dark and light, seen on every background), also on a chosen tab, whose white outline hid it */
   button:focus-visible, .bot-tab:focus-visible, .mb:focus-visible { outline: revert !important; outline-offset: revert !important; }
   .slot:focus-visible { outline: 3px solid #fff; outline-offset: -3px; box-shadow: inset 0 0 0 5px #000; }
-  input[type=checkbox] { accent-color: #498127; }
+  input[type=checkbox], input[type=radio] { accent-color: #498127; }
   .num { color: #4f4f4f; }
-  .log ol, .invlog { background: rgba(0,0,0,.78); color: #e8e8e8; padding: 6px 8px; border: 2px solid #000; box-shadow: inset 2px 2px 0 #373737; }
+  .log ol, .invlog { background: rgba(0,0,0,.78); color: #e8e8e8; padding: 8px 8px; border: 2px solid #000; box-shadow: inset 2px 2px 0 #373737; }
   .log .t { color: #a8a8a8; } .log li, .invlog li { border-bottom-color: #2b2b2b; }
   .log .k-chat { color: #7fd0ff; } .log .k-join { color: #7cfc5a; } .log .k-leave, .log .k-warn, .log .k-error, .log .k-alert { color: #ff7b6b; }
   .log .empty, .invlog .empty { color: #a8a8a8; }
@@ -214,6 +227,7 @@
   .codebox .sub, #botTools .sub { color: #d0d0d0; }
   #botTools .sub { text-shadow: 2px 2px 0 #3f3f3f; }
   /* inventory slots: the game's dark-inset squares, the item's icon, the count in the corner */
+  .plan { border: 2px solid #000; border-radius: 0; } .pstep { border-radius: 0; }
   .slots { gap: 0; grid-template-columns: repeat(9, minmax(0, 46px)); }
   .slots.armorSlots { grid-template-columns: repeat(4, minmax(0, 46px)); }
   .slot {
@@ -222,9 +236,9 @@
   }
   .slot.empty { opacity: 1; }
   .slot .icon { width: 72%; height: 72%; image-rendering: pixelated; pointer-events: none; }
-  .slot .i { position: absolute; inset: 3px; display: flex; align-items: center; justify-content: center; text-align: center; font-size: 9px; line-height: 1.1; color: #1f1f1f; overflow: hidden; }
+  .slot .i { position: absolute; inset: 3px; display: flex; align-items: center; justify-content: center; text-align: center; font-size: 10px; line-height: 1.1; color: #1f1f1f; overflow: hidden; }
   .slot .c { position: absolute; right: 3px; bottom: 1px; font-size: 12px; font-weight: 700; color: #fff; text-shadow: 1px 1px 0 #3f3f3f; }
-  .slot .n { position: absolute; left: 3px; top: 1px; font-size: 8px; color: #d8d8d8; text-shadow: 1px 1px 0 #3f3f3f; }
+  .slot .n { position: absolute; left: 3px; top: 1px; font-size: 10px; color: #d8d8d8; text-shadow: 1px 1px 0 #3f3f3f; }
   .slot .dur { position: absolute; left: 4px; right: 4px; bottom: 4px; height: 3px; background: #000; border-radius: 0; margin: 0; }
   .slot.sel { outline: 3px solid #fff; outline-offset: -3px; }
   .slot.filled:hover { background: #a6a6a6; }
@@ -232,7 +246,7 @@
   .slot.food { box-shadow: inset 2px 2px 0 var(--slotLo), inset -2px -2px 0 var(--slotHi), inset 0 0 0 3px rgba(73,129,39,.5); }
   @media (max-width: 560px) { .slots { grid-template-columns: repeat(9, minmax(0, 1fr)); } }
   /* hearts, hunger, air: the game's HUD icons */
-  .icons { display: flex; flex-wrap: wrap; gap: 1px; margin: 4px 0 10px; min-height: 18px; }
+  .icons { display: flex; flex-wrap: wrap; gap: 1px; margin: 4px 0 8px; min-height: 18px; }
   .icons i { width: 18px; height: 18px; background-size: 18px 18px; image-rendering: pixelated; }
   .hearts i { background-image: url('mc/tex/gui/sprites/hud/heart/container.png'); }
   .hearts i.full { background-image: url('mc/tex/gui/sprites/hud/heart/full.png'), url('mc/tex/gui/sprites/hud/heart/container.png'); }
@@ -247,29 +261,29 @@
   .legend img { width: 14px; height: 14px; image-rendering: pixelated; vertical-align: -3px; margin-right: 4px; }
   /* chests (asked for 2026-12-17): one box each with its name and where; a click opens its rules in an editor like the
      creative inventory (category tabs with icons, a grid of items to click) */
-  .chestGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; margin-bottom: 10px; }
+  .chestGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; margin-bottom: 8px; }
   .dimTabs { margin: 0 0 8px; }
-  button.chestTile { display: flex; align-items: center; gap: 10px; text-align: left; padding: 8px 10px; min-width: 0; cursor: pointer;
+  button.chestTile { display: flex; align-items: center; gap: 8px; text-align: left; padding: 8px 8px; min-width: 0; cursor: pointer;
     color: #2b2b2b; text-shadow: none; background: #b4b4b4; box-shadow: inset 2px 2px 0 #fff, inset -2px -2px 0 #555; }
   button.chestTile:hover:not(:disabled) { background: #d2d6ee; box-shadow: inset 2px 2px 0 #fff, inset -2px -2px 0 #555; }
   .chestTile > span:last-child { min-width: 0; display: grid; gap: 2px; }
   .chestTile .cn { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chestTile .cc { font-size: 12px; color: #4f4f4f; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  #jobTabs { margin: 0 0 10px; }
+  #jobTabs { margin: 0 0 8px; }
   #workTabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); margin: 0 0 12px; }
-  #workTabs button { padding: 6px 2px; } #workTabs .tabIco { display: block; margin: 0 auto 3px; }
-  #workTabs button.run::after { content: '하는 중'; display: block; font-size: 11px; color: #e0ffd4; }
-  .workBtns { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 8px 0; }
-  .workPane input[type=number] { width: 5.5em; }
-  .workPane .picksave { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 10px 0; } .workPane .picksave > span:first-child { width: 100%; }
-  #tradeDeals { width: 100%; display: grid; gap: 8px; } #tradeDeals > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; } #tradeDeals > div + div { border-top: 1px solid #0003; padding-top: 8px; } #tradeDeals input[list] { width: 11em; }
-  .chestFold { width: 100%; } .chestFold > summary { cursor: pointer; padding: 6px 0; overflow-wrap: anywhere; }
-  .workPane .picksave .xz { display: flex; gap: 8px; }
-  #roadChests, #mineChests, #digChests, #tradeChests, #witherChests { margin-top: 14px; }
+  #workTabs button { padding: 8px 2px; } #workTabs .tabIco { display: block; margin: 0 auto 4px; }
+  #workTabs button.run::after { content: '하는 중'; display: block; font-size: 12px; color: #e0ffd4; }
+  .workBtns { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 8px; margin: 8px 0; }
+  .workPane input[type=number] { width: 6em; }
+  .workPane .picksave { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 8px 0; } .workPane .picksave > span:first-child { width: 100%; }
+  #tradeDeals { width: 100%; display: grid; gap: 8px; } #tradeDeals > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } #tradeDeals > div + div { border-top: 1px solid #0003; padding-top: 8px; } #tradeDeals input[list] { width: 11em; }
+  .chestFold { width: 100%; } .chestFold > summary { cursor: pointer; padding: 8px 0; overflow-wrap: anywhere; }
+  .picksave .xz { display: flex; flex-wrap: wrap; gap: 8px; } .picksave .xz label { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+  #roadChests, #mineChests, #digChests, #tradeChests, #witherChests { margin-top: 16px; }
   @media (min-width: 880px) { #workCard { grid-column: span 2; } }
-  @media (max-width: 520px) { #jobTabs button { flex: 1; padding: 6px 2px; } #jobTabs .tabIco { display: block; margin: 0 auto 3px; } }
-  .jobTiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; margin: 6px 0 16px; }
-  .jobTiles .chestTile { gap: 7px; padding: 8px 7px; } .jobTiles .chestTile span { white-space: normal; overflow-wrap: anywhere; }
+  @media (max-width: 520px) { #jobTabs button { flex: 1; padding: 8px 2px; } #jobTabs .tabIco { display: block; margin: 0 auto 4px; } }
+  .jobTiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; margin: 8px 0 16px; }
+  .jobTiles .chestTile { gap: 8px; padding: 8px 8px; } .jobTiles .chestTile span { white-space: normal; overflow-wrap: anywhere; }
   .jobTiles .chestTile[aria-pressed=false] { opacity: .7; }
   .jobTiles .chestTile[aria-pressed=true] { outline: 3px solid #3c8527; outline-offset: -1px; }
   .chestIco { flex: none; width: 28px; height: 30px; display: grid; grid-template-rows: 10px 20px; }
@@ -278,21 +292,20 @@
   .placeIco { flex: none; width: 28px; height: 28px; image-rendering: pixelated; }
   .cdrow input.nm { flex: 1; min-width: 10em; }
   .cdrow input.xyz { width: 6.5em; }
-  .mcdlg { width: min(600px, calc(100vw - 24px)); max-height: calc(100vh - 24px); padding: 12px 14px; color: #2b2b2b; background: #c6c6c6;
+  .mcdlg { width: min(600px, calc(100vw - 24px)); max-height: calc(100vh - 24px); padding: 12px 16px; color: #2b2b2b; background: #c6c6c6;
     border: 2px solid #000; box-shadow: inset 2px 2px 0 #fff, inset -2px -2px 0 #555; font-family: inherit; }
   .mcdlg::backdrop { background: rgba(0,0,0,.6); }
   .mcdlg [hidden] { display: none !important; }
   #commonCard [hidden] { display: none !important; }
-  .mtface { width: 16px; height: 16px; image-rendering: pixelated; vertical-align: -3px; margin-right: 6px; }
-  .mcdlg h3 { font-size: 13px; margin: 10px 0 4px; color: #3f3f3f; }
-  .dlghead { display: flex; align-items: center; gap: 10px; }
+  .mtface { width: 16px; height: 16px; image-rendering: pixelated; vertical-align: -3px; margin-right: 8px; }
+  .mcdlg h3 { font-size: 13px; margin: 8px 0 4px; color: #3f3f3f; }
+  .dlghead { display: flex; align-items: center; gap: 8px; }
   .dlghead > div { flex: 1; min-width: 0; }
   .dlghead b { font-size: 16px; }
-  .cdtabs { display: flex; margin-top: 10px; }
-  .cdtabs button { padding: 6px 14px; }
-  .cdtabs button.on { background: var(--lo); outline: 2px solid #fff; outline-offset: -4px; }
+  .cdtabs { display: flex; margin-top: 8px; }
+  .cdtabs button { padding: 4px 16px; }
+  .cdtabs button.on, .watchpick button.on, #digPick.on { background: var(--lo); outline: 2px solid #fff; outline-offset: -4px; } /* (chosen; green is only for what a card's main button does) */
   .watchpick { display: flex; flex-wrap: wrap; gap: 4px; width: 100%; }
-  .watchpick button.on { background: #498127; color: #fff; outline: 2px solid #fff; outline-offset: -4px; }
   .slots.cdslots, .slots.cdgrid { grid-template-columns: repeat(auto-fill, 40px) !important; }
   .slots.cdslots { min-height: 40px; margin: 4px 0; }
   .slots.cdgrid { max-height: 248px; overflow-y: auto; align-content: start; background: #8b8b8b; border: 2px solid #000; margin: 4px 0 0; }
@@ -304,18 +317,18 @@
   .cdcats button { width: 40px; height: 40px; padding: 0; display: grid; place-items: center; }
   .cdcats button.on { background: #c6c6c6; outline: 2px solid #fff; outline-offset: -4px; }
   .cdcats img { width: 24px; height: 24px; image-rendering: pixelated; }
-  .cdrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 6px; font-size: 13px; }
-  .cdrow input[type=number] { width: 5.5em; }
+  .cdrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 8px; margin-top: 8px; font-size: 13px; }
+  .cdrow input[type=number] { width: 6em; }
   .cdrow input:not([type]) { flex: 1; min-width: 10em; }
-  .cdact { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 12px; }
+  .cdact { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
   .cdact .sp { flex: 1; }
   /* the map tab's shared settings, a bot's own config values */
-  .cmsec { border-top: 2px solid #a8a8a8; padding-top: 8px; margin-top: 10px; }
+  .cmsec { border-top: 2px solid #a8a8a8; padding-top: 8px; margin-top: 8px; }
   .cmsec:first-of-type { border-top: 0; margin-top: 0; }
-  .cmsec h3 { font-size: 13px; margin: 0 0 6px; color: #3f3f3f; }
-  .kv { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; align-items: center; font-size: 13px; }
+  .cmsec h3 { font-size: 13px; margin: 0 0 8px; color: #3f3f3f; }
+  .kv { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; align-items: center; font-size: 13px; }
   .kv input[type=number] { width: 6em; } .kv input:not([type]), .kv input[type=text], .kv input[type=password] { width: 14em; max-width: 100%; }
-  .kv .ownrow { display: flex; gap: 6px; align-items: center; justify-content: flex-end; }
+  .kv .ownrow { display: flex; gap: 8px; align-items: center; justify-content: flex-end; }
   @media (max-width: 560px) { .kv { grid-template-columns: 1fr; } .kv .ownrow { justify-content: flex-start; } }
 
   /* the map tab: nothing but the map, as big as the window allows (square) */
@@ -335,31 +348,31 @@
   body.managed .managedhide { display: none !important; } /* (under the manager these live on the map tab's shared settings) */
   body.maponly .maponlyhide { display: none !important; }
   .mapbots { max-width: 760px; margin: 8px auto 0; display: grid; gap: 4px; }
-  .mapbots .mb { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 6px 10px; background: rgba(0,0,0,.78); color: #fff; border: 2px solid #000; text-shadow: 1px 1px 0 #3f3f3f; }
+  .mapbots .mb { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 8px 8px; background: rgba(0,0,0,.78); color: #fff; border: 2px solid #000; text-shadow: 1px 1px 0 #3f3f3f; }
   .mapbots .mb:hover { background: rgba(40,40,60,.85); }
   .mapbots .nm { color: #ffe27a; min-width: 64px; font-weight: 700; }
-  .mapbots .st { display: inline-flex; align-items: center; gap: 4px; font-size: 15px; font-variant-numeric: tabular-nums; }
+  .mapbots .st { display: inline-flex; align-items: center; gap: 4px; font-size: 14px; font-variant-numeric: tabular-nums; }
   .mapbots .st img, .mapbots .where img { width: 18px; height: 18px; image-rendering: pixelated; }
   .mapbots .st b { min-width: 2ch; text-align: right; }
   .mapbots .st small { color: #a8a8a8; font-size: 12px; margin-left: -2px; }
   .mapbots .st.low b { color: #ff6b5a; }
-  .mapbots .where { display: inline-flex; align-items: center; gap: 5px; color: #d0d0d0; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .mapbots .where { display: inline-flex; align-items: center; gap: 4px; color: #d0d0d0; font-size: 13px; font-variant-numeric: tabular-nums; }
   .mapbots .mb.off { color: #8a8a8a; } .mapbots .mb.off .nm { color: #9a9a7a; }
-  .mappick { display: flex; flex-wrap: wrap; gap: 4px 12px; max-width: 760px; margin: 6px auto 0; padding: 6px 10px; background: rgba(0,0,0,.78); color: #fff; border: 2px solid #ffe27a; font-size: 13px; text-shadow: 1px 1px 0 #3f3f3f; }
+  .mappick { display: flex; flex-wrap: wrap; gap: 4px 12px; max-width: 760px; margin: 8px auto 0; padding: 8px 8px; background: rgba(0,0,0,.78); color: #fff; border: 2px solid #ffe27a; font-size: 13px; text-shadow: 1px 1px 0 #3f3f3f; }
   .mappick .xyz { color: #ffe27a; font-variant-numeric: tabular-nums; }
   .mappick[hidden] { display: none; }
   .mapspawn { max-width: 760px; margin: 4px auto; font-size: 14px; } .mapspawn[hidden] { display: none; } #mapSpawnTotal { font-weight: bold; }
-  .mappick .picksave { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; }
-  .mappick .picksave input { width: 120px; padding: 3px 6px; }
+  .mappick .picksave { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 4px; }
+  .mappick .picksave input { width: 120px; padding: 4px 8px; }
   .mappick .picksave input[type=number] { width: 110px; }
   .mappick .picksave .sub { color: #d0d0d0; }
   .mappick .picksave .ok { color: #8fe07a; } .mappick .picksave .err { color: #ff9a8a; }
-  .mappick .pickopens { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; }
-  .mappick .pickopen { padding: 3px 8px; }
+  .mappick .pickopens { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 8px; }
+  .mappick .pickopen { padding: 4px 8px; }
 </style>
 <script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/" } }</script>
 <style>
-  #v3dBox { position: relative; width: 100%; aspect-ratio: 4 / 3; max-height: 70vh; background: #9cc8f0; border-radius: 8px; overflow: hidden; touch-action: none; }
+  #v3dBox { position: relative; width: 100%; aspect-ratio: 4 / 3; max-height: 70vh; background: #9cc8f0; overflow: hidden; touch-action: none; }
   #v3dBox.full { position: fixed; inset: 0; z-index: 900; height: auto; aspect-ratio: auto; max-height: none; border-radius: 0; }
   #v3dUnfull { display: none; position: absolute; left: 6px; top: 6px; } #v3dBox.full #v3dUnfull { display: block; }
   /* driving by hand on a phone: only in full screen, only on a touch screen (asked for) */
@@ -368,15 +381,15 @@
   #v3dStick { left: 28px; width: 120px; height: 120px; }
   #v3dStick i { position: absolute; left: 35px; top: 35px; width: 46px; height: 46px; border-radius: 50%; background: rgba(255,255,255,.75); pointer-events: none; }
   #v3dJump { right: 130px; width: 76px; height: 76px; padding: 0; font-size: 16px; box-shadow: none; } #v3dJump.on { background: rgba(255,255,255,.45); }
-  #v3dDriveMsg { position: absolute; left: 50%; top: 84px; transform: translateX(-50%); max-width: 90%; padding: 4px 10px; background: rgba(0,0,0,.7); color: #ff9a8a; font-size: 13px; pointer-events: none; } #v3dDriveMsg:empty { display: none; }
+  #v3dDriveMsg { position: absolute; left: 50%; top: 84px; transform: translateX(-50%); max-width: 90%; padding: 4px 8px; background: rgba(0,0,0,.7); color: #ff9a8a; font-size: 13px; pointer-events: none; } #v3dDriveMsg:empty { display: none; }
   #v3dBox canvas { display: block; width: 100%; height: 100%; }
   .maphead .mapMode { margin: 0; }
   #v3dBox #v3dHud { position: absolute; left: 0; top: 0; pointer-events: none; }
   #v3dPick { position: absolute; left: 6px; right: 6px; bottom: 6px; margin: 0 auto; max-height: 70%; overflow: auto; touch-action: auto; }
   #v3dPick .x { margin-left: auto; padding: 0 8px; } #v3dPick > .ok { color: #8fe07a; }
-  #v3dNet { position: absolute; right: 6px; top: 6px; padding: 2px 6px; border-radius: 4px; background: rgba(0,0,0,.45); color: #fff; font-size: 11px; line-height: 1.4; text-align: right; white-space: pre; font-variant-numeric: tabular-nums; pointer-events: none; }
+  #v3dNet { position: absolute; right: 6px; top: 6px; padding: 2px 8px; background: rgba(0,0,0,.45); color: #fff; font-size: 12px; line-height: 1.4; text-align: right; white-space: pre; font-variant-numeric: tabular-nums; pointer-events: none; }
   #v3dNet:empty { display: none; }
-  @media (max-width: 500px) { #v3dNet { font-size: 9px; right: 3px; top: 3px; } }
+  @media (max-width: 500px) { #v3dNet { font-size: 10px; right: 3px; top: 3px; } }
   #mapCard.mode3d .only2d, #mapCard:not(.mode3d) .only3d { display: none !important; }
 </style>
 </head>
@@ -389,7 +402,7 @@
     <button type="button" id="logout" hidden style="margin-left:auto">로그아웃</button>
   </header>
   <nav id="botbar" class="botbar" hidden aria-label="봇 목록"></nav>
-  <div id="botTools" class="addplace" hidden style="margin:-6px 0 14px">
+  <div id="botTools" class="addplace" hidden style="margin:0 0 16px">
     <span class="sub" id="botToolsMsg"></span>
     <button type="button" id="botStay" title="지금 봇이 있는 자리를 지켜요 (!stay)">여기 지키기 (stay)</button>
     <button type="button" id="botUnstay" title="자리 지키기를 꺼요 (!unstay)">지키기 끄기 (unstay)</button>
@@ -404,7 +417,7 @@
       <h2>봇</h2>
       <div class="big" id="pos">–</div>
       <div class="sub" id="moving"></div>
-      <div style="margin-top:10px">체력 <span id="hpText" class="num"></span></div>
+      <div style="margin-top:8px">체력 <span id="hpText" class="num"></span></div>
       <div class="icons hearts" id="hpIcons"></div>
       <div>배고픔 <span id="foodText" class="num"></span></div>
       <div class="icons foods" id="foodIcons"></div>
@@ -426,7 +439,7 @@
           <button type="button" id="fishStop" title="!fish stop">그만</button>
           <span class="sub" id="fishMsg"></span>
         </div>
-        <div class="sub">낚싯대를 가진 봇을 물가(8블록 안)에 두고 시작해요. 낚싯대 내구도 5% 이하, 인벤토리 가득, 새 명령이면 멈춰요.</div>
+        <div class="sub" style="margin-top:8px">낚싯대를 가진 봇을 물가(8블록 안)에 두고 시작해요. 낚싯대 내구도 5% 이하, 인벤토리 가득, 새 명령이면 멈춰요.</div>
       </div>
       <div class="workPane" data-work="wither" hidden>
         <div id="wfState">–</div>
@@ -453,7 +466,7 @@
       <div class="workPane" data-work="mine" hidden>
         <div id="mineState">–</div>
         <div class="workBtns"><button type="button" id="mineGo" title="멈춘 광물 모으기를 이어서 해요 (!mine)">이어서 하기</button><button type="button" id="mineStop" title="!mine stop">멈추기</button></div>
-        <div class="workBtns" id="mineOre"></div>
+        <div class="watchpick" id="mineOre"></div>
         <div class="workBtns"><label class="sub">시작 X <input type="number" id="mineX" step="1" placeholder="봇 자리"></label><label class="sub">Z <input type="number" id="mineZ" step="1" placeholder="봇 자리"></label></div>
         <div id="mineForm"></div>
         <div id="mineChests"></div>
@@ -462,7 +475,8 @@
         <div id="digState">–</div>
         <div class="workBtns"><button type="button" id="digGo" title="멈춘 파기를 이어서 해요 (!dig)">이어서 하기</button><button type="button" id="digStop" title="!dig stop">멈추기</button></div>
         <div id="digForm"></div>
-        <div class="sub">두 점을 모서리로 하는 상자 안의 블록을 위에서부터 모두 파요 (봇이 있는 차원). 상자·통·화로처럼 물건이 들어 있을 수 있는 블록과 기반암은 남기고 알려 줘요. 물·용암은 돌로 메운 뒤 파요. 지도 탭의 2D 지도에서 두 점을 눌러 고를 수도 있어요</div>
+        <div class="sub">두 점을 모서리로 하는 상자 안의 블록을 위에서부터 모두 파요 (봇이 있는 차원).</div>
+        <details class="help sub"><summary>파기 자세히</summary><p>상자, 통, 화로처럼 물건이 들어 있을 수 있는 블록과 기반암은 남기고 알려 줘요.</p><p>물과 용암은 돌로 메운 뒤 파요.</p><p>지도 탭의 2D 지도에서 두 점을 눌러 고를 수도 있어요.</p></details>
         <div id="digChests"></div>
       </div>
       <div class="workPane" data-work="trade" hidden>
@@ -477,17 +491,17 @@
           <div id="tradeDeals"></div>
           <button type="button" id="tradeAdd">+ 거래 추가</button>
           <button type="submit" class="primary">저장</button>
-          <span class="sub">재료 상자는 거래마다 눌러서 펼치고 골라요. 여러 개를 고르면 번호 순서대로 들르고, 안 고르면 가진 것으로만 거래해요. 개수는 한 번 갈 때 재료 상자에서 챙겨 가서 쓰는 최대 양이에요. 가득을 켜면 받을 물건 자리만 남기고 가방에 들어가는 만큼 챙겨 가요 (여러 개를 켜면 빈칸을 똑같이 나눠요). 금 블록은 금 주괴로 만들어서 줘요. 받을 물건은 봇이 원래 가진 것까지 상자에 넣어요 (도구·갑옷은 새로 산 것만). 에메랄드에 다른 물건을 더 얹어 주는 거래(마법 책 등)는 아직 못 해요.</span>
-          <span class="sub">시간은 게임 시간 0~23999 (아침 0 · 정오 6000 · 해 질 녘 12000), 쉼표로 4개까지. 반경과 위아래는 블록 수예요.</span>
+          <span class="sub">시간은 게임 시간 0~23999 (아침 0, 정오 6000, 해 질 녘 12000)이고 쉼표로 4개까지 적어요. 반경과 위아래는 블록 수예요.</span>
+          <details class="help sub"><summary>거래 설정 자세히</summary><p>재료 상자는 거래마다 눌러서 펼치고 골라요. 여러 개를 고르면 번호 순서대로 들르고, 안 고르면 가진 것으로만 거래해요.</p><p>개수는 한 번 갈 때 재료 상자에서 챙겨 가서 쓰는 최대 양이에요.</p><p>가득을 켜면 받을 물건 자리만 남기고 가방에 들어가는 만큼 챙겨 가요 (여러 개를 켜면 빈칸을 똑같이 나눠요).</p><p>금 블록은 금 주괴로 만들어서 줘요.</p><p>받을 물건은 봇이 원래 가진 것까지 상자에 넣어요 (도구와 갑옷은 새로 산 것만).</p><p>에메랄드에 다른 물건을 더 얹어 주는 거래(마법 책 등)는 아직 못 해요.</p></details>
         </form>
         <div id="tradeChests"></div>
       </div>
       <div class="workPane" data-work="plan" hidden>
-        <div class="sub">이 봇이 차례로 할 일 · 정한 간격마다 또는 지금 · 월드마다 따로 · 게임에서 !plan, !every</div>
+        <div class="sub">이 봇이 차례로 할 일이에요. 정한 간격마다 하거나 지금 할 수 있고, 월드마다 따로 저장해요. 게임에서는 !plan, !every 를 써요.</div>
         <div class="sub" id="planRun"></div>
         <div id="planList"></div>
         <div class="padd"><button type="button" id="planNew">+ 새 계획</button><button type="button" class="primary" id="planSave" disabled>저장</button><span id="planMsg" class="sub"></span></div>
-        <div class="sub" style="margin-top:6px">블록은 위에서부터 하나씩 해요. 하나가 끝나야 다음으로 가요 · 꺼내기: 가방에 그만큼 더 생기게 꺼내요 · 넣기: 가진 것을 전부 넣어요 · 거래: 그 장소 근처의 주민마다 그 거래를 다 할 때까지 · 명령: 아무 !명령 (그 일이 끝나면 다음으로) · 정한 시간에 봇이 다른 일 중이면 끝날 때까지 기다려요</div>
+        <details class="help sub"><summary>계획 블록 자세히</summary><p>블록은 위에서부터 하나씩 해요. 하나가 끝나야 다음으로 가요.</p><p>꺼내기: 가방에 그만큼 더 생기게 꺼내요.</p><p>넣기: 가진 것을 전부 넣어요.</p><p>거래: 그 장소 근처의 주민마다 그 거래를 다 할 때까지 해요.</p><p>명령: 아무 !명령 이나 쓸 수 있고, 그 일이 끝나면 다음으로 가요.</p><p>정한 시간에 봇이 다른 일을 하고 있으면 끝날 때까지 기다려요.</p></details>
         <datalist id="planPlaces"></datalist>
       </div>
       <div class="sub" id="workMsg" role="status"></div>
@@ -520,7 +534,8 @@
       </dialog>
       <div id="mapSpawn" class="mapspawn maponlyshow only2d" hidden title="고른 월드·보고 있는 차원에서 우리 봇들 주변에 보이는 몹을 한 마리씩 센 수예요. +@ 는 봇 주변이 아닌 곳의 몹: 봇이 못 봐서 셀 수 없어요. 200 은 Bedrock 전체 몹 한도: 돌아가는 청크(플레이어에게서 시뮬레이션 거리 6청크, 약 96블록 안)에 있는, 스폰 규칙이 있는 종류의 몹이 자연 스폰이든 아니든(번식·이름표·스폰 알) 다 들어가요. 주민·골렘·상인·벡스처럼 스폰 규칙이 없는 몹은 한도 밖. 안 사라짐: 플레이어가 멀어져도 남아서 한도를 계속 차지하는 몹. 서버가 알려 주지 않아서 이름표·길들임·목줄·번식, 원래 안 사라지는 종류, 봇이 보는 동안 아이템을 주웠는지, 플레이어 24블록 안에서 갑자기 나타났는지(스폰 알·명령어·번식)로 짐작해요. 번식해서 다 자란 동물은 구분 못 해요"><div id="mapSpawnTotal"></div><div id="mapSpawnSplit" class="sub"></div></div>
       <div id="v3dBox" class="only3d" hidden><canvas id="v3dHud"></canvas><div id="v3dNet" title="최근 10초. 위치·블록: 요청하고 답을 받을 때까지(화면이 멈춰 있던 시간 포함). 그리기: 바뀐 블록을 화면에 새로 만드는 데 걸린 시간(그동안 화면이 멈춰요). 멈춤: 화면 한 장이 가장 오래 걸린 시간"></div><button type="button" id="v3dUnfull">전체 화면 끝내기</button><div id="v3dStick" class="v3dtouch" role="application" aria-label="조이스틱: 고른 봇 움직이기"><i></i></div><button type="button" id="v3dJump" class="v3dtouch">점프</button><div id="v3dDriveMsg" role="status"></div><div id="v3dPick" class="mappick" hidden></div></div>
-      <div class="sub only3d">끌어서 돌리고, 휠·두 손가락으로 크게·작게, 오른쪽 끌기·세 손가락으로 옮겨요. 고른 봇은 WASD로 움직이고 스페이스로 점프시킬 수 있어요 (휴대폰은 전체 화면에서 조이스틱·점프 버튼). 하던 일은 손을 떼고 3초 뒤에 이어서 해요. 블록을 누르면 그 위에 좌표가 나오고, 그 자리를 장소·지옥문으로(상자·통·셜커 상자는 상자로도) 저장할 수 있어요. 먼 땅은 봇들이 본 청크의 지도 자료로 만든 지형이라 동굴·건물 안·나무 밑은 안 보이고, 봇이 다시 가 보기 전까지는 예전 모습이에요. 이 월드·차원에 있는 모든 봇의 주변(반경)은 봇이 받은 청크의 실제 블록·몹·플레이어를 게임의 모델과 텍스처로 그려요. 봇을 고르면 카메라가 그 봇을 따라가요.</div>
+      <div class="sub only3d">끌어서 돌리고, 휠·두 손가락으로 크게·작게, 오른쪽 끌기·세 손가락으로 옮겨요. 고른 봇은 WASD로 움직이고 스페이스로 점프시킬 수 있어요 (휴대폰은 전체 화면에서 조이스틱·점프 버튼).</div>
+      <details class="help sub only3d"><summary>3D 지도 자세히</summary><p>봇을 고르면 카메라가 그 봇을 따라가요. 하던 일은 손을 떼고 3초 뒤에 이어서 해요.</p><p>블록을 누르면 그 위에 좌표가 나오고, 그 자리를 장소·지옥문으로(상자·통·셜커 상자는 상자로도) 저장할 수 있어요.</p><p>먼 땅은 봇들이 본 청크의 지도 자료로 만든 지형이라 동굴·건물 안·나무 밑은 안 보이고, 봇이 다시 가 보기 전까지는 예전 모습이에요.</p><p>이 월드·차원에 있는 모든 봇의 주변(반경)은 봇이 받은 청크의 실제 블록·몹·플레이어를 게임의 모델과 텍스처로 그려요.</p></details>
       <canvas id="map" class="only2d" width="760" height="760" aria-label="지도: 봇들이 다녀간 곳과 이 봇 주변" style="display:block;width:100%;max-width:760px;aspect-ratio:1/1;height:auto;border:2px solid #000;background:#1d1d1d;image-rendering:pixelated;cursor:grab;touch-action:none"></canvas>
       <div id="mapPick" class="mappick only2d" hidden></div>
       <div class="mapbots maponlyshow" id="mapBots"></div>
@@ -559,9 +574,9 @@
         <button type="button" id="connectBtn" class="primary">이 월드로 접속</button>
         <button type="button" id="disconnectBtn" class="danger">접속 끊기</button>
       </div>
-      <div class="sub" id="connMsg" style="margin-top:6px"></div>
-      <div class="sub managedhide" id="discordState" style="margin-top:6px"></div>
-      <h2 class="managedhide" style="margin-top:14px">외부 접속 (터널)</h2>
+      <div class="sub" id="connMsg" style="margin-top:8px"></div>
+      <div class="sub managedhide" id="discordState" style="margin-top:8px"></div>
+      <h2 class="managedhide" style="margin-top:16px">외부 접속 (터널)</h2>
       <div id="tunnelState" class="sub managedhide"></div>
       <div class="addplace managedhide">
         <button type="button" id="tunnelOn">터널 켜기</button>
@@ -584,18 +599,19 @@
           <a id="acctLink" class="linkbtn" target="_blank" rel="noopener noreferrer" href="https://www.microsoft.com/link">microsoft.com/link 열기</a>
           <button type="button" id="acctCopy">코드 복사</button>
         </div>
-        <div class="sub" id="acctExpire" style="margin-top:6px"></div>
+        <div class="sub" id="acctExpire" style="margin-top:8px"></div>
       </div>
       <div class="addplace">
         <button type="button" id="acctLogin" class="primary">로그인</button>
         <button type="button" id="acctCancel" hidden>로그인 취소</button>
         <button type="button" id="acctLogout" class="danger">로그아웃</button>
       </div>
-      <div class="sub" id="acctMsg" style="margin-top:6px"></div>
+      <div class="sub" id="acctMsg" style="margin-top:8px"></div>
     </section>
 
     <section class="card" id="skinCard">
-      <h2>스킨 <span class="sub">(64×64 또는 128×128 PNG · 바꾸면 봇이 다시 접속해요 · 게임 설정 '신뢰할 수 있는 스킨만 허용'이 켜져 있으면 기본 캐릭터로 보여요)</span></h2>
+      <h2>스킨</h2>
+      <div class="sub note">64×64 또는 128×128 PNG. 바꾸면 봇이 다시 접속해요. 게임 설정 '신뢰할 수 있는 스킨만 허용'이 켜져 있으면 기본 캐릭터로 보여요.</div>
       <div class="skinrow">
         <canvas id="skinFace" width="64" height="64" title="얼굴"></canvas>
         <canvas id="skinTex" width="128" height="128" title="스킨 그림"></canvas>
@@ -608,25 +624,26 @@
         <button type="button" id="skinApply" class="primary" disabled>적용</button>
         <button type="button" id="skinReset">기본 스킨으로</button>
       </div>
-      <div class="sub" id="skinMsg" style="margin-top:6px"></div>
+      <div class="sub" id="skinMsg" style="margin-top:8px"></div>
     </section>
 
     <section class="card">
       <h2>접속 중인 플레이어</h2>
       <div class="chips" id="online"></div>
-      <h2 style="margin-top:14px">봇 근처</h2>
+      <h2 style="margin-top:16px">봇 근처</h2>
       <ul id="nearby"></ul>
     </section>
 
     <section class="card">
       <h2>주의할 몹</h2>
       <ul id="mobs"></ul>
-      <div class="sub" id="mobCount" style="margin-top:6px"></div>
+      <div class="sub" id="mobCount" style="margin-top:8px"></div>
     </section>
 
     <div class="cdtabs wide listTabs" id="listTabs"><button type="button" data-card="placesCard"><img class="tabIco" src="mc/item/filled_map.png" alt="">장소</button><button type="button" data-card="portalsCard"><img class="tabIco" src="mc/item/obsidian.png" alt="">지옥문</button><button type="button" data-card="chestsCard"><img class="tabIco" src="mc/item/chest.png" alt="">상자</button></div>
     <section class="card wide" id="placesCard">
-      <h2>저장된 장소 <span class="sub">(게임에서 !save 이름 → 말한 사람 위치 저장, 차원별)</span></h2>
+      <h2>저장된 장소</h2>
+      <div class="sub note">차원마다 따로 저장해요. 게임에서 "!save 이름"이라고 하면 말한 사람 위치를 저장해요.</div>
       <div class="cdtabs dimTabs" data-for="places"></div>
       <div class="chestGrid" id="places"></div>
       <dialog id="placeDlg" class="mcdlg" aria-labelledby="pdTitle">
@@ -645,7 +662,7 @@
           </div>
         </form>
       </dialog>
-      <div class="sub" id="stay" style="margin-top:6px"></div>
+      <div class="sub" id="stay" style="margin-top:8px"></div>
       <form class="addplace" id="addForm" autocomplete="off">
         <input id="addName" placeholder="장소 이름" maxlength="30" required>
         <input id="addX" type="number" step="0.1" placeholder="x">
@@ -659,7 +676,8 @@
     </section>
 
     <section class="card wide" id="portalsCard">
-      <h2>지옥문 <span class="sub">(게임에서 !portal save 이름 → 봇 옆 지옥문 저장 · 다른 차원으로 갈 때 이 문들도 찾아가요, 차원별)</span></h2>
+      <h2>지옥문</h2>
+      <div class="sub note">차원마다 따로 저장해요. 다른 차원으로 갈 때 이 문들도 찾아가요. 게임에서 "!portal save 이름"이라고 하면 봇 옆 지옥문을 저장해요.</div>
       <div class="cdtabs dimTabs" data-for="portals"></div>
       <div class="chestGrid" id="portals"></div>
       <form class="addplace" id="portalForm" autocomplete="off">
@@ -675,7 +693,8 @@
     </section>
 
     <section class="card wide" id="chestsCard">
-      <h2>상자 <span class="sub">(월드마다 따로 · 같은 월드의 봇끼리 같이 써요 · 게임에서 !chest 로도 관리)</span></h2>
+      <h2>상자</h2>
+      <div class="sub note">월드마다 따로 저장하고, 같은 월드의 봇끼리 같이 써요. 게임에서 !chest 로도 관리해요.</div>
       <div class="cdtabs dimTabs" data-for="chestList"></div>
       <div id="chestList" class="chestGrid"></div>
       <form class="addplace" id="chestForm" autocomplete="off">
@@ -687,7 +706,7 @@
         <button type="button" id="chestNear">봇 근처 상자로 추가</button>
         <span id="chestMsg"></span>
       </form>
-      <div class="sub" style="margin-top:6px">상자를 누르면 넣을 것·뺄 것을 정하고, 복사하거나 지울 수 있어요 · 넣을 것: 봇이 가지고 있으면 전부 넣어요 · 뺄 것: 봇이 그 개수만큼 갖도록 꺼내요</div>
+      <div class="sub" style="margin-top:8px">상자를 누르면 넣을 것과 뺄 것을 정하고, 복사하거나 지울 수 있어요. 넣을 것은 봇이 가지고 있으면 전부 넣고, 뺄 것은 봇이 그 개수만큼 갖도록 꺼내요.</div>
       <dialog id="chestDlg" class="mcdlg" aria-labelledby="cdName">
         <div class="dlghead"><span class="chestIco"><i></i><i></i></span><div><b id="cdName"></b><div class="sub" id="cdPos"></div></div><button type="button" id="cdClose" title="닫기">✕</button></div>
         <div class="cdtabs"><button type="button" data-k="put">넣을 것</button><button type="button" data-k="take">뺄 것</button></div>
@@ -720,15 +739,16 @@
     </section>
 
     <section class="card wide maponlyshow" id="jobChestCard">
-      <h2>작업 보급 상자 <span class="sub">(월드마다 따로 · 같은 월드의 봇이 모두 같이 써요)</span></h2>
-      <div class="sub" style="margin-bottom:8px">상자를 누르면 그 작업에 쓰고, 다시 누르면 빠져요. 여러 개를 고르면 번호 순서대로 들러요.</div>
+      <h2>작업 보급 상자</h2>
+      <div class="sub note">월드마다 따로 정하고, 같은 월드의 봇이 모두 같이 써요. 상자를 누르면 그 작업에 쓰고, 다시 누르면 빠져요. 여러 개를 고르면 번호 순서대로 들러요.</div>
       <div class="cdtabs" id="jobTabs"></div>
       <div id="jobChests"></div>
       <div class="sub" id="jobChestMsg" role="status"></div>
     </section>
 
     <section class="card wide" id="ownCfgCard" hidden>
-      <h2>기본 설정 <span class="sub">(모든 봇 공통 값은 지도 탭 "공통 설정"에서 · 여기서 "이 봇만"을 켜면 이 봇은 따로)</span></h2>
+      <h2>기본 설정</h2>
+      <div class="sub note">모든 봇의 공통 값은 지도 탭 "공통 설정"에서 정해요. 여기서 "이 봇만"을 켜면 이 봇은 따로 정해요.</div>
       <div class="kv" id="ownCfg"></div>
       <div class="savebar"><button type="button" class="primary" id="ownCfgSave">저장</button><span id="ownCfgMsg"></span></div>
     </section>
@@ -751,14 +771,16 @@
         <div class="savebar"><button type="button" class="primary" id="cmSaveSettings">모든 봇에 적용</button><span id="cmSettingsMsg"></span></div>
       </div>
       <div class="cmsec" id="cmRoad">
-        <h3>지옥 도로 블록 <span class="sub">(지옥 지도와 "높이 15 도로" 지도에 노란색으로 칠할 블록 · 모든 봇이 같이 써요 · 바꾸면 지도가 바로 다시 그려져요)</span></h3>
+        <h3>지옥 도로 블록</h3>
+      <div class="sub note">지옥 지도와 "높이 15 도로" 지도에 노란색으로 칠할 블록이에요. 모든 봇이 같이 쓰고, 바꾸면 지도가 바로 다시 그려져요.</div>
         <div class="row" id="cmRoadList"></div>
         <div class="row"><input id="cmRoadName" placeholder="블록 이름 (예: 흑암, 석재 벽돌, polished_blackstone)" maxlength="64" autocomplete="off"><button type="button" class="primary" id="cmRoadAdd">넣기</button></div>
         <div class="watchpick" id="cmRoadSug"></div>
         <div class="savebar"><span class="sub">넣기·✕ 를 누르면 바로 저장돼요. 지도를 클릭해서 그 칸의 블록을 넣을 수도 있어요</span><button type="button" id="cmRoadReset">기본으로 (조약돌·심층암 조약돌·심층암)</button><span id="cmRoadMsg"></span></div>
       </div>
       <div class="cmsec" id="cmWatch">
-        <h3>모을 몹 알림 <span class="sub">(봇 주변 반경 안에 보이면 게임 채팅과 디스코드 @everyone 으로 한 마리마다 한 번 알려요 · 길들인·이름표 붙은·끈에 묶인 몹은 빼요)</span></h3>
+        <h3>모을 몹 알림</h3>
+      <div class="sub note">봇 주변 반경 안에 보이면 게임 채팅과 디스코드 @everyone 으로 한 마리마다 한 번 알려요. 길들인 몹, 이름표가 붙은 몹, 끈에 묶인 몹은 빼요.</div>
         <div class="row" id="cmWatchList"></div>
         <div class="row"><input id="cmWatchName" placeholder="몹 이름 (예: 샴 고양이, 한대 돼지, 사서 주민, 늑대)" maxlength="40" autocomplete="off">
           <label>반경 <input type="number" id="cmWatchRadius" min="1" max="128" step="1" value="32"> 블록</label><button type="button" class="primary" id="cmWatchAdd">넣기</button></div>
@@ -766,7 +788,8 @@
         <div class="savebar"><span class="sub">넣기·✕·반경을 바꾸면 바로 모든 봇에 저장돼요</span><button type="button" id="cmWatchAgain">이미 알린 몹도 다시 알리기</button><span id="cmWatchMsg"></span></div>
       </div>
       <div class="cmsec">
-        <h3>기본 설정 <span class="sub">(config.json · 봇 탭에서 "이 봇만"으로 따로 정할 수 있어요)</span></h3>
+        <h3>기본 설정</h3>
+      <div class="sub note">config.json 의 값이에요. 봇 탭에서 "이 봇만"으로 따로 정할 수 있어요.</div>
         <div class="kv" id="cmConfig"></div>
         <div class="savebar"><button type="button" class="primary" id="cmSaveConfig">저장</button><span id="cmConfigMsg"></span></div>
       </div>
@@ -841,7 +864,8 @@
         <div class="savebar"><button type="button" class="primary" id="wsSave">설정 저장</button><button type="button" id="wsUndo">되돌리기</button><span id="wsMsg"></span></div>
       </div>
       <div class="cmsec">
-        <h3>월드 파일 올리기 <span class="sub">(게임의 월드 설정 → 월드 내보내기로 만든 .mcworld)</span></h3>
+        <h3>월드 파일 올리기</h3>
+      <div class="sub note">게임의 월드 설정 → 월드 내보내기로 만든 .mcworld 파일이에요.</div>
         <div class="row">
           <label style="flex-wrap:wrap">파일 <input type="file" id="hostFile"></label>
           <label>이름 <input type="text" id="hostName" maxlength="64" placeholder="파일 이름"></label>
@@ -869,7 +893,7 @@
         <span id="blockMsg"></span>
       </form>
       <form class="addplace" id="findForm" autocomplete="off">
-        <input id="fq" placeholder="블록 (예: diamond, 상자)" required style="width:180px">
+        <input id="fq" placeholder="블록 (예: diamond, 상자)" required style="width:208px">
         <input id="fr" type="number" min="4" max="96" step="1" value="32" title="반경(블록)">
         <button type="submit" class="primary">찾기</button>
         <span class="sub">봇 주변 반경(블록), 불러온 땅 안에서만 찾아요</span>
@@ -879,21 +903,22 @@
 
     <section class="card wide">
       <h2>봇 인벤토리 <span class="sub" id="invNote"></span></h2>
-      <div class="group">단축바 (1~9) <span class="sub">· 음식은 여기 있어야 먹을 수 있어요 · 칸을 누르면 그 아이템을 떨어뜨려요</span> <span id="dropMsg"></span></div>
+      <div class="group">단축바 (1~9) <span class="sub">음식은 여기 있어야 먹을 수 있어요. 칸을 누르면 그 아이템을 떨어뜨려요.</span> <span id="dropMsg"></span></div>
       <div class="slots" id="hotbar"></div>
       <div class="group">가방</div>
       <div class="slots" id="backpack"></div>
-      <div class="group">갑옷 <span class="sub">· 더 좋은 방어구를 받으면 알아서 입어요 (설정에서 끌 수 있어요)</span></div>
+      <div class="group">갑옷 <span class="sub">더 좋은 방어구를 받으면 알아서 입어요 (설정에서 끌 수 있어요)</span></div>
       <div class="slots armorSlots" id="armorSlots"></div>
-      <div class="sub" id="gear" style="margin-top:6px"></div>
-      <details style="margin-top:10px">
+      <div class="sub" id="gear" style="margin-top:8px"></div>
+      <details style="margin-top:8px">
         <summary class="sub">최근 인벤토리 기록 (서버가 보낸 인벤토리 정보 · 근처에 떨어진 아이템 · 주운 아이템)</summary>
         <ol class="invlog" id="invLog"></ol>
       </details>
     </section>
 
     <section class="card settings">
-      <h2>설정 <span class="sub">(게임 채팅 !mobs · !range · !weather · !move 로도 바꿀 수 있어요)</span></h2>
+      <h2>설정</h2>
+      <div class="sub note">게임 채팅 !mobs, !range, !weather, !move 로도 바꿀 수 있어요.</div>
       <div class="row" id="commonNote" hidden></div>
       <div class="row">
         <label>몹 인식 범위 <input type="number" id="radius" min="1" max="64" step="1"> 블록</label>
@@ -1617,7 +1642,7 @@ $('roadForm').onsubmit = ev => {
   workCmd(`!road ${['x1', 'y', 'z1', 'x2', 'z2'].map(k => f[k].value).join(' ')}${f.over.checked ? ' over' : ''}`)
 }
 function mineOre (dim) {
-  $('mineOre').replaceChildren(...Object.entries(ORES).map(([k, O]) => { const b = el('button', k === dim ? 'primary' : '', O.ko); b.type = 'button'; b.setAttribute('aria-pressed', String(k === dim)); b.onclick = () => mineOre(k); return b }))
+  $('mineOre').replaceChildren(...Object.entries(ORES).map(([k, O]) => { const b = el('button', k === dim ? 'on' : '', O.ko); b.type = 'button'; b.setAttribute('aria-pressed', String(k === dim)); b.onclick = () => mineOre(k); return b }))
   $('mineForm').replaceChildren(mineForm(() => {
     const [x, z] = [$('mineX').value, $('mineZ').value]
     if (!x !== !z) throw new Error('시작 X와 Z를 둘 다 적거나 둘 다 비워 주세요')
@@ -2253,7 +2278,7 @@ function drawPlans () {
     const ur = el('input'); ur.type = 'number'; ur.min = 4; ur.max = 64; ur.style.width = '4em'; ur.value = p.until?.radius ?? 32; ur.title = '몹 반경 (블록)'
     const setUntil = () => { p.until = um.value.trim() ? { mob: um.value.trim(), radius: Number(ur.value) || 32 } : null; planEdited() }
     um.oninput = setUntil; ur.oninput = setUntil
-    const until = el('span', 'sub'); until.append('보일 때까지 반복:', um, ur, '블록')
+    const until = el('span', 'sub until'); until.append('보일 때까지 반복:', um, ur, '블록')
     const info = el('span', 'sub', [p.every && p.next ? `다음: ${dur(p.next - Date.now())} 뒤` : '', p.last ? `지난번: ${p.last.text}` : ''].filter(Boolean).join(' · '))
     head.append(nm, n, unit, fail, until, info)
     const steps = el('div', 'psteps')
@@ -3273,7 +3298,7 @@ function digForm (B, bots, dim = null, changed = () => {}) {
 }
 // 파기 범위 on: a click on the 2D map picks the start, the next one the end, then the form
 const digHere = () => (MV.dig?.world === MV.world && MV.dig.dim === MV.dim ? MV.dig : null)
-$('digPick').onclick = () => { const on = !MV.dig; MV.dig = on ? { world: MV.world, dim: MV.dim, B: {}, n: 0 } : null; $('digPick').classList.toggle('primary', on); $('digPick').setAttribute('aria-pressed', String(on)); MV.pick = null; $('mapPick').hidden = !on; if (on) digPanel(); requestDraw() }
+$('digPick').onclick = () => { const on = !MV.dig; MV.dig = on ? { world: MV.world, dim: MV.dim, B: {}, n: 0 } : null; $('digPick').classList.toggle('on', on); $('digPick').setAttribute('aria-pressed', String(on)); MV.pick = null; $('mapPick').hidden = !on; if (on) digPanel(); requestDraw() }
 const xyz = (icon, text) => { const s = el('span', 'xyz', text); s.prepend(gameIcon(icon)); return s } // (the head of the box under the map)
 function digPanel () {
   const box = $('mapPick'); const { B, n, dim } = MV.dig
