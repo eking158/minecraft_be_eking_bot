@@ -39,6 +39,7 @@ const KINDS = {
     ko: '다이아몬드', dim: 'overworld', floor: -58, min: -59, max: 14, stairs: true, ore: /^(deepslate_)?diamond_ore$/, item: /^(diamond|(deepslate_)?diamond_ore)$/, words: /^(diamonds?|다이아|다이아몬드)$/i,
     natural: OVERWORLD_NATURAL, alsoBuilt: OVERWORLD_ALSO_BUILT, leave: /^(obsidian|crying_obsidian|bedrock)$/, water: true, // (water is shut out like lava)
     fill: /^(cobblestone|cobbled_deepslate|stone|deepslate|granite|diorite|andesite|tuff)$/, fillLast: /^(dirt|coarse_dirt)$/, fillKo: '돌 블록', keep: 256, junkKo: '남는 돌', // (keep: of the stone it digs, the rest goes when the bag is full)
+    store: true, // (what's gathered goes into the supply chest on every trip, and still counts: hours of it in the bag were one lava death from gone)
     junk: /^(cobblestone|cobbled_deepslate|stone|deepslate|granite|diorite|andesite|tuff|calcite|smooth_basalt|dripstone_block|pointed_dripstone|sulfur|cinnabar|dirt|coarse_dirt|gravel|flint|sand|red_sand|sandstone|red_sandstone|clay|clay_ball|mud|moss_block|moss_carpet|magma|snowball|\w+_sapling|azalea|glow_lichen|wheat_seeds)$/,
     extra: /^(coal|raw_(iron|copper|gold)|redstone|lapis_lazuli|emerald|amethyst_shard)$/ // (into the supply chest)
   }
@@ -54,7 +55,13 @@ module.exports = function install (bot) {
   const nameAt = c => bot.blockInfo(c.x, c.y, c.z)?.name
   const keyOf = c => `${c.x},${c.y},${c.z}`
   const mineHere = () => !!bot.data.mine && bot.data.mine.worldKey === bot.shared.worldKey
-  const mineGot = D => bot.state.inventory.reduce((n, it) => n + (it && kindOf(D).item.test(it.name) ? it.count : 0), 0) // (all that's in the bag, what it started with too)
+  const mineGot = D => bot.state.inventory.reduce((n, it) => n + (it && kindOf(D).item.test(it.name) ? it.count : 0), D.stored || 0) // (all that's in the bag, what it started with too, and what this job put in the chest)
+  const storedKo = D => (D.stored ? ` (${D.stored}개는 보급 상자에)` : '')
+  function noteStored (put) { // put: what a chest job put away, { item: count }
+    const D = bot.data.mine; if (!D?.active || !kindOf(D).store) return
+    for (const [name, n] of Object.entries(put)) if (kindOf(D).item.test(name)) D.stored = (D.stored || 0) + n
+    bot.saveData()
+  }
   const mineChests = () => { const own = bot.jobChests('mine'); return own.length ? own : bot.jobChests('road') }
 
   // ---- what may be broken ----
@@ -351,8 +358,8 @@ module.exports = function install (bot) {
   function finishMine (D, atChest) {
     const st = D.stats; const got = mineGot(D); const done = D.home === 'done'
     const where = atChest ? '보급 상자 앞에 있어요' : `지금 위치: ${bot.fmt(bot.toFeet(bot.state.me.pos))}`
-    if (!done) bot.roadSay(`도구가 거의 닳아서 멈췄어요 (${got}/${D.want}개). ${where}. 새 도구를 주고 ${bot.PREFIX}mine 으로 이어서 해요`)
-    else bot.say(`${kindOf(D).ko} ${got}개를 다 모았어요! ${Math.round((Date.now() - D.startedAt) / 60000)}분 동안 ${D.lane}줄, ${st.slices || 0}칸을 팠어요${st.lava ? `, 용암 ${st.lava}번 막음` : ''}${st.water ? `, 물 ${st.water}번 막음` : ''}${st.deaths ? `, ${st.deaths}번 죽음` : ''}. ${where}`)
+    if (!done) bot.roadSay(`도구가 거의 닳아서 멈췄어요 (${got}/${D.want}개${storedKo(D)}). ${where}. 새 도구를 주고 ${bot.PREFIX}mine 으로 이어서 해요`)
+    else bot.say(`${kindOf(D).ko} ${got}개를 다 모았어요${storedKo(D)}! ${Math.round((Date.now() - D.startedAt) / 60000)}분 동안 ${D.lane}줄, ${st.slices || 0}칸을 팠어요${st.lava ? `, 용암 ${st.lava}번 막음` : ''}${st.water ? `, 물 ${st.water}번 막음` : ''}${st.deaths ? `, ${st.deaths}번 죽음` : ''}. ${where}`)
     bot.stopRoad(true)
     D.home = null; if (done) { D.finishedAt = Date.now() }
     bot.saveData()
@@ -397,7 +404,7 @@ module.exports = function install (bot) {
     reply(`${K.ko} ${want}개를 모을게요: ${at}${K.stairs ? `높이 ${y}까지 계단(폭 2칸, 높이 3칸)을 만든 뒤 ` : ''}${DIR_KO[to]}으로 ${laneLen}칸씩, 줄이 끝나면 ${right ? '오른쪽' : '왼쪽'}(${DIR_KO[(la === 'x' ? 'z' : 'x') + ls]})으로 옮겨 가며 5×5 굴을 파요`)
     if (!mineChests().length) reply(`보급 상자가 아직 없어요: ${bot.PREFIX}mine chest <상자 이름> [이름...] (${K.stairs ? '' : '조약돌·'}곡괭이·음식·무기·방어구를 꺼내 와요)`)
   }
-  const mineProgress = D => `${kindOf(D).ko} ${mineGot(D)}/${D.want}개, ${D.approach ? '시작할 곳으로 가는 중' : D.slope ? `계단 ${D.done}/${D.len}칸` : `${D.lane}번째 줄 ${D.link ? '끝을 옆 줄과 잇는 중' : D.turn ? '끝에서 옆으로 옮기는 중' : `${D.done}/${D.len}칸`}`}`
+  const mineProgress = D => `${kindOf(D).ko} ${mineGot(D)}/${D.want}개${storedKo(D)}, ${D.approach ? '시작할 곳으로 가는 중' : D.slope ? `계단 ${D.done}/${D.len}칸` : `${D.lane}번째 줄 ${D.link ? '끝을 옆 줄과 잇는 중' : D.turn ? '끝에서 옆으로 옮기는 중' : `${D.done}/${D.len}칸`}`}`
   function mineStatus () {
     const D = bot.data.mine
     if (!D || !mineHere()) return '광물 모으기 작업이 없어요'
@@ -431,5 +438,5 @@ module.exports = function install (bot) {
   }
   if (process.env.BOT_TEST) global.__botMine = { nextLeg, isBuilt, mayMine }
 
-  return { aboveMine, floorAt, goHome, inTunnels, isGround, kindOf, leaveMine, mayMine, mineApproach, mineChests, mineCommand, mineEntry, mineGot, mineHere, mineHoming, mineNext, mineProgress, mineReturn, mineStatus, nextLeg, noteMinePlaced, onOurWay, shapeOf }
+  return { aboveMine, floorAt, goHome, inTunnels, isGround, kindOf, leaveMine, mayMine, mineApproach, mineChests, mineCommand, mineEntry, mineGot, mineHere, mineHoming, mineNext, mineProgress, mineReturn, mineStatus, nextLeg, noteMinePlaced, noteStored, onOurWay, shapeOf }
 }
