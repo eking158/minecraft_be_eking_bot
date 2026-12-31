@@ -447,7 +447,7 @@ module.exports = function install (bot) {
     let base = null; if (!st) { base = chopBase(D, c); while (base && cutOff(base)) base = chopBase(D, c) }
     const to = st || base
     if (st && keyOf(st) === keyOf(f)) { R.badStand.add(keyOf(st)); return }
-    if (!to || tries(R, 'stand', c) > 6) return pass(R, c, '손이 닿는 자리가 없어요')
+    if (!to || tries(R, 'stand', c) > 6) return digOut(R, c) || pass(R, c, '손이 닿는 자리가 없어요')
     bot.roadBusy(R, 'travel')
     bot.walkOnto(to, r => {
       if (bot.state.road !== R) return
@@ -577,9 +577,8 @@ module.exports = function install (bot) {
   }
   // the way to where we get at c, digging as little as can be: [cells], stairs and all, or null. Through what's open and what
   // mayDig allows (the box first; R.inOnly off: the ground outside too)
-  function wayInside (c) {
+  function wayInside (c, there = n => Math.abs(n.x - c.x) + Math.abs(n.z - c.z) === 1 && (n.y === c.y || n.y === c.y - 1)) {
     const dug = n => { const i = infoAt(n); return !i ? Infinity : i.air ? 0 : mayDig(n) ? 1 : Infinity }; const up = (n, k) => ({ ...n, y: n.y + k })
-    const there = n => Math.abs(n.x - c.x) + Math.abs(n.z - c.z) === 1 && (n.y === c.y || n.y === c.y - 1)
     const from = bot.feetCell(); const seen = new Map(); const queue = [[{ c: from, back: null }]]; let looked = 0
     for (let cost = 0; cost < queue.length && looked < 5000; cost++) {
       for (const N of queue[cost] || []) {
@@ -596,6 +595,24 @@ module.exports = function install (bot) {
     }
     return null
   }
+  // !chop: no way on foot from where we are (a ledge, a hole): the shortest way we can dig to open ground. true: we're on it
+  // shortcut: a closed-off area over 1500 cells wide counts as open ground; raise it if we get stuck on a bigger one
+  function digOut (R, c) {
+    if (R.outAt && Date.now() - R.outAt < 60000) return false // (it didn't help)
+    if (!bot.trappedHere()) return false
+    const shut = new Set()
+    const way = wayInside(c, n => {
+      if (shut.has(keyOf(n)) || !bot.standable(n)) return false
+      const A = bot.state.pf.reach({ x: n.x + 0.5, y: n.y, z: n.z + 0.5 }, 1500); if (A?.capped) return true
+      for (const a of A?.nodes || [n]) shut.add(keyOf(a))
+      return false
+    })
+    if (!way?.length) return false
+    R.outAt = Date.now(); bot.log('info', `[벌목] 걸어서 나갈 길이 없어서 땅을 파고 나가요: (${keyOf(bot.feetCell())}) → (${keyOf(way.at(-1))})`)
+    const done = () => { if (bot.state.road !== R) return; R.badStand = new Set(); R.fails = 0; R.areaTries?.clear(); bot.roadFree(R) }
+    const walk = i => (i >= way.length ? done() : bot.digWalkTo(way[i], r => (r === 'ok' ? walk(i + 1) : done()), { noWalk: true }))
+    bot.roadBusy(R, 'travel'); walk(0); return true
+  }
   // nowhere known to stand near it: on foot when it's far, else our own way in
   function goNear (R, c) {
     const me = bot.state.me.pos; const far = bot.dist2d(me, { x: c.x + 0.5, z: c.z + 0.5 })
@@ -605,6 +622,7 @@ module.exports = function install (bot) {
       if (bot.state.road !== R) return
       bot.roadFree(R); R.badStand = new Set()
       if (ok) { R.fails = 0; if (tries(R, 'near', c) >= 4) giveUp(R, c, '손이 닿는 자리가 없어요'); return }
+      if (D0.chop && digOut(R, c)) return
       if ((R.fails = (R.fails || 0) + 1) < 3) return
       if (far <= 24 || D0.chop) return giveUp(R, c, why) // (one tree out of reach: on to the others)
       bot.roadSay(`${D0.block || D0.chop ? '작업할' : '팔'} 곳 (${c.x}, ${c.y}, ${c.z})까지 갈 길이 없어서 멈췄어요. 그 근처로 데려다 주고 ${bot.PREFIX}${AREA.cmd} 로 이어서 해요`); bot.stopRoad(true)
