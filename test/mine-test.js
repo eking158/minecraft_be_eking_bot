@@ -157,8 +157,12 @@ async function gathers () {
     let r = await ask('!mine 잔해 3', ['사용법']); check('!mine with a number missing: how to use it', r.includes('사용법'), r)
     r = await ask('!mine 잔해 3 8 윗쪽', ['사용법', '모을게요']); check('… a word it does not know: the same', r.includes('사용법'), r)
     r = await ask('!mine chest 보급', ['보급 상자:', '없는 상자']); check('!mine chest: the supply chest', r.includes('보급(지옥)'), r)
+    inv[20] = item('ancient_debris', 3); send(); await m.wait(100); r = await ask('!mine 잔해 3 8 동 0 64 0', ['이미', '모을게요']); inv[20] = EMPTY; send(); await m.wait(100)
+    check('!mine with that many in the bag already: says so, does not start', r.includes('이미') && !saved().mine, r)
     r = await ask('!mine 고대의 잔해 3 8 동 0 64 0', ['모을게요', '사용법'])
     check('!mine: east, to the left (north) by default', r.includes('동쪽으로 8칸') && r.includes('왼쪽(북쪽)'), r)
+    inv[20] = item('ancient_debris', 2); send(); await m.wait(100); r = await ask('!mine status', ['잔해']); inv[20] = EMPTY; send()
+    check('… counted: all that is in the bag', r.includes('2/3개'), r)
     const D = saved().mine
     check('… first lane x 1..8, the next one 7 north', D.axis === 'x' && D.dir === 1 && D.sx === 1 && D.len === 8 && D.ls === -1, JSON.stringify(D))
   }
@@ -311,12 +315,12 @@ async function diamonds () {
   await ask('!chest add 보급 -3 16 2', ['정했어요', '없어요']); await ask('!mine chest 보급', ['보급 상자:'])
   let r = await ask('!mine 다이아 4 8 동 높이 40', ['사이에서', '모을게요', '사용법']); check('!mine diamonds, tunnels too high: refused', r.includes('-59~14'), r)
   r = await ask('!mine 다이아 4 8 동 높이', ['사용법', '모을게요']); check('… a height without its number: how to use it', r.includes('사용법'), r)
-  r = await ask('!mine 다이아몬드 4 8 동 0 0 높이 9', ['모을게요', '사용법'])
-  check('!mine diamonds: stairs to that height, then lanes', r.includes('다이아몬드 4개') && r.includes('높이 9까지 계단') && r.includes('왼쪽(북쪽)'), r)
+  r = await ask('!mine 다이아몬드 6 8 동 0 0 높이 9', ['모을게요', '사용법'])
+  check('!mine diamonds: stairs to that height, then lanes', r.includes('다이아몬드 6개') && r.includes('높이 9까지 계단') && r.includes('왼쪽(북쪽)'), r)
   // zombies down in the cave the stairs bridge (live: it stood there 'fighting' them for minutes)
   for (let i = 0; i < 3; i++) m.client.emit('add_entity', { runtime_id: 980n + BigInt(i), unique_id: -980n - BigInt(i), entity_type: 'minecraft:zombie', position: { x: 4.5 + i * 0.5, y: 7, z: 1.9 }, metadata: [] })
   const end = await m.waitFor(() => m.chats().find(c => c.includes('분 동안')), 170000)
-  check('4 diamonds gathered and reported (the 2 it had not counted)', !!end && end.includes('다이아몬드 4개') && count(inv, 'diamond') === 6, end || m.logs.filter(l => /모으기|brain|dig|move/.test(l)).slice(-25).join('\n'))
+  check('4 diamonds gathered and reported (6 with the 2 it had)', !!end && end.includes('다이아몬드 6개') && count(inv, 'diamond') === 6, end || m.logs.filter(l => /모으기|brain|dig|move/.test(l)).slice(-25).join('\n'))
   check('… back at the supply chest', !!end && end.includes('보급 상자 앞'), JSON.stringify(m.botState().me.pos))
   const solid = (x, y, z) => !['air', undefined].includes(nameAt(x, y, z))
   const steps = [...Array(7).keys()].map(i => ({ x: i + 1, y: 15 - i }))
@@ -329,19 +333,19 @@ async function diamonds () {
   const last = saved().mine; check('… the second lane at the same height, 7 north', last.lane === 2 && last.y === 9 && last.laneLat === -7, JSON.stringify([last.lane, last.y, last.laneLat]))
 
   { // a new job from the same start: its own cobblestone in the stairs isn't someone's (live)
-    await to(0, 0); const l0 = m.logs.length; await ask('!mine 다이아 4 8 동 높이 9', ['모을게요', '사용법'])
+    await to(0, 0); const l0 = m.logs.length; await ask('!mine 다이아 9 8 동 높이 9', ['모을게요', '사용법'])
     const l = await m.waitFor(() => m.logs.slice(l0).find(l => l.includes('계단')), 15000); check('a second job down the same stairs: not stopped by its own cobblestone', !!l && l.includes('만들게요'), l || m.logs.slice(-6).join('\n'))
     await ask('!mine cancel', ['지웠어요']); await m.wait(300)
   }
   { // told to start while it's still coming up a step, next to the start: from the ground, not from inside it (live: it stood there trying to get in)
     m.client.emit('move_player', { runtime_id: 1n, position: { x: -0.4, y: 15.7 + 1.62, z: 0.5 }, mode: 'teleport' }); await m.wait(300)
-    const l0 = m.logs.length; await ask('!mine 다이아 4 8 동 0 0 높이 9', ['모을게요', '사용법'])
+    const l0 = m.logs.length; await ask('!mine 다이아 9 8 동 0 0 높이 9', ['모을게요', '사용법'])
     const l = await m.waitFor(() => m.logs.slice(l0).find(l => l.includes('계단')), 15000); check('started halfway up a step: the stairs begin on the ground asked for', !!l && l.includes('(0, 16, 0)에서 높이 9까지 계단 7칸'), l || m.logs.slice(-6).join('\n'))
     await ask('!mine cancel', ['지웠어요']); await m.wait(300)
   }
   // planks in the way of the stairs, or the sea: it says so before a block is dug, and which ways are free
   await to(-4, 0); const n0 = at.length; const l0 = m.logs.length
-  r = await ask('!mine 다이아 4 8 서 높이 9', ['모을게요', '사용법']); check('!mine diamonds from where it stands', r.includes('(-4, 16, 0)'), r)
+  r = await ask('!mine 다이아 9 8 서 높이 9', ['모을게요', '사용법']); check('!mine diamonds from where it stands', r.includes('(-4, 16, 0)'), r)
   const stop = await m.waitFor(() => m.logs.slice(l0).find(l => l.includes('계단을 못 만들어요')), 15000)
   check('planks in the way of the stairs: refused, with the ways that are free', !!stop && stop.includes('판자') && /비어 있으니/.test(stop), stop || m.logs.slice(-12).join('\n'))
   await m.wait(500)
@@ -353,9 +357,9 @@ async function diamonds () {
   check('… nothing left running', !m.botState().road && !saved().mine.active)
   // a lava lake where the first lane would start: as good as in the way of the stairs (it would end the job at their foot)
   for (let x = -14; x <= -10; x++) for (let z = 8; z <= 12; z++) for (let y = 9; y <= 13; y++) m.put(x, y, z, 'lava')
-  await ask('!mine cancel', ['지웠어요']); await to(-12, 0); const l2 = m.logs.length; await ask('!mine 다이아 4 8 남 높이 9', ['모을게요', '사용법'])
+  await ask('!mine cancel', ['지웠어요']); await to(-12, 0); const l2 = m.logs.length; await ask('!mine 다이아 9 8 남 높이 9', ['모을게요', '사용법'])
   const lake = await m.waitFor(() => m.logs.slice(l2).find(l => l.includes('계단')), 15000)
   check('… and onto a lava lake at their foot', !!lake && lake.includes('못 만들어요') && lake.includes('넓은 용암'), lake || m.logs.slice(-8).join('\n'))
-  await ask('!mine cancel', ['지웠어요']); r = await ask('!mine 다이아 4 8 동', ['모을게요', '사용법']); check('no height told: -58', r.includes('높이 -58까지'), r)
+  await ask('!mine cancel', ['지웠어요']); r = await ask('!mine 다이아 9 8 동', ['모을게요', '사용법']); check('no height told: -58', r.includes('높이 -58까지'), r)
   await ask('!mine cancel', ['지웠어요'])
 }
