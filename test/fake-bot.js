@@ -20,6 +20,7 @@ const server = http.createServer((req, res) => {
     if (req.url === '/api/items') return json(200, { items: [{ id: 'dirt', ko: '흙', en: 'Dirt', held: ALIAS === '봇2', icon: true }], groups: [] })
     if (req.url === '/api/echo') return json(200, { method: req.method, body })
     // the map tab's place edits come through here (as from the bot's own page); staying: '!unstay' first
+    if (req.url === '/api/fields' && req.method === 'POST') return json(200, { ok: true, message: `field by ${ALIAS}` })
     if (req.url === '/api/places' && req.method === 'POST') {
       const b = JSON.parse(body || '{}'); received.push({ t: 'placesApi', ...b })
       if (b.action === 'save') { places = { ...places, [b.name]: { x: Number(b.pos.x), y: Number(b.pos.y), z: Number(b.pos.z) } }; send({ t: 'placesSet', worldKey, places }); return json(200, { ok: true, message: `'${b.name}' 저장했어요` }) }
@@ -54,6 +55,7 @@ process.on('message', msg => {
   }
   if (cmd === '!away3d') away = rest[0] !== 'off' // (left the world, as far as the 3D view goes)
   if (cmd === '!addchest') { const c = { x: Number(rest[1]), y: 64, z: 0, put: [], take: {}, ...(rest[2] ? { jobs: { [rest[2]]: 1, junk: 1 } } : {}) }; send({ t: 'chestsSet', worldKey, chests: { [rest[0]]: c }, set: { [rest[0]]: c }, del: [] }) } // (its own list: only this one)
+  if (cmd === '!addfield') { const f = { x1: Number(rest[1]), y1: 64, z1: 0, x2: 9, y2: 64, z2: 9, dim: rest[2], junk: 1 }; send({ t: 'fieldsSet', worldKey, fields: { [rest[0]]: f }, set: { [rest[0]]: f }, del: [] }) }
   if (cmd === '!delchest') send({ t: 'chestsSet', worldKey, chests: {}, set: {}, del: [rest[0]] })
   if (cmd === '!crash') process.exit(3)
 })

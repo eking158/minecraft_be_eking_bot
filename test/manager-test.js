@@ -143,6 +143,8 @@ const term = line => { const out = []; M.terminalLine(line, x => out.push(x)); r
     check('map tab: move bot1 there → it stopped staying first, then went', rr.status === 200 && /자리 지키기를 껐어요/.test(moved.message) && /출발/.test(moved.message), moved.message)
     const order = (await received('bot1', 'consoleApi')).map(x => x.line)
     check('… (!unstay sent to bot1 before the move)', order.includes('!unstay'))
+    rr = await req('/map/api/fields', { body: { world: meta.current, bot: '봇2', action: 'save', name: '밭', a: { x: 1, y: 64, z: 1 }, b: { x: 5, y: 64, z: 5 } } })
+    const fr = await rr.json(); check('map tab: save a farm field → sent to the chosen bot (봇2)', rr.status === 200 && /field by 봇2/.test(fr.message), JSON.stringify(fr))
     // a click on the map → "move here": !goto x z (x y z with a height), the bot's dimension only
     rr = await req('/map/api/goto', { body: { world: meta.current, bot: '봇2', dim: 'overworld', x: 12.7, z: -30.2 } })
     const went = await rr.json()
@@ -310,6 +312,11 @@ const term = line => { const out = []; M.terminalLine(line, x => out.push(x)); r
   check('chests: added by two bots at once → both kept', await waitFor(() => both(M.mgr.chests['host|w1'])), JSON.stringify(M.mgr.chests['host|w1']))
   check('… and both bots have both', await waitFor(async () => both((await received('bot1', 'chests')).at(-1)?.chests) && both((await received('봇2', 'chests')).at(-1)?.chests)))
   fromDiscord('!봇2 delchest 철'); check('… one taken out: only that one', await waitFor(() => !M.mgr.chests['host|w1'].철 && M.mgr.chests['host|w1'].금))
+
+  // farm fields: the same
+  fromDiscord('!봇2 addfield 윗밭 1 nether'); fromDiscord('!bot1 addfield 앞밭 2 moon')
+  const bothF = L => JSON.stringify(L?.윗밭) === '{"x1":1,"y1":64,"z1":0,"x2":9,"y2":64,"z2":9,"dim":"nether"}' && JSON.stringify(L?.앞밭) === '{"x1":2,"y1":64,"z1":0,"x2":9,"y2":64,"z2":9}'
+  check('farm fields: added by two bots → both bots have both, anything unknown dropped', await waitFor(async () => bothF((await received('bot1', 'fields')).at(-1)?.fields) && bothF((await received('봇2', 'fields')).at(-1)?.fields)), JSON.stringify(M.mgr.fields))
 
   fromDiscord('!bot1 addchest 은 3 wither')
   check("chests: a job's supply chest reaches the other bot too, anything unknown dropped", await waitFor(async () => JSON.stringify((await received('봇2', 'chests')).at(-1)?.chests?.은?.jobs) === '{"wither":1}'), JSON.stringify(M.mgr.chests['host|w1'].은))

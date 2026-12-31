@@ -95,7 +95,7 @@
   .addplace input { padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; }
   .addplace input:not([type=file]):not([type=radio]) { width: 80px; } .addplace input[type=file] { flex: 1 1 100%; width: 100%; min-width: 0; }
   .addplace label { display: inline-flex; align-items: center; gap: 4px; }
-  .addplace #addName, .addplace #ptName, .addplace #chestName { width: 160px; }
+  .addplace #addName, .addplace #ptName, .addplace #chestName, .addplace #fieldName { width: 160px; }
   #placeMsg, #portalMsg { font-size: 13px; }
   .slots { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 4px; margin: 4px 0 8px; }
   .slot { border: 1px solid var(--line); border-radius: 6px; min-height: 48px; padding: 4px 4px; font-size: 12px; line-height: 1.25;
@@ -270,6 +270,7 @@
   .chestTile .cn { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chestTile .cc { font-size: 12px; color: #4f4f4f; font-variant-numeric: tabular-nums; white-space: nowrap; }
   #jobTabs { margin: 0 0 8px; }
+  .addplace .xyz3 { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; } .addplace .xyz3 > span, #fdForm .cdrow > :first-child { width: 4em; }
   #workTabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); margin: 0 0 12px; }
   #workTabs button { padding: 8px 2px; } #workTabs .tabIco { display: block; margin: 0 auto 4px; }
   #workTabs button.run::after { content: '하는 중'; display: block; font-size: 12px; color: #e0ffd4; }
@@ -332,8 +333,8 @@
   @media (max-width: 560px) { .kv { grid-template-columns: 1fr; } .kv .ownrow { justify-content: flex-start; } }
 
   /* the map tab: nothing but the map, as big as the window allows (square) */
-  body.maponly .grid > section:not(#mapCard):not(#placesCard):not(#portalsCard):not(#chestsCard):not(#jobChestCard):not(#commonCard), body.maponly #botTools, body.maponly #stay { display: none !important; }
-  body.managed:not(.maponly) #listTabs, body.managed:not(.maponly) #placesCard, body.managed:not(.maponly) #portalsCard, body.managed:not(.maponly) #chestsCard { display: none !important; } /* (under the manager: on the map tab, per world) */
+  body.maponly .grid > section:not(#mapCard):not(#placesCard):not(#portalsCard):not(#chestsCard):not(#fieldsCard):not(#jobChestCard):not(#commonCard), body.maponly #botTools, body.maponly #stay { display: none !important; }
+  body.managed:not(.maponly) #listTabs, body.managed:not(.maponly) #placesCard, body.managed:not(.maponly) #portalsCard, body.managed:not(.maponly) #chestsCard, body.managed:not(.maponly) #fieldsCard { display: none !important; } /* (under the manager: on the map tab, per world) */
   body.maponly main { max-width: none; }
   #wsFields { border: 0; margin: 0; padding: 0; min-width: 0; } #wsMax { width: 70px; }
   #hostFile { max-width: 100%; box-sizing: border-box; } #hostCard label { min-width: 0; max-width: 100%; }
@@ -495,6 +496,18 @@
         <details class="help sub"><summary>벌목 자세히</summary><p>높은 원목은 캔 원목을 발밑에 쌓아 올라가서 캐고, 내려오면서 쌓은 원목도 다시 거둬요.</p><p>나뭇잎은 올라가는 길을 막는 것만 부숴요.</p><p>집이나 울타리에 쓴 원목도 범위 안에 있으면 캐요. 껍질 벗긴 원목도 캐요.</p><p>도끼가 닳으면 보급 상자에 넣고 새것을 꺼내요. 도끼가 없으면 캐지 않고 기다려요.</p></details>
         <div id="chopChests"></div>
       </div>
+      <div class="workPane" data-work="farm" hidden>
+        <div id="farmState">–</div>
+        <div class="workBtns"><button type="button" id="farmGo" title="멈춘 농사를 이어서 해요 (!farm)">이어서 하기</button><button type="button" id="farmStop" title="!farm stop">멈추기</button></div>
+        <form id="farmForm" class="picksave" autocomplete="off">
+          <label class="sub">농경지 <select name="field" required></select></label>
+          <label class="sub">작물 <select name="crop"><option value="밀">밀</option><option value="당근">당근</option><option value="감자">감자</option><option value="비트">비트</option></select></label>
+          <label class="sub">보관 상자 <select name="chest" required></select></label>
+          <button type="submit" class="primary" title="!farm &lt;농경지&gt; &lt;작물&gt; &lt;상자&gt;">농사 시작</button>
+        </form>
+        <div class="sub">다 자란 칸부터 바로 수확하고 다시 심어요. 다시 심고 남은 것은 보관 상자에 넣고, 심을 것이 모자라면 그 상자에서 꺼내요.</div>
+        <details class="help sub"><summary>농사 자세히</summary><p>농경지는 장소·상자 목록의 농경지 탭에서 저장해요.</p><p>빈 경작지에는 고른 작물을 심어요. 다른 작물이 있으면 다 자란 뒤에 수확하고 고른 작물로 바꿔요. 흙으로 된 칸은 갈지 않고 몇 칸인지 알려만 줘요.</p><p>보관 상자에도 심을 것이 없으면 한 번 알리고 있는 만큼 계속해요. 5분마다 상자를 다시 봐요.</p><p>상자가 꽉 차면 알리고 가방이 찰 때까지 계속해요.</p><p>작물은 봇이 가까이 있어야 자라서, 봇은 할 일이 없어도 밭 옆에서 기다려요. 다른 일을 시키면 농사를 멈춰요. 죽거나 다시 접속하면 돌아와서 이어서 해요.</p></details>
+      </div>
       <div class="workPane" data-work="trade" hidden>
         <div id="tradeState">–</div>
         <div class="workBtns"><button type="button" id="tradeGo" title="아래 거래를 모두 하러 가요 (!trade now)">모든 거래 하러 가기</button><button type="button" id="tradeStop" title="!stop">멈추기</button><button type="button" id="tradeAuto" title="정한 게임 시간마다 스스로 거래하러 가요 (!trade on / off)">자동 거래 켜기</button></div>
@@ -540,7 +553,7 @@
         <select id="mapFollowBot" class="maponlyshow" title="봇: 지도가 이 봇을 따라가고, 장소·지옥문·상자의 저장·이동·지나가기도 이 봇이 해요"></select>
         <label class="only2d" title="봇 주변의 몹·플레이어·아이템·경로를 2초마다 새로 받아요"><input type="checkbox" id="mapOn" checked> 실시간</label>
         <label class="only2d" title="봇 주변 몇 블록까지 볼지 (지도에 점선 네모로 표시). 서버가 봇에게 약 160블록(10청크)까지 알려 줘요. 봇 페이지의 최신 블록은 64블록까지">반경 <select id="mapRadius"><option>16</option><option>32</option><option>48</option><option selected>64</option><option>96</option><option>128</option><option>160</option></select> 블록</label>
-        <button type="button" id="digPick" class="only2d" aria-pressed="false" title="지도에서 시작점과 끝점을 눌러 그 사이를 파거나 채우거나 블록을 바꾸거나 나무를 캐게 해요 (!dig, !fill, !replace, !chop)">작업 범위</button>
+        <button type="button" id="digPick" class="only2d" aria-pressed="false" title="지도에서 시작점과 끝점을 눌러 그 사이를 파거나 채우거나 블록을 바꾸거나 나무를 캐게 해요 (!dig, !fill, !replace, !chop). 농경지로 저장할 수도 있어요 (!field)">작업 범위</button>
         <button type="button" id="mobTotalBtn" class="only2d" title="봇마다 주변(고른 반경) 몹 수와 종류별 마릿수">현재 몹 토탈</button>
         <span id="mapInfo" class="only2d"></span>
       </div>
@@ -574,6 +587,7 @@
         <span><i style="background:#16a34a;border-radius:0"></i>지킬 자리</span>
         <span><i style="background:#a0522d;border-radius:0;outline:1px solid #fff"></i>상자</span>
         <span><i style="background:#a855f7;border-radius:0"></i>장소</span>
+        <span><i style="background:transparent;border:2px solid #65a30d;border-radius:0;box-sizing:border-box"></i>농경지</span>
         <span><i style="background:transparent;border:2px dashed #fff;border-radius:0;box-sizing:border-box"></i>봇이 보는 범위 (반경)</span>
         <span><i style="background:transparent;border:2px solid #ffe27a;border-radius:0;box-sizing:border-box"></i>클릭한 곳</span>
         <span class="maponlyhide"><i style="background:rgba(34,197,94,.6);border-radius:0"></i>지옥 도로 (초록 다 깔림, 노랑 파기만, 회색 남음)</span>
@@ -657,7 +671,7 @@
       <div class="sub" id="mobCount" style="margin-top:8px"></div>
     </section>
 
-    <div class="cdtabs wide listTabs" id="listTabs"><button type="button" data-card="placesCard"><img class="tabIco" src="mc/item/filled_map.png" alt="">장소</button><button type="button" data-card="portalsCard"><img class="tabIco" src="mc/item/obsidian.png" alt="">지옥문</button><button type="button" data-card="chestsCard"><img class="tabIco" src="mc/item/chest.png" alt="">상자</button></div>
+    <div class="cdtabs wide listTabs" id="listTabs"><button type="button" data-card="placesCard"><img class="tabIco" src="mc/item/filled_map.png" alt="">장소</button><button type="button" data-card="portalsCard"><img class="tabIco" src="mc/item/obsidian.png" alt="">지옥문</button><button type="button" data-card="chestsCard"><img class="tabIco" src="mc/item/chest.png" alt="">상자</button><button type="button" data-card="fieldsCard"><img class="tabIco" src="mc/item/wheat_seeds.png" alt="">농경지</button></div>
     <section class="card wide" id="placesCard">
       <h2>저장된 장소</h2>
       <div class="sub note">차원마다 따로 저장해요. 게임에서 "!save 이름"이라고 하면 말한 사람 위치를 저장해요.</div>
@@ -707,6 +721,32 @@
         <button type="button" id="ptNear">봇 옆 지옥문으로 추가</button>
         <span id="portalMsg"></span>
       </form>
+    </section>
+
+    <section class="card wide" id="fieldsCard">
+      <h2>농경지</h2>
+      <div class="sub note">시작점과 끝점을 두 모서리로 하는 직사각형이에요. 월드마다 따로 저장하고, 같은 월드의 봇끼리 같이 써요. 게임에서 !field 로도 관리해요.</div>
+      <div class="cdtabs dimTabs" data-for="fieldList"></div>
+      <div id="fieldList" class="chestGrid"></div>
+      <form class="addplace" id="fieldForm" autocomplete="off">
+        <input id="fieldName" placeholder="농경지 이름" maxlength="30" required>
+        <div class="xyz3"><span class="sub">시작점</span><input name="x1" type="number" step="1" placeholder="x" aria-label="시작점 x" required><input name="y1" type="number" step="1" placeholder="y" aria-label="시작점 y" required><input name="z1" type="number" step="1" placeholder="z" aria-label="시작점 z" required><button type="button" id="fieldA" title="봇이 서 있는 칸을 시작점으로 적어요">봇 위치</button></div>
+        <div class="xyz3"><span class="sub">끝점</span><input name="x2" type="number" step="1" placeholder="x" aria-label="끝점 x" required><input name="y2" type="number" step="1" placeholder="y" aria-label="끝점 y" required><input name="z2" type="number" step="1" placeholder="z" aria-label="끝점 z" required><button type="button" id="fieldB" title="봇이 서 있는 칸을 끝점으로 적어요">봇 위치</button></div>
+        <select id="fieldDim" title="농경지가 있는 차원"><option value="">봇이 있는 차원</option><option value="overworld">지상</option><option value="nether">지옥</option><option value="end">엔드</option></select>
+        <button type="submit" class="primary">농경지 추가</button>
+        <span id="fieldMsg"></span>
+      </form>
+      <div class="sub" style="margin-top:8px">2D 지도의 작업 범위에서 두 점을 눌러 저장할 수도 있어요. 높이는 경작지 칸이나 그 위 작물 칸으로 적어요. 가로와 세로는 64칸까지 돼요.</div>
+      <dialog id="fieldDlg" class="mcdlg" aria-labelledby="fdTitle">
+        <div class="dlghead"><img class="placeIco" src="mc/item/wheat_seeds.png" alt=""><div><b id="fdTitle"></b><div class="sub" id="fdSize"></div></div><button type="button" id="fdClose" title="닫기">✕</button></div>
+        <form id="fdForm" autocomplete="off">
+          <div class="cdrow"><label for="fdName">이름</label><input id="fdName" class="nm" maxlength="30" required></div>
+          <div class="cdrow"><span>시작점</span><input name="x1" class="xyz" type="number" step="1" placeholder="x" aria-label="시작점 x" required><input name="y1" class="xyz" type="number" step="1" placeholder="y" aria-label="시작점 y" required><input name="z1" class="xyz" type="number" step="1" placeholder="z" aria-label="시작점 z" required></div>
+          <div class="cdrow"><span>끝점</span><input name="x2" class="xyz" type="number" step="1" placeholder="x" aria-label="끝점 x" required><input name="y2" class="xyz" type="number" step="1" placeholder="y" aria-label="끝점 y" required><input name="z2" class="xyz" type="number" step="1" placeholder="z" aria-label="끝점 z" required></div>
+          <div class="cdrow"><label for="fdDim">차원</label><select id="fdDim"><option value="overworld">지상</option><option value="nether">지옥</option><option value="end">엔드</option></select></div>
+          <div class="cdact"><button type="submit" class="primary">저장</button><button type="button" class="danger" id="fdDel">삭제</button><span class="sp"></span><span id="fdMsg"></span></div>
+        </form>
+      </dialog>
     </section>
 
     <section class="card wide" id="chestsCard">
@@ -1069,7 +1109,7 @@ async function refresh () {
   list($('mobs'), (b?.alertMobs || []).sort((x, y) => x.distance - y.distance).map(m => [m.type, `${m.distance}m`, m.distance < 12 ? 'alert' : '']), '없어요')
   $('mobCount').textContent = b ? `보이는 엔티티 ${b.mobCount}개` : ''
   renderPlaces(d)
-  renderChests(d)
+  renderChests(d); renderFields(d)
   renderPlans(d)
   $('stay').textContent = d.stay ? `자리 지키는 중: ${fmt(d.stay)}` : ''
   $('stayState').textContent = d.stay ? `지키는 자리: ${fmt(d.stay)}` : '지키는 자리 없음'
@@ -1243,17 +1283,17 @@ async function placeApi (body, msg = $('placeMsg')) {
     return true
   } catch (err) { msg.className = 'err'; msg.textContent = err.message; return false }
 }
-// 장소 / 지옥문 / 상자 tabs: one of the three cards at a time (asked for 2026-12-22: they came one under another);
+// 장소 / 지옥문 / 상자 / 농경지 tabs: one of the cards at a time (asked for 2026-12-22: they came one under another);
 // the choice is kept in this browser
 function showListCard (id) {
   for (const b of $('listTabs').querySelectorAll('button')) { b.className = b.dataset.card === id ? 'on' : ''; $(b.dataset.card).classList.toggle('listOff', b.dataset.card !== id) }
   try { localStorage.setItem('listCard', id) } catch {}
 }
 for (const b of $('listTabs').querySelectorAll('button')) b.onclick = () => showListCard(b.dataset.card)
-{ let id = 'placesCard'; try { id = localStorage.getItem('listCard') || id } catch {} showListCard(['placesCard', 'portalsCard', 'chestsCard'].includes(id) ? id : 'placesCard') }
-// 지상 / 지옥 tabs over the places, portals and chests lists: a list shows one dimension (엔드 only when something is
+{ let id = 'placesCard'; try { id = localStorage.getItem('listCard') || id } catch {} showListCard(['placesCard', 'portalsCard', 'chestsCard', 'fieldsCard'].includes(id) ? id : 'placesCard') }
+// 지상 / 지옥 tabs over the places, portals, chests and fields lists: a list shows one dimension (엔드 only when something is
 // saved there); returns the entries of the chosen one
-const listDim = { places: 'overworld', portals: 'overworld', chestList: 'overworld' }
+const listDim = { places: 'overworld', portals: 'overworld', chestList: 'overworld', fieldList: 'overworld' }
 const dimOf = p => (['nether', 'end'].includes(p.dim) ? p.dim : 'overworld')
 const dimIcon = dim => { if (dim === 'nether') return el('span', 'portalIco'); const i = el('img', 'tabIco'); i.alt = ''; i.src = dim === 'end' ? 'mc/item/end_stone.png' : 'mc/item/oak_sapling.png'; return i }
 function dimTabs (boxId, entries, redraw) {
@@ -1532,7 +1572,7 @@ function renderJobChests (d) {
 }
 
 // each bot's tab, 시킬 일: one card for every job, the tab chosen says which (asked for 2026-12-29: no card per job)
-const WORKS = [['fish', '낚시', 'fishing_rod'], ['wither', '위더 전투', 'nether_star'], ['road', '지옥 도로', 'netherrack'], ['mine', '광물 모으기', 'diamond_pickaxe'], ['dig', '파기', 'iron_shovel'], ['fill', '채우기', 'brick'], ['chop', '벌목', 'iron_axe'], ['trade', '주민 거래', 'emerald'], ['plan', '블록 계획', 'paper']]
+const WORKS = [['fish', '낚시', 'fishing_rod'], ['wither', '위더 전투', 'nether_star'], ['road', '지옥 도로', 'netherrack'], ['mine', '광물 모으기', 'diamond_pickaxe'], ['dig', '파기', 'iron_shovel'], ['fill', '채우기', 'brick'], ['chop', '벌목', 'iron_axe'], ['farm', '농사', 'wheat'], ['trade', '주민 거래', 'emerald'], ['plan', '블록 계획', 'paper']]
 let workTab = null; let workShown = null; const workChests = {}
 function showWork (k) {
   workTab = k; $('workMsg').textContent = ''; try { localStorage.setItem('workTab', k) } catch {}
@@ -1544,7 +1584,7 @@ const workCmd = async line => {
   refresh()
 }
 function renderWork (d) {
-  const w = d.bot?.works || {}; const on = { fish: d.bot?.fish?.on, wither: d.bot?.combat?.wither, road: w.road?.on, mine: w.mine?.on, dig: w.dig?.on, fill: w.fill?.on, chop: w.chop?.on, trade: w.trade?.on, plan: d.plan?.running }
+  const w = d.bot?.works || {}; const on = { fish: d.bot?.fish?.on, wither: d.bot?.combat?.wither, road: w.road?.on, mine: w.mine?.on, dig: w.dig?.on, fill: w.fill?.on, chop: w.chop?.on, farm: w.farm?.on, trade: w.trade?.on, plan: d.plan?.running }
   if (!workTab) { // the first time: what it's doing, else the tab chosen last
     let k = null; try { k = localStorage.getItem('workTab') } catch {}
     showWork((WORKS.find(([id]) => on[id]) || WORKS.find(([id]) => id === k) || WORKS[0])[0])
@@ -1558,7 +1598,7 @@ function renderWork (d) {
       return b
     }))
   }
-  for (const k of ['road', 'mine', 'dig', 'fill', 'chop', 'trade']) {
+  for (const k of ['road', 'mine', 'dig', 'fill', 'chop', 'farm', 'trade']) {
     $(`${k}State`).textContent = w[k]?.text || '–'
     $(`${k}Go`).disabled = !d.connected || !!w[k]?.on || !w[k]?.can; $(`${k}Stop`).disabled = !w[k]?.on
   }
@@ -1566,7 +1606,7 @@ function renderWork (d) {
   for (const k of ['road', 'mine', 'dig', 'fill', 'chop', 'trade', 'wither']) {
     if (s !== workChests[k]) { workChests[k] = s; $(`${k}Chests`).replaceChildren(...jobChestTiles(d, all, WORKS.find(([id]) => id === k)[1], $('workMsg')), el('div', 'sub', `${k === 'trade' ? '받은 물건 ' : ''}상자는 같은 월드의 봇이 모두 같이 써요.${k === 'wither' ? '' : ' 여러 개를 고르면 번호 순서대로 들러요.'}`)) }
   }
-  renderTradeForm(d)
+  renderTradeForm(d); renderFarmForm(d)
   for (const b of document.querySelectorAll('#tradeDeals .go')) b.disabled = !d.connected || !!w.trade?.on
   $('tradeAuto').textContent = `자동 거래 ${w.trade?.auto ? '끄기' : '켜기'}`; $('tradeAuto').disabled = !d.connected
 }
@@ -1575,6 +1615,23 @@ $('mineGo').onclick = () => workCmd('!mine'); $('mineStop').onclick = () => work
 $('digGo').onclick = () => workCmd('!dig'); $('digStop').onclick = () => workCmd('!dig stop')
 $('fillGo').onclick = () => workCmd('!fill'); $('fillStop').onclick = () => workCmd('!fill stop')
 $('chopGo').onclick = () => workCmd('!chop'); $('chopStop').onclick = () => workCmd('!chop stop')
+$('farmGo').onclick = () => workCmd('!farm'); $('farmStop').onclick = () => workCmd('!farm stop')
+$('farmForm').addEventListener('submit', e => { e.preventDefault(); const f = e.target.elements; workCmd(`!farm ${f.field.value} ${f.crop.value} ${f.chest.value}`) })
+// 농사: the world's fields and chests to choose from (drawn again only when they change, the choice kept)
+let farmShown = null; let farmJob = null
+function renderFarmForm (d) {
+  const f = $('farmForm').elements; const sorted = o => Object.keys(o || {}).sort((a, b) => a.localeCompare(b, 'ko')); const F = d.bot?.works?.farm || {}
+  const lists = { field: sorted(d.fields), chest: sorted(d.chests) }
+  $('farmForm').querySelector('[type=submit]').disabled = !d.connected || !lists.field.length || !lists.chest.length
+  const job = JSON.stringify([F.field, F.crop, F.chest]); const sig = JSON.stringify(lists) + job; if (sig === farmShown) return
+  const other = job !== farmJob; farmShown = sig; farmJob = job // (other: another job than last seen, so its choices are shown)
+  for (const [k, none] of [['field', '저장된 농경지가 없어요'], ['chest', '저장된 상자가 없어요']]) {
+    const was = other && F[k] || f[k].value
+    f[k].replaceChildren(...(lists[k].length ? lists[k] : ['']).map(n => { const o = el('option', null, n || none); o.value = n; return o }))
+    if (lists[k].includes(was)) f[k].value = was
+  }
+  if (other && F.crop) f.crop.value = { wheat: '밀', carrot: '당근', potato: '감자', beetroot: '비트' }[F.crop]
+}
 $('tradeGo').onclick = () => workCmd('!trade now'); $('tradeStop').onclick = () => workCmd('!stop')
 $('tradeAuto').onclick = () => workCmd(`!trade ${last?.bot?.works?.trade?.auto ? 'off' : 'on'}`)
 // 주민 거래: where, when and how much (filled in again when the bot's own change, not over what is being typed)
@@ -1836,6 +1893,72 @@ $('chestNear').addEventListener('click', async () => {
   if (!$('chestName').value.trim()) { $('chestMsg').className = 'err'; $('chestMsg').textContent = '상자 이름을 적어주세요'; return }
   if (await chestApi({ action: 'savenear', name: $('chestName').value })) $('chestForm').reset()
 })
+
+// ---- farm fields: a box between two corners ----
+let fieldsShown = null; let fieldsData = null; let FD = null // (FD: the field open in the dialog)
+const CORNERS = ['x1', 'y1', 'z1', 'x2', 'y2', 'z2']
+const fieldSize = f => `가로 ${f.x2 - f.x1 + 1} × 세로 ${f.z2 - f.z1 + 1}`
+async function fieldApi (body, msg = $('fieldMsg')) {
+  msg.className = ''; msg.textContent = '…'
+  try {
+    if (MAP_ONLY) body = { ...body, world: MV.world, bot: mapBot() }
+    const res = await post('api/fields', body)
+    msg.className = 'ok'; msg.textContent = res.message || '완료'
+    fieldsShown = null
+    if (MAP_ONLY) await loadLists(); else await refresh()
+    return true
+  } catch (err) { msg.className = 'err'; msg.textContent = err.message; return false }
+}
+// (get: a corner's value by its name, x1 … z2; as typed, so an empty box is refused rather than taken as 0)
+const twoCorners = get => ({ a: { x: get('x1'), y: get('y1'), z: get('z1') }, b: { x: get('x2'), y: get('y2'), z: get('z2') } })
+function renderFields (d, force) {
+  fieldsData = d
+  if (!force && (FD || fieldsShown === d.fieldsVersion)) return
+  fieldsShown = d.fieldsVersion
+  const box = $('fieldList'); box.replaceChildren()
+  const entries = dimTabs('fieldList', Object.entries(d.fields || {}).sort((a, b) => a[0].localeCompare(b[0], 'ko')), () => renderFields(fieldsData, true))
+  if (!entries.length) { box.append(el('div', 'empty', '저장된 농경지가 없어요')); return }
+  for (const [name, f] of entries) {
+    const t = el('button', 'chestTile'); t.type = 'button'; t.title = `${name} (${fieldSize(f)}) — 누르면 이름 바꾸기·수정·삭제`
+    const ico = el('img', 'placeIco'); ico.alt = ''; ico.src = 'mc/item/wheat_seeds.png'
+    const txt = el('span'); txt.append(el('span', 'cn', name), el('span', 'cc', `${f.x1}, ${f.y1}, ${f.z1}`), el('span', 'cc', `~ ${f.x2}, ${f.y2}, ${f.z2}`), el('span', 'cc', fieldSize(f)))
+    t.append(ico, txt); t.onclick = () => openField(name); box.append(t)
+  }
+}
+function openField (name) {
+  const f = fieldsData?.fields?.[name]; if (!f) return
+  FD = { name, f }; const E = $('fdForm').elements
+  $('fdTitle').textContent = name; $('fdSize').textContent = `농경지 · ${fieldSize(f)}`; $('fdName').value = name; $('fdDim').value = dimOf(f); $('fdMsg').textContent = ''
+  for (const k of CORNERS) E[k].value = f[k]
+  $('fieldDlg').showModal()
+}
+const fdMoved = () => $('fdDim').value !== dimOf(FD.f) || CORNERS.some(k => $('fdForm').elements[k].value !== String(FD.f[k]))
+const fdChanged = () => !!FD && ($('fdName').value.trim() !== FD.name || fdMoved())
+const fdLeave = () => !fdChanged() || confirm('저장하지 않은 변경이 있어요. 닫을까요?')
+$('fdClose').onclick = () => { if (fdLeave()) $('fieldDlg').close() }
+$('fieldDlg').addEventListener('cancel', e => { if (!fdLeave()) e.preventDefault() })
+$('fieldDlg').addEventListener('close', () => { FD = null; if (fieldsData) renderFields(fieldsData, true) })
+$('fdForm').addEventListener('submit', async e => {
+  e.preventDefault()
+  const nn = $('fdName').value.trim(); const msg = $('fdMsg'); const moved = fdMoved()
+  if (nn !== FD.name) { if (!(await fieldApi({ action: 'rename', name: FD.name, newName: nn }, msg))) return; FD.name = nn; $('fdTitle').textContent = nn }
+  if (moved && !(await fieldApi({ action: 'save', name: nn, ...twoCorners(k => $('fdForm').elements[k].value), dim: $('fdDim').value }, msg))) return
+  $('fieldDlg').close()
+})
+$('fdDel').onclick = async () => { if (confirm(`'${FD.name}' 농경지를 지울까요?`) && await fieldApi({ action: 'remove', name: FD.name }, $('fdMsg'))) $('fieldDlg').close() }
+$('fieldForm').addEventListener('submit', async e => {
+  e.preventDefault()
+  const dim = $('fieldDim').value || (MAP_ONLY ? MV.dim : '') // (the map tab: the dimension shown; else where the bot is)
+  if (await fieldApi({ action: 'save', name: $('fieldName').value, ...twoCorners(k => $('fieldForm').elements[k].value), ...(dim ? { dim } : {}) })) $('fieldForm').reset()
+})
+for (const [id, n] of [['fieldA', 1], ['fieldB', 2]]) {
+  $(id).onclick = () => { // the cell the bot stands in (the map tab: the bot chosen there)
+    const b = MAP_ONLY ? (MV.others?.bots || []).find(b => b.name === mapBot() && b.online && b.world === MV.world) : last?.bot?.pos
+    if (!Number.isFinite(b?.x)) { $('fieldMsg').className = 'err'; $('fieldMsg').textContent = '봇 위치를 아직 몰라요'; return }
+    const E = $('fieldForm').elements; E[`x${n}`].value = Math.floor(b.x); E[`y${n}`].value = Math.floor(b.y + 0.1); E[`z${n}`].value = Math.floor(b.z)
+    if (MAP_ONLY && b.dim) $('fieldDim').value = b.dim
+  }
+}
 
 // ---- settings form ----
 let shownVersion = null, dirty = false
@@ -2601,7 +2724,7 @@ async function loadLists () {
     const d = await (await fetch(`api/worldmap/lists?world=${encodeURIComponent(MV.world)}`, { cache: 'no-store' })).json()
     if (d.world !== MV.world) return
     last = d // (the cards' edit/cancel redraw from it)
-    renderPlaces(d); renderChests(d); renderJobChests(d)
+    renderPlaces(d); renderChests(d); renderFields(d); renderJobChests(d)
   } catch {}
 }
 if (MAP_ONLY) { setInterval(() => { if (Date.now() >= selectHold) loadLists() }, 3000); setTimeout(loadLists, 800) }
@@ -2753,6 +2876,7 @@ async function loadAreas () {
     if (world === MV.world && dim === MV.dim) { MV.areas = { world: v3dManaged() ? world : MV.meta?.current || world, dim, jobs: areas }; requestDraw() }
   } catch {}
 }
+const fieldsHere = () => (MAP_ONLY ? fieldsData?.world === MV.world : sameWorld()) ? Object.entries(fieldsData?.fields || {}).filter(([, f]) => dimOf(f) === MV.dim) : []
 const areasHere = () => (MV.areas?.world === MV.world && MV.areas.dim === MV.dim ? v3dAreas(MV.areas.jobs, null) : [])
 async function loadMap () {
   if ((!$('mapOn').checked && !v3d.on) || document.hidden || !mapShown() || (!MAP_ONLY && noBotPage())) return
@@ -3142,6 +3266,10 @@ function drawMap () {
     entities(m)
     arrow(m.me.x, m.me.z, m.me.yaw, '#ffffff')
   }
+  for (const [name, f] of fieldsHere()) { // the farm fields
+    ctx.lineWidth = 2 * dpr; ctx.strokeStyle = '#65a30d'; ctx.strokeRect(X(f.x1), Z(f.z1), (f.x2 + 1 - f.x1) * ppb, (f.z2 + 1 - f.z1) * ppb)
+    if (MV.ppb >= 1) label((f.x1 + f.x2 + 1) / 2, (f.z1 + f.z2 + 1) / 2, name, '#d9f99d')
+  }
   // the areas being dug, filled or cut: under everything that moves (the one being chosen comes later, over it)
   const areaRect = (x1, z1, x2, z2, line, fill) => {
     const w = Math.max((x2 + 1 - x1) * ppb, 8 * dpr); const h = Math.max((z2 + 1 - z1) * ppb, 8 * dpr)
@@ -3359,13 +3487,20 @@ function digForm (B, bots, whats, dim = null, changed = () => {}) {
 const digHere = () => (MV.dig?.world === MV.world && MV.dig.dim === MV.dim ? MV.dig : null)
 $('digPick').onclick = () => { const on = !MV.dig; MV.dig = on ? { world: MV.world, dim: MV.dim, B: {}, n: 0 } : null; $('digPick').classList.toggle('on', on); $('digPick').setAttribute('aria-pressed', String(on)); MV.pick = null; $('mapPick').hidden = !on; if (on) { digPanel(); if (!itemsLoadedAt) loadItems() } requestDraw() }
 const xyz = (icon, text) => { const s = el('span', 'xyz', text); s.prepend(gameIcon(icon)); return s } // (the head of the box under the map)
+// the area chosen on the map, saved as a farm field (with the heights of the form above it, as they are then)
+function fieldSave (B, dim) {
+  const f = el('form', 'picksave'); f.autocomplete = 'off'; const i = el('input'); i.placeholder = '농경지 이름'; i.maxLength = 30; i.required = true; i.setAttribute('aria-label', '농경지 이름')
+  const b = el('button', '', '농경지로 저장'); b.title = '이 범위를 농경지로 저장해요 (!field add)'; const msg = el('span', 'sub')
+  f.onsubmit = e => { e.preventDefault(); fieldApi({ action: 'save', name: i.value, ...twoCorners(k => B[k]), dim }, msg) }
+  f.append(i, b, msg); return f
+}
 function digPanel () {
   const box = $('mapPick'); const { B, n, dim } = MV.dig
   const again = el('button', '', '다시 고르기'); again.type = 'button'; again.onclick = () => { const { what, from, block } = MV.dig.B; Object.assign(MV.dig, { B: { what, from, block }, n: 0, wait: false }); digPanel(); requestDraw() }
   if (n < 2) return box.replaceChildren(xyz('item/iron_shovel', n ? `시작점 ${B.x1}, ${B.z1}` : '작업 범위'), el('span', '', `지도에서 ${n ? '끝점을' : '시작점을'} 누르세요`), ...(n ? [again] : []))
   if (MV.dig.wait) return box.replaceChildren(xyz('item/iron_shovel', `(${B.x1}, ${B.z1}) ~ (${B.x2}, ${B.z2})`), el('span', '', '높이를 재고 있어요…'), again)
   const bots = MAP_ONLY ? (MV.others?.bots || []).filter(b => b.online && b.world === MV.world).map(b => b.name) : null
-  box.replaceChildren(xyz('item/iron_shovel', `(${B.x1}, ${B.z1}) ~ (${B.x2}, ${B.z2})`), el('span', '', B.y2 == null ? '이 범위의 높이를 몰라요. 높이를 적고 시작하세요' : `높이는 이 범위의 가장 낮은 땅과 가장 높은 곳(나무 포함)이에요. 고쳐 적어도 돼요${B.unseen ? `. 아직 못 본 곳이 ${B.unseen}칸 있어요` : ''}`), digForm(B, bots, ['dig', 'fill', 'replace', 'chop'], dim, requestDraw), again)
+  box.replaceChildren(xyz('item/iron_shovel', `(${B.x1}, ${B.z1}) ~ (${B.x2}, ${B.z2})`), el('span', '', B.y2 == null ? '이 범위의 높이를 몰라요. 높이를 적고 시작하세요' : `높이는 이 범위의 가장 낮은 땅과 가장 높은 곳(나무 포함)이에요. 고쳐 적어도 돼요${B.unseen ? `. 아직 못 본 곳이 ${B.unseen}칸 있어요` : ''}`), digForm(B, bots, ['dig', 'fill', 'replace', 'chop'], dim, requestDraw), ...(MAP_ONLY || sameWorld() ? [fieldSave(B, dim)] : []), again)
   if (bots && !bots.length) box.append(el('span', 'sub', '이 월드에 접속한 봇이 없어요'))
 }
 async function digClick (e) {

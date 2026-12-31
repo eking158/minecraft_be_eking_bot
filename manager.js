@@ -9,7 +9,7 @@
 //   Game chat → Discord comes from one bot per world (no duplicates); Discord chat → the game goes in through one
 //   bot per world.
 // - Saved places belong to the world: every bot in the same world sees and edits the same list (manager.json).
-//   So do chests (!chest: where they are and what to put in / take out).
+//   So do chests (!chest: where they are and what to put in / take out) and farm fields (!field).
 // - First start: the single bot's data.json / auth-cache/ move into bots/bot1/ (data.json is copied).
 const fs = require('fs')
 const path = require('path')
@@ -56,7 +56,7 @@ const LEGACY_DIR = path.resolve(process.env.MANAGER_LEGACY_DIR || ROOT) // where
 const RESERVED = new Set(('all 모두 bots 봇 host 월드 use web 웹 webpass tunnel webapp discord worlds connect disconnect help 상태 내리기 add air autoeat chat 채팅 ' +
   'biome block boat del delplace drop eat explore find follow go goto health inv leave list mobs move none off on place places players ' +
   'pos range remind reminders remove rename ride route save sleep status stay stop take time timeout tp unstay wake weather where world say ' +
-  'chest 상자 combat armor recover suicide road 도로 지옥도로 mine 광물 채굴 dig 파기 땅파기 fill 채우기 메우기 replace 교체 바꾸기 portal 지옥문 포탈').split(' '))
+  'field 농경지 farm 농사 chest 상자 combat armor recover suicide road 도로 지옥도로 mine 광물 채굴 dig 파기 땅파기 fill 채우기 메우기 replace 교체 바꾸기 portal 지옥문 포탈').split(' '))
 const ALIAS_RE = /^[A-Za-z0-9가-힣_-]{1,16}$/
 
 // ---------- logging ----------
@@ -74,6 +74,7 @@ if (fs.existsSync(STATE_FILE)) {
   try { mgr = { ...mgr, ...JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')) } } catch (err) { log('error', `${path.basename(STATE_FILE)} 를 못 읽었어요: ${err.message}`); process.exit(1) }
 } else migrate()
 mgr.chests = mgr.chests || {}
+mgr.fields = mgr.fields || {}
 // shared by every bot (asked for 2026-12-17, set on the map tab): settings: the alerts and game-chat defaults (a bot that
 // changed one itself keeps its own); learned: how this server wants things done (dig, eat, drop, inventory slots, boat…),
 // found out by one bot, used by all
@@ -238,6 +239,17 @@ function cleanChests (chests) {
   return out
 }
 
+// a world's farm fields: { name: { x1, y1, z1, x2, y2, z2, dim? } }
+function cleanFields (fields) {
+  const out = {}; const KEYS = ['x1', 'y1', 'z1', 'x2', 'y2', 'z2']
+  if (!fields || typeof fields !== 'object') return out
+  for (const [name, f] of Object.entries(fields).slice(0, 200)) {
+    if (!name || name.length > 30 || !KEYS.every(k => Number.isFinite(f?.[k]))) continue
+    out[name] = { ...Object.fromEntries(KEYS.map(k => [k, Math.floor(f[k])])), ...(['nether', 'end'].includes(f.dim) ? { dim: f.dim } : {}) }
+  }
+  return out
+}
+
 // a bot's change to a list its world's bots share: what it set and took out, on top of what's here (an older bot: its whole list)
 const merged = (now, msg, whole) => { if (!msg.set) return whole; const out = { ...now, ...msg.set }; for (const n of msg.del || []) delete out[n]; return out }
 // … and to every bot of the world that hasn't got it like that (the one it came from too, when another's was there)
@@ -314,6 +326,15 @@ function onBotMessage (bot, msg) {
       bot.send({ t: 'places', worldKey: key, places: mgr.places[key] || {} })
       if (!mgr.chests[key] && msg.chestSeed) { mgr.chests[key] = cleanChests(msg.chestSeed); save() }
       bot.send({ t: 'chests', worldKey: key, chests: mgr.chests[key] || {} })
+      if (!mgr.fields[key] && msg.fieldSeed) { mgr.fields[key] = cleanFields(msg.fieldSeed); save() }
+      bot.send({ t: 'fields', worldKey: key, fields: mgr.fields[key] || {} })
+      break
+    }
+    case 'fieldsSet': {
+      const key = String(msg.worldKey || '')
+      if (!key) break
+      mgr.fields[key] = cleanFields(merged(mgr.fields[key], msg, msg.fields)); save()
+      shareList(bot, 'fields', key, mgr.fields[key], cleanFields(msg.fields))
       break
     }
     case 'chestsSet': {
@@ -613,7 +634,7 @@ function startWeb () {
     if (url.pathname === '/map/api/worldmap/lists') return mapLists(url, sendJson) // (the map tab: a world's places and chests)
     if (url.pathname.startsWith('/map/api/worldmap/')) {
       const first = botList().find(b => b.mapWorld)
-      const listKeys = [...new Set([...Object.keys(mgr.places || {}), ...Object.keys(mgr.chests || {})])].filter(k => Object.keys(mgr.places?.[k] || {}).length || Object.keys(mgr.chests?.[k] || {}).length)
+      const lists = [mgr.places, mgr.chests, mgr.fields]; const listKeys = [...new Set(lists.flatMap(l => Object.keys(l)))].filter(k => lists.some(l => Object.keys(l[k] || {}).length))
       return WorldMaps.handleRequest(url, res, { maps: worldMaps, current: first?.mapWorld || null, extra: { listKeys } }) // (worlds with saved places / chests are listed too)
     }
     if (url.pathname === '/map/api/face') return faceFromAnyBot(url, res) // (a player's face: whichever bot has their skin)
@@ -627,7 +648,7 @@ function startWeb () {
         sendJson(503, { error: '아이템 목록을 알려 줄 봇이 없어요' })
       })()
     }
-    if ((url.pathname === '/map/api/places' || url.pathname === '/map/api/chests' || url.pathname === '/map/api/goto' || url.pathname === '/map/api/mine' || url.pathname === '/map/api/dig' || url.pathname === '/map/api/fill') && req.method === 'POST') return mapEdit(req, url.pathname.slice(4), sendJson)
+    if ((url.pathname === '/map/api/places' || url.pathname === '/map/api/chests' || url.pathname === '/map/api/fields' || url.pathname === '/map/api/goto' || url.pathname === '/map/api/mine' || url.pathname === '/map/api/dig' || url.pathname === '/map/api/fill') && req.method === 'POST') return mapEdit(req, url.pathname.slice(4), sendJson)
     // the map tab's shared settings: alerts & chat for every bot, the shared config.json, Discord, the web password, the tunnel
     if (url.pathname === '/map/api/common' && req.method === 'GET') return commonInfo(req, sendJson)
     if (url.pathname === '/map/api/common' && req.method === 'POST') return readJson(b => commonSet(b, req))
@@ -793,13 +814,13 @@ function map3d (url, req, res) {
     res.end(packed ? gz : json)
   })
 }
-// the map tab's places and chests, per world (kept here for all the bots); a version so the page redraws only on change
+// the map tab's places, chests and farm fields, per world (kept here for all the bots); a version so the page redraws only on change
 const fp = o => { const t = JSON.stringify(o || {}); let h = 0; for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return `${t.length}:${h}` }
 function mapLists (url, sendJson) {
   const world = url.searchParams.get('world') || ''
-  const places = mgr.places?.[world] || {}; const chests = mgr.chests?.[world] || {}
+  const places = mgr.places?.[world] || {}; const chests = mgr.chests?.[world] || {}; const fields = mgr.fields[world] || {}
   const bots = botList().filter(b => b.ready() && b.mapPos?.worldKey === world).map(b => b.alias)
-  sendJson(200, { world, places, placesVersion: fp(places), chests, chestsVersion: fp(chests), bots })
+  sendJson(200, { world, places, placesVersion: fp(places), chests, chestsVersion: fp(chests), fields, fieldsVersion: fp(fields), bots })
 }
 function postBot (b, target, body) {
   return new Promise(resolve => {
@@ -810,7 +831,7 @@ function postBot (b, target, body) {
     req.on('timeout', () => req.destroy()); req.on('error', err => resolve({ status: 502, body: { error: `봇에 연결하지 못했어요: ${err.message}` } })); req.end(data)
   })
 }
-// POST /map/api/places | /map/api/chests { world, bot?, action, … }: done by a bot of ours in that world (it saves and
+// POST /map/api/places | /map/api/chests | /map/api/fields { world, bot?, action, … }: done by a bot of ours in that world (it saves and
 // tells the others, as from its own page) — the chosen one, else any. "go" (walk there): that bot stops staying first
 function mapEdit (req, target, sendJson) {
   let raw = ''
@@ -820,7 +841,7 @@ function mapEdit (req, target, sendJson) {
     const world = String(body.world || ''); const want = String(body.bot || '')
     const inWorld = botList().filter(b => b.ready() && b.mapPos?.worldKey === world)
     const b = inWorld.find(x => x.alias === want) || (want ? null : inWorld[0])
-    if (!b) return sendJson(409, { error: want ? `'${want}' 봇이 이 월드에 없어요` : '이 월드에 접속한 봇이 없어요 (장소·상자는 그 월드에 있는 봇을 거쳐 저장돼요)' })
+    if (!b) return sendJson(409, { error: want ? `'${want}' 봇이 이 월드에 없어요` : '이 월드에 접속한 봇이 없어요 (장소·상자·농경지는 그 월드에 있는 봇을 거쳐 저장돼요)' })
     const { world: _w, bot: _b, ...rest } = body
     let pre = ''
     // a click on the map → "go there": !goto x z (or x y z), only in the dimension the bot is in

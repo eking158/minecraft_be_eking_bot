@@ -239,13 +239,14 @@ module.exports = function install (bot) {
   // a click on one of these opens or works it, nothing is placed against it (live: a barrel's window opened, the block was refused,
   // and with that window open the next chest didn't open either)
   const takesUse = name => /chest|barrel|shulker_box|furnace|smoker|hopper|dispenser|dropper|crafter|brewing_stand|_table$|stonecutter|^loom$|grindstone|anvil|beacon|door|fence_gate|button|lever|^bed$|cake|noteblock|jukebox|repeater|comparator|daylight_detector|lectern|^bell$|composter|respawn_anchor|command_block|_sign|flower_pot|decorated_pot|chiseled_bookshelf|campfire/.test(name)
-  function placeAt (spot, done = () => {}, { block, quick = false } = {}) {
+  function placeAt (spot, done = () => {}, { block, quick = false, only = null } = {}) { // (only: this face of its neighbour, no other: seeds go on top of farmland)
     if (!bot.state.me.pos) return done('아직 위치를 몰라요')
     const item = placeableSlot(block)
     if (!item) return done(block ? `단축바에 ${bot.withI(block instanceof RegExp ? '돌 블록' : bot.itemLabel(block))} 없어요` : '단축바에 놓을 블록(흙, 돌 등)이 없어요')
     const e = bot.state.me.pos
     let best = null
     FACE_DIRS.forEach(([dx, dy, dz], face) => { // the support sits at spot - dir, and we click its face pointing at spot
+      if (only != null && face !== only) return
       const sup = { x: spot.x - dx, y: spot.y - dy, z: spot.z - dz }
       const info = blockInfo(sup.x, sup.y, sup.z)
       if (!info?.solid || /water|lava/.test(info.name) || takesUse(info.name)) return
