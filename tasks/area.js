@@ -19,13 +19,16 @@
 // A cell we can't get at any more: a staircase is dug to it through what's done (wayInside), or for !fill the ground outside;
 // what that took in the box is undone again and gets its block, the ground outside (ways: { 'x,y,z': name }; 'air': a step we laid) is put back at the end.
 //
-// data.chop (saved) = { …, chop: true, mode: 'keep', ways ('air': a log we stood on to get up) }. The nearest log first. What's too
+// data.chop (saved) = { …, chop: true, mode: 'keep', ways ('air': a log we stood on to get up), seen: { 'chunk x,z': logs left there } }.
+// The box may be far wider than what's loaded round us: chunk by chunk, the nearest first, and one with nothing (more) to cut is
+// noted in seen, or it would be a place to go and look at again once it's out of sight. The nearest log first. What's too
 // high from the ground: a pillar of the logs we've cut, up from the ground under it (chopBase, climb), and down again by cutting
 // it away under us (comeDown), so all of it comes back.
 //
 // shortcut: 1 block wide there's no room for a staircase, we climb out by digging or pillaring; dig two wide if that matters
 const MAX_SIDE = 128
 const MAX_BLOCKS = 100000
+const CHOP_SIDE = 512 // (!chop, as high as you like: it only goes through the sections with logs in them, 60 ms for a forest this wide)
 const AIR = /^(air|cave_air|void_air)$/
 const LIQUID = /^((flowing_)?(lava|water)|bubble_column)$/
 // may hold someone's things: left where they are and told of at the end (asked for)
@@ -208,7 +211,14 @@ module.exports = function install (bot) {
     if (fresh) { D.marks = bitsOf(D).toString('base64'); bot.saveData() }
   }
   // how many cells are still to be done, and how many we can't see yet
-  function leftCount (D) { let n = 0; let unknown = 0; eachCell(D, c => { if (!infoAt(c)) unknown++; else if (D.chop ? LOG.test(nameAt(c)) : undone(D, c)) n++ }); return { n, unknown } }
+  function leftCount (D) {
+    let n = 0; let unknown = 0
+    if (D.chop) { for (const col of chunksOf(D)) { const logs = logsIn(D, col); if (logs) n += logs.length; else if (D.seen?.[col.k] >= 0) n += D.seen[col.k]; else unknown++ } return { n, unknown } } // (unknown: chunks)
+    eachCell(D, c => { if (!infoAt(c)) unknown++; else if (undone(D, c)) n++ }); return { n, unknown }
+  }
+  // !chop: the box's chunks, and the logs in one of them that aren't ours to stand on; null: not loaded
+  function chunksOf (D) { const out = []; for (let x = D.x1 >> 4; x <= D.x2 >> 4; x++) for (let z = D.z1 >> 4; z <= D.z2 >> 4; z++) out.push({ x, z, k: `${x},${z}` }); return out }
+  const logsIn = (D, col) => (bot.state.world.dimension === D.dim ? bot.state.world.cellsIn(col.x, col.z, LOG, D)?.filter(c => !D.ways?.[keyOf(c)]) : null)
   function layerJobs (D, y) {
     const out = []
     for (let x = D.x1; x <= D.x2; x++) {
@@ -408,7 +418,7 @@ module.exports = function install (bot) {
       const it = W && itemNear(D, Infinity); if (it) return collect(R, it)
       W = R.area = { list: chopList(D) }; R.badStand = new Set(); R.aim = null
       if (!W.list.length) {
-        if (R.skip.size && !(R.again >= 2)) { R.again = (R.again || 0) + 1; R.skip.clear(); R.areaTries?.clear(); return } // (what we couldn't get at: once more, with the rest gone and logs to climb on)
+        if (R.skip.size && !(R.again >= 2)) { R.again = (R.again || 0) + 1; lookAgain(D); R.skip.clear(); R.areaTries?.clear(); return } // (what we couldn't get at: once more, with the rest gone and logs to climb on)
         if (!R.settleAt) { R.settleAt = now + 4000; return }
         return bot.goHome(D, 'done')
       }
@@ -445,14 +455,24 @@ module.exports = function install (bot) {
       bot.roadFree(R)
     }, { quick: true })
   }
-  // every log there is, and what's left of our pillars; none: the nearest place we can't see yet
+  // the logs of the nearest chunks that have some, and what's left of our pillars; none: the nearest place we can't see yet
   function chopList (D) {
-    const out = []; let far = null
-    const add = c => { const t = jobAt(D, c); if (t === 'dig') out.push(c); else if (t && (!far || bot.reach(c) < bot.reach(far))) far = c }
-    eachCell(D, add)
-    for (const k of Object.keys(D.ways || {})) { const [x, y, z] = k.split(',').map(Number); if (!inBox(D, { x, y, z })) add({ x, y, z }) }
+    const out = []; let far = null; let fresh = false; const f = bot.feetCell(); const seen = D.seen = D.seen || {}
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v)); const unknown = c => { if (!far || bot.reach(c) < bot.reach(far)) far = c }
+    for (const c of wayCells(D)) if (jobAt(D, c) === 'dig') out.push(c); else unknown(c)
+    const chunks = chunksOf(D).filter(col => !(col.k in seen)).map(col => ({ ...col, mid: { x: clamp(col.x * 16 + 8, D.x1, D.x2), y: D.y1, z: clamp(col.z * 16 + 8, D.z1, D.z2) } }))
+    for (const col of chunks.map(c => ({ ...c, d: bot.dist2d(c.mid, f) })).sort((a, b) => a.d - b.d)) {
+      const logs = logsIn(D, col); const whole = bot.state.world.isWhole(col.x, col.z)
+      if (!whole && !bot.state.road.skip.has(keyOf(col.mid))) unknown(col.mid)
+      const todo = (logs || []).filter(c => jobAt(D, c) === 'dig'); out.push(...todo)
+      if (whole && !todo.length) { seen[col.k] = logs.length; fresh = true }
+      if (out.length >= 64) break // (looked at every tick)
+    }
+    if (fresh) bot.saveData()
     return out.length || !far ? out : [far]
   }
+  // the chunks where something was left: not done with yet
+  function lookAgain (D) { for (const k of Object.keys(D.seen || {})) if (D.seen[k]) delete D.seen[k] }
   // in the way up a tree: leaves, plants and the logs themselves
   function choppable (D, c) { const i = infoAt(c); return !!i && !i.air && !LIQUID.test(i.name) && (/leaves/.test(i.name) || jobAt(D, c) === 'dig' || (!i.solid && bot.isGround(i.name, D.dim))) }
   // the ground to climb up from to get at c: right under it, or up to two beside, with nothing but the tree in between
@@ -643,7 +663,7 @@ module.exports = function install (bot) {
     }
     if ((D.block || D.chop) && D.home === 'done' && wayCells(D).length && (R.tidied = (R.tidied || 0) + 1) <= 2) { D.home = null; R.area = null; R.unloaded = false; return false } // (the last trip to the chests left steps)
     const st = D.stats; const done = D.home === 'done'
-    const all = (D.block || D.chop) && leftCount(D).n ? '' : '다 ' // (left out: told at the end)
+    const left = D.block || D.chop ? leftCount(D) : {}; const all = left.n || (D.chop && left.unknown) ? '' : '다 ' // (left out: told at the end)
     const did = D.chop ? `범위의 원목을 ${all}캤어요!` : D.from ? `범위의 ${bot.withEul(bot.itemLabel(D.from))} ${bot.withRo(bot.itemLabel(D.block))} ${all}바꿨어요!` : D.block ? `범위를 ${bot.withRo(bot.itemLabel(D.block))} ${all}채웠어요!` : '범위를 다 팠어요!'
     if (done) bot.say(`${boxText(D)} ${did} ${Math.max(1, Math.round((Date.now() - D.startedAt) / 60000))}분 동안 ${D.block ? `${st.placed || 0}칸을 놓고 ` : ''}${D.chop ? `원목 ${st.dug || 0}개를` : `${st.dug || 0}블록을`} 캤어요${st.lava ? `, 용암 ${st.lava}번 막음` : ''}${st.water ? `, 물 ${st.water}번 막음` : ''}${st.deaths ? `, ${st.deaths}번 죽음` : ''}.${leftText(D)}`)
     else bot.roadSay(`도구가 거의 닳아서 멈췄어요 (${digProgress(D)}). 새 도구를 주고 ${bot.PREFIX}${cmdOf(D)} 로 이어서 해요`)
@@ -668,9 +688,9 @@ module.exports = function install (bot) {
   function leftText (D) { // what's still there, and why
     const kept = []; const hard = new Map(); let rest = 0
     if (bot.state.world.dimension !== D.dim) return ''
-    for (let y = D.y1; y <= D.y2; y++) for (let x = D.x1; x <= D.x2; x++) for (let z = D.z1; z <= D.z2; z++) {
+    const far = D.chop ? leftCount(D) : null; if (far) rest = far.n
+    else for (let y = D.y1; y <= D.y2; y++) for (let x = D.x1; x <= D.x2; x++) for (let z = D.z1; z <= D.z2; z++) {
       const i = infoAt({ x, y, z }); if (!i) continue
-      if (D.chop) { if (LOG.test(i.name) && !D.ways?.[keyOf({ x, y, z })]) rest++; continue }
       if (D.block && undone(D, { x, y, z })) { rest++; continue }
       if (i.air || D.from || i.name === D.block) continue
       if (CONTAINER.test(i.name)) kept.push(`${bot.itemLabel(i.name)}(${x}, ${y}, ${z})`); else if (!LIQUID.test(i.name) && unbreakable(i)) hard.set(i.name, (hard.get(i.name) || 0) + 1); else if (!D.block) rest++
@@ -680,6 +700,7 @@ module.exports = function install (bot) {
     for (const [n, k] of hard) parts.push(`부술 수 없는 ${bot.itemLabel(n)} ${k}개`)
     const holes = Object.keys(D.ways || {}).filter(k => { const [x, y, z] = k.split(',').map(Number); return !!infoAt({ x, y, z })?.air !== (D.ways[k] === 'air') }).length; if (holes) parts.push(D.chop ? `못 치운 발판 ${holes}개` : `길을 내느라 바뀐 바깥 ${holes}칸`)
     if (rest) parts.push(D.chop ? `못 캔 원목 ${rest}개` : D.from ? `못 바꾼 ${bot.itemLabel(D.from)} ${rest}개` : D.block ? `못 채운 칸 ${rest}개` : `못 캔 블록 ${rest}개`)
+    if (far?.unknown) parts.push(`가 보지 못한 곳 ${far.unknown}청크`)
     return parts.length ? ` 남긴 것: ${parts.join(', ')}` : ''
   }
   // lava in reach that feeds what's on us (the road's fleeLava)
@@ -739,7 +760,8 @@ module.exports = function install (bot) {
     const [lo, hi] = dim === 'overworld' ? [-64, 319] : dim === 'nether' ? [0, 127] : [0, 255]
     if (y1 < lo || y2 > hi) return reply(`${bot.DIM_KO[dim]}의 높이는 ${lo}~${hi} 사이예요`)
     if (Math.max(Math.abs(x1), Math.abs(x2), Math.abs(z1), Math.abs(z2)) > 30000000) return reply('좌표가 월드 밖이에요')
-    if (w > MAX_SIDE || l > MAX_SIDE || w * h * l > MAX_BLOCKS) return reply(`범위가 너무 커요 (${w}×${l}×${h} = ${w * h * l}칸). 가로·세로 ${MAX_SIDE}칸, 모두 ${MAX_BLOCKS}칸까지 돼요`)
+    if (chop && (w > CHOP_SIDE || l > CHOP_SIDE)) return reply(`범위가 너무 커요 (가로 ${w} × 세로 ${l}). 가로·세로 ${CHOP_SIDE}칸까지 돼요`)
+    if (!chop && (w > MAX_SIDE || l > MAX_SIDE || w * h * l > MAX_BLOCKS)) return reply(`범위가 너무 커요 (${w}×${l}×${h} = ${w * h * l}칸). 가로·세로 ${MAX_SIDE}칸, 모두 ${MAX_BLOCKS}칸까지 돼요`)
     if (keep && !bot.jobChests(`${key}To`).length) return reply(`보관 상자가 아직 없어요: ${bot.PREFIX}${what} to <상자 이름> [이름...] 으로 먼저 정해 주세요`)
     if (chop && !bot.jobChests('chop').length) return reply(`보급 상자가 아직 없어요: ${bot.PREFIX}chop chest <상자 이름> [이름...] 으로 먼저 정해 주세요 (도끼·음식을 꺼내 와요)`)
     const D = { kind: 'area', worldKey: bot.shared.worldKey, dim, x1, y1, z1, x2, y2, z2, y: what === 'dig' ? y2 : y1, ...(chop ? { chop } : {}), mode: keep ? 'keep' : 'drop', ...(block ? { block } : {}), ...(from ? { from } : {}), base: {}, active: true, startedAt: Date.now(), stats: {} }
@@ -770,7 +792,7 @@ module.exports = function install (bot) {
     const name = nameOf(D || { chop: what === 'chop', from: what === 'replace', block: what === 'fill' }); const cmd = `${bot.PREFIX}${what}`
     if (!sub) {
       if (!D || D.finishedAt) return reply(digUsage(what))
-      bot.cancelTasks(); bot.pauseWork(); D.active = true; bot.saveData()
+      bot.cancelTasks(); bot.pauseWork(); D.active = true; lookAgain(D); bot.saveData()
       return reply(`이어서 할게요: ${digProgress(D)}`)
     }
     if (['stop', '멈춰', '정지', 'pause'].includes(sub)) {

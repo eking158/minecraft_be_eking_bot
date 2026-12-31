@@ -1,9 +1,11 @@
 // !chop against a fake world: an oak, a trunk far higher than we reach with a branch out to the side, and a log under a hut's
 // planks, all cut and put into the storage chest; nothing without an axe; the pillar we climbed on taken down again, once with the
 // bag full halfway up.
+// CHOP_SCENE=wide (test/chop-wide-test.js): a box far wider than what the server keeps loaded round us, its chunks coming and going.
 // Run: node test/chop-area-test.js
 const { loadBot, tester } = require('./mock')
-const m = loadBot({ port: 18343 })
+const WIDE = process.env.CHOP_SCENE === 'wide'
+const m = loadBot({ port: WIDE ? 18344 : 18343 })
 const { check, done } = tester(m.print)
 const EMPTY = { network_id: 0 }
 const IDS = { oak_log: 601, spruce_log: 602, bread: 603, iron_axe: 604, iron_pickaxe: 605, netherite_sword: 606, cobblestone: 607, stripped_oak_log: 608 }
@@ -16,7 +18,7 @@ const send = () => m.client.emit('inventory_content', { window_id: 'inventory', 
 const CHESTS = { 창고: { x: -3, y: 65, z: -3, box: Array(27).fill(EMPTY) }, 보관함: { x: -3, y: 65, z: 1, box: Array(54).fill(EMPTY) } }
 const [supply, store] = Object.values(CHESTS).map(c => c.box); let open = null
 // the ground's top is y 64 (we walk on 65)
-const BOX = { x1: 2, y1: 65, z1: -6, x2: 12, y2: 85, z2: 8 }
+const BOX = WIDE ? { x1: 2, y1: 60, z1: -6, x2: 140, y2: 100, z2: 8 } : { x1: 2, y1: 65, z1: -6, x2: 12, y2: 85, z2: 8 }
 const SPECIAL = {}; const set = (x, y, z, name) => { SPECIAL[`${x},${y},${z}`] = name }
 const tree = (x, z, h, log, leaf) => {
   for (let y = 65 + h - 3; y <= 65 + h; y++) for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) if (Math.abs(dx) + Math.abs(dz) < (y > 65 + h - 2 ? 2 : 4)) set(x + dx, y, z + dz, leaf)
@@ -24,9 +26,10 @@ const tree = (x, z, h, log, leaf) => {
 }
 tree(4, 5, 5, 'oak_log', 'oak_leaves')
 tree(9, 3, 16, 'spruce_log', 'spruce_leaves')
+if (WIDE) { tree(70, 0, 5, 'oak_log', 'oak_leaves'); tree(132, 2, 5, 'oak_log', 'oak_leaves') }
 for (const x of [6, 7, 8]) set(x, 75, 3, 'spruce_log') // (a branch, from the ground out of reach too)
 set(10, 65, -5, 'stripped_oak_log'); set(10, 66, -5, 'oak_planks'); set(11, 65, -5, 'oak_planks')
-set(15, 65, 0, 'oak_log') // (outside)
+if (!WIDE) set(15, 65, 0, 'oak_log') // (outside)
 for (const c of Object.values(CHESTS)) set(c.x, c.y, c.z, 'chest')
 const LOG = /_log$/
 const nameAt = (x, y, z) => m.botState().world.blockAt(x, y, z)?.name?.replace('minecraft:', '')
@@ -43,6 +46,7 @@ m.hooks.push((name, p) => {
     for (const a of p.block_action || []) {
       if (a.action !== 'predict_break') continue
       const { x, y, z } = a.position; const was = nameAt(x, y, z); broken.push(was)
+      delete SPECIAL[`${x},${y},${z}`]
       setTimeout(() => { m.put(x, y, z, 'air'); if (IDS[was]) give(was) }, 30)
     }
   }
@@ -57,7 +61,7 @@ m.hooks.push((name, p) => {
     const [dx, dy, dz] = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]][d.face ?? 1]; const at = [b.x + dx, b.y + dy, b.z + dz]
     if (nameAt(...at) !== 'air') return
     placed++; inv[d.hotbar_slot] = held.count > 1 ? { ...held, count: held.count - 1 } : EMPTY
-    setTimeout(() => { m.put(...at, block); send() }, 30)
+    set(...at, block); setTimeout(() => { m.put(...at, block); send() }, 30)
   }
   if (name === 'item_stack_request') {
     for (const r of p.requests) {
@@ -86,20 +90,53 @@ const saidSince = (n, w, ms) => m.waitFor(() => m.chats().slice(n).find(c => c.i
 const tail = () => m.logs.slice(-30).join('\n')
 const ARGS = `${BOX.x2} ${BOX.y1} ${BOX.z1} ${BOX.x1} ${BOX.y2} ${BOX.z2}`
 
+const column = (x, z) => {
+  const col = []
+  for (let y = 58; y <= 90; y++) { const s = SPECIAL[`${x},${y},${z}`]; if (s) col.push({ y, name: s }); else if (y <= 64) col.push({ y, name: y >= 63 ? 'dirt' : 'stone' }) }
+  return col
+}
+// the box is 9 chunks long, and only what's within 4 of us stays loaded; a chunk's blocks come well after the chunk itself
+async function wide () {
+  for (const [n, c] of Object.entries(CHESTS)) await ask(`!chest add ${n} ${c.x} ${c.y} ${c.z}`, ['정했어요', '없어요'])
+  await ask('!chop to 보관함', ['보관 상자:']); await ask('!chop chest 창고', ['보급 상자:'])
+  inv[2] = item('iron_axe', 1); send(); await m.wait(300)
+  { const r = await ask('!chop 0 60 0 512 100 10', ['너무 커요', '모두 캘게요']); check('513 long: refused, and told how much goes', r.includes('512칸'), r) }
+  { const r = await ask('!dig 0 60 0 138 62 3', ['너무 커요', '모두 팔게요']); check('!dig still takes 128 at most', r.includes('128칸'), r) }
+  let last = Date.now(); let stall = 0; const beat = setInterval(() => { stall = Math.max(stall, Date.now() - last - 20); last = Date.now() }, 20)
+  { const r = await ask('!chop -250 -64 -250 261 319 261', ['너무 커요', '모두 캘게요']); check('512 × 512 from bottom to top: taken', r.includes('모두 캘게요'), r) }
+  await m.wait(1500); clearInterval(beat); check('… without holding up the bot', stall < 400, `${stall} ms`)
+  await ask('!chop cancel', ['지웠어요'])
+  const { wait } = m; m.wait = ms => wait(ms === 5 ? 1500 : ms) // (sendTerrain: between a chunk and its blocks)
+  const asked = new Set(); const W = () => m.botState().world; let farthest = 0
+  const stream = setInterval(() => {
+    const p = m.botState().me.pos; const cx = Math.floor(p.x) >> 4; const cz = Math.floor(p.z) >> 4; farthest = Math.max(farthest, p.x)
+    m.client.emit('network_chunk_publisher_update', { coordinates: { x: Math.floor(p.x), y: 65, z: Math.floor(p.z) }, radius: 16 })
+    for (let x = cx - 3; x <= cx + 3; x++) for (let z = Math.max(-2, cz - 3); z <= Math.min(1, cz + 3); z++) {
+      const k = `${x},${z}`; if (asked.has(k) || W().columns.has(k)) continue
+      asked.add(k); m.sendTerrain(x, z, x, z, column).then(() => asked.delete(k))
+    }
+  }, 250)
+  const n = m.chats().length
+  { const r = await ask(`!chop ${ARGS}`, ['모두 캘게요', '너무 커요']); check('139 long: it starts', r.includes('모두 캘게요'), r) }
+  let gone = false; const watch = setInterval(() => { gone = gone || (farthest > 120 && !W().columns.has('0,0')) }, 100)
+  const end = await saidSince(n, '캤어요!', 240000); clearInterval(stream); clearInterval(watch)
+  check('it went to the far end, the first chunks out of sight by then', farthest > 120 && gone, `x ${farthest.toFixed(0)}, ${gone}`)
+  check('it is done and reported, without going back to look again', !!end && end.includes('다 캤어요') && !end.includes('남긴 것'), end || tail())
+  { const l = Object.entries(SPECIAL).filter(([, b]) => LOG.test(b)); check('no log is left, nor our pillar', !l.length, l.join(' / ')) }
+  check('every log is in the storage chest', count(store, LOG) === TOTAL && !count(inv, LOG), `${count(store, LOG)}/${TOTAL}, ${count(inv, LOG)}`)
+}
+
 ;(async () => {
   await m.spawn()
   await m.chatAll()
   m.client.emit('item_registry', { itemstates: Object.entries(IDS).map(([name, id]) => ({ runtime_id: id, name: `minecraft:${name}`, component_based: false, version: 0, nbt: { type: 'compound', name: '', value: {} } })) })
   m.client.opts.world.pickSession([{ customProperties: { hostName: 'Host', worldName: 'World' } }])
   m.say('Eking The God', '!armor off'); await m.wait(200)
-  await m.sendTerrain(-2, -2, 1, 1, (x, z) => {
-    const col = []
-    for (let y = 58; y <= 90; y++) { const s = SPECIAL[`${x},${y},${z}`]; if (s) col.push({ y, name: s }); else if (y <= 64) col.push({ y, name: y >= 63 ? 'dirt' : 'stone' }) }
-    return col
-  })
+  await m.sendTerrain(-2, -2, 1, 1, column)
   m.client.emit('move_player', { runtime_id: 1n, position: { x: 0.5, y: 65 + 1.62, z: 0.5 }, mode: 'teleport' }); await m.wait(300)
   inv[0] = item('iron_pickaxe', 1); inv[1] = item('bread', 20); send(); await m.wait(300)
 
+  if (WIDE) { await wide(); if (process.env.CHOP_LOG) require('fs').writeFileSync(process.env.CHOP_LOG, m.logs.join('\n')); m.cleanup(); process.exit(done() ? 1 : 0) }
   { const r = await ask('!chop 1 2 3', ['사용법']); check('!chop with too few numbers: how to use it', r.includes('원목') && !r.includes('버리기'), r) }
   { const r = await ask(`!chop ${ARGS}`, ['보관 상자가 아직']); check('without a storage chest: refused', r.includes('!chop to'), r) }
   for (const [n, c] of Object.entries(CHESTS)) await ask(`!chest add ${n} ${c.x} ${c.y} ${c.z}`, ['정했어요', '없어요'])

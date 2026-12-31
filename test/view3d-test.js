@@ -355,6 +355,21 @@ const blocks = d => {
     check('… being chosen, a height still missing: not yet', boxes().length === 1)
     MV.dig.B.y2 = '65'
     check('… being chosen: whichever way round it was clicked', JSON.stringify(boxes()[1]) === '[10,65,0,20,70,5]', JSON.stringify(boxes()))
+    // the two spots clicked → lowest and highest x, z, and the heights of the ground in between from the world map
+    const asked = []; const ground = (x, z) => (x === -3 && z === 4 ? 90 : x === 2 && z === 0 ? 61 : x === 9 && z === 0 ? 50 : x === 1 && z === 1 ? null : 70)
+    const fetchMap = async url => {
+      const q = new URL(url, 'http://x').searchParams; const [tx, tz] = [Number(q.get('x')), Number(q.get('z'))]; asked.push(`${tx},${tz}`)
+      if (tz < 0) return { status: 204 } // (nobody has been there)
+      const h = new Uint8Array(65536); for (let i = 0; i < 65536; i++) { const y = ground(tx * 256 + i % 256, tz * 256 + (i >> 8)); h[i] = y == null ? 0 : y + 64 }
+      return { status: 200, arrayBuffer: async () => h.buffer }
+    }
+    const src = `${html.match(/const TREE_SIDE = .*/)?.[0]}\n${html.match(/async function areaHeights \([\s\S]*?\n\}/)?.[0]}`
+    const range = new Function('MV', 'tileDim', 'fetch', `${src}; return areaHeights`)({ world: 'w' }, () => 'overworld', fetchMap)
+    const got = await range({ x1: -5, z1: 0, x2: 5, z2: 6 })
+    check('page: the area\'s lowest and highest ground, over two map tiles', got?.y1 === 61 && got.y2 === 90 && got.unseen === 1 && asked.includes('-1,0') && asked.includes('0,0'), JSON.stringify(got))
+    check('… for trees also the ground just outside (under a crown it can\'t be seen)', got.treeY1 === 50, JSON.stringify(got))
+    check('… nothing seen there yet: left blank', await range({ x1: 0, z1: -90, x2: 5, z2: -80 }) === null)
+    asked.length = 0; check('… wider than any job may be: not even looked up', await range({ x1: 0, z1: 0, x2: 900, z2: 5 }) === null && !asked.length)
   }
 
   m.cleanup()

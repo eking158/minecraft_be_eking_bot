@@ -3303,7 +3303,7 @@ function digForm (B, bots, whats, dim = null, changed = () => {}) {
     const n = KEYS.map(k => (B[k] === '' || B[k] == null ? NaN : Number(B[k]))); const d = [0, 1, 2].map(i => Math.abs(n[i] - n[i + 3]) + 1)
     size.textContent = d.every(Number.isFinite) ? `가로 ${d[0]} × 세로 ${d[2]} × 높이 ${d[1]} = ${d[0] * d[1] * d[2]}칸` : ''
   }
-  const num = (k, ko) => { const i = el('input'); i.type = 'number'; i.step = 1; i.required = true; i.name = k; i.value = B[k] ?? ''; i.style.width = '5.5em'; i.oninput = () => { B[k] = i.value; show(); changed() }; const l = el('label', 'sub'); l.append(`${ko} `, i); return l }
+  const num = (k, ko) => { const i = el('input'); i.type = 'number'; i.step = 1; i.required = true; i.name = k; i.value = B[k] ?? ''; i.style.width = '5.5em'; i.oninput = () => { if (k === 'y1') delete B.lows; B[k] = i.value; show(); changed() }; const l = el('label', 'sub'); l.append(`${ko} `, i); return l }
   const choice = (title, O, k, opts, then = () => {}) => {
     const bar = el('span', 'watchpick'); bar.title = title
     const show = () => { for (const b of bar.children) { const on = b.dataset.v === O[k]; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)) } }
@@ -3317,6 +3317,7 @@ function digForm (B, bots, whats, dim = null, changed = () => {}) {
   const jobShown = () => {
     from.l.hidden = B.what !== 'replace'; block.l.hidden = B.what === 'dig' || B.what === 'chop'; mode.hidden = B.what === 'chop' // (logs always go into the chest)
     from.i.required = !from.l.hidden; block.i.required = !block.l.hidden; block.name.textContent = B.what === 'replace' ? '새 블록' : '채울 블록'
+    if (B.lows) { f.elements.y1.value = B.y1 = B.lows[B.what === 'chop' ? 'chop' : 'other']; show(); changed() } // (from the map, until a height is typed)
     starts.forEach((btn, i) => { btn.textContent = `${bots ? `${bots[i]} ` : ''}${AREAS[B.what][0]} 시작`; btn.title = AREAS[B.what][1] })
   }
   const send = async bot => {
@@ -3333,28 +3334,54 @@ function digForm (B, bots, whats, dim = null, changed = () => {}) {
   }
   f.onsubmit = ev => { ev.preventDefault() } // (Enter in a box doesn't start it)
   const xyz = (...a) => { const s = el('span', 'xz'); s.append(...a); return s }
-  f.append(xyz(num('x1', '시작 X'), num('y1', dim ? '위 높이' : '높이'), num('z1', 'Z')), xyz(num('x2', '끝 X'), num('y2', dim ? '아래 높이' : '높이'), num('z2', 'Z')), ...(whats.length > 1 ? [choice('이 범위에서 할 일', B, 'what', whats.map(w => [w, ...AREAS[w]]), jobShown)] : []), from.l, block.l,
+  f.append(xyz(num('x1', dim ? '최소 X' : '시작 X'), num('y1', '높이'), num('z1', 'Z')), xyz(num('x2', dim ? '최대 X' : '끝 X'), num('y2', '높이'), num('z2', 'Z')), ...(whats.length > 1 ? [choice('이 범위에서 할 일', B, 'what', whats.map(w => [w, ...AREAS[w]]), jobShown)] : []), from.l, block.l,
     mode, ...starts, size, msg)
   jobShown(); show(); return f
 }
-// 작업 범위 on: a click on the 2D map picks the start, the next one the end, then the form
+// 작업 범위 on: a click on the 2D map picks the start, the next one the end, then the form with the lowest and highest of each
 const digHere = () => (MV.dig?.world === MV.world && MV.dig.dim === MV.dim ? MV.dig : null)
 $('digPick').onclick = () => { const on = !MV.dig; MV.dig = on ? { world: MV.world, dim: MV.dim, B: {}, n: 0 } : null; $('digPick').classList.toggle('on', on); $('digPick').setAttribute('aria-pressed', String(on)); MV.pick = null; $('mapPick').hidden = !on; if (on) { digPanel(); if (!itemsLoadedAt) loadItems() } requestDraw() }
 const xyz = (icon, text) => { const s = el('span', 'xyz', text); s.prepend(gameIcon(icon)); return s } // (the head of the box under the map)
 function digPanel () {
   const box = $('mapPick'); const { B, n, dim } = MV.dig
-  const again = el('button', '', '다시 고르기'); again.type = 'button'; again.onclick = () => { const { what, from, block } = MV.dig.B; MV.dig.B = { what, from, block }; MV.dig.n = 0; digPanel(); requestDraw() }
+  const again = el('button', '', '다시 고르기'); again.type = 'button'; again.onclick = () => { const { what, from, block } = MV.dig.B; Object.assign(MV.dig, { B: { what, from, block }, n: 0, wait: false }); digPanel(); requestDraw() }
   if (n < 2) return box.replaceChildren(xyz('item/iron_shovel', n ? `시작점 ${B.x1}, ${B.z1}` : '작업 범위'), el('span', '', `지도에서 ${n ? '끝점을' : '시작점을'} 누르세요`), ...(n ? [again] : []))
+  if (MV.dig.wait) return box.replaceChildren(xyz('item/iron_shovel', `(${B.x1}, ${B.z1}) ~ (${B.x2}, ${B.z2})`), el('span', '', '높이를 재고 있어요…'), again)
   const bots = MAP_ONLY ? (MV.others?.bots || []).filter(b => b.online && b.world === MV.world).map(b => b.name) : null
-  box.replaceChildren(xyz('item/iron_shovel', `(${B.x1}, ${B.z1}) ~ (${B.x2}, ${B.z2})`), el('span', '', '위 높이는 두 점 가운데 더 높은 땅이에요. 아래 높이를 적고 시작하세요'), digForm(B, bots, ['dig', 'fill', 'replace', 'chop'], dim, requestDraw), again)
+  box.replaceChildren(xyz('item/iron_shovel', `(${B.x1}, ${B.z1}) ~ (${B.x2}, ${B.z2})`), el('span', '', B.y2 == null ? '이 범위의 높이를 몰라요. 높이를 적고 시작하세요' : `높이는 이 범위의 가장 낮은 땅과 가장 높은 곳(나무 포함)이에요. 고쳐 적어도 돼요${B.unseen ? `. 아직 못 본 곳이 ${B.unseen}칸 있어요` : ''}`), digForm(B, bots, ['dig', 'fill', 'replace', 'chop'], dim, requestDraw), again)
   if (bots && !bots.length) box.append(el('span', 'sub', '이 월드에 접속한 봇이 없어요'))
 }
 async function digClick (e) {
   if (!digHere()) MV.dig = { world: MV.world, dim: MV.dim, B: {}, n: 0 } // (another world or dimension now: from the start)
   const D = MV.dig; if (D.n === 2) return // (chosen: the form, or 다시 고르기)
-  const { bx, bz } = mapCell(e); const k = ++D.n; D.B[`x${k}`] = bx; D.B[`z${k}`] = bz; digPanel(); requestDraw()
-  const block = await topBlock(bx, bz); if (!block || MV.dig !== D || D.B[`x${k}`] !== bx || D.B[`z${k}`] !== bz) return
-  D.B.y1 = Math.max(Number(D.B.y1 ?? -Infinity), block.y); if (D.n === 2) digPanel()
+  const { bx, bz } = mapCell(e); const B = D.B
+  if (++D.n === 1) { B.x1 = bx; B.z1 = bz; digPanel(); return requestDraw() }
+  Object.assign(B, { x1: Math.min(B.x1, bx), z1: Math.min(B.z1, bz), x2: Math.max(B.x1, bx), z2: Math.max(B.z1, bz) })
+  D.wait = true; digPanel(); requestDraw()
+  const h = await areaHeights(B).catch(() => null); if (D.B !== B) return // (다시 고르기 meanwhile)
+  D.wait = false; if (h) Object.assign(B, { y1: h.y1, y2: h.y2, unseen: h.unseen, lows: { chop: h.treeY1, other: h.y1 } })
+  if (MV.dig === D) { digPanel(); requestDraw() }
+}
+// the lowest and highest top block (treetops too) in an area, from the world map → { y1, y2, treeY1, unseen: columns nobody has seen }, or
+// null (none seen, or wider than any job may be). treeY1: with the ground just outside, as under a tree's crown the map can't see it
+// shortcut: the map keeps heights up to y 191; read the live blocks too if anyone works on mountains higher than that
+const TREE_SIDE = 6; const AREA_SIDE = 512
+async function areaHeights ({ x1, z1, x2, z2 }) {
+  if (x2 - x1 >= AREA_SIDE || z2 - z1 >= AREA_SIDE) return null
+  const [X1, Z1, X2, Z2] = [x1 - TREE_SIDE, z1 - TREE_SIDE, x2 + TREE_SIDE, z2 + TREE_SIDE]; const tiles = []
+  for (let tx = X1 >> 8; tx <= X2 >> 8; tx++) for (let tz = Z1 >> 8; tz <= Z2 >> 8; tz++) tiles.push([tx, tz])
+  let y1 = Infinity; let y2 = -Infinity; let treeY1 = Infinity; let unseen = 0; const dim = tileDim()
+  await Promise.all(tiles.map(async ([tx, tz]) => {
+    const res = await fetch(`api/worldmap/height?${new URLSearchParams({ world: MV.world, dim, s: 1, x: tx, z: tz })}`, { cache: 'no-store' })
+    const h = res.status === 200 ? new Uint8Array(await res.arrayBuffer()) : null
+    for (let z = Math.max(Z1, tz * 256); z <= Math.min(Z2, tz * 256 + 255); z++) for (let x = Math.max(X1, tx * 256); x <= Math.min(X2, tx * 256 + 255); x++) {
+      const v = h?.[(z & 255) * 256 + (x & 255)]; const seen = v && !(v === 255 && dim === 'nether_road') // (255 there: solid rock)
+      const y = v - 64; if (seen) treeY1 = Math.min(treeY1, y)
+      if (x < x1 || x > x2 || z < z1 || z > z2) continue
+      if (seen) { y1 = Math.min(y1, y); y2 = Math.max(y2, y) } else unseen++
+    }
+  }))
+  return y2 < y1 ? null : { y1, y2, treeY1, unseen }
 }
 // the top block at a spot: the newest one round this bot, else the world map's
 async function topBlock (bx, bz) {
