@@ -4172,9 +4172,10 @@ function v3dShow (d, dur) {
   for (const p of d.players) person(`p:${p.name}`, p, skinBase, p.name, [p.name])
   for (const m of d.mobs) {
     const variant = m.biome ? `${m.variant || 'unskilled'}.${m.biome}` : m.variant
-    // (a name only when it wears a name tag, and that name; the wither's health and a tamed horse's numbers show without one)
-    const nm = m.nametag || ''; const hl = m.horse && horseLines(m.horse).join(' · ')
-    const tag = m.hp != null ? [`${nm} ${m.hp}/${m.maxHp}`.trim(), m.hp / m.maxHp, m.hp <= m.maxHp / 2 ? '#c026d3' : '#a855f7'] : hl ? [nm, m.horse.hp != null ? m.horse.hp / m.horse.maxHp : null, '#dc2626', hl] : nm ? [nm] : null
+    // (a name only when it wears a name tag, and that name; the wither's health, a tamed horse's numbers and a goat's kind,
+    // which its looks don't tell, show without one)
+    const nm = m.nametag || ''; const hl = m.horse ? horseLines(m.horse).join(' · ') : m.type === 'goat' ? m.ko : ''
+    const tag = m.hp != null ? [`${nm} ${m.hp}/${m.maxHp}`.trim(), m.hp / m.maxHp, m.hp <= m.maxHp / 2 ? '#c026d3' : '#a855f7'] : hl ? [nm, m.horse?.hp != null ? m.horse.hp / m.horse.maxHp : null, '#dc2626', hl] : nm ? [nm] : null
     put(`m:${m.u}`, m, `${m.type} ${variant} ${m.baby ? 1 : 0} ${m.size || ''}`, () => v3dEntity(m, { type: m.type, variant, baby: m.baby, color: m.kind === 'hostile' ? 0xd23c3c : 0xeeeeee, query: /^(cat|wolf|ocelot|fox|polar_bear|llama|trader_llama)$/.test(m.type) ? '?2' : '' }), tag)
   }
   for (const t of d.things) put(`t:${t.u}`, t, t.block || t.type, () => v3dThing(t))

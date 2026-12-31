@@ -291,6 +291,14 @@ const blocks = d => {
     const gone = await after(2000, 'a')
     check('… missing for 10 s: its blocks are taken away', gone === '1 a', gone)
   }
+  { // what stands over a mob's head
+    const html = fs.readFileSync(path.join(__dirname, '..', 'status.html'), 'utf8')
+    const from = html.indexOf("const nm = m.nametag || ''"); const src = html.slice(from, html.indexOf('\n', html.indexOf('const tag = ', from)))
+    const tag = new Function('m', `${html.match(/const horseLines = .*/)[0]}\n${src}; return JSON.stringify(tag)`)
+    check('3D page: a goat\'s kind on the line under its name', tag({ type: 'goat', ko: '울부짖는 염소', nametag: '메리' }) === '["메리",null,"#dc2626","울부짖는 염소"]', tag({ type: 'goat', ko: '울부짖는 염소', nametag: '메리' }))
+    check('… and without a name tag', tag({ type: 'goat', ko: '염소' }) === '["",null,"#dc2626","염소"]', tag({ type: 'goat', ko: '염소' }))
+    check('… a horse and the others as before', tag({ type: 'horse', ko: '말', horse: { speed: 9, hp: 20, maxHp: 30 } }) === `["",${20 / 30},"#dc2626","속도 9블록/초 · 체력 20/30"]` && tag({ type: 'cow', ko: '소', nametag: '메리' }) === '["메리"]' && tag({ type: 'cow', ko: '소' }) === 'null')
+  }
   { // the health panels over the 3D picture: every bot of the world shown, also those in another dimension
     const html = fs.readFileSync(path.join(__dirname, '..', 'status.html'), 'utf8')
     const from = html.indexOf('function v3dHud (d)'); const src = html.match(/const worldBots = .*/)[0] + '\n' + html.slice(from, html.indexOf('\n}\n', from) + 3)
