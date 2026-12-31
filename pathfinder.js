@@ -297,7 +297,8 @@ class Pathfinder {
       return Math.sqrt(dx * dx + dz * dz) + (gy != null ? Math.abs(n.F - gy) * 0.5 : 0)
     }
     // same height tolerance as the bot's own "arrived" check (0.5), so the two never disagree
-    const done = n => Math.hypot(n.x + 0.5 - gx, n.z + 0.5 - gz) <= radius && (gy == null || Math.abs(n.F - gy) <= (goal.yTolerance ?? 0.5))
+    const done = n => Math.hypot(n.x + 0.5 - gx, n.z + 0.5 - gz) <= radius && (gy == null || Math.abs(n.F - gy) <= (goal.yTolerance ?? 0.5)) &&
+      (!this.hanging(n) || (n.x === Math.floor(gx) && n.z === Math.floor(gz))) // (not on the ladder beside it: we'd let go and slide down)
 
     const key = n => `${n.x},${n.y},${n.z}`
     const open = new MinHeap()

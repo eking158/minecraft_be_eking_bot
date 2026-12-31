@@ -55,6 +55,11 @@ module.exports = function install (bot) {
     }
     return true
   }
+  // hanging on a ladder: letting go now (a walk called done, or cut short) slides us down it
+  function onLadder () {
+    const f = bot.toFeet(bot.state.me.pos)
+    return !!bot.state.pf?.hanging({ x: Math.floor(f.x), y: Math.floor(f.y + 0.05), z: Math.floor(f.z) })
+  }
   // the server put us back a bit: can we get straight back onto the path from there? Then keep it (true) and plan again
   // while walking: a far goal's search takes seconds, and without a path we stand still for all of it
   function keepPath (feet) {
@@ -103,8 +108,9 @@ module.exports = function install (bot) {
         if (!r) { bot.state.nav = null; return null }
         const failed = r.path.length || r.complete ? 0 : (nav?.failed || 0) + 1 // "already there" isn't a failure
         // we kept walking while it searched: start from the waypoint nearest to where we are now
+        const away = w => Math.hypot(w.x + 0.5 - feet.x, w.F - feet.y, w.z + 0.5 - feet.z) // (height too: on a ladder they are all right above each other)
         let i0 = 0
-        for (let i = 1; i < Math.min(r.path.length, 16); i++) if (Math.hypot(r.path[i].x + 0.5 - feet.x, r.path[i].z + 0.5 - feet.z) < Math.hypot(r.path[i0].x + 0.5 - feet.x, r.path[i0].z + 0.5 - feet.z)) i0 = i
+        for (let i = 1; i < Math.min(r.path.length, 16); i++) if (away(r.path[i]) < away(r.path[i0])) i0 = i
         nav = bot.state.nav = { goal: { ...goal }, path: r.path, i: i0, plannedAt: now, complete: r.complete, failed, bestDist: Infinity, progressAt: now, stuckSince: 0 }
         if (r.path.length) bot.log('move', `경로: ${r.path.length}칸${r.complete ? '' : ' (일부만, 가서 다시 찾아요)'} (탐색 ${r.expanded}칸${now - job.startedAt > 60 ? `, ${((now - job.startedAt) / 1000).toFixed(1)}초` : ''})`)
       } else if (!nav || goalMoved || !nav.path.length) return { searching: true } // nothing to follow meanwhile: wait
@@ -118,7 +124,7 @@ module.exports = function install (bot) {
       const last = nav.i === nav.path.length - 1
       const dy = Math.abs(wp.F - feet.y)
       if (d < (last ? 0.3 : 0.5) && dy < (wp.climb ? 0.35 : 0.9)) {
-        nav.i++; me.pos.y = wp.F + bot.EYE_HEIGHT // our height estimate follows the path
+        nav.i++; if (!wp.climb) me.pos.y = wp.F + bot.EYE_HEIGHT // our height estimate follows the path (on a ladder it climbs at its own pace: each rung's 0.35 ran us ahead of the server)
         wp = nav.path[nav.i]; nav.bestDist = Infinity; nav.progressAt = now; nav.stuckSince = 0
       } else break
     }
@@ -512,5 +518,5 @@ module.exports = function install (bot) {
     bot.state.faceUntil = Date.now() + ms
   }
 
-  return { aimAt, airBubbles, airText, biomeOf, checkBiomes, checkFlee, checkStuck, closeDoorsBehind, endGoto, handleDoor, keepPath, navigate, noteDoorsWeAreIn, startGoto, underWaterByServer, watchAir, waterWayOut }
+  return { aimAt, airBubbles, airText, biomeOf, checkBiomes, checkFlee, checkStuck, closeDoorsBehind, endGoto, handleDoor, keepPath, navigate, noteDoorsWeAreIn, onLadder, startGoto, underWaterByServer, watchAir, waterWayOut }
 }
