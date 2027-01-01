@@ -118,6 +118,17 @@ const atStand = () => Math.hypot(m.botState().me.pos.x - 10.5, m.botState().me.p
     await m.wait(1000)
     check('… and the mine goes on, asking for nothing', !!m.botState().road && m.botState().road.why !== 'mend' && !m.logs.slice(n).some(l => l.includes('필요한데')), `${m.botState().road?.why}`)
   }
+  { // the diamond mine's own pickaxe down to 8%, or to 2%, and none in the chests, not even a worn one: that one is mended
+    for (const damage of [1440, 1530]) {
+      await ask('!mine cancel', ['지웠', '없어요']); await m.wait(300); xp = true
+      box = Array(27).fill(EMPTY); inv = inv.map(it => (isPick(it) ? EMPTY : it)); inv[5] = worn(damage); send(); await m.wait(300)
+      const n = m.logs.length; const f = flips.length; const left = Math.round((1 - damage / MAX) * 100)
+      await ask('!mine 다이아 1 10 왼쪽 동 0 64 -20', ['게요'])
+      check(`the diamond mine's only pickaxe at ${left}%: mended`, !!await logged(n, '곡괭이 1개를 다 고쳤어요', 60000), m.logs.slice(n).filter(l => /수선|보급|모으기/.test(l)).slice(-6).join(' | '))
+      await m.wait(1000)
+      check('… whole, in the bag, the lever down, and on with the mine', picks(inv).length === 1 && damageOf(picks(inv)[0]) === 0 && !leverOn && flips.length === f + 2 && global.__botData.mine.active && !m.logs.slice(n).some(l => /필요한데|멈췄어요/.test(l)), `bag ${picks(inv).map(damageOf)}, ${m.botState().road?.why}`)
+    }
+  }
   { // hits land but no experience comes (standing a little off): stops before the pickaxe breaks, and doesn't call it done
     await ask('!mine cancel', ['지웠', '없어요']); xp = false; const n = m.logs.length
     box = Array(27).fill(EMPTY); box[0] = worn(MAX - 29); inv = inv.map(it => (isPick(it) ? EMPTY : it)); send()
