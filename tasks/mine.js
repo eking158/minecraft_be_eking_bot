@@ -384,7 +384,7 @@ module.exports = function install (bot) {
   }
 
   // ---- commands ----
-  const mineUsage = () => `사용법: ${bot.PREFIX}mine <잔해|다이아> <모을 개수> <직진 칸수> [왼쪽|오른쪽] [동|서|남|북] [x z | x y z] [높이 <굴 높이>] (비우면 왼쪽, 봇이 보는 방향, 봇 자리, 높이는 잔해 ${KINDS.debris.floor}·다이아 ${KINDS.diamond.floor}. 다이아는 그 자리에서 굴 높이까지 계단을 만들어요) / ${bot.PREFIX}mine stop|status|cancel / ${bot.PREFIX}mine chest <상자 이름...> / ${bot.PREFIX}mine to <보관 상자 이름...>`
+  const mineUsage = () => `사용법: ${bot.PREFIX}mine <잔해|다이아> <모을 개수> <직진 칸수> [왼쪽|오른쪽] [동|서|남|북] [x z | x y z] [높이 <굴 높이>] (비우면 왼쪽, 봇이 보는 방향, 봇 자리, 높이는 잔해 ${KINDS.debris.floor}·다이아 ${KINDS.diamond.floor}. 다이아는 그 자리에서 굴 높이까지 계단을 만들어요) / ${bot.PREFIX}mine 개수 <개수> / ${bot.PREFIX}mine stop|status|cancel / ${bot.PREFIX}mine chest <상자 이름...> / ${bot.PREFIX}mine to <보관 상자 이름...>`
   const DIRS = { x1: /^(동|동쪽|east|e)$/i, 'x-1': /^(서|서쪽|west|w)$/i, z1: /^(남|남쪽|south|s)$/i, 'z-1': /^(북|북쪽|north|n)$/i }
   const DIR_KO = { x1: '동쪽', 'x-1': '서쪽', z1: '남쪽', 'z-1': '북쪽' }
   function setupMine (words, reply) {
@@ -429,7 +429,7 @@ module.exports = function install (bot) {
     const how = D.finishedAt ? '완료' : !D.active ? '멈춤' : bot.state.road?.waitUntil > Date.now() ? '보급 기다리는 중' : D.home ? '돌아가는 중' : '작업 중'
     return `${mineProgress(D)} (${how}) / 지금까지 ${D.stats.slices || 0}칸 / ${kindOf(D).fillKo} ${bot.cobbleCount()}개 / 보급 상자: ${mineChests().join(', ') || '없음'} / 보관 상자: ${bot.jobChests('mineTo').join(', ') || '없음 (모은 것은 보급 상자에 넣어요)'}`
   }
-  function mineCommand (arg, reply) { // !mine [잔해 …] | stop | status | cancel | chest <names> | to <names>
+  function mineCommand (arg, reply) { // !mine [잔해 …] | stop | status | cancel | count <n> | chest <names> | to <names>
     const words = arg ? arg.split(/\s+/) : []; const sub = (words[0] || '').toLowerCase(); const D = mineHere() ? bot.data.mine : null
     if (!sub) {
       if (!D || D.finishedAt) return reply(mineUsage())
@@ -449,6 +449,16 @@ module.exports = function install (bot) {
     }
     if (['status', '상태'].includes(sub)) return reply(mineStatus())
     if (['cancel', '취소', '삭제'].includes(sub)) { if (D?.active) bot.stopRoad(true); bot.data.mine = null; bot.saveData(); return reply('광물 모으기 작업을 지웠어요') }
+    if (['count', '개수'].includes(sub)) { // (only how many: the place, the lanes dug and what's in the chests stay)
+      if (!D) return reply('광물 모으기 작업이 없어요')
+      const n = Number(words[1]); const got = mineGot(D)
+      if (!words[1]) return reply(`모을 개수: ${D.want}개 (지금 ${got}개, 바꾸기: ${bot.PREFIX}mine 개수 <개수>)`)
+      if (!Number.isInteger(n) || n < 1 || n > 9999) return reply('모을 개수는 1~9999개 사이로 적어주세요')
+      if (n <= got) return reply(`벌써 ${got}개를 모았어요. 그보다 많이 적어 주세요 (그만하려면 ${bot.PREFIX}mine stop)`)
+      D.want = n; D.finishedAt = null; if (D.home === 'done') D.home = null
+      bot.saveData()
+      return reply(`모을 개수를 바꿨어요: ${mineProgress(D)}${D.active ? '' : `. ${bot.PREFIX}mine 으로 이어서 해요`}`)
+    }
     const to = ['to', '보관'].includes(sub)
     if (to || ['chest', '상자'].includes(sub)) {
       const list = words.slice(1).join(' ').split(/\s*,\s*|\s+/).filter(Boolean)
