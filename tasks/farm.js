@@ -208,7 +208,7 @@ module.exports = function install (bot) {
       const take = count(seed) < R.empty && (homesOf(seed).includes(name) || chestsOf('farmTo').includes(name)) ? { [seed]: R.empty + SPARE } : {}
       if (!c || this.shut('lost', name) || (!n && !take[seed])) { R.trip.shift(); return }
       if (bot.dist2d(feet(), { x: c.x + 0.5, z: c.z + 0.5 }) > 24) { // (the chest job allows itself 2 minutes)
-        const at = bot.chestStandCell(c) || { x: c.x + 0.5, y: c.y, z: c.z + 0.5 }
+        const at = bot.chestStandCell(c) || { x: c.x + 0.5, z: c.z + 0.5 } // (not seen from here: no height, like the chest job's own walk)
         return bot.startGoto(at, { silent: true, task: true, yTol: 2, timeoutSec: 600, onDone: r => { if (r !== 'arrived') this.noChest(R, `상자까지 가지 못했어요 (${r})`) } })
       }
       bot.startChestJob({ name, pos: { x: c.x, y: c.y, z: c.z }, c: { ...c, exact: true, put: names, putSlots, take }, reply: msg => bot.log('info', `[농사] ${msg}`) }, { parent: this })

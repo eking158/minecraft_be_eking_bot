@@ -20,7 +20,7 @@ const give = (name, n) => {
   send(); return true
 }
 // the field: farmland x 3..8, z 3..6 at y 63 (one cell of it bare dirt), the chest beside it
-const CHEST = { x: 0, y: 64, z: 4 }; const SEEDS = { x: 0, y: 64, z: 7 }
+const CHEST = { x: 0, y: 64, z: 4 }; const SEEDS = { x: 0, y: 64, z: 7 }; const HIGH = { x: 29, y: 68, z: -14 } // (HIGH: on a composter tower, 25+ blocks away)
 const F = { x1: 3, x2: 8, z1: 3, z2: 6 }
 const DIRT = '8,6'
 const START = { '3,3': ['wheat', 7], '4,3': ['wheat', 7], '5,3': ['wheat', 7], '3,4': ['carrots', 7], '4,4': ['wheat', 3], '5,4': ['wheat', 3], '6,3': ['wheat', 0] }
@@ -47,8 +47,8 @@ m.hooks.push((name, p) => {
   }
   if (name === 'inventory_transaction' && p.transaction.transaction_type === 'item_use' && p.transaction.transaction_data.action_type === 'click_block') {
     const t = p.transaction.transaction_data; const b = t.block_position
-    const c = [CHEST, SEEDS].find(c => b.x === c.x && b.y === c.y && b.z === c.z)
-    if (c) { opens++; atSeeds = c === SEEDS; setTimeout(() => { m.client.emit('container_open', { window_id: 2, window_type: 'container', coordinates: { ...c }, runtime_entity_id: -1n }); m.client.emit('inventory_content', { window_id: 2, input: atSeeds ? seedBox : box }) }, 30); return }
+    const c = [CHEST, SEEDS, HIGH].find(c => b.x === c.x && b.y === c.y && b.z === c.z)
+    if (c) { opens++; atSeeds = c !== CHEST; setTimeout(() => { m.client.emit('container_open', { window_id: 2, window_type: 'container', coordinates: { ...c }, runtime_entity_id: -1n }); m.client.emit('inventory_content', { window_id: 2, input: atSeeds ? seedBox : box }) }, 30); return }
     const seed = NAMES[inv[t.hotbar_slot]?.network_id]; const crop = { wheat_seeds: 'wheat', carrot: 'carrots' }[seed]
     if (!crop) return
     if (t.face !== 1 || b.y !== 63) { onSide++; return }
@@ -181,6 +181,18 @@ const field = async name => (await api('/api/status')).fields[name]
     check('!farm to 창고: only that one again', !(await jobsOf('씨앗 통')) && (await jobsOf('창고'))?.farmTo === 1)
     n = m.chats().length; await ask('!farm to none'); await m.waitFor(() => said(n, '보관 상자가 없어요'), 8000)
     check('none left: told, still farming', said(n, '보관 상자가 없어요') === 1 && (await api('/api/status')).bot.works.farm.on, m.chats().slice(n).join(' | ')); await ask('!farm to 창고')
+    // the seed chest on top of a tower, nowhere to stand but the ground 4 below it (live 2027-01-01: never reached, the seeds filled the bag)
+    for (const [x, ...names] of [[HIGH.x, 'chest', 'hopper', 'composter', 'hopper', 'chest'], [HIGH.x - 1, 'chest', 'air', 'air', 'air', 'chest']]) names.forEach((b, i) => m.put(x, 64 + i, HIGH.z, b))
+    await api('/api/chests', { action: 'save', name: '높은 통', pos: HIGH }); await api('/api/chests', { action: 'job', job: 'farmSeed', name: '높은 통', on: true })
+    seedBox = Array(27).fill(EMPTY); n = m.chats().length; stacks(['wheat_seeds', 64], ['wheat_seeds', 64]); again()
+    await m.waitFor(() => has(seedBox, 'wheat_seeds') >= 64 || said(n, '정리에 실패'), 40000)
+    check('the seed chest high up on a tower: opened from the ground, the seeds in', has(seedBox, 'wheat_seeds') >= 64 && said(n, '정리에 실패') === 0, `${has(seedBox, 'wheat_seeds')} ${m.chats().slice(n).join(' | ')}`)
+    await m.waitFor(() => !global.__botFarm.R.trip && !m.botState().chestTask, 15000) // (that visit over)
+    // a slot in it with room for 1 (live: the hopper below keeps taking one out): the rest of that stack goes in as well, in the same visit
+    inv = inv.map(no('wheat_seeds')); stacks(['wheat_seeds', 64], ['wheat_seeds', 64], ['wheat_seeds', 64]); seedBox = Array(27).fill(EMPTY); seedBox[0] = item('wheat_seeds', 63)
+    const l = m.logs.length; again(); await m.waitFor(() => m.logs.slice(l).some(x => x.includes("'높은 통' 상자 정리 끝")), 30000)
+    check('… a stack that goes in by parts: all of it', has(inv, 'wheat_seeds') === 64 && has(seedBox, 'wheat_seeds') === 191, `bag ${has(inv, 'wheat_seeds')}, chest ${has(seedBox, 'wheat_seeds')}`)
+    await api('/api/chests', { action: 'job', job: 'farmSeed', name: '높은 통', on: false })
   }
   { // renamed, stopped, gone on with, deleted
     await ask('!field rename 앞 밭 새 밭'); r = await ask('!farm status'); check('field renamed: the farm follows', r.includes("'새 밭'") && r.includes('농사 중'), r)
