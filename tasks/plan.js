@@ -124,7 +124,7 @@ module.exports = function install (bot) {
         S.P = P; S.walks = 0
         if (P.dim !== bot.state.world.dimension || bot.state.dimChange) {
           S.travel = true
-          bot.travelDim(P.dim, r => { S.travel = false; if (r !== 'ok') S.res = { ok: false, msg: `${bot.DIM_KO[P.dim]}에 못 갔어요 (${r})` }; else this.walk(S) })
+          bot.travelDim(P.dim, r => { S.travel = false; if (r !== 'ok') S.res = { ok: false, msg: `${bot.DIM_KO[P.dim]}에 못 갔어요 (${r})` }; else this.walk(S) }, { near: P.pos })
         } else this.walk(S)
       },
       walk (S) {

@@ -509,8 +509,16 @@ module.exports = function install (bot) {
     if (me && bot.state.world?.dimension === 'nether' && bot.shared.worldKey && bot.dist2d(me, pos) > 64) {
       try {
         const r = roadRoute(savedMap(bot.shared.worldKey), bot.toFeet(me), pos)
-        if (r) { bot.gotoTarget.route = { points: r.points, i: 0 }; bot.log('move', `지옥 도로를 따라가요: 도로 ${r.length}블록, 경유지 ${r.points.length}곳 → 마지막 (${Math.round(r.points.at(-1).x)}, ${Math.round(r.points.at(-1).z)})부터는 바로`) }
+        if (r) { bot.gotoTarget.route = { name: '지옥 도로', points: r.points, i: 0 }; bot.log('move', `지옥 도로를 따라가요: 도로 ${r.length}블록, 경유지 ${r.points.length}곳 → 마지막 (${Math.round(r.points.at(-1).x)}, ${Math.round(r.points.at(-1).z)})부터는 바로`) }
       } catch (err) { bot.log('warn', `지옥 도로 경로를 못 짰어요: ${err.message}`) }
+    }
+    // from down in the mine: out by the way we made (live 2027-01-01: up and down the lanes for 12 minutes, each time to the
+    // dead end nearest the goal; the stairs were 100 blocks the other way, past the terrain the server had sent)
+    const out = me && bot.state.world && !bot.gotoTarget.route ? bot.wayOut(pos) : null
+    if (out) {
+      const points = out.filter((c, i) => i === out.length - 1 || (i && i % 24 === 0)).map(c => ({ x: c.x + 0.5, y: c.y, z: c.z + 0.5 }))
+      bot.gotoTarget.route = { name: '광산 발자취', points, i: 0 }
+      bot.log('move', `광산 발자취를 따라 나가요: ${out.length}칸, 경유지 ${points.length}곳`)
     }
     if (!keepFollow) bot.followTarget = ''
     bot.state.gotoStartedAt = Date.now()

@@ -279,6 +279,21 @@ module.exports = function install (bot) {
   }
   // down in the job's tunnels (also while it's stopped), or anywhere in the nether for the debris: no pit to climb out of
   const inTunnels = () => mineHere() && !bot.data.mine.finishedAt && bot.state.world.dimension === kindOf(bot.data.mine).dim && !aboveMine()
+  // down in the mine, going to `to` outside it: the way we made to the foot of the stairs, then up them (live 2027-01-01: our trail
+  // all the way to the top took an older hole beside the stairs, a few cells shorter and filled in since: so only the tunnels). The debris mine has
+  // no one way out: all the way there, if we've walked it, e.g. to the portal. null: no such way
+  function wayOut (to) {
+    const D = bot.data.mine; const f = bot.feetCell()
+    if (!mineHere() || D.approach || bot.state.world.dimension !== kindOf(D).dim) return null
+    if (!kindOf(D).stairs) return inMine(D, f) && to.y != null && bot.dist2d(f, to) > 64 ? bot.trailRoute(to) : null
+    if (!D.foot || bot.dist3d(f, D.start) <= 3 || (to.y != null && to.y < D.start.y - 3 && inMine(D, to))) return null
+    const on = onStairs(D, f)
+    const way = on || bot.dist3d(f, D.foot) <= 3 ? [] : f.y < D.start.y - 10 ? bot.trailRoute(D.foot, c => inMine(D, c) || c.y <= f.y) : null // (10 down: not from a cellar by the chests)
+    if (!way) return null
+    const down = Math.sign(D.foot.y - D.start.y)
+    for (let n = Math.abs((on ? f : D.foot)[D.la] - D.start[D.la]); n >= 0; n--) way.push({ ...D.start, y: D.start.y + down * n, [D.la]: D.start[D.la] + D.d0 * n })
+    return way
+  }
   // above ground we only walk: to the start, then the way we made. done('arrived' | why not)
   function mineEntry (done) {
     const D = bot.data.mine; const f = bot.feetCell()
@@ -347,6 +362,7 @@ module.exports = function install (bot) {
     if (D.home === 'done' && got < D.want && !bot.state.deathLoot) { D.home = null; R.sureAt = 0; bot.saveData() } // (lost some on the way)
     if (!D.home) return false
     if (leaveMine(R, D)) return true
+    if (D.home === 'stop' && bot.storeGathered(R)) return true
     const c = bot.data.chests[mineChests()[0]]; const dim = c?.dim || 'overworld'
     if (!c || R.homeFails >= 3 || (dim === bot.state.world.dimension && bot.dist3d(bot.state.me.pos, { x: c.x + 0.5, y: c.y + 0.5, z: c.z + 0.5 }) < 4)) { finishMine(D, c && !(R.homeFails >= 3)); return true }
     bot.roadBusy(R, 'travel')
@@ -357,9 +373,10 @@ module.exports = function install (bot) {
   }
   function goHome (D, why) { D.home = why; bot.saveData() }
   function finishMine (D, atChest) {
-    const st = D.stats; const got = mineGot(D); const done = D.home === 'done'
+    const st = D.stats; const got = mineGot(D); const done = D.home === 'done'; const left = got - (D.stored || 0)
     const where = atChest ? '보급 상자 앞에 있어요' : `지금 위치: ${bot.fmt(bot.toFeet(bot.state.me.pos))}`
-    if (!done) bot.roadSay(`도구가 거의 닳아서 멈췄어요 (${got}/${D.want}개${storedKo(D)}). ${where}. 새 도구를 주고 ${bot.PREFIX}mine 으로 이어서 해요`)
+    if (D.home === 'stop') bot.roadSay(`멈췄어요 (${got}/${D.want}개${storedKo(D)}). ${left ? `${left}개는 상자에 못 넣어서 가방에 있어요. ` : ''}${where}. ${bot.PREFIX}mine 으로 이어서 해요`)
+    else if (!done) bot.roadSay(`도구가 거의 닳아서 멈췄어요 (${got}/${D.want}개${storedKo(D)}). ${where}. 새 도구를 주고 ${bot.PREFIX}mine 으로 이어서 해요`)
     else bot.say(`${kindOf(D).ko} ${got}개를 다 모았어요${storedKo(D)}! ${Math.round((Date.now() - D.startedAt) / 60000)}분 동안 ${D.lane}줄, ${st.slices || 0}칸을 팠어요${st.lava ? `, 용암 ${st.lava}번 막음` : ''}${st.water ? `, 물 ${st.water}번 막음` : ''}${st.deaths ? `, ${st.deaths}번 죽음` : ''}. ${where}`)
     bot.stopRoad(true)
     D.home = null; if (done) { D.finishedAt = Date.now() }
@@ -417,12 +434,18 @@ module.exports = function install (bot) {
     if (!sub) {
       if (!D || D.finishedAt) return reply(mineUsage())
       bot.cancelTasks(); bot.pauseWork()
-      D.active = true; bot.saveData()
+      D.active = true; if (D.home === 'stop') D.home = null
+      bot.saveData()
       return reply(`이어서 할게요: ${mineProgress(D)}`)
     }
     if (['stop', '멈춰', '정지', 'pause'].includes(sub)) {
       if (!D?.active) return reply('하고 있는 광물 모으기 작업이 없어요')
-      bot.stopRoad(true); return reply(`멈췄어요: ${mineProgress(D)}. ${bot.PREFIX}mine 으로 이어서 해요`)
+      // (asked for: back to the supply chest first, with everything gathered into the chests. Told again on the way, or !stop: right here)
+      const here = D.home === 'stop' || !mineChests().length
+      bot.stopRoad(true)
+      if (here) { D.home = null; bot.saveData(); return reply(`멈췄어요: ${mineProgress(D)}. ${bot.PREFIX}mine 으로 이어서 해요`) }
+      D.active = true; goHome(D, 'stop')
+      return reply(`그만 캐고 보급 상자로 돌아가서 모은 것을 넣은 뒤 멈출게요: ${mineProgress(D)}. 여기서 바로 멈추려면 ${bot.PREFIX}mine stop 을 한 번 더 해요`)
     }
     if (['status', '상태'].includes(sub)) return reply(mineStatus())
     if (['cancel', '취소', '삭제'].includes(sub)) { if (D?.active) bot.stopRoad(true); bot.data.mine = null; bot.saveData(); return reply('광물 모으기 작업을 지웠어요') }
@@ -442,5 +465,5 @@ module.exports = function install (bot) {
   }
   if (process.env.BOT_TEST) global.__botMine = { nextLeg, isBuilt, mayMine }
 
-  return { aboveMine, floorAt, goHome, inTunnels, isGround, kindOf, leaveMine, mayMine, mineApproach, mineChests, mineCommand, mineEntry, mineGot, mineHere, mineHoming, mineNext, mineProgress, mineReturn, mineStatus, nextLeg, noteMinePlaced, noteStored, onOurWay, shapeOf }
+  return { aboveMine, floorAt, goHome, inTunnels, isGround, kindOf, leaveMine, mayMine, mineApproach, mineChests, mineCommand, mineEntry, mineGot, mineHere, mineHoming, mineNext, mineProgress, mineReturn, mineStatus, nextLeg, noteMinePlaced, noteStored, onOurWay, shapeOf, wayOut }
 }
