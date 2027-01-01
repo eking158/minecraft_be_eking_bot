@@ -26,6 +26,8 @@ module.exports = function install (bot) {
   const FOOD_MIN = 2 // less food than this: for more (live 2027-01-01: starved twice, 900 golden carrots 50 blocks away)
   const SKIP_MS = 60000 // a cell we couldn't get to or that the server refused
   const NONE_MS = 30000 // no farmland for this long: there really is none (right after joining the ground still comes in, as air until then: live 2027-01-01)
+  const HAY = 9 // wheat in a hay block
+  const TABLE_SEEN = 12 // a crafting table this close to the field or a chest of ours, and in sight, is used
   const AWAY = 8 // blocks outside the field where we still count as at it
 
   const S = () => bot.data.farm
@@ -90,7 +92,7 @@ module.exports = function install (bot) {
       if (!this.on()) { this.R = null; return }
       if (!s.spawned || s.dead || s.dimChange || !s.me.pos || !s.inventory.length) return
       s.stayCooldownUntil = now + 5000 // (!stay: back to the spot after this)
-      const R = this.R = this.R?.F === F ? this.R : { F, said: new Set(), skip: new Map(), tries: new Map(), full: new Map(), lost: new Map(), at: 0, putAt: now, chestAt: 0, seedAt: 0, foodAt: 0, fails: 0 }
+      const R = this.R = this.R?.F === F ? this.R : { F, said: new Set(), skip: new Map(), tries: new Map(), full: new Map(), lost: new Map(), at: 0, putAt: now, chestAt: 0, seedAt: 0, foodAt: 0, fails: 0, hayAt: 0 }
       if (now < (R.until || 0) || s.sleeping || bot.brain.stack.length || bot.followTarget || bot.brain.any('roadWaits')) return
       const f = bot.data.fields[F.field]
       if (!f) return stop(`농경지 '${F.field}'의 저장 정보가 없어져서 멈췄어요`)
@@ -109,7 +111,7 @@ module.exports = function install (bot) {
 
     next (R, f, now) {
       if (R.trip) return this.toChest(R)
-      if (now - R.at > 10000 || !R.found?.cells.length) { R.at = now; R.found = findCells(f); this.save() }
+      if (now - R.at > 10000 || !R.found?.cells.length) { R.at = now; R.found = findCells(f); this.save(); this.look() }
       const { cells, unseen, dirt } = R.found
       if (away(f) > AWAY) return this.walk(nearest(cells) || { x: Math.floor(Math.min(Math.max(feet().x, f.x1), f.x2)), z: Math.floor(Math.min(Math.max(feet().z, f.z1), f.z2)) })
       if (cells.length) R.noneAt = 0; else {
@@ -194,13 +196,27 @@ module.exports = function install (bot) {
       })
     }
 
-    // what goes into the chests (one: only into that one; not into one just found full or out of reach): all our crops but the seeds the empty cells need and a few spare (whole stacks of them)
+    // the crafting table for hay blocks (asked for 2027-01-01): one we see from the field or beside a chest, kept in mind
+    look () {
+      const F = S(); const t = F.table; const there = t && dimOf(t) === bot.state.world.dimension && kindAt(t.x, t.y, t.z)
+      if (there && there.name !== 'crafting_table') { delete F.table; bot.saveData() }
+      if (F.table || !F.gives.includes('wheat')) return
+      const b = bot.findVisible(['crafting_table'], TABLE_SEEN, 1)[0]
+      if (b) { F.table = { x: b.x, y: b.y, z: b.z, dim: bot.state.world.dimension }; bot.saveData(); bot.log('info', `[농사] 밀 블럭은 (${b.x}, ${b.y}, ${b.z}) 작업대에서 만들게요`) }
+    }
+
+    // wheat becomes hay blocks (else it's put away as it is)
+    hayOn () { return !!S().table && Date.now() >= this.R.hayAt }
+
+    // what goes into the chests (one: only into that one; not into one just found full or out of reach): all our crops but the seeds the empty cells need and a few spare (whole stacks of them), and less wheat than a hay block takes
     leftOver (empty, one) {
       const mine = n => homesOf(n).some(h => (!one || h === one) && !this.shut('full', h) && !this.shut('lost', h))
-      const seed = crop().seed; const names = S().gives.filter(n => n !== seed && mine(n)); let have = count(seed); const put = []
+      const seed = crop().seed; const hay = this.hayOn(); const gives = S().gives.includes('wheat') ? [...S().gives, 'hay_block'] : S().gives
+      const names = gives.filter(n => n !== seed && !(hay && n === 'wheat') && mine(n)); let have = count(seed); const put = []
       if (mine(seed)) slots().map((it, i) => ({ it, i })).filter(({ it }) => it?.name === seed).sort((a, b) => a.it.count - b.it.count)
         .forEach(({ it, i }) => { if (have - it.count >= empty + SPARE) { have -= it.count; put.push(i) } })
-      return { names, putSlots: put, n: names.reduce((n, x) => n + count(x), 0) + count(seed) - have }
+      const bales = hay && names.includes('hay_block') ? Math.floor(count('wheat') / HAY) : 0 // (still to be made)
+      return { names, putSlots: put, bales, n: names.reduce((n, x) => n + count(x), 0) + (bales && count('wheat')) + count(seed) - have }
     }
 
     // a chest left alone for a while: full, or lost (we couldn't get to it or open it)
@@ -210,10 +226,11 @@ module.exports = function install (bot) {
     toChest (R) {
       const name = R.trip[0]; const seed = crop().seed; const c = bot.data.chests[name]
       if (!R.trip.length) return this.tripDone(R)
-      const { names, putSlots, n } = this.leftOver(R.empty, name)
+      const { names, putSlots, bales, n } = this.leftOver(R.empty, name)
       const take = count(seed) < R.empty && (homesOf(seed).includes(name) || chestsOf('farmTo').includes(name)) ? { [seed]: R.empty + SPARE } : {}
       if (foodChests().includes(name)) Object.assign(take, bot.foodTake())
       if (!c || this.shut('lost', name) || (!n && !Object.keys(take).length)) { R.trip.shift(); return }
+      if (bales) return bot.brain.start(new HayJob(S().table), { parent: this })
       if (bot.dist2d(feet(), { x: c.x + 0.5, z: c.z + 0.5 }) > 24) { // (the chest job allows itself 2 minutes)
         const at = bot.chestStandCell(c) || { x: c.x + 0.5, z: c.z + 0.5 } // (not seen from here: no height, like the chest job's own walk)
         return bot.startGoto(at, { silent: true, task: true, yTol: 2, timeoutSec: 600, onDone: r => { if (r !== 'arrived') this.noChest(R, `상자까지 가지 못했어요 (${r})`) } })
@@ -227,13 +244,18 @@ module.exports = function install (bot) {
     resume (ctx, child) {
       const R = this.R; if (!R || !this.on()) return
       if (child.job instanceof bot.TravelJob) { if (child.result === 'failed') this.noWay(child.why || '다른 차원으로 못 넘어갔어요'); else this.clear('way'); return }
+      if (child.job instanceof HayJob) {
+        if (child.result === 'failed') { R.hayAt = Date.now() + RETRY_MS; this.say('hay', `밀 블럭을 만들지 못해서 밀 그대로 넣을게요. 5분 뒤에 다시 해 볼게요 (${child.why})`) } else if (child.result === 'done') this.clear('hay')
+        return
+      }
       if (!(child.job instanceof bot.ChestJob) || child.result === 'cancelled' || !R.trip) return
       const T = child.job.T; const st = S().stats
       for (const [n, k] of Object.entries(T.put)) st.stored[n] = (st.stored[n] || 0) + k
       for (const [n, k] of Object.entries(T.took)) if (S().gives.includes(n)) st.stored[n] = (st.stored[n] || 0) - k
       bot.saveData()
       if (child.result === 'failed') return this.noChest(R, child.why)
-      const name = R.trip.shift(); this.clear(`chest ${name}`)
+      const name = R.trip.shift(); this.clear(`chest ${name}`); this.look()
+      if (T.put.wheat >= HAY) R.plain = true
       if (T.full) R.full.set(name, Date.now() + RETRY_MS); else R.full.delete(name)
     }
 
@@ -250,6 +272,8 @@ module.exports = function install (bot) {
         R.foodAt = now + RETRY_MS
         if (!foodChests().some(n => this.shut('lost', n))) this.say('food', `음식이 떨어졌어요. 보급 상자(${foodChests().join(', ')})에도 없어요. 넣어 주시면 5분 안에 꺼내 갈게요`)
       }
+      if (S().table) this.clear('table'); else if (R.plain) this.say('table', `작업대가 안 보여서 밀을 그대로 넣었어요. 농경지나 상자에서 보이는 곳(${TABLE_SEEN}블록 안)에 작업대를 두면 밀 블럭으로 만들어 넣을게요`)
+      R.plain = false
       const short = R.empty - count(seed)
       if (short <= 0) return this.clear('seed')
       R.seedAt = now + RETRY_MS
@@ -257,6 +281,20 @@ module.exports = function install (bot) {
     }
 
     text () { const v = this.R?.view; return `농사 중 ('${S().field}' ${crop().ko}${v ? `, 익은 것 ${v.ripe} · 자라는 중 ${v.growing} · 빈칸 ${v.empty}` : ''})` }
+  }
+  // all our wheat into hay blocks at a crafting table (the crafting itself: crafter in tasks/trade.js)
+  class HayJob extends Job {
+    constructor (table) { super('밀 블럭 만들기', { everyTicks: 5, offset: 3 }); this.table = table; this.order = 2 }
+    enter () { const step = bot.craftStep('hay_block', 'wheat', Math.floor(count('wheat') / HAY)); this.C = step && bot.crafter({ steps: [step], table: this.table, onMade: (s, n) => bot.log('info', `[농사] 밀 블럭 ${n}개를 만들었어요`) }) }
+    tick () {
+      if (!S().active) return 'done' // (!farm stop: exit() puts the grid's rest back)
+      if (!this.C) return { result: 'failed', why: '조합법을 몰라요' }
+      const r = this.C.tick()
+      return !r ? 'running' : r.ok ? 'done' : { result: 'failed', why: r.why }
+    }
+
+    exit () { this.C?.cancel() }
+    status () { return '밀 블럭 만드는 중' }
   }
   const job = bot.brain.alongside(new FarmJob())
   if (process.env.BOT_TEST) global.__botFarm = job
@@ -307,7 +345,8 @@ module.exports = function install (bot) {
     const dim = dimOf(bot.data.fields[field]); const to = bot.jobChests('farmTo')
     if (!to.some(n => dimOf(bot.data.chests[n]) === dim)) return reply(to.length ? `농경지는 ${bot.DIM_KO[dim]}에 있는데 거기에는 보관 상자가 없어요. 같은 차원의 상자를 골라 주세요 (${cmd} to <상자 이름>)` : `보관 상자가 아직 없어요: ${cmd} to <상자 이름> [이름...] 으로 먼저 정해 주세요`)
     bot.cancelTasks(); bot.pauseWork(); bot.followTarget = ''; bot.gotoTarget = null
-    bot.data.farm = { worldKey: bot.shared.worldKey, field, crop, active: true, startedAt: Date.now(), gives: [...CROPS[crop].gives], stats: { cut: 0, planted: 0, stored: {} } }
+    const table = here() && S().field === field ? S().table : undefined
+    bot.data.farm = { worldKey: bot.shared.worldKey, field, crop, active: true, startedAt: Date.now(), gives: [...CROPS[crop].gives], stats: { cut: 0, planted: 0, stored: {} }, table }
     bot.saveData()
     const seeds = chestsOf('farmSeed')
     reply(`'${field}' 농경지에서 ${CROPS[crop].ko} 농사를 시작해요. 다 자란 칸부터 수확하고 다시 심고, 남은 것은 보관 상자(${chestsOf('farmTo').join(', ')})에${seeds.length ? `, 씨앗은 씨앗 상자(${seeds.join(', ')})에` : ''} 넣을게요`)
