@@ -46,7 +46,7 @@ async function go (x, z, ms = 25000) {
 ;(async () => {
   await m.spawn(); await m.chatAll()
   await m.sendTerrain(-2, -2, 2, 1, (x, z) => [{ y: 63, name: 'grass_block' },
-    ...(x === 5 && z === 0 ? [{ y: 64, name: 'fence_gate', states: { open_bit: 0, 'minecraft:cardinal_direction': 'east' } }] : fence(x, z) ? [{ y: 64, name: 'oak_fence' }] : [])])
+    ...(x === 5 && z === 0 ? [{ y: 64, name: 'fence_gate', states: { open_bit: 0, 'minecraft:cardinal_direction': 'east' } }] : fence(x, z) ? [{ y: 64, name: 'oak_fence' }] : x === 22 && Math.abs(z) <= 3 ? [{ y: 64, name: 'stone' }, { y: 65, name: 'stone' }] : [])]) // (a wall to go round at x 22: straight up to a goal we don't sprint)
   for (const [what, x, z] of [['in the corner', 5.07, -7.57], ['along the north fence', -3.5, -7.57]]) {
     await place(x, z)
     const g = await go(20, -8)
@@ -62,5 +62,17 @@ async function go (x, z, ms = 25000) {
   check('six times through the gate: there each time', rs.every(r => r.startsWith('도착 ')), rs.join(' | '))
   check('… and the gate opened once each time (not shut on us)', opened === 6, `${opened}`)
   check('… and it is shut behind us', !open)
+  // off at a run from the gate itself (live 2027-01-01: waiting to shut it we were out of its reach, 2 of 3 left open)
+  m.say('Eking The God', '!move sprint on'); await m.wait(300)
+  let left = 0
+  for (let i = 0; i < 6; i++) {
+    await place(2.5, 0.5)
+    m.say('Eking The God', '!goto 5 64 0'); await m.waitFor(() => m.botState().me.pos.x > 4.8, 5000)
+    await m.waitFor(() => Number(m.botState().tick) % 10 === (i * 2) % 10, 1000) // (the closing is looked at every few ticks)
+    await go(26, 0, 12000)
+    if (open || m.logs.some(l => l.includes('문을 못 닫고'))) left++
+    m.logs.length = 0; if (open) { open = false; m.put(5, 64, 0, 'fence_gate', { open_bit: 0, 'minecraft:cardinal_direction': 'east' }); await m.wait(200) }
+  }
+  check('six runs off from the gate: shut behind us each time', left === 0, `${left} left open`)
   const failed = done(); m.cleanup(); process.exit(failed ? 1 : 0)
 })().catch(e => { m.print(e); process.exit(1) })

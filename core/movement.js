@@ -464,14 +464,15 @@ module.exports = function install (bot) {
         if (o.tries) { bot.log('move', `문 닫힘 (${o.key})`); bot.state.closedDoors = [...bot.state.closedDoors.filter(c => c.key !== o.key), { key: o.key, door: d, at: now }]; return false } // (one a door: two would click it twice, open and shut again)
         return now - o.at < 3000 // the server hasn't shown it open yet: wait a little
       }
-      if (dist > 5 || now - o.at > 300000) { bot.log('move', `문을 못 닫고 지나왔어요 (${o.key}, ${dist.toFixed(1)}블록)`); return false }
+      // (out of reach; just clicked, the answer is still on its way)
+      if ((dist > 5 && !(o.tries && now - o.closedAt < 1000)) || now - o.at > 300000) { bot.log('move', `문을 못 닫고 지나왔어요 (${o.key}, ${dist.toFixed(1)}블록)`); return false }
       if (inDoorway(bot.state.me.pos, bot.state.me.pos.y - bot.EYE_HEIGHT, d)) { // still in it: wait, unless we've stopped here for good
         o.outAt = 0
         const still = o.lastPos && bot.dist3d(o.lastPos, bot.state.me.pos) < 0.1
         o.lastPos = { ...bot.state.me.pos }; o.stillChecks = still ? (o.stillChecks || 0) + 1 : 0
         const hatch = /trapdoor$/.test(bot.state.world.blockAt(d.x, d.y, d.z)?.name || '')
         const walking = bot.gotoTarget || bot.state.nav || bot.followTarget // (a pause on the way isn't stopping here)
-        if (hatch || walking || o.stillChecks < 4) { o.at = Math.max(o.at, now - 240000); return true } // (waiting in it doesn't use up the 5 minutes)
+        if (hatch || walking || o.stillChecks < 8) { o.at = Math.max(o.at, now - 240000); return true } // (waiting in it doesn't use up the 5 minutes)
         // stopped in the doorway (a goal just behind it): a step out on the side we're on first, then it's closed
         if ((o.stepOuts || 0) < 2) {
           o.stepOuts = (o.stepOuts || 0) + 1; o.stillChecks = 0
@@ -488,9 +489,10 @@ module.exports = function install (bot) {
       // just opened and not through it yet (live 2027-01-01: shut again in front of us, the server kept us in and we thought
       // we were out); 3 s on we aren't coming through any more: shut it
       if (!o.entered && now - o.at < 3000) return true
-      // through: the server is a little behind us (up to 0.5 s), or it shuts on us there
+      // through: the server is a little behind us (up to 0.5 s), or it shuts on us there. At a run 3 blocks on will do, or
+      // we're out of its reach (live 2027-01-01: 2 of 3 doors left open)
       o.outAt = o.outAt || now
-      if (now - o.outAt < 500) return true
+      if (now - o.outAt < 450 && dist < 3) return true
       if (o.tries >= 3) { bot.log('move', `문이 안 닫혀요 (${o.key})`); return false }
       if (now - (o.closedAt || 0) < 1000 || unsure) return true // wait for the server
       o.tries = (o.tries || 0) + 1; o.closedAt = now
