@@ -233,7 +233,7 @@ function cleanChests (chests) {
     const take = {}
     for (const [k, v] of Object.entries(c.take || {}).slice(0, 50)) if (k && k.length <= 40 && Number.isFinite(v) && v > 0) take[k] = Math.min(2304, Math.round(v))
     const dim = ['overworld', 'nether', 'end'].includes(c.dim) ? c.dim : undefined // which dimension it's in
-    const jobs = Object.fromEntries(['road', 'mine', 'mineTo', 'dig', 'digTo', 'fill', 'fillTo', 'chop', 'chopTo', 'farmTo', 'farmSeed', 'tradeFrom', 'tradeTo', 'wither'].filter(k => Number.isInteger(c.jobs?.[k]) && c.jobs[k] > 0).map(k => [k, c.jobs[k]])) // whose supply chest it is
+    const jobs = Object.fromEntries(['road', 'mine', 'mineTo', 'dig', 'digTo', 'fill', 'fillTo', 'chop', 'chopTo', 'farm', 'farmTo', 'farmSeed', 'tradeFrom', 'tradeTo', 'wither'].filter(k => Number.isInteger(c.jobs?.[k]) && c.jobs[k] > 0).map(k => [k, c.jobs[k]])) // whose supply chest it is
     out[name] = { x: Math.floor(c.x), y: Math.floor(c.y), z: Math.floor(c.z), ...(dim ? { dim } : {}), put, take, ...(Object.keys(jobs).length ? { jobs } : {}) }
   }
   return out

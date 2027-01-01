@@ -42,6 +42,21 @@ const ask = async (cmd, words, ms = 15000) => { const n = m.chats().length; m.sa
   setHunger(3)
   await ask('!eat', ['번 먹었어요', '먹었어요', '먹기에 실패', '못 먹어요', '없어요'], 8000)
   check('… hunger 3: eats it rather than starve', count < 2 && hunger > 3, `flesh ${count}, hunger ${hunger}`)
+  // the same in the backpack (live 2027-01-01: starved with 10 pieces there): into the hotbar first
+  const backpack = () => m.client.emit('inventory_content', { window_id: 'inventory', input: [...Array(20).fill(EMPTY), flesh(2), ...Array(15).fill(EMPTY)] })
+  count = 2; let moved = 0
+  m.hooks.push((name, p) => {
+    if (name !== 'item_stack_request') return
+    for (const r of p.requests) {
+      const { source: a, destination: b } = r.actions[0]; moved++
+      const info = (side, count, item_stack_id) => ({ slot_type: { container_id: side.slot_type.container_id }, slots: [{ slot: side.slot, hotbar_slot: side.slot, count, item_stack_id, custom_name: '', filtered_custom_name: '', durability_correction: 0 }] })
+      setTimeout(() => m.client.emit('item_stack_response', { responses: [{ status: 'ok', request_id: r.request_id, containers: [info(a, 0, 0), info(b, 2, 11)] }] }), 20)
+    }
+  })
+  backpack(); await m.wait(200); setHunger(6); await ask('!eat', ['없어요'], 5000); await m.wait(1800)
+  check('rotten flesh in the backpack, hunger 6: left there', moved === 0 && count === 2, `moved ${moved}, flesh ${count}`)
+  setHunger(3); await ask('!eat', ['단축바로 옮겼어요', '없어요'], 5000); await m.waitFor(() => count < 2, 6000); await m.wait(600)
+  check('… hunger 3: into the hotbar and eaten', moved === 1 && count < 2 && hunger > 3, `moved ${moved}, flesh ${count}, hunger ${hunger}`)
   m.cleanup()
   process.exit(done() ? 1 : 0)
 })().catch(e => { m.print(e); process.exit(1) })

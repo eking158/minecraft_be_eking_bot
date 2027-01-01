@@ -72,7 +72,7 @@ m.hooks.push((name, p) => {
 })
 const ask = async (cmd, ms = 3000) => { const n = m.sent.filter(p => p.name === 'text').length; m.say('Eking The God', cmd); await m.waitFor(() => m.chats().length > n, ms); return m.chats().slice(n).join(' | ') || '(답 없음)' }
 const api = async (path, body) => { const r = await fetch(`http://127.0.0.1:${PORT}${path}`, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}); return { status: r.status, ...(await r.json()) } }
-const again = () => { const R = global.__botFarm.R; R.chestAt = R.seedAt = 0; R.full.clear(); R.lost.clear() } // (not wait for the 5 minutes)
+const again = () => { const R = global.__botFarm.R; R.chestAt = R.seedAt = R.foodAt = 0; R.full.clear(); R.lost.clear() } // (not wait for the 5 minutes)
 const said = (from, w) => m.chats().slice(from).filter(c => c.includes(w)).length
 const field = async name => (await api('/api/status')).fields[name]
 
@@ -193,6 +193,21 @@ const field = async name => (await api('/api/status')).fields[name]
     const l = m.logs.length; again(); await m.waitFor(() => m.logs.slice(l).some(x => x.includes("'높은 통' 상자 정리 끝")), 30000)
     check('… a stack that goes in by parts: all of it', has(inv, 'wheat_seeds') === 64 && has(seedBox, 'wheat_seeds') === 191, `bag ${has(inv, 'wheat_seeds')}, chest ${has(seedBox, 'wheat_seeds')}`)
     await api('/api/chests', { action: 'job', job: 'farmSeed', name: '높은 통', on: false })
+  }
+  { // out of food (live 2027-01-01: starved twice beside a full food chest): out of its supply chests, else the road's
+    const no = n => it => (NAMES[it.network_id] === n ? EMPTY : it); const eatAll = async () => { await m.waitFor(() => !global.__botFarm.R.trip, 10000); await m.wait(1000); inv = inv.map(no('bread')); send(); again() }
+    box = Array(27).fill(EMPTY); seedBox = Array(27).fill(EMPTY); let n = m.chats().length; await eatAll()
+    await m.waitFor(() => said(n, '음식이 떨어졌어요'), 8000); const k = cutAt.length; cell(6, 4, 'wheat', 7); await m.waitFor(() => cutAt.length > k, 15000); await m.wait(1000)
+    check('no food and no supply chest: told once, still farming', said(n, '음식이 떨어졌어요') === 1 && cutAt.length > k, m.chats().slice(n).join(' | '))
+    r = await ask('!farm chest 없는상자'); check('!farm chest: no such chest', r.includes('없는 상자예요'), r)
+    seedBox[3] = item('bread', 40); await api('/api/chests', { action: 'rename', name: '씨앗 통', newName: '씨앗통' }); r = await ask('!farm chest 씨앗통'); again()
+    await m.waitFor(() => has(inv, 'bread') >= 16, 20000); await m.wait(1500)
+    check('!farm chest: 16 pieces of food out of it, nothing of the harvest into it', r.includes('보급 상자: 씨앗통') && has(inv, 'bread') === 16 && has(seedBox, 'bread') === 24 && has(seedBox, 'wheat') === 0 && has(seedBox, 'wheat_seeds') === 0, `${r} / bread ${has(inv, 'bread')}, left ${has(seedBox, 'bread')}, wheat ${has(seedBox, 'wheat')}`)
+    check('… not counted as harvest', !(await ask('!farm status')).includes('빵'))
+    seedBox = Array(27).fill(EMPTY); n = m.chats().length; await eatAll(); await m.waitFor(() => said(n, '음식이 떨어졌어요'), 20000); await m.wait(1500)
+    check('none in the chest either: told once', said(n, '음식이 떨어졌어요') === 1, m.chats().slice(n).join(' | '))
+    await ask('!farm chest none'); await ask('!road chest 창고'); box[9] = item('bread', 30); await eatAll()
+    check('no supply chest of its own: out of the nether road\'s', !!(await m.waitFor(() => has(inv, 'bread') === 16, 20000)), `bread ${has(inv, 'bread')}`)
   }
   { // renamed, stopped, gone on with, deleted
     await ask('!field rename 앞 밭 새 밭'); r = await ask('!farm status'); check('field renamed: the farm follows', r.includes("'새 밭'") && r.includes('농사 중'), r)
