@@ -18,8 +18,8 @@ const isPick = it => it?.network_id === IDS.diamond_pickaxe
 const mending = it => isPick(it) && !!it.extra.nbt?.nbt.value.ench
 const damageOf = it => it.extra.nbt?.nbt.value.Damage?.value || 0
 const worn = (damage = 1500) => item('diamond_pickaxe', 1, { damage, mending: true })
-let inv = Array(36).fill(EMPTY); let box = Array(27).fill(EMPTY)
-const CHEST = { x: 4, y: 64, z: 0 }; const LEVER = { x: 10, y: 64, z: -1 }; const STAND = { x: 10, y: 64, z: 0 }
+let inv = Array(36).fill(EMPTY); let box = Array(27).fill(EMPTY); const box2 = Array(27).fill(EMPTY); let second = false // (second: that chest is the open one)
+const CHEST = { x: 4, y: 64, z: 0 }; const CHEST2 = { x: 4, y: 64, z: 3 }; const LEVER = { x: 10, y: 64, z: -1 }; const STAND = { x: 10, y: 64, z: 0 }
 const send = () => m.client.emit('inventory_content', { window_id: 'inventory', input: inv })
 let leverOn = false; const flips = []; let xp = true; let hits = 0; let badHits = 0
 let mobId = 500n
@@ -27,6 +27,8 @@ const addMob = () => { const id = mobId++; m.client.emit('add_entity', { runtime
 m.hooks.push((name, p) => {
   if (name === 'inventory_transaction' && p.transaction.transaction_type === 'item_use' && p.transaction.transaction_data.action_type === 'click_block') {
     const b = p.transaction.transaction_data.block_position; const at = c => b.x === c.x && b.y === c.y && b.z === c.z
+    if (at(CHEST2)) { second = true; setTimeout(() => { m.client.emit('container_open', { window_id: 2, window_type: 'container', coordinates: { ...CHEST2 }, runtime_entity_id: -1n }); m.client.emit('inventory_content', { window_id: 2, input: box2 }) }, 30) }
+    if (at(CHEST)) second = false
     if (at(CHEST)) setTimeout(() => { m.client.emit('container_open', { window_id: 2, window_type: 'container', coordinates: { ...CHEST }, runtime_entity_id: -1n }); m.client.emit('inventory_content', { window_id: 2, input: box }) }, 30)
     if (at(LEVER)) { leverOn = !leverOn; flips.push(leverOn); setTimeout(() => m.put(LEVER.x, LEVER.y, LEVER.z, 'lever', { open_bit: leverOn ? 1 : 0 }), 30) }
   }
@@ -37,7 +39,7 @@ m.hooks.push((name, p) => {
     m.client.emit('remove_entity', { entity_id_self: -BigInt(d.entity_runtime_id) }); setTimeout(addMob, 100)
     // as the real server does it: the wear of a hit is sent, what the experience mends is not (until it's asked for)
     if (mending(held)) {
-      const put = damage => { inv[d.hotbar_slot] = { ...worn(damage), stack_id: held.stack_id } }
+      const put = damage => { const w = worn(damage); w.extra.nbt.nbt.value.ench = held.extra.nbt.nbt.value.ench; inv[d.hotbar_slot] = { ...w, stack_id: held.stack_id } }
       put(damageOf(held) + 2)
       m.client.emit('inventory_slot', { window_id: 'inventory', slot: d.hotbar_slot, container: { container_id: 'anvil_input' }, storage_item: EMPTY, item: inv[d.hotbar_slot] })
       if (xp) put(Math.max(0, damageOf(held) + 2 - 500))
@@ -48,7 +50,7 @@ m.hooks.push((name, p) => {
     for (const r of p.requests) {
       const done = []; let ok = true
       for (const a of r.actions) {
-        const arr = side => (side.slot_type.container_id === 'container' ? box : inv)
+        const arr = side => (side.slot_type.container_id === 'container' ? (second ? box2 : box) : inv)
         const src = arr(a.source); const dst = arr(a.destination); const s = src[a.source.slot]; const d = dst[a.destination.slot]
         if (a.type_id !== 'place' || !s?.network_id || d?.network_id) { ok = false; break }
         dst[a.destination.slot] = { ...s, count: a.count, stack_id: stackId++ }; src[a.source.slot] = s.count > a.count ? { ...s, count: s.count - a.count } : EMPTY
@@ -66,7 +68,7 @@ const atStand = () => Math.hypot(m.botState().me.pos.x - 10.5, m.botState().me.p
 ;(async () => {
   await m.spawn()
   m.client.emit('item_registry', { itemstates: Object.entries(IDS).map(([name, id]) => ({ runtime_id: id, name: `minecraft:${name}`, component_based: false, version: 0, nbt: { type: 'compound', name: '', value: {} } })) })
-  await m.sendTerrain(-2, -2, 2, 2, (x, z) => [{ y: 62, name: 'dirt' }, { y: 63, name: 'grass_block' }, ...(x === CHEST.x && z === CHEST.z ? [{ y: 64, name: 'chest' }] : x === LEVER.x && z === LEVER.z ? [{ y: 64, name: 'lever', states: { open_bit: 0 } }] : [])])
+  await m.sendTerrain(-2, -2, 2, 2, (x, z) => [{ y: 62, name: 'dirt' }, { y: 63, name: 'grass_block' }, ...(x === CHEST.x && (z === CHEST.z || z === CHEST2.z) ? [{ y: 64, name: 'chest' }] : x === LEVER.x && z === LEVER.z ? [{ y: 64, name: 'lever', states: { open_bit: 0 } }] : [])])
   m.client.opts.world.pickSession([{ customProperties: { hostName: 'Host', worldName: 'World' } }])
   for (let i = 0; i < 3; i++) addMob()
   inv[0] = item('diamond_sword'); inv[1] = item('bread', 20); send(); await m.wait(300)
@@ -88,6 +90,15 @@ const atStand = () => Math.hypot(m.botState().me.pos.x - 10.5, m.botState().me.p
     check('… every hit with a Mending pickaxe in hand and the lever up', badHits === 0 && hits >= 6, `hits ${hits}, bad ${badHits}`)
     check('… the lever down again', !leverOn && flips.join() === 'true,false', flips.join())
     check('… all back in the chest, whole; the one without Mending untouched', picks(inv).length === 0 && box.filter(mending).length === 3 && box.filter(mending).every(it => damageOf(it) === 0) && picks(box).some(it => !mending(it) && damageOf(it) === 1500), `bag ${picks(inv).length}, chest ${picks(box).map(damageOf)}`)
+  }
+  { // worn ones out of two chests: each back into its own
+    await ask('!chest add 둘째 4 64 3', ['정했어요']); await ask('!mine chest 보급 둘째', ['보급 상자'])
+    const other = damage => { const it = worn(damage); it.extra.nbt.nbt.value.ench.value.value.push({ id: { type: 'short', value: 15 }, lvl: { type: 'short', value: 5 } }); return it }
+    box = Array(27).fill(EMPTY); box[0] = worn(1450); box2[0] = other(1450); const n = m.logs.length; hits = 0
+    await ask('!mend', ['모아서']); await logged(n, '곡괭이 2개를 다 고쳤어요', 60000)
+    const ench = arr => picks(arr).map(it => it.extra.nbt.nbt.value.ench.value.value.length).join()
+    check('two chests: each pickaxe back into the one it came out of', ench(box) === '1' && ench(box2) === '2' && !picks(inv).length, `1: ${ench(box)} / 2: ${ench(box2)} / bag ${ench(inv)}`)
+    await ask('!mine chest 보급', ['보급 상자'])
   }
   { // !stop half way: the lever doesn't stay up
     box = Array(27).fill(EMPTY); box[0] = worn(); xp = false; const n = hits

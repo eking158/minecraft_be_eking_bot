@@ -1236,6 +1236,7 @@ async function start () {
     get startBoatRide () { return startBoatRide },
     get startChest () { return startChest },
     get startChestJob () { return startChestJob },
+    get toolHomes () { return toolHomes },
     get startEat () { return startEat },
     get startExplore () { return startExplore },
     get startGoto () { return startGoto },
@@ -2223,7 +2224,7 @@ async function start () {
     state.inventory.forEach((it, i) => {
       const w = it && weaponTier(it.name)
       if (!w || !kinds.includes(w.kind)) return
-      const rank = w.tier * 2 + (w.kind === 'sword' ? 1 : 0)
+      const rank = w.tier * 2 + (w.kind === 'sword' ? 1 : 0) - (toolLeft(it) <= 0.10 ? 0.5 : 0) // (of two the same, not the nearly broken one)
       if (!best || rank > best.rank) best = { slot: i, it, ...w, rank }
     })
     return best
@@ -2411,7 +2412,7 @@ async function start () {
 
   const { RecoverJob, lootText, noteDeathLoot, noteValuables, recoverDied, startRecover, valuableMatch } = require('./tasks/recover')(bot)
 
-  const { ChestJob, chestStandCell, finishChestMove, nearestChest, startChest, startChestJob } = require('./tasks/chest')(bot)
+  const { ChestJob, chestStandCell, finishChestMove, nearestChest, startChest, startChestJob, toolHomes } = require('./tasks/chest')(bot)
 
   // which slots to drop for "<item> [count|all]"
   function planDrop (term, countText) {
