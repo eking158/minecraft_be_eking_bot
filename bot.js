@@ -2613,7 +2613,7 @@ async function start () {
   const WHILE_ALIVE = [
     [20n, 0n, () => { checkMobs(); checkWatch(); if (!state.sleeping && !state.sleepTask) checkStay() }],
     [1n, 0n, () => noteDoorsWeAreIn()],
-    [10n, 0n, () => closeDoorsBehind()],
+    [5n, 0n, () => closeDoorsBehind()], // (at a run 1.4 blocks between two looks: its reach is 5)
     [20n, 10n, () => checkBiomes()], // (exploring: the ExploreJob's tick)
     [20n, 15n, () => tradeSchedule()], // (!trade on: the twice-a-day trading round)
     [5n, 2n, () => planTick()], // (blocks of what to do, one after another, and when they're due: tasks/plan.js)
