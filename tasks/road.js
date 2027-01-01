@@ -328,6 +328,19 @@ module.exports = function install (bot) {
     }
     return null
   }
+  // the mine: an ore that lies at our height two or more blocks inside the tunnel's wall: the next block to dig on the way in to
+  // it (null: none, or not ours to dig)
+  function inWall (D, pos) {
+    const cx = Math.floor(pos.x); const cz = Math.floor(pos.z); const l = (D.axis === 'x' ? cz : cx) - D.lat
+    if (D.slope || Math.abs(l) < 4 || pos.y < D.y - 0.2 || pos.y > D.y + 1.3) return null
+    for (let i = 3; i < Math.abs(l); i++) {
+      for (const y of [D.y + 1, D.y]) {
+        const c = D.axis === 'x' ? { x: cx, y, z: D.lat + i * Math.sign(l) } : { x: D.lat + i * Math.sign(l), y, z: cz }
+        if (bot.blockInfo(c.x, c.y, c.z)?.solid) return bot.mayMine(c) && reach(c) <= 5.3 && !bot.state.road?.skipDig?.has(`${c.x},${c.y},${c.z}`) ? c : null
+      }
+    }
+    return null
+  }
   // a stack of `name` into the hotbar: true when it's there now
   function toHotbar (name) {
     const i = bot.state.inventory.findIndex(it => it && (name instanceof RegExp ? name.test(it.name) : it.name === name))
@@ -1251,6 +1264,19 @@ module.exports = function install (bot) {
       R.gaveUp = R.gaveUp || new Map()
       roadBusy(R, 'collect')
       const it = a.item
+      const missed = () => {
+        const n = (R.collectTries?.get(it.id) || 0) + 1
+        R.collectTries = R.collectTries || new Map(); R.collectTries.set(it.id, n)
+        if (n >= 5) { R.gaveUp.set(it.id, true); roadSay(`${bot.withEul(oreKo())} 캤는데 주울 수 없는 곳에 떨어졌어요 (${bot.fmt(it.pos)})`) }
+      }
+      // dig c to get at it, what holds lava or water (`over`: the cell it would fall through to) only once that is shut
+      const digFor = (c, over = c) => {
+        const ours = q => !!D.kind && bot.inLeg(D, q); const L = lavaBehind(c, ours) || (over !== c && lavaBehind(over, ours))
+        const k = `work ${it.id}`; R.collectTries = R.collectTries || new Map(); R.collectTries.set(k, (R.collectTries.get(k) || 0) + 1) // (never for ever: 40 blocks an ore)
+        if (R.collectTries.get(k) > 40 || (L && (!L.fill || (!bot.placeableSlot() && !cobbleCount())))) { missed(); return setTimeout(() => roadFree(R), 1000) }
+        if (L) { if (!bot.placeableSlot() && !toHotbar(fill())) return setTimeout(() => roadFree(R), 300); roadBusy(R, 'seal'); return sealCell(R, D, L.fill, () => setTimeout(() => roadFree(R), 100)) }
+        return bot.digBlock(c, r => { if (r === 'ok') { if (D.kind) R.holes = [...(R.holes || []), { ...c, at: Date.now() }].slice(-20) } else missed(); setTimeout(() => roadFree(R), 1200) })
+      }
       // lying in a hole above our reach (a wall's debris high up): dig what's under it so it drops down to us
       // (live: one stayed 2 above the floor in its hole and was given up) — only natural blocks outside the road
       if (it.pos.y > D.y + 1.3) {
@@ -1258,9 +1284,13 @@ module.exports = function install (bot) {
         const n = nameAt(below)
         if (n && !AIRISH.test(n) && (D.kind || n !== 'cobblestone') && (D.kind ? bot.mayMine(below) : bot.NATURAL.test(n) || ROAD_JUNK.test(n)) && reach(below) <= 5.3) {
           bot.log('info', `[${workName()}] ${bot.withI(oreKo())} 높은 곳에 있어서 아래 ${bot.withEul(bot.itemLabel(n))} 파서 떨어뜨려요`)
-          return bot.digBlock(below, () => setTimeout(() => roadFree(R), 1200))
+          const low = { ...below }; while (below.y - low.y < 8 && AIRISH.test(nameAt({ ...low, y: low.y - 1 }) || '')) low.y-- // (live, 2027-01-02: 12 diamonds fell into the lava under it)
+          return digFor(below, low.y < below.y ? low : below)
         }
       }
+      // down at our height, but inside the wall: a way in to it, 2 high
+      const shutIn = D.kind && inWall(D, it.pos)
+      if (shutIn) { bot.log('info', `[${workName()}] ${bot.withI(oreKo())} 벽 안에 있어서 (${shutIn.x}, ${shutIn.y}, ${shutIn.z}) 를 파고 주워요`); return digFor(shutIn) }
       bot.log('info', `[${workName()}] ${oreKo()} 주우러 가요 (${bot.fmt(it.pos)})`)
       return bot.startGoto({ x: it.pos.x, y: Math.round(it.pos.y), z: it.pos.z }, {
         silent: true, task: true, yTol: 2, timeoutSec: 15,
@@ -1271,11 +1301,7 @@ module.exports = function install (bot) {
           const hole = { x: Math.floor(it.pos.x), y: Math.floor(it.pos.y + 0.2), z: Math.floor(it.pos.z) }
           if (!tried && D.kind && bot.state.droppedItems.has(it.id) && hole.y < D.y && hole.y >= D.y - 3 && bot.blockInfo(hole.x, hole.y - 1, hole.z)?.solid &&
             Array.from({ length: D.y - hole.y }, (_, i) => nameAt({ ...hole, y: hole.y + i })).every(n => n && AIRISH.test(n))) { R.fellSaid = true; return bot.walkOnto(hole, () => setTimeout(look, 800, true)) } // (not a fall to tell of)
-          if (bot.state.droppedItems.has(it.id)) {
-            const n = (R.collectTries?.get(it.id) || 0) + 1
-            R.collectTries = R.collectTries || new Map(); R.collectTries.set(it.id, n)
-            if (n >= 5) { R.gaveUp.set(it.id, true); roadSay(`${bot.withEul(oreKo())} 캤는데 주울 수 없는 곳에 떨어졌어요 (${bot.fmt(it.pos)})`) }
-          } // (picked up: announced where the pickup is seen)
+          if (bot.state.droppedItems.has(it.id)) missed() // (picked up: announced where the pickup is seen)
           roadFree(R)
         }, 800)
       })
