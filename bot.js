@@ -1208,6 +1208,7 @@ async function start () {
     get workDim () { return workDim },
     get aboveMine () { return aboveMine },
     get floorAt () { return floorAt },
+    get inLeg () { return inLeg },
     get inTunnels () { return inTunnels },
     get wayOut () { return wayOut },
     get onOurWay () { return onOurWay },
@@ -2454,7 +2455,7 @@ async function start () {
   const { TravelJob, nearestPortal, onDimensionArrived, otherDim, sendStillInput, stepInTick, travelDim, walkOnto } = require('./tasks/portal')(bot)
 
   const { bodyCells, fill, foodTake, freeSlots, goodPick, isLavaSource, pauseWork, roadResupply, roadTick, standable, toHotbar, workCmd, workProgress, cobbleCount, debrisInSight, debrisItemNear, digWalkTo, hurtFloor, inRoad, isJunk, isOreItem, lavaBehind, lavaToSeal, noteTrail, placeable, reach, roadBusy, roadCell, roadFree, roadHere, roadNeeds, roadSay, roadStatus, roadTrip, setupRoad, stopRoad, storeGathered, trailRoute, workData, workDim, workHere, workName } = require('./tasks/road')(bot)
-  const { aboveMine, floorAt, goHome, inTunnels, isGround, kindOf, leaveMine, mayMine, mineApproach, mineChests, mineCommand, mineEntry, mineGot, mineHere, mineHoming, mineNext, mineProgress, mineReturn, mineStatus, nextLeg, noteMinePlaced, noteStored, onOurWay, shapeOf, wayOut } = require('./tasks/mine')(bot)
+  const { aboveMine, floorAt, goHome, inLeg, inTunnels, isGround, kindOf, leaveMine, mayMine, mineApproach, mineChests, mineCommand, mineEntry, mineGot, mineHere, mineHoming, mineNext, mineProgress, mineReturn, mineStatus, nextLeg, noteMinePlaced, noteStored, onOurWay, shapeOf, wayOut } = require('./tasks/mine')(bot)
   const { AREA, areaHoming, areaLava, areaTake, areaTick, digChests, digCommand, digHere, digIsJunk, digJunk, digNeeds, digProgress, digStatus, lootSlots, mayDig, noteWay } = require('./tasks/area')(bot)
 
   const { deadlyDrop, startSuicide, suicidePlan, suicideTick } = require('./tasks/suicide')(bot)

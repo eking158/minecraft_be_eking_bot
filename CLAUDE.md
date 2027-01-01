@@ -63,7 +63,7 @@ There is no build step and no linter. Run the tests of what you changed and of w
   - It has helpers to feed chunks (`m.sendTerrain`), chat (`m.say`) and entities, and `m.botState()` reads the live state. With `BOT_TEST` set, bot.js and some modules put internals on `global.__bot*` for tests.
   - The bot runs in real time (50 ms tick, real dig and walk times), which is why combat, escape and nav take 3 to 4.5 minutes each. Wait with `m.waitFor(pred, ms)`; keep fixed `m.wait(ms)` for checks that something does *not* happen.
 - `test/fake-bot.js` fakes a bot for the manager tests.
-- `mine-guard`, `mine-diamond` and `mine-lava` are scenes of `test/mine-test.js`, chosen with `MINE_SCENE`, in files of their own so they run at once.
+- `mine-guard`, `mine-diamond`, `mine-lava`, `mine-water`, `mine-swept` and `mine-stuck` are scenes of `test/mine-test.js`, chosen with `MINE_SCENE`, in files of their own so they run at once.
 - Tests run in parallel, so each test must use its own web port (18091, 18092, …, 18131, …), never one another file uses. Pick an unused one for a new test (`grep -ohE '\b18[0-9]{3}\b' test/*.js | sort -u`).
 - Call `m.cleanup()` and `process.exit(failed ? 1 : 0)` at the end; the runner reads the exit code.
 - Under full parallel load a slow real-time test (combat) can fail a timing check now and then; run that file alone before blaming a change.

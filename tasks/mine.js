@@ -52,6 +52,12 @@ module.exports = function install (bot) {
   const isGround = (n, dim) => { const K = Object.values(KINDS).find(k => k.dim === dim); return K ? K.natural.test(n) && !K.alsoBuilt.test(n) : /^end_stone$/.test(n) }
   const shapeOf = D => (D.slope ? STAIR : LEVEL)
   const floorAt = (D, s) => (D.slope ? D.y + D.slope * (s - D.done) : D.y) // slice s's floor
+  // in this leg's tunnel, up to the slice being dug
+  function inLeg (D, c) {
+    const a = (D.axis === 'x' ? c.x - D.sx : c.z - D.sz) * D.dir; const l = (D.axis === 'x' ? c.z : c.x) - D.lat
+    const { lo, hi, high } = shapeOf(D); const h = c.y - floorAt(D, a)
+    return a >= Math.min(D.back || 0, -1) && a <= D.done && l >= lo && l <= hi && h >= 0 && h <= high
+  }
   const nameAt = c => bot.blockInfo(c.x, c.y, c.z)?.name
   const keyOf = c => `${c.x},${c.y},${c.z}`
   const mineHere = () => !!bot.data.mine && bot.data.mine.worldKey === bot.shared.worldKey
@@ -186,22 +192,24 @@ module.exports = function install (bot) {
     if (flood) return { type: 'blocked', ...flood }
     const lava = bot.lavaToSeal(D, s)
     if (lava) return { type: 'seal', cell: lava }
+    const dig = c => { const L = bot.lavaBehind(c, q => inLeg(D, q)); return L?.fill ? { type: 'seal', cell: L.fill } : { type: 'dig', cell: c, held: !!L, wet: L?.wet } } // (the lava or water on it first)
     const debris = bot.debrisInSight(D, s)
-    if (debris) return { type: 'debris', cell: debris }
+    if (debris) { const a = debris.standAt ? null : dig(debris); return a?.cell.wet ? a : { type: 'debris', cell: debris } } // (lava behind it: shut right after, by the hole it leaves)
     const { lo, hi, high } = shapeOf(D); const y = floorAt(D, s)
     const toDig = c => mayMine(c) && !R.skipDig?.has(keyOf(c))
-    const dig = c => { const L = bot.lavaBehind(c); return L?.fill ? { type: 'seal', cell: L.fill } : { type: 'dig', cell: c, held: !!L } } // (the lava on it first)
     for (let ps = Math.max(D.back, s - 3); ps < s; ps++) { // gravel that fell in behind
       const py = floorAt(D, ps)
-      for (let l = lo; l <= hi; l++) for (let h = py + high; h >= py; h--) { const c = bot.roadCell(D, ps, l, h); if (toDig(c) && bot.reach(c) <= 5.3) { const a = dig(c); if (!a.held) return a } } // (held: lava on it we can't get at, it stays)
+      for (let l = lo; l <= hi; l++) for (let h = py + high; h >= py; h--) { const c = bot.roadCell(D, ps, l, h); if (toDig(c) && bot.reach(c) <= 5.3) { const a = dig(c); if (!a.held) return a } } // (held: lava or water on it we can't get at, it stays)
     }
     const b = stopAt(D, s)
     if (b) return { type: 'blocked', ...b }
     for (let i = lo; i <= hi; i++) { // side to side, each column top to bottom
       for (let h = y + high; h >= y; h--) {
-        const c = bot.roadCell(D, s, s % 2 ? lo + hi - i : i, h)
+        const l = s % 2 ? lo + hi - i : i; const c = bot.roadCell(D, s, l, h)
         if (nameAt(c) == null) return { type: 'unknown', cell: c }
-        if (toDig(c)) return dig(c)
+        if (!toDig(c)) continue
+        const a = dig(c)
+        if (!a.wet || (!l && h <= y + 2)) return a // (water on it we can't shut: it stays as the wall, unless it's right where we walk)
       }
     }
     const item = bot.debrisItemNear(D, s)
@@ -216,13 +224,17 @@ module.exports = function install (bot) {
       if (D.slope && !bot.blockInfo(below.x, below.y, below.z)?.solid && bot.placeable(below)) return put(below)
       if (!l) return bot.placeable(under) ? put(under) : { type: 'blocked', cell: c, why: `(${c.x}, ${c.y}, ${c.z})에 발판을 놓을 수 없는 빈 곳이` }
     }
-    // lava still running where we'd walk: it dries up once its source is shut. It doesn't: this lane ends here
-    const hot = [-1, 0, 1].flatMap(l => [y, y + 1].map(h => bot.roadCell(D, s, l, h))).find(c => /lava/.test(nameAt(c) || ''))
+    // water just shut out: on once the tunnel is dry (what's shut in one place may come in by the next hole, and behind us we'd miss it)
+    if (kindOf(D).water && Date.now() - (R.shutAt || 0) < 6000) {
+      for (let ps = Math.max(D.back || 0, s - 3); ps <= s; ps++) for (let l = lo; l <= hi; l++) for (let h = 0; h <= high; h++) { const c = bot.roadCell(D, ps, l, floorAt(D, ps) + h); if (/water/.test(nameAt(c) || '')) return { type: 'unknown', cell: c } }
+    }
+    // lava still running where we'd walk, or water at head height: it dries up once its source is shut. It doesn't: this lane ends here
+    const hot = [-1, 0, 1].flatMap(l => [y, y + 1].map(h => bot.roadCell(D, s, l, h))).find(c => /lava/.test(nameAt(c) || '') || (c.y > y && kindOf(D).water && /water/.test(nameAt(c) || '')))
     if (!hot) { R.hotSince = 0; return null }
     R.hotSince = R.hotSince || Date.now()
     if (Date.now() - R.hotSince < 20000) return { type: 'unknown', cell: hot }
     R.hotSince = 0
-    return { type: 'blocked', cell: hot, why: `(${hot.x}, ${hot.y}, ${hot.z})에 막지 못한 용암이` }
+    return { type: 'blocked', cell: hot, why: `(${hot.x}, ${hot.y}, ${hot.z})에 막지 못한 ${/lava/.test(nameAt(hot)) ? '용암이' : '물이'}` }
   }
 
   // ---- going home ----
@@ -475,5 +487,5 @@ module.exports = function install (bot) {
   }
   if (process.env.BOT_TEST) global.__botMine = { nextLeg, isBuilt, mayMine }
 
-  return { aboveMine, floorAt, goHome, inTunnels, isGround, kindOf, leaveMine, mayMine, mineApproach, mineChests, mineCommand, mineEntry, mineGot, mineHere, mineHoming, mineNext, mineProgress, mineReturn, mineStatus, nextLeg, noteMinePlaced, noteStored, onOurWay, shapeOf, wayOut }
+  return { aboveMine, floorAt, goHome, inLeg, inTunnels, isGround, kindOf, leaveMine, mayMine, mineApproach, mineChests, mineCommand, mineEntry, mineGot, mineHere, mineHoming, mineNext, mineProgress, mineReturn, mineStatus, nextLeg, noteMinePlaced, noteStored, onOurWay, shapeOf, wayOut }
 }

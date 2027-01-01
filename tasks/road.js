@@ -26,6 +26,7 @@ module.exports = function install (bot) {
   const HURT_FLOOR = /^(magma|campfire|soul_campfire|cactus|pointed_dripstone|sweet_berry_bush|wither_rose)$/
   const hurtFloor = c => HURT_FLOOR.test(nameAt(c) || '')
   const isLavaName = n => /^(flowing_)?lava$/.test(n || '')
+  const isWaterName = n => /^((flowing_)?water|bubble_column)$/.test(n || '')
   const isLiquidName = n => /^(flowing_)?(lava|water)$/.test(n || '')
   const isLavaSource = c => { const sid = bot.state.world.stateIdAt(c.x, c.y, c.z); return sid != null && bot.state.world.registry.blockStates[sid]?.states?.liquid_depth?.value === 0 }
   const invCount = test => bot.state.inventory.reduce((n, it) => n + (it && test(it.name) ? it.count : 0), 0)
@@ -109,7 +110,8 @@ module.exports = function install (bot) {
   // cells back to find its source and fill that first when we can reach it, then the rest, nearest first.
   // (Live: sealing every lava cell in a 9×8 box had it trying to fill whole lava lakes beside the road.)
   // the source those lava cells are fed from: the connected lava (up to 6 steps), the nearest source we can fill
-  function lavaFrom (cells, skip = () => false) {
+  // (is: the liquid, lava unless told)
+  function lavaFrom (cells, skip = () => false, is = isLavaName) {
     const queue = cells.map(c => ({ c, d: 0 })); const visited = new Set(cells.map(c => `${c.x},${c.y},${c.z}`))
     let best = null
     while (queue.length) {
@@ -118,7 +120,7 @@ module.exports = function install (bot) {
       if (d >= 6) continue
       for (const [dx, dy, dz] of bot.FACE_DIRS) {
         const n = { x: c.x + dx, y: c.y + dy, z: c.z + dz }; const k = `${n.x},${n.y},${n.z}`
-        if (visited.has(k) || !isLavaName(nameAt(n))) continue
+        if (visited.has(k) || !is(nameAt(n))) continue
         visited.add(k); queue.push({ c: n, d: d + 1 })
       }
     }
@@ -127,11 +129,17 @@ module.exports = function install (bot) {
   // what holds lava back is only dug once that lava is gone. null: no lava on block c; else fill: the cell to fill first,
   // its source if we get at it (null: none in reach). (Live, 2026-12-31: the mine tidied up its own seals two slices back, the lake
   // behind them ran in and killed it)
-  function lavaBehind (c) {
-    const R = bot.state.road; const us = bodyCells().map(b => `${b.x},${b.y},${b.z}`)
+  // ours(cell): open space of our own beside c. Water running there isn't what c holds back (only the mine with water to shut out looks for
+  // any: wet; its touching cell is filled, a whole pool's sources would be a lot of stone)
+  function lavaBehind (c, ours = () => false) {
+    const R = bot.state.road; const D = workData(); const us = bodyCells().map(b => `${b.x},${b.y},${b.z}`)
     const skip = k => R?.sealSkip?.get(k) > Date.now() || us.includes(k)
-    const lava = bot.FACE_DIRS.map(([dx, dy, dz]) => ({ x: c.x + dx, y: c.y + dy, z: c.z + dz })).filter(n => isLavaName(nameAt(n)))
-    if (!lava.length) return null
+    const beside = bot.FACE_DIRS.map(([dx, dy, dz]) => ({ x: c.x + dx, y: c.y + dy, z: c.z + dz })); const lava = beside.filter(n => isLavaName(nameAt(n)))
+    if (!lava.length) {
+      const water = isMine(D) && bot.kindOf(D).water ? beside.filter(n => isWaterName(nameAt(n)) && (isLavaSource(n) || !ours(n))) : []
+      const w = water.find(n => placeable(n) && !skip(`${n.x},${n.y},${n.z}`))
+      return water.length ? { wet: true, fill: w ? { ...w, src: isLavaSource(w), wet: true } : null } : null
+    }
     const src = lavaFrom(lava, skip); if (src) return { fill: { ...src, src: true } }
     return { fill: lava.find(n => placeable(n) && !skip(`${n.x},${n.y},${n.z}`)) || null }
   }
@@ -145,31 +153,54 @@ module.exports = function install (bot) {
     const behind = D.kind && !D.slope ? Math.min(-1, Math.max(-3, (D.back || 0) - s)) : -1 // (the mine tidies up three slices back: mineNext)
     const inRegion = c => { if (holes.some(o => o.x === c.x && o.y === c.y && o.z === c.z)) return true; for (let ds = behind; ds <= 0; ds++) { const y = floorAt(D, s + ds); for (let l = lo; l <= hi; l++) for (let h = y - under; h <= y + high; h++) { const r = roadCell(D, s + ds, l, h); if (r.x === c.x && r.y === c.y && r.z === c.z) return true } } return false }
     const open = c => { const n = nameAt(c); return n != null && (AIRISH.test(n) || isLiquidName(n) || !bot.blockInfo(c.x, c.y, c.z)?.solid) }
-    const touching = []; const wet = []
+    const touching = []; const wet = []; const edge = new Map() // edge: what isn't rock right round our open space, by cell (water: it runs in there)
+    const leaks = c => bot.FACE_DIRS.some(([dx, dy, dz]) => { const n = { x: c.x + dx, y: c.y + dy, z: c.z + dz }; return inRegion(n) && open(n) })
     for (let ds = behind; ds <= 1; ds++) {
       const y = floorAt(D, s + ds)
       for (let l = lo - 1; l <= hi + 1; l++) {
         for (let h = y - under - 1; h <= y + high + 1; h++) {
           const c = roadCell(D, s + ds, l, h)
-          if (/^((flowing_)?water|bubble_column)$/.test(nameAt(c) || '') && bot.kindOf(D)?.water) { // (what's running in our own space dries up by itself once it's shut out)
-            if (inRegion(c) ? isLavaSource(c) : bot.FACE_DIRS.some(([dx, dy, dz]) => { const n = { x: c.x + dx, y: c.y + dy, z: c.z + dz }; return inRegion(n) && open(n) })) wet.push(c)
+          if (bot.kindOf(D)?.water && open(c) && !isLavaName(nameAt(c)) && s + ds >= 0) { // (not in the tunnel this one starts from. What's running in our own space dries up by itself once it's shut out)
+            if (inRegion(c) ? isWaterName(nameAt(c)) && isLavaSource(c) : leaks(c)) { edge.set(`${c.x},${c.y},${c.z}`, c); if (isWaterName(nameAt(c))) wet.push(c) }
             continue
           }
           if (!isLavaName(nameAt(c))) continue
-          if (inRegion(c) || bot.FACE_DIRS.some(([dx, dy, dz]) => { const n = { x: c.x + dx, y: c.y + dy, z: c.z + dz }; return inRegion(n) && open(n) })) touching.push(c)
+          if (inRegion(c) || leaks(c)) touching.push(c)
         }
       }
     }
     for (const o of holes) for (const [dx, dy, dz] of [[0, 0, 0], ...bot.FACE_DIRS]) { const c = { x: o.x + dx, y: o.y + dy, z: o.z + dz }; if (isLavaName(nameAt(c)) && open(o) && !touching.some(t => t.x === c.x && t.y === c.y && t.z === c.z)) touching.push(c) }
-    if (!touching.length) { const w = wet.filter(c => placeable(c) && !skip(`${c.x},${c.y},${c.z}`)).sort((a, b) => reach(a) - reach(b))[0]; return w ? { ...w, wet: true } : null }
+    if (bot.kindOf(D)?.water) for (const o of holes) for (const [dx, dy, dz] of bot.FACE_DIRS) { const c = { x: o.x + dx, y: o.y + dy, z: o.z + dz }; if (isWaterName(nameAt(c)) && open(o) && !inRegion(c)) wet.push(c) }
+    // a dry hole into a cave with water at its height or above: that's where it runs once the wet holes are shut (live, 2027-01-01: it came
+    // in four slices back, for good). shortcut: looks through 600 cells of a cave, water further off is shut out when it comes
+    const seen = new Set()
+    for (const [k, e] of edge) {
+      if (seen.has(k)) continue
+      const part = [e]; seen.add(k); let top = -Infinity
+      for (let i = 0; i < part.length && i < 600; i++) {
+        const c = part[i]; if (isWaterName(nameAt(c))) top = Math.max(top, c.y)
+        for (const [dx, dy, dz] of bot.FACE_DIRS) { const n = { x: c.x + dx, y: c.y + dy, z: c.z + dz }; const nk = `${n.x},${n.y},${n.z}`; if (!seen.has(nk) && open(n) && !bot.inLeg(D, n)) { seen.add(nk); part.push(n) } }
+      }
+      wet.push(...part.filter(c => c.y <= top && edge.has(`${c.x},${c.y},${c.z}`) && !isWaterName(nameAt(c))))
+    }
+    const can = c => placeable(c) && !skip(`${c.x},${c.y},${c.z}`)
     const byDist = list => list.sort((a, b) => reach(a) - reach(b))
     const src = lavaFrom(touching, skip)
     if (src) return { ...src, src: true }
     // (debris just dug out, lying in lava that ran in from behind: with the source shut that dries up by itself. A block
     //  put there pushed the item out through the rock, live)
     const holdsItem = c => D.kind && !isLavaSource(c) && holes.some(o => o.at > now - 8000 && o.x === c.x && o.y === c.y && o.z === c.z)
-    const fill = byDist(touching.filter(c => placeable(c) && !holdsItem(c) && !skip(`${c.x},${c.y},${c.z}`)))[0]
-    return fill ? { ...fill, src: isLavaSource(fill) } : null
+    const fill = byDist(touching.filter(c => can(c) && !holdsItem(c)))[0]
+    if (fill) return { ...fill, src: isLavaSource(fill) }
+    let w = byDist(wet.filter(can)).sort((a, b) => b.y - a.y)[0] || // (from the top down: what runs below comes from there)
+      lavaFrom(wet, skip, isWaterName)
+    // water running through the open with nothing beside it to put a block against (live, 2027-01-01: a stream in a cave right over the
+    // lane, passed over without a word: the tunnel flooded): the hole it comes through closed from its edge, nearest to the water first
+    for (const q = [...wet], seen = new Set(q.map(c => `${c.x},${c.y},${c.z}`)); !w && q.length;) {
+      const c = q.shift(); if (can(c)) { w = c; break }
+      for (const [dx, dy, dz] of bot.FACE_DIRS) { const k = `${c.x + dx},${c.y + dy},${c.z + dz}`; if (edge.has(k) && !seen.has(k)) { seen.add(k); q.push(edge.get(k)) } }
+    }
+    return w ? { ...w, wet: true, src: isLavaSource(w) } : null
   }
   // ancient debris we can actually see (not through blocks), around slice s and the one ahead
   // ancient debris we can actually see (not through blocks) around the dug-out part near us: 12 slices back to 1
@@ -415,6 +446,7 @@ module.exports = function install (bot) {
     let steps = 0; let tried = noWalk; let trailTried = noWalk
     const visited = new Set() // cells we stood in (detours don't go back and forth)
     let trailGaps = 0
+    let swims = 0
     let again = 0 // steps back onto cells we'd been on (mining: hemmed in by things we don't break)
     let lastDir = null // the way the last step went (stairs keep going straight)
     const floorFails = new Map() // floor blocks the server refused, by cell
@@ -426,6 +458,22 @@ module.exports = function install (bot) {
       if (cx === to.x && cz === to.z && fy < to.y && !bot.blockInfo(to.x, to.y - 1, to.z)?.solid) { // in the hole where the floor should be: pillar up
         if (!toHotbar(fill())) return cobbleCount() ? setTimeout(step, 400) : done(`놓을 ${bot.withI(fillKo())} 없어요`)
         return bot.placeUnderFeet(r => setTimeout(r === 'ok' ? step : () => done(`블록을 쌓지 못했어요 (${r})`), 300), { block: fill() })
+      }
+      const M = workData() // swept away from the work by water: shut out from wherever we are, then a moment for it to run dry (live, 2027-01-01: it laid steps in the water and dug its own seals out again, until it gave up)
+      if (workHere() && M.active && isMine(M) && bot.kindOf(M).water && !M.approach && bot.dist3d(bot.feetCell(), roadStand(M, M.done)) <= 12) {
+        const w = lavaToSeal(M, M.done)
+        if (w && (bot.placeableSlot() || toHotbar(fill()))) { swims = 0; return sealCell(R, M, w, () => setTimeout(step, 100)) }
+        // none in reach: swim straight to the work, till one is or the water has run off (live, 2027-01-01: by the trail or a step at a time the
+        // current kept it for a minute, until a skeleton shot it; standing still it was swept off again)
+        if (bodyCells().some(c => isWaterName(nameAt(c))) && swims++ < 6) {
+          bot.startGoto({ x: to.x + 0.5, y: to.y, z: to.z + 0.5 }, { silent: true, task: true, yTol: 1.5, timeoutSec: 10, onDone: () => { clearInterval(look); setTimeout(step, 200) } })
+          const swim = bot.gotoTarget
+          const look = setInterval(() => {
+            if (bot.gotoTarget !== swim || !swim) return clearInterval(look)
+            if (lavaToSeal(M, M.done)) { clearInterval(look); bot.gotoTarget = null; bot.state.nav = null; step() }
+          }, 250)
+          return
+        }
       }
       if (!tried && !trailTried && (bot.state.world.dimension === 'nether' || bot.state.world.dimension === workDim())) { // our own trail first (stairs and tunnels we've dug)
         trailTried = true
@@ -502,6 +550,8 @@ module.exports = function install (bot) {
         }
       }
       const solid = clear.find(c => { const nm = nameAt(c); return nm && !AIRISH.test(nm) && !isLiquidName(nm) })
+      const L = solid && mining && !isArea(workData()) && lavaBehind(solid, c => bot.inLeg(workData(), c) || clear.some(q => q.x === c.x && q.y === c.y && q.z === c.z)) // (water on the far side of it: that first)
+      if (L?.wet && L.fill && (bot.placeableSlot() || toHotbar(fill()))) return sealCell(R, workData(), L.fill, () => setTimeout(step, 100))
       if (solid) return digIt(solid, r => setTimeout(r === 'ok' || r === '비어 있어요' ? step : () => done(`길을 못 팠어요 (${r})`), 150))
       let floor = { ...n, y: ny - 1 }
       // level step onto nothing, but there's ground one lower: step down onto it instead of laying a block
@@ -817,6 +867,22 @@ module.exports = function install (bot) {
     }, { quick: true, ...(bot.placeableSlot(fill()) ? { block: fill() } : {}) })
     return true
   }
+  // a block into a cell lava or water comes from (with one on our hotbar)
+  function sealCell (R, D, c, then) {
+    const now = Date.now(); const what = c.wet ? 'water' : 'lava'; R.sealSaid = R.sealSaid || {}
+    if (!R.sealSaid[what] || now - R.sealSaid[what] > 60000) { R.sealSaid[what] = now; roadSay(`${c.wet ? '물이' : '용암이'} 나와서 블록으로 막아요${c.src ? ' (근원지)' : ''} (${c.x}, ${c.y}, ${c.z})`) }
+    D.stats[what] = (D.stats[what] || 0) + 1
+    bot.placeAt(c, r => {
+      if (r === 'ok') { notePlaced(c); if (c.wet) R.shutAt = Date.now() }
+      if (r !== 'ok') { // don't keep trying the same cell: leave it for a minute
+        bot.log('warn', `[${workName()}] ${c.wet ? '물' : '용암'} 막기 실패: ${r}`)
+        const k = `${c.x},${c.y},${c.z}`
+        R.sealFails = R.sealFails || new Map(); R.sealFails.set(k, (R.sealFails.get(k) || 0) + 1)
+        if (R.sealFails.get(k) >= 4) { R.sealSkip = R.sealSkip || new Map(); R.sealSkip.set(k, Date.now() + 60000); R.sealFails.delete(k) }
+      }
+      then()
+    }, { quick: true, ...(bot.placeableSlot(fill()) ? { block: fill() } : {}) }) // (cobblestone first: a seal in the ring's place can stay)
+  }
   // ---- lava on us ----
   // the way to the nearest cell with no lava within 2 blocks: through what's dug, out through blocks we put there ourselves
   // too. [cells] ([] = we're there), null: none within 14 steps. bad: cells we didn't get into
@@ -996,6 +1062,8 @@ module.exports = function install (bot) {
     if (!atStand) {
       const dn = debrisInSight(D, s)
       if (dn && !dn.standAt && goodPick()) {
+        const L = D.kind && lavaBehind(dn, c => bot.inLeg(D, c))
+        if (L?.wet && L.fill && (bot.placeableSlot() || toHotbar(fill()))) { roadBusy(R, 'seal'); return sealCell(R, D, L.fill, () => setTimeout(() => roadFree(R), 100)) }
         roadBusy(R, 'debris')
         return bot.digBlock(dn, r => { if (r === 'ok') { D.stats.debris = (D.stats.debris || 0) + 1; bot.saveData() } setTimeout(() => roadFree(R), 600) })
       }
@@ -1105,20 +1173,8 @@ module.exports = function install (bot) {
     if (a.type === 'seal') { // (any block we hold does for lava; cobblestone when there's no other)
       if (!bot.placeableSlot() && !cobbleCount()) { R.wantFill = true; return roadResupply(R, D) } // (nothing at all to shut it with. Live, 2026-12-31: it stood there without a word)
       if (!bot.placeableSlot() && !toHotbar(fill())) return
-      const what = a.cell.wet ? 'water' : 'lava'; R.sealSaid = R.sealSaid || {}
-      if (!R.sealSaid[what] || now - R.sealSaid[what] > 60000) { R.sealSaid[what] = now; roadSay(`${a.cell.wet ? '물이' : '용암이'} 나와서 블록으로 막아요${a.cell.src ? " (근원지)" : ""} (${a.cell.x}, ${a.cell.y}, ${a.cell.z})`) }
-      D.stats[what] = (D.stats[what] || 0) + 1
       roadBusy(R, 'seal')
-      return bot.placeAt(a.cell, r => {
-        if (r === 'ok') notePlaced(a.cell)
-        if (r !== 'ok') { // don't keep trying the same cell: leave it for a minute
-          bot.log('warn', `[${workName()}] ${a.cell.wet ? '물' : '용암'} 막기 실패: ${r}`)
-          const k = `${a.cell.x},${a.cell.y},${a.cell.z}`
-          R.sealFails = R.sealFails || new Map(); R.sealFails.set(k, (R.sealFails.get(k) || 0) + 1)
-          if (R.sealFails.get(k) >= 4) { R.sealSkip = R.sealSkip || new Map(); R.sealSkip.set(k, Date.now() + 60000); R.sealFails.delete(k) }
-        }
-        setTimeout(() => roadFree(R), 100)
-      }, { quick: true, ...(bot.placeableSlot(fill()) ? { block: fill() } : {}) }) // (cobblestone first: a seal in the ring's place can stay)
+      return sealCell(R, D, a.cell, () => setTimeout(() => roadFree(R), 100))
     }
     if (a.type === 'debris') {
       const key = `${a.cell.x},${a.cell.y},${a.cell.z}`

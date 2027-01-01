@@ -6,7 +6,10 @@ const { loadBot, tester } = require('./mock')
 const GUARD = process.env.MINE_SCENE === 'guard' // (test/mine-guard-test.js: the second half, at the same time)
 const DIAMOND = process.env.MINE_SCENE === 'diamond' // (test/mine-diamond-test.js)
 const FLOOD = process.env.MINE_SCENE === 'lava' // (test/mine-lava-test.js)
-const m = loadBot({ port: GUARD ? 18314 : DIAMOND ? 18315 : FLOOD ? 18316 : 18313 })
+const STUCK = process.env.MINE_SCENE === 'stuck' // (test/mine-stuck-test.js)
+const SWEPT = process.env.MINE_SCENE === 'swept' // (test/mine-swept-test.js)
+const WET = STUCK || SWEPT || process.env.MINE_SCENE === 'water' // (test/mine-water-test.js)
+const m = loadBot({ port: GUARD ? 18314 : DIAMOND ? 18315 : FLOOD ? 18316 : STUCK ? 18323 : SWEPT ? 18324 : WET ? 18322 : 18313 })
 const { check, done } = tester(m.print)
 const EMPTY = { network_id: 0 }
 const IDS = { cobblestone: 601, diamond_pickaxe: 602, bread: 603, iron_helmet: 604, iron_chestplate: 605, iron_leggings: 606, iron_boots: 607, ancient_debris: 608, diamond_sword: 609, diamond: 610, cobbled_deepslate: 611, coal: 612, dirt: 613, diamond_shovel: 614 }
@@ -29,7 +32,7 @@ const SHROOM = [6, 63, 0] // growing where the lane's floor should be, on the gr
 const nameAt = (x, y, z) => m.botState().world.blockAt(x, y, z)?.name?.replace('minecraft:', '')
 const broken = []; const at = [] // every block the bot broke
 const lying = new Map(); let entity = 500n
-const ORE = DIAMOND ? 'diamond' : 'ancient_debris'
+const ORE = DIAMOND || WET ? 'diamond' : 'ancient_debris'
 function give (n) {
   const i = inv.findIndex(x => nameOf(x) === n && x.count < 64)
   if (i >= 0) inv[i] = { ...inv[i], count: inv[i].count + 1 }; else inv[inv.findIndex(x => !x.network_id)] = item(n, 1)
@@ -52,7 +55,7 @@ setInterval(() => { // it falls once there's nothing under it; walked over: pick
   }
 }, 100).unref()
 const STONES = { grass_block: 'dirt', dirt: 'dirt', stone: 'cobblestone', cobblestone: 'cobblestone', deepslate: 'cobbled_deepslate', cobbled_deepslate: 'cobbled_deepslate' }
-const placed = []
+const placed = []; const refused = new Set() // refused: cells the server takes no block in
 let digs = 0; let places = 0; let opens = 0
 m.hooks.push((name, p) => {
   if (name === 'player_auth_input') {
@@ -61,7 +64,7 @@ m.hooks.push((name, p) => {
       const { x, y, z } = a.position
       digs++
       const was = nameAt(x, y, z); broken.push(was); at.push([x, y, z])
-      setTimeout(() => { m.put(x, y, z, 'air'); if (was === 'ancient_debris' || was === 'diamond_ore') drop(x, y, z); if (DIAMOND && STONES[was]) give(STONES[was]) }, 30) // (the rest: no drop, keeps the test simple)
+      setTimeout(() => { m.put(x, y, z, 'air'); if (was === 'ancient_debris' || was === 'diamond_ore') drop(x, y, z); if ((DIAMOND || WET) && STONES[was]) give(STONES[was]) }, 30) // (the rest: no drop, keeps the test simple)
     }
   }
   if (name === 'inventory_transaction' && p.transaction.transaction_type === 'item_use' && p.transaction.transaction_data.action_type === 'click_block') {
@@ -80,7 +83,8 @@ m.hooks.push((name, p) => {
     const block = nameOf(held); if (!/^(cobble|dirt)/.test(block || '')) return
     const [dx, dy, dz] = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]][d.face ?? 1]
     if (nameAt(b.x + dx, b.y + dy, b.z + dz) === 'red_mushroom') return // (as live: nothing goes into its cell)
-    if (FLOOD && bodyIn({ x: b.x + dx, y: b.y + dy, z: b.z + dz })) return // (as live: nothing goes where we stand)
+    if ((FLOOD || WET) && bodyIn({ x: b.x + dx, y: b.y + dy, z: b.z + dz })) return // (as live: nothing goes where we stand)
+    if (refused.has(`${b.x + dx},${b.y + dy},${b.z + dz}`)) return
     places++
     inv[d.hotbar_slot] = held.count > 1 ? { ...held, count: held.count - 1 } : EMPTY
     const to = { x: b.x + dx, y: b.y + dy, z: b.z + dz }; placed.push(to)
@@ -115,6 +119,7 @@ const saved = () => JSON.parse(require('fs').readFileSync(require('path').join(m
   m.client.emit('item_registry', { itemstates: Object.entries(IDS).map(([name, id]) => ({ runtime_id: id, name: `minecraft:${name}`, component_based: false, version: 0, nbt: { type: 'compound', name: '', value: {} } })) })
   m.client.opts.world.pickSession([{ customProperties: { hostName: 'Host', worldName: 'World' } }])
   m.say('Eking The God', '!armor off'); await m.wait(200)
+  if (WET) { await water(); m.cleanup(); process.exit(done() ? 1 : 0) }
   if (DIAMOND) { await diamonds(); m.cleanup(); process.exit(done() ? 1 : 0) }
   { const r = await ask('!mine 잔해 3 8', ['좌표가 필요해요', '모을게요', '사용법']); check('!mine in the overworld without coordinates: asks for them', r.includes('좌표가 필요해요'), r) }
   m.client.emit('change_dimension', { dimension: 1, position: { x: -2.5, y: 64, z: 0.5 }, respawn: false, loading_screen_id: 3 })
@@ -384,5 +389,100 @@ async function diamonds () {
   const lake = await m.waitFor(() => m.logs.slice(l2).find(l => l.includes('계단')), 15000)
   check('… and onto a lava lake at their foot', !!lake && lake.includes('못 만들어요') && lake.includes('넓은 용암'), lake || m.logs.slice(-8).join('\n'))
   await ask('!mine cancel', ['지웠어요']); r = await ask('!mine 다이아 9 8 동', ['모을게요', '사용법']); check('no height told: -58', r.includes('높이 -58까지'), r)
+  await ask('!mine cancel', ['지웠어요'])
+}
+
+// water (live, 2027-01-01: the lane's ceiling opened a cave with a stream in it, nothing beside the stream to put a block against:
+// passed over without a word, the tunnel flooded, the bot was swept out of it, went round in circles and gave up). The first lane:
+// floor 9, x 4 on, z -2..2, its ceiling at y 14
+async function water () {
+  // a spring right behind the lane's wall; a stream in a cave over the lane, out of reach: it runs over the cave's floor, which is the lane's top row
+  const [SPRING, STREAM] = STUCK || SWEPT ? [] : [[5, 11, 3], [11, 18, 3]]
+  // nothing can be put into these: one in the lane's top row (what holds it back stays), one right in the way
+  const [HIGHUP, MIDWAY] = STUCK ? [[6, 13, 1], [9, 10, 0]] : []
+  const springs = [SPRING, STREAM, HIGHUP, MIDWAY].filter(Boolean)
+  // (much of the lane is open already: quicker)
+  const open = (x, y, z) => Math.abs(z) <= 2 && y >= 9 && (SWEPT ? x >= 5 && x <= 10 && y <= 13 : STUCK ? (x === 4 && y <= 13) || (x === 5 && y <= 11) : (x === 7 && y <= 13) || (x >= 8 && x <= 11 && y <= 12))
+  const cave = (x, y, z) => !STUCK && !SWEPT && x >= 8 && x <= 11 && z >= -2 && z <= 3 && y >= 14 && y <= 18
+  await m.sendTerrain(-1, -1, 2, 1, (x, z) => {
+    const col = []
+    for (let y = 0; y <= (x >= 4 ? 22 : 11); y++) {
+      if (springs.some(c => c[0] === x && c[1] === y && c[2] === z)) col.push({ y, name: 'water' })
+      else if (!cave(x, y, z) && !open(x, y, z)) col.push({ y, name: y >= 9 ? 'stone' : 'deepslate' })
+    }
+    return col
+  })
+  const wet = c => /water/.test(nameAt(...c) || '')
+  // the server's water: a block further every 250 ms, 7 far, down first; shut out it's gone as fast
+  const level = new Map(springs.map(c => [c.join(), 0]))
+  const solid = (x, y, z) => { const n = nameAt(x, y, z); return n != null && n !== 'air' && !/water/.test(n) }
+  // (only towards the nearest drop within 4, when there is one: what's left dry runs once the others are shut)
+  const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]]
+  const toDrop = (x, y, z, seen) => { for (let q = [[x, z]], d = 1; d <= 4 && q.length; d++) { const next = []; for (const [a, b] of q) { if (solid(a, y, b) || seen.has(`${a},${b}`)) continue; seen.add(`${a},${b}`); if (!solid(a, y - 1, b)) return d; for (const [dx, dz] of SIDES) next.push([a + dx, b + dz]) } q = next } return 9 }
+  const runs = (x, y, z, dx, dz) => { const to = SIDES.map(([a, b]) => toDrop(x + a, y, z + b, new Set([`${x},${z}`]))); return to[SIDES.findIndex(([a, b]) => a === dx && b === dz)] === Math.min(...to) }
+  const spread = setInterval(() => {
+    const cells = new Set()
+    for (const k of [...level.keys()]) {
+      const [x, y, z] = k.split(',').map(Number)
+      if (solid(x, y, z)) { level.delete(k); continue }
+      cells.add(k); for (const [dx, dy, dz] of [[0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]]) if (!solid(x + dx, y + dy, z + dz)) cells.add(`${x + dx},${y + dy},${z + dz}`)
+    }
+    const set = []
+    for (const k of cells) {
+      const was = level.get(k); if (was === 0) continue
+      const [x, y, z] = k.split(',').map(Number)
+      let want = level.has(`${x},${y + 1},${z}`) ? 8 : undefined // (8: falling)
+      if (!want) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const l = level.get(`${x + dx},${y},${z + dz}`); if (l != null && (l === 0 || solid(x + dx, y - 1, z + dz)) && runs(x + dx, y, z + dz, -dx, -dz)) want = Math.min(want ?? 99, l % 8 + 1) }
+      if (want > 8 || (want === 8 && !level.has(`${x},${y + 1},${z}`))) want = undefined
+      if (want !== was) set.push([k, want])
+    }
+    for (const [k, l] of set) { const c = k.split(',').map(Number); if (l) { level.set(k, l); m.put(...c, 'flowing_water', { liquid_depth: l }) } else { level.delete(k); m.put(...c, 'air') } }
+  }, 250)
+  const inLane = () => [...level.keys()].map(k => k.split(',').map(Number)).filter(([x, y, z]) => x >= 4 && x <= (saved().mine?.done ?? 0) + 3 && y >= 9 && y <= 13 && Math.abs(z) <= 2 && level.get([x, y, z].join()) !== 0)
+  const why = (l0 = 0) => JSON.stringify(inLane().slice(0, 9)) + '\n' + m.logs.slice(l0).filter(l => /모으기|move|캐기 시작|놓기|brain/.test(l)).slice(SWEPT ? 0 : -20).join('\n')
+  const done = (n, ms) => m.waitFor(() => saved().mine && !saved().mine.slope && saved().mine.done >= n, ms)
+
+  m.client.emit('move_player', { runtime_id: 1n, position: { x: 0.5, y: 12 + 1.62, z: 0.5 }, mode: 'teleport' }); await m.wait(300)
+  inv[0] = item('diamond_pickaxe', 1); inv[1] = item('cobblestone', 64); inv[2] = item('bread', 20); inv[3] = item('diamond_sword', 1)
+  inv[9] = item('iron_helmet', 1); inv[10] = item('iron_chestplate', 1); inv[11] = item('iron_leggings', 1); inv[12] = item('iron_boots', 1)
+  for (const c of [HIGHUP, MIDWAY]) if (c) refused.add(c.join())
+  send(); await m.wait(300)
+  await ask('!mine 다이아 9 30 동 높이 9', ['모을게요', '사용법'])
+  if (STUCK) {
+    let ok = await done(4, 60000)
+    check('water that cannot be filled: what holds it back stays, no water in', !!ok && solid(5, 13, 1) && !inLane().length, `${!!ok} ${nameAt(5, 13, 1)} ${why()}`)
+    ok = await m.waitFor(() => m.logs.find(l => l.includes('막지 못한 물이')), 60000)
+    check('… right in the way: the lane ends there, and it says so', !!ok && ok.includes('이 줄은 여기까지만'), ok || why())
+    await m.wait(1000); check('… the job goes on beside it', saved().mine.active && saved().mine.turn, why())
+  } else if (SWEPT) {
+    await done(4, 60000)
+    { // swept out of the work, a hole in the ceiling pouring in
+      const l0 = m.logs.length; const x = Math.floor(m.botState().me.pos.x); const done0 = saved().mine.done; const nb = at.length
+      for (const dx of [-1, 0]) for (const z of [-1, 0, 1]) for (const y of [14, 15, 16]) m.put(x + dx, y, z, 'air')
+      const src = [x, 17, 0]; m.put(...src, 'water'); level.set(src.join(), 0); refused.add(src.join())
+      // (out of reach of the hole, up in the water)
+      const hold = setInterval(() => { m.client.emit('move_player', { runtime_id: 1n, position: { x: x - 4.5, y: 11.5 + 1.62, z: 1.5 }, mode: 'teleport' }) }, 200)
+      await m.wait(2500); clearInterval(hold)
+      check('(the tunnel is flooded)', inLane().length > 5, inLane().length)
+      const ok = await done(done0 + 1, 45000); await m.waitFor(() => !inLane().length, 8000)
+      check('swept away from the work: the hole shut, dry, then on', !!ok && !inLane().length, `${!!ok} ${why(l0)}`)
+      check('… the ceiling stays shut', at.slice(nb).every(c => c[1] <= 13), JSON.stringify(at.slice(nb).filter(c => c[1] > 13)))
+    }
+  } else {
+    { // shut before what holds it back is dug
+      let ran = 0; const watch = setInterval(() => { ran = Math.max(ran, inLane().length) }, 50)
+      const ok = await done(3, 60000); clearInterval(watch)
+      check('a spring behind the wall: its source filled, not a drop in the tunnel', !!ok && !wet(SPRING) && ran === 0, `${!!ok} ${nameAt(...SPRING)} ${ran} ${why()}`)
+    }
+    { // the hole closed from its edge
+      const ok = await done(9, 60000); await m.waitFor(() => !inLane().length, 8000)
+      check('a stream in a cave over the lane: walled off, the tunnel dry', !!ok && !inLane().length, `${!!ok} ${why()}`)
+      check('… the stream itself is still there, out of reach', wet(STREAM), nameAt(...STREAM))
+      // (live, 2027-01-01: the holes the water ran past were left open; with the others shut it came in by those, four slices back, for good)
+      const holes = []; for (let x = 8; x <= 11; x++) for (let z = -2; z <= 2; z++) if (!solid(x, 14, z)) holes.push([x, 14, z])
+      check('… no hole into that cave left open, dry or not', !holes.length, JSON.stringify(holes))
+    }
+  }
+  clearInterval(spread)
   await ask('!mine cancel', ['지웠어요'])
 }
