@@ -1031,6 +1031,8 @@ async function start () {
     get combatOn () { return combatOn },
     get config () { return config },
     get craftCommand () { return craftCommand },
+    get crafter () { return crafter },
+    get craftStep () { return craftStep },
     get data () { return data }, set data (v) { data = v },
     get deadlyDrop () { return deadlyDrop },
     get digBlock () { return digBlock },
@@ -2450,7 +2452,7 @@ async function start () {
   const { AREA, areaHoming, areaLava, areaTake, areaTick, digChests, digCommand, digHere, digIsJunk, digJunk, digNeeds, digProgress, digStatus, lootSlots, mayDig, noteWay } = require('./tasks/area')(bot)
 
   const { deadlyDrop, startSuicide, suicidePlan, suicideTick } = require('./tasks/suicide')(bot)
-  const { PROFS, craftCommand, dealText, finishTradeRequest, listVillagers, startTradeRun, tradeLook, tradeSchedule, tradeSettings } = require('./tasks/trade')(bot)
+  const { PROFS, craftCommand, crafter, craftStep, dealText, finishTradeRequest, listVillagers, startTradeRun, tradeLook, tradeSchedule, tradeSettings } = require('./tasks/trade')(bot)
   const { mapTick, worldMapRequest } = require('./tasks/mapper')(bot)
   const { fishCommand, fishStatus, fishHookAdded, fishEvent } = require('./tasks/fish')(bot)
   const { mendCommand, mendForWork, mendHolds, mendable } = require('./tasks/mend')(bot)

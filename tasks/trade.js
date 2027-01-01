@@ -3,6 +3,7 @@
 // any trades with any professions: a list of them (settings.trade.deals).
 // bot is the bot's kit (start()): everything this file uses from the rest of the bot goes through it.
 const { Job, Phases } = require('../brain')
+const { planCrafts, readRecipes } = require('../recipes')
 
 const PROFS = { cleric: '성직자', librarian: '사서', farmer: '농부', fisherman: '어부', fletcher: '화살 제작자', shepherd: '양치기', butcher: '도살업자', cartographer: '지도 제작자', armorer: '갑옷 제작자', toolsmith: '도구 대장장이', weaponsmith: '무기 대장장이', leatherworker: '가죽 세공인', mason: '석공', any: '주민' }
 const GEAR = /_(sword|axe|pickaxe|shovel|hoe|helmet|chestplate|leggings|boots)$|^(shield|bow|crossbow|fishing_rod|shears|saddle)$/
@@ -136,7 +137,6 @@ module.exports = function install (bot) {
   // Ways this server may take a trade (learned: data.tradeMethod) — the item stack request the client sends on the
   // result click: craft_recipe (the offer's netId), consume what it costs, the result from the "created output"
   // slot (50) into our inventory; 'slots': the cost moved into the trade window's ingredient slot (4) first.
-  // Crafting a gold block into 9 ingots the same way (data.craftMethod), from our 2×2 grid ('grid': slot 28).
   // the action type sent again as a byte ('legacy_type_id'): the numbering from before 1.26.40, when 'place in /
   // take out container' (7, 8) were still in the list — craft_recipe 12, results 19 (live: 10 there, the new index,
   // and the server dropped us on every craft; place 1 / consume 5 are the same either way)
@@ -144,9 +144,8 @@ module.exports = function install (bot) {
   // (vanilla-like first: the cost / block moved into the window's own slot, the results action — live: a request
   //  consuming straight from the hotbar got the bot disconnected, no answer)
   //  …and no results_deprecated action: with it the server dropped us both for a craft and for a trade (live,
-  //  1.26.70); 'grid' crafted fine)
+  //  1.26.70); crafting out of the grid's own slots went fine: craftBatch)
   const TRADE_METHODS = ['direct', 'slots', 'direct_results', 'slots_results'] // (live: 'slots' took one trade, then error 49; 'direct' every time)
-  const CRAFT_METHODS = ['grid', 'direct', 'grid_results', 'direct_results']
   // a request whose answer never came because the server dropped us (live: that's how a bad shape is "refused"):
   // remembered across the reconnect, never sent again
   const badMethods = kind => (bot.data.tradeBadMethods = bot.data.tradeBadMethods || {})[kind] = bot.data.tradeBadMethods[kind] || []
@@ -162,8 +161,10 @@ module.exports = function install (bot) {
   const ref = (container, slot, stackId) => ({ slot_type: { container_id: container, dynamic_container_id: undefined }, slot, stack_id: stackId ?? 0 })
   const sendReq = (request, extra) => {
     const entry = { trade: true, method: bot.data.dropMethod === 'auth' ? 'auth' : 'packet', request, ...extra }
-    noteSending(String(extra.kind).replace(/-.*/, ''), extra.methodName)
-    bot.log('trade', `요청 보냄 (${extra.kind} ${extra.methodName}): ${JSON.stringify(request.actions, (k, v) => (typeof v === 'bigint' ? String(v) : v))}`)
+    if (extra.kind !== 'craft') { // (crafts come by the hundred, and their shape is known to be fine)
+      noteSending(String(extra.kind).replace(/-.*/, ''), extra.methodName)
+      bot.log('trade', `요청 보냄 (${extra.kind} ${extra.methodName}): ${JSON.stringify(request.actions, (k, v) => (typeof v === 'bigint' ? String(v) : v))}`)
+    }
     bot.state.pendingStacks.set(request.request_id, entry)
     bot.sendStackRequest(entry)
     return entry
@@ -223,56 +224,137 @@ module.exports = function install (bot) {
     setTimeout(() => { const P = bot.state.tradeReq; if (P && P.entry === entry) { bot.state.tradeReq = null; bot.state.pendingStacks.delete(entry.request.request_id); done(false, 'timeout') } }, 4000)
   }
 
-  // the gold block → 9 ingots recipe's network id (from crafting_data: output 9 gold ingots)
-  bot.state.recipes = bot.state.recipes || {}
+  const NO_ROOM = '인벤토리가 가득 찼어요'
+  // ---- crafting ----
+  bot.state.recipes = new Map() // what it makes → how (recipes.js)
   bot.client.on('crafting_data', p => {
-    const nameOf = it => bot.state.items?.get?.(it?.network_id) || ''
-    for (const list of [p.shapeless_recipes, p.shaped_recipes, p.recipes]) {
-      for (const r0 of list || []) {
-        const r = r0.recipe || r0
-        const out = (r.output || [])[0]
-        if (out && /gold_ingot$/.test(nameOf(out)) && out.count === 9 && r.network_id != null) bot.state.recipes.goldIngotFromBlock = r.network_id
-      }
-    }
-    if (bot.state.recipes.goldIngotFromBlock != null) bot.log('trade', `금 블록 → 금 주괴 조합법 번호: ${bot.state.recipes.goldIngotFromBlock}`)
+    const got = readRecipes(p, id => bot.state.items?.get?.(id))
+    bot.state.recipes = p.clear_recipes ? got : new Map([...bot.state.recipes, ...got])
+    bot.log('trade', `조합법을 받았어요: 만들 수 있는 것 ${bot.state.recipes.size}가지`)
   })
-  // one gold block → 9 ingots: done(ok, why)
-  function craftGoldIngots (done, tryNo = 0) {
-    if (!bot.state.spawned) return done(false, '접속이 끊겼어요')
-    const netId = bot.state.recipes.goldIngotFromBlock
-    if (netId == null) return done(false, '조합법을 몰라요 (서버가 보내 주지 않았어요)')
-    const from = slotWith('gold_block', 1)
-    if (from < 0) return done(false, '금 블록이 없어요')
-    const to = slotFor('gold_ingot', 9)
-    if (to < 0) return done(false, '인벤토리가 가득 찼어요')
-    const methods = (bot.data.craftMethod ? [bot.data.craftMethod, ...CRAFT_METHODS.filter(x => x !== bot.data.craftMethod)] : CRAFT_METHODS).filter(x => x === bot.data.craftMethod || !badMethods('craft').includes(x))
-    const m = methods[tryNo]
-    if (!m) return done(false, '서버가 조합을 받아 주지 않았어요')
-    const it = bot.state.inventory[from]
-    const made = { name: 'gold_ingot', count: 9 }
-    const go = consumeFrom => {
-      const req = makeRequest(netId, [{ count: 1, source: consumeFrom }], made, to, m.endsWith('_results'))
-      const entry = sendReq(req, { kind: 'craft', methodName: m, made, to })
-      request(entry, ok => {
-        if (ok) { if (bot.data.craftMethod !== m) { bot.data.craftMethod = m; bot.saveData(); bot.log('trade', `조합 방식: ${m} (서버가 받아줬어요)`) } return done(true) }
-        bot.askInventory?.(); setTimeout(() => craftGoldIngots(done, tryNo + 1), 800)
+  const stackOf = name => bot.state.world?.registry?.itemsByName?.[name]?.stackSize ?? 64
+  const plain = it => it && !it.raw?.extra?.has_nbt
+  // our crafting table, opened (crafter): its 3×3 grid is slots 32–40; our own 2×2 one 28–31
+  bot.state.craftTable = null // { windowId }
+  let atTable = null // the crafter that clicked it
+  bot.client.on('container_open', p => { if (p.window_type !== 'workbench') return; bot.state.craftTable = { windowId: p.window_id }; if (!atTable) closeCrafting() }) // (nobody waits for it any more: stopped as it opened)
+  bot.client.on('container_close', p => { if (bot.state.craftTable && String(p.window_id) === String(bot.state.craftTable.windowId)) bot.state.craftTable = null })
+  // (what is still in the grid goes back into the bag when its window closes, as in the game)
+  function closeCrafting () {
+    if (bot.state.craftTable) { bot.client.queue('container_close', { window_id: bot.state.craftTable.windowId, window_type: 'workbench', server: false }); bot.state.craftTable = null }
+    bot.closeInvScreen()
+  }
+  // one load of the grid: recipe (recipes.js) out of cells (an item name for each), up to `times` times, like a player: a
+  // stack into each cell, the result taken again and again, what's left back into the bag. done(how many times, why not more)
+  function craftBatch ({ recipe, cells, times }, stop, done) {
+    const { out } = recipe; const table = bot.state.craftTable
+    if (recipe.big && !table) return done(0, '작업대가 닫혔어요')
+    const inv = () => bot.state.inventory.slice(0, 36)
+    const per = {}; for (const c of cells) if (c) per[c] = (per[c] || 0) + 1
+    const have = name => inv().reduce((a, it) => a + (plain(it) && it.name === name ? it.count : 0), 0)
+    // (no more than the bag has room for as it is: then there's always room to put the grid's rest back)
+    let room = 0; for (let i = 0; i < 36; i++) { const it = bot.state.inventory[i]; if (!it || (plain(it) && it.name === out.name)) room += Math.floor((stackOf(out.name) - (it?.count || 0)) / out.count) }
+    const k = Math.min(times, Math.max(1, room), ...Object.entries(per).map(([c, n]) => Math.min(stackOf(c), Math.floor(have(c) / n))))
+    if (!k) return done(0, `${Object.keys(per).filter(c => have(c) < per[c]).map(c => bot.itemLabel(c)).join(', ')}: 조합할 재료가 모자라요`)
+    const grid = cells.map((name, i) => name && { slot: table ? 32 + Math.floor(i / recipe.w) * 3 + i % recipe.w : 28 + Math.floor(i / recipe.w) * 2 + i % recipe.w, name, count: 0, id: 0 }).filter(Boolean)
+    const at = g => ref('crafting_input', g.slot, g.id)
+    const seen = entry => { // (the stack ids the server gave the grid's cells)
+      for (const c of entry.response?.containers || []) if (c.slot_type?.container_id === 'crafting_input') for (const s of c.slots || []) { const g = grid.find(g => g.slot === s.slot); if (g) { g.count = s.count; g.id = s.item_stack_id } }
+    }
+    const send = (req, extra, then) => { const entry = sendReq(req, { kind: 'craft', methodName: 'grid', ...extra }); request(entry, (ok, st) => { if (ok) { if (extra.madeNetId != null) for (const g of grid) g.count--; seen(entry) } then(ok, st) }) }
+    const place = (n, source, destination) => ({ request_id: newId(), actions: [{ type_id: 'place', legacy_type_id: ACT.place, count: n, source, destination }], custom_names: [], cause: 'chat_public' })
+    let made = 0
+    const fail = why => { bot.askInventory(); setTimeout(() => back(why), 800) }
+    const back = why => {
+      const g = grid.find(g => g.count > 0)
+      if (!g || !bot.state.spawned) return done(made, why)
+      let to = inv().findIndex(it => plain(it) && it.name === g.name && it.count < stackOf(g.name)); if (to < 0) to = emptySlot()
+      if (to < 0) { closeCrafting(); bot.askInventory(); return done(made, NO_ROOM) }
+      const n = Math.min(g.count, stackOf(g.name) - (bot.state.inventory[to]?.count || 0))
+      g.count -= n
+      send(place(n, at(g), invRef(to, bot.state.inventory[to]?.raw?.stack_id)), { made: { name: g.name }, to }, ok => {
+        if (ok) return back(why)
+        closeCrafting(); bot.askInventory(); setTimeout(() => done(made, why || '조합 칸을 비우지 못했어요'), 800)
       })
     }
-    if (m.startsWith('grid')) { // into the 2×2 grid first (our inventory screen open, like a player)
-      if (bot.state.invScreen == null) bot.client.queue('interact', { action_id: 'open_inventory', target_entity_id: BigInt(bot.state.me.runtimeId), has_position: false })
-      setTimeout(() => {
-        const id = newId()
-        const req = { request_id: id, actions: [{ type_id: 'place', legacy_type_id: ACT.place, count: 1, source: invRef(from, it.raw?.stack_id), destination: ref('crafting_input', 28, 0) }], custom_names: [], cause: 'chat_public' }
-        const entry = sendReq(req, { kind: 'craft-grid', methodName: m })
-        request(entry, (ok, st) => {
-          if (!ok) { bot.askInventory?.(); return setTimeout(() => craftGoldIngots(done, tryNo + 1), 800) }
-          const stackId = (entry.response?.containers || []).flatMap(c => c.slots || []).find(s => s.slot === 28)?.item_stack_id
-          go(ref('crafting_input', 28, stackId ?? 0))
-        })
-      }, 300)
-    } else go(invRef(from, it.raw?.stack_id))
+    const craft = () => {
+      if (stop()) return back('멈췄어요')
+      if (made >= k) return back()
+      const to = slotFor(out.name, out.count)
+      if (to < 0) return back(NO_ROOM)
+      send(makeRequest(recipe.id, grid.map(g => ({ count: 1, source: at(g) })), out, to, false), { made: out, madeNetId: out.netId, to }, (ok, st) => {
+        if (!ok) return fail(`서버가 조합을 받아 주지 않았어요 (${st})`)
+        made++; craft()
+      })
+    }
+    const load = () => {
+      if (stop()) return back('멈췄어요')
+      const g = grid.find(g => g.count < k)
+      if (!g) return craft()
+      const from = inv().findIndex(it => plain(it) && it.name === g.name)
+      if (from < 0) return back('조합할 재료가 모자라요')
+      const n = Math.min(k - g.count, bot.state.inventory[from].count); const was = g.count
+      send(place(n, invRef(from, bot.state.inventory[from].raw?.stack_id), at(g)), {}, ok => {
+        if (!ok) return fail('서버가 재료를 조합 칸에 받아 주지 않았어요')
+        g.count = was + n; load()
+      })
+    }
+    if (table || bot.state.invScreen != null) return load()
+    bot.client.queue('interact', { action_id: 'open_inventory', target_entity_id: BigInt(bot.state.me.runtimeId), has_position: false }) // (our inventory screen open, like a player)
+    setTimeout(load, 300)
   }
-  const NO_ROOM = '인벤토리가 가득 찼어요'
+  // `times` times the recipe that makes `out` from nothing but `from` (gold_ingot from gold_block, hay_block from wheat): a step
+  // for crafter, or undefined when the server sent no such recipe
+  function craftStep (out, from, times) {
+    const recipe = bot.state.recipes.get(out)?.find(r => r.cells.every(c => !c || c.includes(from)))
+    return recipe && { recipe, cells: recipe.cells.map(c => c && from), times }
+  }
+  // crafts steps (planCrafts, craftStep) out of the bag, one after another; at `table` ({ x, y, z }) what needs 3×3: walks there
+  // and opens it. Call tick() until it gives { ok, why } (null: still at it); cancel() stops it, the grid's rest back in the
+  // bag. onMade(step, times, why) after each load. One at a time: it uses our walking and our windows
+  function crafter ({ steps, table, onMade }) {
+    steps = steps.map(s => ({ ...s }))
+    let busy = false; let used = false; let result = null; let tries = 0; let walks = 0; let opens = 0; let openedAt = 0; let goal = null
+    const me = { tick, cancel: () => { if (!result) finish('멈췄어요') } }
+    const halt = () => { if (goal && bot.gotoTarget === goal) { bot.gotoTarget = null; bot.state.nav = null } goal = null }
+    const close = () => { if (atTable === me) atTable = null; if (used) closeCrafting(); used = false }
+    function finish (why) { result = { ok: !why, why }; if (why) bot.log('trade', `조합을 끝까지 못 했어요: ${why}`); halt(); if (!busy) close(); return result } // (at it: its batch ends by itself, then closes)
+    function tick () {
+      if (result) return busy ? null : result
+      if (busy || bot.state.dead) return null
+      const step = steps[0]
+      if (!step) return finish()
+      if (step.recipe.big && !bot.state.craftTable) return toTable()
+      busy = used = true
+      craftBatch(step, () => result || bot.state.dead, (n, why) => {
+        busy = false
+        if (n) onMade?.(step, n, why)
+        if (result) return close()
+        step.times -= n; tries = n ? 0 : tries + 1
+        if (step.times <= 0) steps.shift()
+        else if (tries >= 2) finish(why)
+      })
+      return null
+    }
+    function toTable () {
+      if (!table) return finish('작업대가 없어요')
+      const c = { x: table.x + 0.5, y: table.y + 0.5, z: table.z + 0.5 }; const now = Date.now()
+      if (bot.dist3d(bot.state.me.pos, c) <= 3.5 && bot.canSeeBlock(table)) {
+        halt()
+        if (now - openedAt < 2500) return null
+        if (++opens > 3) return finish('작업대가 안 열려요')
+        openedAt = now; used = true; atTable = me; bot.closeInvScreen(); bot.aimAt(c)
+        bot.clickBlock(table, bot.digFace(table), { x: 0.5, y: 0.5, z: 0.5 }); return null
+      }
+      if (bot.gotoTarget) return null
+      if (++walks > 3) return finish('작업대까지 가지 못했어요')
+      const cell = bot.chestStandCell(table) || table
+      bot.startGoto({ x: cell.x, y: cell.y, z: cell.z }, { silent: true, task: true, timeoutSec: 60 }); goal = bot.gotoTarget
+      return null
+    }
+    return me
+  }
+  if (process.env.BOT_TEST) global.__botCraft = { crafter, craftStep }
   // one trade of offer o with the open window: done(ok, why)
   function tradeOnce (o, done, tryNo = 0) {
     if (!bot.state.spawned) return done(false, '접속이 끊겼어요')
@@ -322,7 +404,8 @@ module.exports = function install (bot) {
   }
 
   // ---- the trading round: a Brain job ----
-  // fetch (the source chests: what the deals pay with) → craft (gold blocks into ingots) → walk (to the shop place)
+  // fetch (the source chests: what the deals pay with, then what the rest of it can be made from) → craft (that, and gold
+  // blocks into ingots; materials left over back into their chest) → walk (to the shop place)
   // → next (the nearest villager not done yet that a deal we can still pay for is with: walk up to it, open, trade every
   // offer in the deals until it's used up or we run out, close) → deposit (what we got into the dest chests) → done, with a report
   const payOf = D => D.give === 'gold_block' ? 'gold_ingot' : D.give // (null: whatever we hold — a plan's trade)
@@ -351,7 +434,13 @@ module.exports = function install (bot) {
     for (const g of max) want[g] = g === 'gold_block' ? held(g) + Math.floor(each * stack(g)) : (Math.ceil(held(g) / stack(g)) + each) * stack(g)
     return want
   }
-  const PHASE_KO = { fetch: '재료 꺼내는 중', craft: '금 주괴 만드는 중', walk: '상점으로 가는 중', next: '거래할 주민 찾는 중', approach: '주민에게 가는 중', open: '거래 창 여는 중', trade: '거래하는 중', deposit: '받은 물건 넣는 중' }
+  // materials in our bag for crafting, and the chest they came from: known after a round cut short too (data.json)
+  const mats = () => (bot.data.tradeMats = bot.data.tradeMats || {})
+  function addMat (item, n, from) {
+    const M = mats(); if (!M[item] && n <= 0) return
+    M[item] = { n: (M[item]?.n || 0) + n, from: from || M[item].from }; if (M[item].n <= 0) delete M[item]
+  }
+  const PHASE_KO = { fetch: '재료 꺼내는 중', craft: '거래할 물건 만드는 중', walk: '상점으로 가는 중', next: '거래할 주민 찾는 중', approach: '주민에게 가는 중', open: '거래 창 여는 중', trade: '거래하는 중', deposit: '받은 물건 넣는 중' }
   class TradeRunJob extends Job {
     constructor (R, O) {
       super('주민 거래', { everyTicks: 5, offset: 3 })
@@ -381,17 +470,24 @@ module.exports = function install (bot) {
       return r === 'failed' ? { result: r, why: this.why } : r
     }
 
-    exit (result) { closeTrade(); if (bot.gotoTarget?.trade) { bot.gotoTarget = null; bot.state.nav = null } if (result === 'cancelled') bot.log('info', '주민 거래 중지') }
+    exit (result) { closeTrade(); this.R.crafter?.cancel(); if (bot.gotoTarget?.trade) { bot.gotoTarget = null; bot.state.nav = null } if (result === 'cancelled') bot.log('info', '주민 거래 중지') }
     status () { return `주민 거래: ${this.ph.name === 'next' && this.R.bedSince ? '주민이 일어나기를 기다리는 중' : PHASE_KO[this.ph.name] || this.ph.name} (${summary(this.R, this.O, true)})` }
 
     // a chest job on top of us; when it ends we hear it here
-    resume (child) { if (this.ph.name === 'fetch') this.fetchNext(); else if (this.ph.name === 'deposit') this.depositNext() }
+    resume (child) { if (this.ph.name === 'fetch') this.fetchNext(); else if (this.ph.name === 'craft') { const T = this.R.chestT; this.R.chestT = null; for (const i in T?.put) addMat(i, -T.put[i]); bot.saveData() } else if (this.ph.name === 'deposit') this.depositNext() }
 
     // each source chest in turn (live: the flesh and the gold blocks were in different chests), taking what's still
     // short of the deals' counts (the chest job counts what we already hold)
-    fetch () { this.R.want = null; this.R.backI = 0; this.R.back = new Set(); this.R.sources = this.O.fetch ? sourcesOf(this.O) : []; this.R.srcI = 0; if (this.O.fetch && !this.R.sources.length) bot.log('trade', '재료 상자가 정해지지 않았어요: 가진 것으로만 거래해요'); setTimeout(() => this.ph.name === 'fetch' && this.fetchNext(), 0) }
+    fetch () { for (const i in mats()) addMat(i, Math.min(0, count(i) - mats()[i].n)); this.R.want = this.R.plan = this.R.chestT = null; this.R.left = new Map(); this.R.backI = 0; this.R.back = new Set(); this.R.sources = this.O.fetch ? sourcesOf(this.O) : []; this.R.srcI = 0; if (this.O.fetch && !this.R.sources.length) bot.log('trade', '재료 상자가 정해지지 않았어요: 가진 것으로만 거래해요'); setTimeout(() => this.ph.name === 'fetch' && this.fetchNext(), 0) }
     fetchNext () {
-      const R = this.R; const take = {}
+      const R = this.R; const take = {}; const was = R.chestT; R.chestT = null
+      if (was) { // (the chest job that just ended)
+        const left = {}; for (const it of was.left || []) if (plain(it)) left[it.name] = (left[it.name] || 0) + it.count
+        R.left.set(was.name, left)
+        R.table = R.table || bot.findVisible(['crafting_table'], 12, 1)[0]
+        if (R.plan) { for (const i in was.took) addMat(i, was.took[i], was.name); bot.saveData() }
+      }
+      if (R.plan) return this.fetchMats()
       while (R.backI < R.sources.length) { // the bag too full for what we get: some of what we pay with back first
         const [name, gives] = R.sources[R.backI++]; const putSlots = this.spare(gives); if (!putSlots.length) continue
         for (const i of putSlots) R.back.add(bot.state.inventory[i].name)
@@ -400,10 +496,39 @@ module.exports = function install (bot) {
       if (!R.want) { R.want = this.O.fetch ? wants(this.O.deals.filter(D => D.from?.some(n => bot.findChestName(n)))) : {}; for (const g of R.back) R.want[g] = Math.min(R.want[g], held(g)) } // (not out again)
       for (const g in R.want) if (held(g) < R.want[g]) take[g] = R.want[g] - (g === 'gold_block' ? asBlocks() : 0)
       while (R.srcI < R.sources.length && !R.sources[R.srcI][1].some(g => take[g])) R.srcI++ // (nothing short that is kept in it)
-      if (R.srcI >= R.sources.length) return this.ph.go('craft')
+      if (R.srcI >= R.sources.length) { R.plan = this.planCraft(); return this.fetchMats() }
       const [name, gives] = R.sources[R.srcI++]; const c = bot.data.chests[name]
       for (const g in take) if (!gives.includes(g)) delete take[g]
-      bot.startChestJob({ name, pos: { x: c.x, y: c.y, z: c.z }, c: { ...c, exact: true, put: [], take }, reply: msg => bot.log('trade', `[재료 상자 ${name}] ${msg}`) }, { parent: this })
+      R.chestT = bot.startChestJob({ name, pos: { x: c.x, y: c.y, z: c.z }, c: { ...c, exact: true, put: [], take }, reply: msg => bot.log('trade', `[재료 상자 ${name}] ${msg}`) }, { parent: this })
+    }
+
+    // still short of something, and none of it left in its chests: what it can be crafted from there (asked for 2027-01-01)
+    planCraft () {
+      const R = this.R; const none = { steps: [], take: new Map() }
+      if (!this.O.fetch || R.noRoom) return none
+      const goods = Object.keys(R.want).filter(g => g !== 'gold_block' && count(g) < R.want[g] && !R.back.has(g))
+        .map(give => ({ give, n: R.want[give] - count(give), from: R.sources.filter(([, gives]) => gives.includes(give)).map(([n]) => n).filter(n => R.left.has(n)) }))
+        .filter(G => !G.from.some(n => R.left.get(n)[G.give])) // (some left: it's the bag that is full)
+      if (!goods.length) return none
+      const spare = {}; for (const [i, M] of Object.entries(mats())) if (!goods.some(G => G.give === i)) spare[i] = Math.min(M.n, count(i))
+      let slots = Object.entries(spare).reduce((a, [i, n]) => a + Math.ceil(n / stackOf(i)), 0)
+      for (let i = 0; i < 36; i++) if (!bot.state.inventory[i]) slots++
+      const o = { goods, left: R.left, spare, slots, keep: 1 + new Set(this.O.deals.map(D => D.get)).size, stackOf }; const plan = planCrafts(bot.state.recipes, { ...o, table: !!R.table })
+      if (!R.table) { // (would one have helped?)
+        const more = planCrafts(bot.state.recipes, { ...o, table: true }).made; const ko = Object.keys(more).filter(g => more[g] > (plan.made[g] || 0)).map(g => bot.itemLabel(g))
+        if (ko.length) R.craftWhy = `재료 상자에서 보이는 곳(12블록 안)에 작업대가 없어서 ${bot.withEul(ko.join(', '))} 더 만들지 못했어요`
+      }
+      if (plan.steps.length) bot.log('trade', `모자란 것은 만들어서 팔아요: ${list(plan.made)} (${[...plan.take].map(([n, o]) => `'${n}'에서 ${list(o)}`).join(', ') || '가방에 남은 재료로'})`)
+      return plan
+    }
+
+    // the chests the plan's materials are in, one by one
+    fetchMats () {
+      const R = this.R; const next = R.plan.take.entries().next().value
+      if (!next) return this.ph.go('craft')
+      const [name, items] = next; const c = bot.data.chests[name]; R.plan.take.delete(name)
+      const take = Object.fromEntries(Object.entries(items).map(([i, n]) => [i, count(i) + n]))
+      R.chestT = bot.startChestJob({ name, pos: { x: c.x, y: c.y, z: c.z }, c: { ...c, exact: true, put: [], take }, reply: msg => bot.log('trade', `[조합 재료 상자 ${name}] ${msg}`) }, { parent: this })
     }
 
     // a stack of what we pay with that isn't whole: a trade may use it up, and leave its slot for what we get
@@ -419,17 +544,42 @@ module.exports = function install (bot) {
 
     craft () {
       const R = this.R
-      if (R.crafting) return
-      if (!this.O.craft || !count('gold_block') || R.craftFailed) {
-        if (this.O.deals.every(D => slotFor(D.get, 1) < 0) && (this.R.noRoom || !this.canEmpty())) { this.why = '가방에 받은 물건을 넣을 빈칸이 없어서 거래하러 가지 않았어요. 한 칸 이상 비워 주세요'; return 'failed' }
-        return this.ph.go('walk')
+      if (!R.crafter) { // (asked for with gold blocks: those into ingots first)
+        const blocks = this.O.craft ? count('gold_block') - (mats().gold_block?.n || 0) : 0; const gold = blocks > 0 && craftStep('gold_ingot', 'gold_block', blocks)
+        if (blocks > 0 && !gold) R.craftWhy = '금 블록 조합법을 몰라요 (서버가 보내 주지 않았어요)'
+        R.crafter = crafter({
+          steps: [...(gold ? [gold] : []), ...(R.plan?.steps || [])],
+          table: R.table,
+          onMade: (step, n, why) => {
+            const { out } = step.recipe
+            for (const c of step.cells) if (c) addMat(c, -n)
+            if (this.O.deals.some(D => payOf(D) === out.name)) R.made[out.name] = (R.made[out.name] || 0) + n * out.count
+            else addMat(out.name, n * out.count, mats()[step.cells.find(c => mats()[c])]?.from || R.sources[0]?.[0])
+            bot.saveData(); bot.log('trade', `조합: ${bot.itemLabel(out.name)} ${n * out.count}개${why ? ` (${why})` : ''}`)
+          }
+        })
       }
-      R.crafting = true
-      craftGoldIngots((ok, why) => {
-        R.crafting = false
-        if (ok) R.ingotsMade += 9
-        else { R.craftFailed = why; bot.log('trade', `금 주괴를 못 만들었어요: ${why}`) }
-      })
+      const r = R.crafter.tick(); if (!r) return
+      if (!r.ok) R.craftWhy = `조합을 끝까지 못 했어요: ${r.why}`
+      if (this.putBack()) return
+      if (this.O.deals.every(D => slotFor(D.get, 1) < 0) && (R.noRoom || !this.canEmpty())) { this.why = '가방에 받은 물건을 넣을 빈칸이 없어서 거래하러 가지 않았어요. 한 칸 이상 비워 주세요'; return 'failed' }
+      R.crafter = null; return this.ph.go('walk')
+    }
+
+    // materials of ours that nothing was made from: back into the chest they came from (each chest once; full, or a stack
+    // mixed with our own things: kept in mind for the next round). true: on our way
+    putBack () {
+      const R = this.R; if (!this.O.fetch) return false
+      const M = mats(); const by = new Map(); R.putBack = R.putBack || new Set()
+      bot.state.inventory.slice(0, 36).map((it, i) => ({ it, i })).filter(x => plain(x.it) && M[x.it.name] && !this.O.deals.some(D => payOf(D) === x.it.name)).sort((a, b) => a.it.count - b.it.count).reduce((left, { it, i }) => {
+        const n = left[it.name] ?? M[it.name].n; const name = bot.findChestName(M[it.name].from)
+        if (it.count <= n && name && !R.putBack.has(name)) { by.set(name, [...(by.get(name) || []), i]); left[it.name] = n - it.count }
+        return left
+      }, {})
+      const next = by.entries().next().value; if (!next) return false
+      const [name, putSlots] = next; const c = bot.data.chests[name]; R.putBack.add(name)
+      R.chestT = bot.startChestJob({ name, pos: { x: c.x, y: c.y, z: c.z }, c: { ...c, exact: true, put: [], putSlots, take: {} }, reply: msg => bot.log('trade', `[조합 재료 상자 ${name}] 남은 재료 되돌려 놓기: ${msg}`) }, { parent: this })
+      return true
     }
 
     walk () {
@@ -548,7 +698,7 @@ module.exports = function install (bot) {
   function summary (R, O, short) {
     const by = {}; for (const p of R.done.values()) { const ko = PROFS[p] || '주민'; by[ko] = (by[ko] || 0) + 1 }
     const who = Object.entries(by).map(([ko, n]) => `${ko} ${n}명`).join('·') || `${O.profKo} 0명`
-    return `${who}, ${list(R.got) || '받은 것 없음'}${short ? '' : `${Object.keys(R.used).length ? ` (${list(R.used)} 씀)` : ''}${R.ingotsMade ? `, 금 주괴 ${R.ingotsMade}개 만듦` : ''}${R.dear.size ? ` · 가격이 원래의 ${MAX_RISE}배를 넘은 주민 ${R.dear.size}명은 건너뛰었어요 (내리면 다음 거래 때 다시 해요)` : ''}`}`
+    return `${who}, ${list(R.got) || '받은 것 없음'}${short ? '' : `${Object.keys(R.used).length ? ` (${list(R.used)} 씀)` : ''}${Object.keys(R.made).length ? `, ${list(R.made)} 만듦` : ''}${R.dear.size ? ` · 가격이 원래의 ${MAX_RISE}배를 넘은 주민 ${R.dear.size}명은 건너뛰었어요 (내리면 다음 거래 때 다시 해요)` : ''}${R.craftWhy ? ` · ${R.craftWhy}` : ''}`}`
   }
   const dealText = D => `${PROFS[D.prof]}: ${D.give ? bot.itemLabel(D.give) : '가진 것'}${D.count === 'max' ? ' 가득' : Number.isFinite(D.count) ? ` ${D.count}개` : ''} → ${bot.itemLabel(D.get)}`
   // the !trade settings as a trading round's options (opts: another round — a plan's trade step: tasks/plan.js)
@@ -564,7 +714,7 @@ module.exports = function install (bot) {
     if (bot.state.tradeRun) { reply('이미 주민 거래 중이에요'); onDone?.('failed', '이미 주민 거래 중이에요'); return }
     const O = { ...tradeOpts(opts, only), say: reply }
     if (!O.deals.length) { const why = `거래할 것이 정해지지 않았어요 (웹의 거래 설정 또는 ${bot.PREFIX}trade add)`; reply(why); onDone?.('failed', why); return }
-    const R = bot.state.tradeRun = { startedAt: Date.now(), done: new Map(), skip: new Set(), seen: new Set(), badOffer: new Set(), dear: new Set(), got: {}, used: {}, paid: new Map(), own: bot.state.inventory.map(it => it?.name), ingotsMade: 0, auto }
+    const R = bot.state.tradeRun = { startedAt: Date.now(), done: new Map(), skip: new Set(), seen: new Set(), badOffer: new Set(), dear: new Set(), got: {}, used: {}, paid: new Map(), own: bot.state.inventory.map(it => it?.name), made: {}, auto }
     bot.gotoTarget = null; bot.followTarget = ''; bot.cancelTasks(); bot.state.nav = null // (a walk left over: the round waited for it to end, live 2026-12-31)
     bot.brain.start(new TradeRunJob(R, O), {
       onEnd: ({ result, why }) => {
@@ -601,11 +751,12 @@ module.exports = function install (bot) {
 
   // !trade craft [n]: n gold blocks into ingots, here and now
   function craftCommand (n, reply) {
-    let left = n; let made = 0
+    let made = 0
     const step = () => {
-      if (left <= 0 || !count('gold_block')) { reply(`금 주괴 ${made}개 만들었어요`); return }
-      left--
-      craftGoldIngots((ok, why) => { if (!ok) { reply(`금 주괴를 못 만들었어요: ${why} (${made}개 만듦)`); return } made += 9; setTimeout(step, 150) })
+      const blocks = Math.min(n - made, count('gold_block')); const gold = craftStep('gold_ingot', 'gold_block', blocks)
+      if (blocks <= 0) { bot.closeInvScreen(); reply(`금 주괴 ${made * 9}개 만들었어요`); return }
+      if (!gold) { reply('금 블록 조합법을 몰라요 (서버가 보내 주지 않았어요)'); return }
+      craftBatch(gold, () => !bot.state.spawned || bot.state.dead, (k, why) => { made += k; if (!k) { bot.closeInvScreen(); reply(`금 주괴를 못 만들었어요: ${why} (${made * 9}개 만듦)`); return } step() })
     }
     step()
   }
@@ -617,6 +768,6 @@ module.exports = function install (bot) {
     bot.log('trade', `주민 ${list.length}명: ${list.map(v => `${v.id} 직업 ${profOf(v.mob) || '?'} ${bot.fmt(v.mob.pos)} ${v.d.toFixed(0)}m`).join(' | ')}`)
     reply(`주민 ${list.length}명 (성직자 ${list.filter(v => profOf(v.mob) === 'cleric').length}명), 가까운 곳: ${list.slice(0, 5).map(v => `${bot.fmt(v.mob.pos)} 직업 ${profOf(v.mob) || '?'}`).join(', ')}`)
   }
-  return { PROFS, craftCommand, dealText, finishTradeRequest, listVillagers, startTradeRun, tradeLook, tradeSchedule, tradeSettings }
+  return { PROFS, craftCommand, crafter, craftStep, dealText, finishTradeRequest, listVillagers, startTradeRun, tradeLook, tradeSchedule, tradeSettings }
 }
 module.exports.PROFS = PROFS
