@@ -2043,8 +2043,12 @@ async function start () {
     const err = { x: p.position.x - was.x, y: p.position.y - was.y, z: p.position.z - was.z }
     const moved = q => ({ x: q.x + err.x, y: q.y + err.y, z: q.z + err.z })
     state.moveDiag.lag = state.sentPos.length - 1 - i
-    state.sentPos = state.sentPos.slice(i).map(s => ({ tick: s.tick, pos: moved(s.pos) })) // (the next ones on their way don't know of this one yet)
-    serverSetPos(moved(state.me.pos), 'correction', p.position)
+    // a fence or wall between the two: we never got through it, we are where the server says (live 2027-01-01: a gate shut
+    // on us, the server had bot_1 inside its field and we planned on from outside, 30 s at a time)
+    const walled = state.pf?.wallBetween(toFeet(p.position), toFeet(moved(state.me.pos)))
+    state.sentPos = state.sentPos.slice(i).map(s => ({ tick: s.tick, pos: walled ? { ...p.position } : moved(s.pos) })) // (the next ones on their way don't know of this one yet)
+    if (walled) state.nav = state.navJob = null
+    serverSetPos(walled ? p.position : moved(state.me.pos), 'correction', p.position)
   })
 
   client.on('remove_entity', p => {

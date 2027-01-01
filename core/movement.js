@@ -411,7 +411,7 @@ module.exports = function install (bot) {
     t.tries++; t.lastAt = now
     useDoor(d)
     const o = bot.state.openedDoors.find(o => o.key === key)
-    if (o) { o.at = now; o.tries = 0; o.closedAt = 0 } else bot.state.openedDoors.push({ key, door: d, at: now })
+    if (o) { o.at = now; o.tries = 0; o.closedAt = 0; o.outAt = 0; o.entered = false } else bot.state.openedDoors.push({ key, door: d, at: now })
     bot.log('move', `문 열기 (${key})${t.tries > 1 ? ` ${t.tries}번째` : ''}`)
     return true
   }
@@ -425,9 +425,10 @@ module.exports = function install (bot) {
       if (!b || !OPENABLE.test(b.name) || /iron/.test(b.name)) continue
       const d = { x: fx, y: b.properties?.upper_block_bit ? y - 1 : y, z: fz }
       const key = `${d.x},${d.y},${d.z}`
-      if (bot.state.openedDoors.some(o => o.key === key)) continue
+      const known = bot.state.openedDoors.find(o => o.key === key)
+      if (known) { known.entered = true; continue }
       if (!bot.state.world.registry.blockStates[bot.state.world.stateIdAt(d.x, d.y, d.z)]?.states?.open_bit?.value) continue
-      bot.state.openedDoors.push({ key, door: d, at: Date.now() })
+      bot.state.openedDoors.push({ key, door: d, at: Date.now(), entered: true })
     }
   }
   // always close those doors as soon as we're out of the doorway (even when we stopped right next to it).
@@ -460,11 +461,12 @@ module.exports = function install (bot) {
       const open = !!bot.state.world.registry.blockStates[bot.state.world.stateIdAt(d.x, d.y, d.z)]?.states?.open_bit?.value
       if (open && bot.state.doorTry?.key === o.key) bot.state.doorTry = null // it did open: the next time counts afresh
       if (!open) {
-        if (o.tries) { bot.log('move', `문 닫힘 (${o.key})`); bot.state.closedDoors.push({ key: o.key, door: d, at: now }); return false }
+        if (o.tries) { bot.log('move', `문 닫힘 (${o.key})`); bot.state.closedDoors = [...bot.state.closedDoors.filter(c => c.key !== o.key), { key: o.key, door: d, at: now }]; return false } // (one a door: two would click it twice, open and shut again)
         return now - o.at < 3000 // the server hasn't shown it open yet: wait a little
       }
       if (dist > 5 || now - o.at > 300000) { bot.log('move', `문을 못 닫고 지나왔어요 (${o.key}, ${dist.toFixed(1)}블록)`); return false }
       if (inDoorway(bot.state.me.pos, bot.state.me.pos.y - bot.EYE_HEIGHT, d)) { // still in it: wait, unless we've stopped here for good
+        o.outAt = 0
         const still = o.lastPos && bot.dist3d(o.lastPos, bot.state.me.pos) < 0.1
         o.lastPos = { ...bot.state.me.pos }; o.stillChecks = still ? (o.stillChecks || 0) + 1 : 0
         const hatch = /trapdoor$/.test(bot.state.world.blockAt(d.x, d.y, d.z)?.name || '')
@@ -483,6 +485,12 @@ module.exports = function install (bot) {
           return true
         }
       }
+      // just opened and not through it yet (live 2027-01-01: shut again in front of us, the server kept us in and we thought
+      // we were out); 3 s on we aren't coming through any more: shut it
+      if (!o.entered && now - o.at < 3000) return true
+      // through: the server is a little behind us (up to 0.5 s), or it shuts on us there
+      o.outAt = o.outAt || now
+      if (now - o.outAt < 500) return true
       if (o.tries >= 3) { bot.log('move', `문이 안 닫혀요 (${o.key})`); return false }
       if (now - (o.closedAt || 0) < 1000 || unsure) return true // wait for the server
       o.tries = (o.tries || 0) + 1; o.closedAt = now

@@ -216,6 +216,22 @@ const onPath = (r, pred) => r.path.some(pred)
   check('big search finishes quickly', Date.now() - t < 1500, `${Date.now() - t}ms`)
 }
 
+{ // pressed against a fence our middle is over the fence's own cell: out on the side our body is on, never through it
+  // (live 2027-01-01: the server had bot_1 on the inner face of its field's fence, every path went straight through)
+  const w = makeWorld(set => {
+    for (let i = 0; i <= 20; i++) { set(0, 64, i, 'oak_fence'); set(-i, 64, 0, 'oak_fence'); set(-20, 64, i, 'oak_fence'); set(-i, 64, 20, 'oak_fence') }
+    set(0, 64, 5, 'fence_gate')
+  })
+  const pf = new Pathfinder(w); const goal = { x: 25.5, y: 64, z: 0.5 }
+  const gate = r => r.path.some(p => p.x === 0 && p.z === 5)
+  for (const [what, x, z, inside] of [['in the corner, inside', 0.075, 0.925, true], ['along the north fence, inside', -9.5, 0.925, true], ['along the north fence, outside', -9.5, 0.075, false], ['the east fence, outside', 0.925, 9.5, false]]) {
+    const r = pf.find({ x, y: 64, z }, goal, { radius: 0.8 })
+    check(`against a fence ${what}: ${inside ? 'by the gate' : 'straight on'}`, r.complete && gate(r) === inside, `len ${r.path.length}`)
+  }
+  const shut = new Pathfinder(makeWorld(set => { for (let i = 0; i <= 20; i++) { set(0, 64, i, 'oak_fence'); set(-i, 64, 0, 'oak_fence'); set(-20, 64, i, 'oak_fence'); set(-i, 64, 20, 'oak_fence') } }))
+  check('… and reach() stays on that side', !shut.reach({ x: 0.075, y: 64, z: 0.925 }, 600).capped)
+}
+
 module.exports = { makeWorld, feet } // reused by other tests
 if (require.main === module) {
   console.log(`\n${fails ? fails + ' FAILED' : 'ALL PASSED'}`)
