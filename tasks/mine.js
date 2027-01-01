@@ -194,6 +194,7 @@ module.exports = function install (bot) {
     if (lava) return { type: 'seal', cell: lava }
     const dig = c => { const L = bot.lavaBehind(c, q => inLeg(D, q)); return L?.fill ? { type: 'seal', cell: L.fill } : { type: 'dig', cell: c, held: !!L, wet: L?.wet } } // (the lava or water on it first)
     const debris = bot.debrisInSight(D, s)
+    if (debris?.through) return dig(debris.through) // (rock between it and where we reach it from)
     if (debris) { const a = debris.standAt ? null : dig(debris); return a?.cell.wet ? a : { type: 'debris', cell: debris } } // (lava behind it: shut right after, by the hole it leaves)
     const { lo, hi, high } = shapeOf(D); const y = floorAt(D, s)
     const toDig = c => mayMine(c) && !R.skipDig?.has(keyOf(c))

@@ -8,8 +8,9 @@ const DIAMOND = process.env.MINE_SCENE === 'diamond' // (test/mine-diamond-test.
 const FLOOD = process.env.MINE_SCENE === 'lava' // (test/mine-lava-test.js)
 const STUCK = process.env.MINE_SCENE === 'stuck' // (test/mine-stuck-test.js)
 const SWEPT = process.env.MINE_SCENE === 'swept' // (test/mine-swept-test.js)
+const SIGHT = process.env.MINE_SCENE === 'sight' // (test/mine-sight-test.js)
 const WET = STUCK || SWEPT || process.env.MINE_SCENE === 'water' // (test/mine-water-test.js)
-const m = loadBot({ port: GUARD ? 18314 : DIAMOND ? 18315 : FLOOD ? 18316 : STUCK ? 18323 : SWEPT ? 18324 : WET ? 18322 : 18313 })
+const m = loadBot({ port: GUARD ? 18314 : DIAMOND ? 18315 : FLOOD ? 18316 : STUCK ? 18323 : SWEPT ? 18324 : WET ? 18322 : SIGHT ? 18351 : 18313 })
 const { check, done } = tester(m.print)
 const EMPTY = { network_id: 0 }
 const IDS = { cobblestone: 601, diamond_pickaxe: 602, bread: 603, iron_helmet: 604, iron_chestplate: 605, iron_leggings: 606, iron_boots: 607, ancient_debris: 608, diamond_sword: 609, diamond: 610, cobbled_deepslate: 611, coal: 612, dirt: 613, diamond_shovel: 614 }
@@ -26,8 +27,9 @@ const sendBox = () => m.client.emit('inventory_content', { window_id: WIN, input
 // the room we start in: x -5..0, z -3..3, y 64..68 open. The first lane goes east from it at floor y 64
 const CHEST = DIAMOND ? { x: -3, y: 16, z: 2 } : { x: -5, y: 64, z: 3 }
 const FOOD_CHEST = { x: -5, y: 64, z: -3 } // (the lava scene's second supply chest)
-const DEBRIS = FLOOD ? [] : [[5, 67, -1], [3, 64, 3], [2, 64, -4]] // in the first lane, in its wall, in the second lane's wall
-const [LAVA, HOLE, GLOW] = FLOOD ? [[0, 0, 0], [0, 0, 0], [0, 0, 0]] : [[7, 66, 0], [4, 63, 0], [4, 68, 2]]
+const VEINS = [[5, 69, 4], [10, 69, 4]] // (the sight scene: high up in the wall, a hole beside it)
+const DEBRIS = FLOOD ? [] : SIGHT ? VEINS : [[5, 67, -1], [3, 64, 3], [2, 64, -4]] // in the first lane, in its wall, in the second lane's wall
+const [LAVA, HOLE, GLOW] = FLOOD || SIGHT ? [[0, 0, 0], [0, 0, 0], [0, 0, 0]] : [[7, 66, 0], [4, 63, 0], [4, 68, 2]]
 const SHROOM = [6, 63, 0] // growing where the lane's floor should be, on the ground below it
 const nameAt = (x, y, z) => m.botState().world.blockAt(x, y, z)?.name?.replace('minecraft:', '')
 const broken = []; const at = [] // every block the bot broke
@@ -128,8 +130,9 @@ const saved = () => JSON.parse(require('fs').readFileSync(require('path').join(m
     for (let y = 58; y <= 74; y++) {
       if (x >= -5 && x <= 0 && Math.abs(z) <= 3 && y >= 64 && y <= 68) continue
       if (x >= 4 && x <= 8 && z <= -4 && z >= -9 && y >= 64 && y <= 68) continue // (most of the way across is a cave: quicker)
+      if (SIGHT && ((z === 3 && (x === 5 || x === 10) && (y === 68 || y === 69)) || (Math.abs(z) <= 2 && y >= 64 && y <= 68 && x >= 1 && x <= 12 && ![4, 5, 9, 10].includes(x)))) continue // (the holes; most of the lane is open: quicker)
       if (is(HOLE, y) || (is([HOLE[0], HOLE[1] - 1, HOLE[2]], y))) continue
-      col.push({ y, name: DEBRIS.some(d => is(d, y)) ? 'ancient_debris' : is(LAVA, y) ? 'lava' : !FLOOD && is(SHROOM, y) ? 'red_mushroom' : is(GLOW, y) ? 'glowstone' : z === 12 ? 'nether_brick' : z === 11 || (x === -7 && z === 4 && (y === 62 || y === 66)) ? 'blackstone' : 'netherrack' })
+      col.push({ y, name: DEBRIS.some(d => is(d, y)) ? 'ancient_debris' : is(LAVA, y) ? 'lava' : !FLOOD && !SIGHT && is(SHROOM, y) ? 'red_mushroom' : is(GLOW, y) || (SIGHT && (x === 9 || x === 10) && z === 3 && (y === 66 || y === 67)) ? 'glowstone' : z === 12 ? 'nether_brick' : z === 11 || (x === -7 && z === 4 && (y === 62 || y === 66)) ? 'blackstone' : 'netherrack' })
     }
     if (x === CHEST.x && z === CHEST.z) col.push({ y: CHEST.y, name: 'chest' })
     if (FLOOD && x === FOOD_CHEST.x && z === FOOD_CHEST.z) col.push({ y: FOOD_CHEST.y, name: 'chest' })
@@ -143,7 +146,7 @@ const saved = () => JSON.parse(require('fs').readFileSync(require('path').join(m
   send(); await m.wait(300)
 
   await ask('!chest add 보급 -5 64 3', ['정했어요', '없어요'])
-  if (FLOOD) await flood(); else if (!GUARD) await gathers(); else await guards()
+  if (FLOOD) await flood(); else if (SIGHT) await sight(); else if (!GUARD) await gathers(); else await guards()
   m.cleanup()
   process.exit(done() ? 1 : 0)
 })().catch(e => { m.print(e); process.exit(1) })
@@ -197,6 +200,19 @@ async function gathers () {
     check('… nothing left running', !m.botState().road && !saved().mine.active)
     const st = await ask('!mine status', ['잔해']); check('!mine status: done', st.includes('완료'), st)
   }
+}
+
+// ore high up in the wall, seen from the work spot through the hole its neighbour left, hidden by rock from the cell it is in reach of
+// (live, 2027-01-02: over to that cell and back, 47 minutes long). Dug free first; what glowstone hides is passed by
+async function sight () {
+  await ask('!mine chest 보급', ['보급 상자:']); await ask('!mine 잔해 9 20 동 0 64 0', ['모을게요', '사용법'])
+  const walks = () => m.logs.filter(l => l.includes('손에 안 닿아서')).length
+  await m.waitFor(() => walks() > 12 || saved().mine?.done >= 7, 60000)
+  check('ore hidden from where it is in reach: dug free and taken', nameAt(...VEINS[0]) !== 'ancient_debris' && saved().mine.done >= 7 && walks() <= 3, `${walks()} walks · ${saved().mine.done}`)
+  const w0 = walks(); await m.waitFor(() => walks() - w0 > 12 || saved().mine.done >= 12, 60000)
+  check('… glowstone in between: no walking there and back, on with the lane', saved().mine.done >= 12 && walks() - w0 <= 6, `${walks() - w0} walks · ${saved().mine.done}`)
+  check('… the glowstone still there', [[9, 66, 3], [9, 67, 3], [10, 66, 3], [10, 67, 3]].every(c => nameAt(...c) === 'glowstone'))
+  await ask('!mine cancel', ['지웠어요'])
 }
 
 async function guards () {

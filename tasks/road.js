@@ -203,10 +203,20 @@ module.exports = function install (bot) {
     }
     return w ? { ...w, wet: true, src: isLavaSource(w) } : null
   }
-  // ancient debris we can actually see (not through blocks), around slice s and the one ahead
+  // the mine: the first block on the way from eye to ore c, if we may and can dig it from where we are (not the floor, nor
+  // with lava or water on it that can't be shut); else null
+  function inTheWay (D, c, eye) {
+    let b = null
+    bot.clearLine(eye, { x: c.x + 0.5, y: c.y + 0.5, z: c.z + 0.5 }, 12, (x, y, z) => { if (AIRISH.test(nameAt({ x, y, z }) || '')) return false; b = { x, y, z }; return true })
+    if (!b || b.y < D.y || reach(b) > 5.3 || !bot.mayMine(b) || bot.state.road?.skipDig?.has(`${b.x},${b.y},${b.z}`)) return null
+    const L = lavaBehind(b, q => bot.inLeg(D, q))
+    return L && !L.fill ? null : b
+  }
+  const oreWalk = (c, st) => `${c.x},${c.y},${c.z}@${st.x},${st.y},${st.z}`
   // ancient debris we can actually see (not through blocks) around the dug-out part near us: 12 slices back to 1
   // ahead, 2 past the walls, from below the floor to above the ceiling. Out of reach: a cell in the dug-out tunnel
-  // to stand in where we reach it (asked for: always dig it — one high up on the wall was passed by, 5.7 away)
+  // to stand in where we reach it (asked for: always dig it — one high up on the wall was passed by, 5.7 away) and see it
+  // too, or could after digging `through` (live, 2027-01-02: hidden from there, over and back for 47 minutes)
   function debrisInSight (D, s) {
     const lo = Math.max(0, s - 12)
     for (let ds = lo - s; ds <= 1; ds++) {
@@ -223,12 +233,17 @@ module.exports = function install (bot) {
               for (const fy of [floorAt(D, ps) - 1, floorAt(D, ps)]) {
                 const st = roadCell(D, ps, pl, fy)
                 if (!standable(st)) continue
-                const d = bot.dist3d({ x: st.x + 0.5, y: st.y + bot.EYE_HEIGHT, z: st.z + 0.5 }, { x: c.x + 0.5, y: c.y + 0.5, z: c.z + 0.5 })
-                if (d <= 4.8 && (!best || d < best.d)) best = { ...st, d }
+                const eye = { x: st.x + 0.5, y: st.y + bot.EYE_HEIGHT, z: st.z + 0.5 }
+                const d = bot.dist3d(eye, { x: c.x + 0.5, y: c.y + 0.5, z: c.z + 0.5 })
+                if (d > 4.8 || bot.state.road?.oreWalks?.get(oreWalk(c, st)) >= 3) continue
+                const sees = bot.canSeeBlock(c, 12, eye)
+                if (best && (sees ? !best.through && d >= best.d : !best.through || d >= best.d)) continue
+                const through = sees ? null : D.kind && inTheWay(D, c, eye)
+                if (sees || through) best = { ...st, d, through }
               }
             }
           }
-          if (best) return { ...c, standAt: best }
+          if (best) return { ...c, standAt: best, through: best.through }
         }
       }
     }
@@ -1206,6 +1221,7 @@ module.exports = function install (bot) {
       roadBusy(R, 'debris')
       if (a.cell.standAt) { // walk to where we reach it first (the next tick digs it, then we go back to work)
         const st = a.cell.standAt
+        const k = oreWalk(a.cell, st); R.oreWalks = R.oreWalks || new Map(); R.oreWalks.set(k, (R.oreWalks.get(k) || 0) + 1) // (three times to no avail: not there again)
         bot.log('info', `[${workName()}] ${bot.withI(oreKo())} 손에 안 닿아서 (${st.x}, ${st.y}, ${st.z}) 로 가서 캐요`)
         return bot.walkOnto({ x: st.x, y: st.y, z: st.z }, () => setTimeout(() => roadFree(R), 200))
       }
