@@ -51,13 +51,21 @@ module.exports = function install (bot) {
   // a cell next to the chest we can stand in (feet), nearest to us
   function chestStandCell (pos) {
     bot.state.pf = bot.state.pf || Object.assign(new Pathfinder(bot.state.world), { breakLeaves: true })
-    const me = bot.toFeet(bot.state.me.pos); const out = []
-    for (const [dx, dz] of bot.DIRS4) for (const dy of [0, -1, 1]) {
-      const F = bot.state.pf.floorAt(pos.x + dx, pos.y + dy, pos.z + dz)
+    const me = bot.toFeet(bot.state.me.pos); let out = []
+    const at = (dx, dy, dz) => {
+      const F = bot.state.pf.floorAt(pos.x + dx, pos.y + dy, pos.z + dz); if (F == null) return []
+      const on = bot.blockInfo(pos.x + dx, Math.floor(F - 0.01), pos.z + dz)?.name
       // never on top of a shulker box: its lid can't open with us on it (live: a row of supply shulkers, the bot
       // stood on the one next door and none of them opened)
-      if (F != null && /shulker_box$/.test(bot.blockInfo(pos.x + dx, Math.floor(F - 0.01), pos.z + dz)?.name || '')) continue
-      if (F != null) out.push({ x: pos.x + dx + 0.5, y: F, z: pos.z + dz + 0.5 })
+      return /shulker_box$/.test(on || '') ? [] : [{ x: pos.x + dx + 0.5, y: F, z: pos.z + dz + 0.5, onChest: isChestBlock(on) }]
+    }
+    for (const [dx, dz] of bot.DIRS4) for (const dy of [0, -1, 1]) out.push(...at(dx, dy, dz))
+    // a chest high up, nothing beside it but the top of its other half (live: on a composter tower): from the ground
+    // below with nothing in between; 4 down is as far as CHEST_REACH goes from our eyes
+    if (out.every(c => c.onChest)) {
+      const clear = (x, y, z) => bot.state.pf.passable(bot.state.pf.cell(x, y, z)); const low = []
+      for (const [dx, dz] of bot.DIRS4) for (let dy = -2; dy >= -4 && clear(pos.x + dx, pos.y + dy + 1, pos.z + dz) && clear(pos.x + dx, pos.y + dy + 2, pos.z + dz); dy--) low.push(...at(dx, dy, dz))
+      if (low.length) out = low
     }
     return out.sort((a, b) => bot.dist3d(a, me) - bot.dist3d(b, me))[0] || null
   }
@@ -113,7 +121,7 @@ module.exports = function install (bot) {
     if (bot.gotoTarget) return
     if (T.walks++ >= 4) return finishChest('상자까지 가지 못했어요')
     const cell = chestStandCell(T.pos)
-    bot.startGoto(cell ? { x: cell.x, y: cell.y, z: cell.z } : { x: T.pos.x + 0.5, z: T.pos.z + 0.5 }, { silent: true, task: true, timeoutSec: 60 })
+    bot.startGoto(cell ? { x: cell.x, y: cell.y, z: cell.z } : { x: T.pos.x + 0.5, z: T.pos.z + 0.5 }, { silent: true, task: true, timeoutSec: 60, within: cell && cell.y < T.pos.y - 1.5 ? 0.4 : 1 }) // (far below it: right up to it, or it's just out of reach)
   }
   function chestOpening (T) {
     const b = bot.blockInfo(T.pos.x, T.pos.y, T.pos.z)
@@ -215,7 +223,7 @@ module.exports = function install (bot) {
       return
     }
     T.fails = 0
-    if (mv.from === 'inv') T.putSlots.delete(mv.slot) // (that slot's done: what we take out next may land in it)
+    if (mv.from === 'inv' && !(mv.item?.count > mv.n)) T.putSlots.delete(mv.slot) // (that slot's done, all of its stack in: what we take out next may land in it)
     const srcArr = mv.from === 'inv' ? bot.state.inventory : box; const dstArr = mv.from === 'inv' ? box : bot.state.inventory
     // live: the chest's slot update ("now empty") came before this answer, so the item is taken from what we sent
     const src = srcArr[mv.slot] || mv.item
