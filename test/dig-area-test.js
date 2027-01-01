@@ -1,13 +1,13 @@
 // !dig against a fake world: a box with water, lava (inside and right outside), a barrel, bedrock and a diamond in it, all dug
 // away from the top down; what was dug thrown out but not the diamond nor what we came with; nothing outside touched, no step
-// left. Then 보관: stop, going on, everything into the storage chest, which is full at first. Run: node test/dig-area-test.js
+// left. Then 보관: a full storage chest (thrown out by the box, on with the work), stop, going on, everything into the chest. Run: node test/dig-area-test.js
 const { loadBot, tester } = require('./mock')
 const KEEP = process.env.DIG_SCENE === 'keep' // (test/dig-keep-test.js: 보관, at the same time)
 const TOOLS = process.env.DIG_SCENE === 'tools' // (test/dig-tools-test.js: each block with the tool it takes)
 const m = loadBot({ port: TOOLS ? 18349 : KEEP ? 18318 : 18317 })
 const { check, done } = tester(m.print)
 const EMPTY = { network_id: 0 }
-const IDS = { cobblestone: 601, iron_pickaxe: 602, bread: 603, stick: 604, diamond: 605, dirt: 606, netherite_sword: 607, iron_helmet: 608, iron_chestplate: 609, iron_leggings: 610, iron_boots: 611, iron_shovel: 612, diamond_shovel: 613, diamond_axe: 614 }
+const IDS = { cobblestone: 601, iron_pickaxe: 602, bread: 603, stick: 604, diamond: 605, dirt: 606, netherite_sword: 607, iron_helmet: 608, iron_chestplate: 609, iron_leggings: 610, iron_boots: 611, iron_shovel: 612, diamond_shovel: 613, diamond_axe: 614, oak_planks: 615, oak_log: 616, brick_block: 617 }
 let stackId = 900
 const item = (name, count) => ({ network_id: IDS[name], count, metadata: 0, has_stack_id: true, stack_id: stackId++, block_runtime_id: 0, extra: { has_nbt: false, can_place_on: [], can_destroy: [] } })
 const nameOf = it => Object.entries(IDS).find(([, id]) => id === it?.network_id)?.[0]
@@ -22,7 +22,7 @@ const SPECIAL = { '3,63,3': 'water', '5,62,5': 'lava', '7,62,4': 'lava', '4,62,4
 const nameAt = (x, y, z) => m.botState().world.blockAt(x, y, z)?.name?.replace('minecraft:', '')
 const inBox = (b, [x, y, z]) => x >= b.x1 && x <= b.x2 && y >= b.y1 && y <= b.y2 && z >= b.z1 && z <= b.z2
 const left = b => { const out = []; for (let x = b.x1; x <= b.x2; x++) for (let y = b.y1; y <= b.y2; y++) for (let z = b.z1; z <= b.z2; z++) if (nameAt(x, y, z) !== 'air') out.push(`${nameAt(x, y, z)} ${x},${y},${z}`); return out }
-const DROPS = { stone: 'cobblestone', cobblestone: 'cobblestone', dirt: 'dirt', diamond_ore: 'diamond' }
+const DROPS = { stone: 'cobblestone', cobblestone: 'cobblestone', dirt: 'dirt', diamond_ore: 'diamond', oak_planks: 'oak_planks', oak_log: 'oak_log', brick_block: 'brick_block' }
 const at = []; const dropped = {}
 function give (n) {
   let i = inv.findIndex(x => nameOf(x) === n && x.count < 64)
@@ -88,10 +88,33 @@ async function throwsOut () {
 }
 
 async function keeps () {
-  for (let i = 0; i < 27; i++) box[i] = item('stick', 1) // (full)
+  // the chest full, and the bag nearly (our own sticks): what's dug is thrown out by the box, and not picked up again
+  const gone = new Set(); const watch = setInterval(() => { for (const id of m.botState().road?.gaveUp?.keys() || []) gone.add(id) }, 50) // (what it set off to pick up)
+  const F = { x1: -7, y1: 61, z1: 6, x2: -4, y2: 64, z2: 9 }; const thrownAt = []; const before = inv.slice(); let eid = 7000n
+  m.put(-6, 64, 8, 'diamond_ore'); ['oak_planks', 'oak_log', 'brick_block'].forEach((n, i) => m.put(-7 + i, 64, 6, n)) // (four kinds in the top layer: the bag's full at once)
+  m.hooks.push((name, p) => {
+    if (name !== 'item_stack_request') return
+    for (const r of p.requests) {
+      const a = r.actions[0]; if (a.type_id !== 'drop') continue
+      const s = m.botState().inventory[a.source.slot]; const f = m.botState().me.pos; if (!s) continue
+      thrownAt.push({ name: s.name, x: f.x, z: f.z, left: left(F).length }); eid++
+      m.client.emit('add_item_entity', { entity_id_self: -eid, runtime_entity_id: eid, item: { ...item(s.name, a.count) }, position: { x: f.x + 1, y: f.y - 1.6, z: f.z }, velocity: { x: 0, y: 0, z: 0 }, metadata: [], is_from_fishing: false })
+    }
+  })
+  for (let i = 0; i < 27; i++) box[i] = item('stick', 64) // (full)
+  for (let i = 6; i < 34; i++) inv[i] = item('stick', 1)
   send(); await m.wait(300)
   await ask('!chest add 창고 -2 65 -3', ['정했어요', '없어요'])
   { const r = await ask('!dig to 창고', ['보관 상자:']); check('!dig to: the storage chest', r.includes('창고'), r) }
+  { const n = m.chats().length
+    await ask(`!dig ${F.x1} ${F.y1} ${F.z1} ${F.x2} ${F.y2} ${F.z2} 보관 지상`, ['모두 팔게요'])
+    const c = await saidSince(n, '버리고 계속할게요', 90000); check('a full storage chest: told that what was dug is thrown out', !!c, c || m.logs.slice(-25).join('\n'))
+    const end = await saidSince(n, '다 팠어요!', 120000); check('… and all of it is dug without waiting', !!end && left(F).length === 0, end ? left(F).join(' / ') : m.logs.slice(-25).join('\n'))
+    { const mid = thrownAt.filter(t => t.left > 0); check('… thrown out while at it, by the box and not at the chest', mid.length >= 3 && mid.every(t => Math.hypot(t.x - CHEST.x, t.z - CHEST.z) > 6), JSON.stringify(thrownAt)) }
+    check('… the diamond and our own things kept', count(inv, 'diamond') === 1 && !dropped.diamond && !dropped.stick && count(inv, 'stick') === 28, JSON.stringify(dropped))
+    check('… and not gone back for', !gone.size, [...gone].join(' / ')) }
+  clearInterval(watch)
+  inv = before; m.botState().droppedItems.clear(); box.fill(EMPTY); send(); await m.wait(300)
   const kept = count(inv, 'dirt'); at.length = 0; const n = m.chats().length; dropped.dirt = 0
   { const r = await ask('!dig -7 63 2 -5 64 4 보관 지상', ['모두 팔게요']); check('!dig … 보관 starts', r.includes('보관 상자(창고)'), r) }
   await m.waitFor(() => at.length >= 4, 30000)
@@ -99,10 +122,8 @@ async function keeps () {
   await m.wait(500); { const k = at.length; await m.wait(2500); check('stopped: nothing dug', at.length === k, `${k} → ${at.length}`) }
   { const r = await ask('!dig status', ['멈춤']); check('!dig status', r.includes('멈춤') && r.includes('보관 상자: 창고'), r) }
   { const r = await ask('!dig', ['이어서']); check('!dig carries on', r.includes('이어서 할게요'), r) }
-  { const c = await saidSince(n, '꽉 찼어요', 90000); check('a full storage chest: asks, throws nothing away', !!c && !dropped.dirt, c || m.logs.slice(-25).join('\n')) }
-  box.fill(EMPTY)
   const end2 = await saidSince(n, '다 팠어요!', 100000)
-  check('room again: put away, and reported', !!end2, end2 || m.logs.slice(-25).join('\n'))
+  check('room in the chest: put away, nothing thrown out, and reported', !!end2 && !dropped.dirt, end2 || m.logs.slice(-25).join('\n'))
   check('all of it dug', left(B).length === 0, left(B).join(' / '))
   check('what was dug is in the chest', count(box, 'dirt') === 18 && count(inv, 'dirt') === kept, `상자 흙 ${count(box, 'dirt')}, 가방 흙 ${count(inv, 'dirt')} (전에 ${kept})`)
 }

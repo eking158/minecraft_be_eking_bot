@@ -663,6 +663,7 @@ module.exports = function install (bot) {
       this.stopping = stopping // (!mine stop: only what's gathered into the chests)
       this.store = stopping || (isArea(workData()) && !!R.bagFull) // (!dig: only to put things into the storage chests)
       this.R = R; this.names = names; this.i = 0; this.order = 1.5; this.result = null
+      this.full = 0 // (how many chests had no room: one that couldn't be opened may still have some)
       this.to = isMine(workData()) ? bot.jobChests('mineTo') : [] // (!mine: what's gathered into these first; what doesn't fit goes into the supply chests)
       this.mendAt = [] // the chests with worn pickaxes that can be mended (tasks/mend.js)
       this.ph = new Phases({
@@ -715,7 +716,7 @@ module.exports = function install (bot) {
         bot.log('warn', `[${workName()}] 상자 보급 실패: ${child.why || child.result}`); return this.ph.go('pause')
       }
       if (child.job instanceof bot.ChestJob && this.ph.name === 'chest') {
-        bot.noteStored(child.job.T.put)
+        bot.noteStored(child.job.T.put); if (child.job.T.full) this.full++
         if (child.job.T.left?.some(bot.mendable) && !this.mendAt.includes(this.cur)) this.mendAt.push(this.cur)
         this.ph.go('pause') // (its report is in the log)
       }
@@ -746,6 +747,7 @@ module.exports = function install (bot) {
       bot.brain.end(this, 'done') // first: waiting for a refill may walk to the chest (a job of its own)
       if (this.stopping) return roadFree(R)
       if (this.store) {
+        if (roadNeeds().includes('space') && this.full === this.names.length && !workData().chop) { bot.storeFull(R); return roadFree(R) }
         if (roadNeeds().includes('space')) return roadMissing(R, ['space'], '보관 상자가 꽉 찼어요')
         R.bagFull = false; roadSay('보관 상자에 넣었어요. 작업하러 돌아가요'); return roadFree(R)
       }
