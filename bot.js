@@ -3189,7 +3189,7 @@ async function start () {
       dimension: state.world.dimension,
       works: { // (the web page's 시킬 일: how each job stands; can: there's one to go on with)
         road: { text: roadStatus(), on: !!(roadHere() && data.road.active), can: !!(roadHere() && !data.road.finishedAt) },
-        mine: { text: mineStatus(), on: !!(mineHere() && data.mine.active), can: !!(mineHere() && !data.mine.finishedAt) },
+        mine: { text: mineStatus(), on: !!(mineHere() && data.mine.active), can: !!(mineHere() && !data.mine.finishedAt), want: mineHere() ? data.mine.want : null },
         dig: { text: digStatus(), on: !!(digHere() && data.dig.active), can: !!(digHere() && !data.dig.finishedAt) },
         fill: { text: digStatus('fill'), on: !!(digHere('fill') && data.fill.active), can: !!(digHere('fill') && !data.fill.finishedAt) },
         chop: { text: digStatus('chop'), on: !!(digHere('chop') && data.chop.active), can: !!(digHere('chop') && !data.chop.finishedAt) },

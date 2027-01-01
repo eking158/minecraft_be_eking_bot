@@ -274,7 +274,7 @@
   #workTabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); margin: 0 0 12px; }
   #workTabs button { padding: 8px 2px; } #workTabs .tabIco { display: block; margin: 0 auto 4px; }
   #workTabs button.run::after { content: '하는 중'; display: block; font-size: 12px; color: #e0ffd4; }
-  .workBtns { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 8px; margin: 8px 0; }
+  .workBtns { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 8px; margin: 8px 0; } .workBtns[hidden] { display: none; }
   .workPane input[type=number] { width: 6em; }
   .workPane .picksave { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 8px 0; } .workPane .picksave > span:first-child { width: 100%; }
   #tradeDeals { width: 100%; display: grid; gap: 8px; } #tradeDeals > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } #tradeDeals > div + div { border-top: 1px solid #0003; padding-top: 8px; } #tradeDeals input[list] { width: 11em; }
@@ -467,6 +467,7 @@
       <div class="workPane" data-work="mine" hidden>
         <div id="mineState">–</div>
         <div class="workBtns"><button type="button" id="mineGo" title="멈춘 광물 모으기를 이어서 해요 (!mine)">이어서 하기</button><button type="button" id="mineStop" title="보급 상자로 돌아가서 모은 광물을 넣고 멈춰요. 한 번 더 누르면 그 자리에서 바로 멈춰요 (!mine stop)">멈추기</button></div>
+        <form class="workBtns" id="mineCount" autocomplete="off" hidden><label class="sub">모을 개수 <input type="number" name="n" min="1" max="9999" step="1" required></label><button title="자리와 판 줄, 상자에 넣은 개수는 그대로 두고 모을 개수만 바꿔요 (!mine 개수)">개수만 바꾸기</button></form>
         <div class="watchpick" id="mineOre"></div>
         <div class="workBtns"><label class="sub">시작 X <input type="number" id="mineX" step="1" placeholder="봇 자리"></label><label class="sub">Z <input type="number" id="mineZ" step="1" placeholder="봇 자리"></label></div>
         <div id="mineForm"></div>
@@ -1606,6 +1607,8 @@ function renderWork (d) {
     $(`${k}State`).textContent = w[k]?.text || '–'
     $(`${k}Go`).disabled = !d.connected || !!w[k]?.on || !w[k]?.can; $(`${k}Stop`).disabled = !w[k]?.on
   }
+  const want = w.mine?.want ?? ''; const mc = $('mineCount'); mc.hidden = !want; mc.querySelector('button').disabled = !d.connected
+  if (mc.dataset.want !== String(want)) { mc.dataset.want = want; mc.elements.n.value = want } // (only when the job's own changes: not over what's being typed)
   const all = Object.entries(d.chests || {}).sort((a, b) => a[0].localeCompare(b[0], 'ko')); const s = JSON.stringify(all)
   for (const k of ['road', 'mine', 'dig', 'fill', 'chop', 'farm', 'trade', 'wither']) {
     if (s !== workChests[k]) { workChests[k] = s; $(`${k}Chests`).replaceChildren(...jobChestTiles(d, all, WORKS.find(([id]) => id === k)[1], $('workMsg')), el('div', 'sub', `${k === 'trade' ? '받은 물건 ' : ''}상자는 같은 월드의 봇이 모두 같이 써요.${k === 'wither' ? '' : ' 여러 개를 고르면 번호 순서대로 들러요.'}`)) }
@@ -1616,6 +1619,7 @@ function renderWork (d) {
 }
 $('roadGo').onclick = () => workCmd('!road'); $('roadStop').onclick = () => workCmd('!road stop')
 $('mineGo').onclick = () => workCmd('!mine'); $('mineStop').onclick = () => workCmd('!mine stop')
+$('mineCount').onsubmit = ev => { ev.preventDefault(); workCmd(`!mine 개수 ${ev.target.elements.n.value}`) }
 $('digGo').onclick = () => workCmd('!dig'); $('digStop').onclick = () => workCmd('!dig stop')
 $('fillGo').onclick = () => workCmd('!fill'); $('fillStop').onclick = () => workCmd('!fill stop')
 $('chopGo').onclick = () => workCmd('!chop'); $('chopStop').onclick = () => workCmd('!chop stop')
