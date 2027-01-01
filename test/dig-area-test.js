@@ -3,10 +3,11 @@
 // left. Then 보관: stop, going on, everything into the storage chest, which is full at first. Run: node test/dig-area-test.js
 const { loadBot, tester } = require('./mock')
 const KEEP = process.env.DIG_SCENE === 'keep' // (test/dig-keep-test.js: 보관, at the same time)
-const m = loadBot({ port: KEEP ? 18318 : 18317 })
+const TOOLS = process.env.DIG_SCENE === 'tools' // (test/dig-tools-test.js: each block with the tool it takes)
+const m = loadBot({ port: TOOLS ? 18349 : KEEP ? 18318 : 18317 })
 const { check, done } = tester(m.print)
 const EMPTY = { network_id: 0 }
-const IDS = { cobblestone: 601, iron_pickaxe: 602, bread: 603, stick: 604, diamond: 605, dirt: 606, netherite_sword: 607, iron_helmet: 608, iron_chestplate: 609, iron_leggings: 610, iron_boots: 611, iron_shovel: 612 }
+const IDS = { cobblestone: 601, iron_pickaxe: 602, bread: 603, stick: 604, diamond: 605, dirt: 606, netherite_sword: 607, iron_helmet: 608, iron_chestplate: 609, iron_leggings: 610, iron_boots: 611, iron_shovel: 612, diamond_shovel: 613, diamond_axe: 614 }
 let stackId = 900
 const item = (name, count) => ({ network_id: IDS[name], count, metadata: 0, has_stack_id: true, stack_id: stackId++, block_runtime_id: 0, extra: { has_nbt: false, can_place_on: [], can_destroy: [] } })
 const nameOf = it => Object.entries(IDS).find(([, id]) => id === it?.network_id)?.[0]
@@ -106,6 +107,28 @@ async function keeps () {
   check('what was dug is in the chest', count(box, 'dirt') === 18 && count(inv, 'dirt') === kept, `상자 흙 ${count(box, 'dirt')}, 가방 흙 ${count(inv, 'dirt')} (전에 ${kept})`)
 }
 
+// A box of dirt, planks and stone with only a pickaxe on us; the shovel and the axe are in the supply chest
+async function tools () {
+  const C = { x1: 4, y1: 62, z1: 3, x2: 5, y2: 65, z2: 4 }; const D = '-7 64 2 -6 64 3'
+  const used = name => m.logs.filter(l => l.includes(`캐기 시작: ${name} (`)).map(l => l.split('), ')[1].replace(/ [0-9.]+초.*/, ''))
+  const all = (name, re) => { const u = used(name); return u.length > 0 && u.every(x => re.test(x)) }
+  box[3] = item('diamond_shovel', 1); box[7] = item('diamond_axe', 1)
+  await ask('!chest add 도구 -2 65 -3', ['정했어요', '없어요']); await ask('!dig chest 도구', ['보급 상자'])
+  let n = m.chats().length
+  await ask(`!dig ${C.x1} ${C.y1} ${C.z1} ${C.x2} ${C.y2} ${C.z2}`, ['모두 팔게요'])
+  check('the box is dug', !!await saidSince(n, '다 팠어요!', 60000), m.logs.slice(-15).join('\n'))
+  check('dirt with the shovel out of the chest', all('dirt', /삽/), used('dirt').join())
+  check('planks with the axe', all('oak_planks', /도끼/), used('oak_planks').join())
+  check('stone with the pickaxe', all('stone', /곡괭이/), used('stone').join())
+  // none anywhere: said once, and on by hand
+  for (let i = 0; i < 36; i++) if (/shovel/.test(nameOf(inv[i]) || '')) inv[i] = EMPTY
+  send(); await m.wait(300); m.logs.length = 0; n = m.chats().length
+  await ask(`!dig ${D}`, ['모두 팔게요'])
+  check('no shovel anywhere: dug all the same', !!await saidSince(n, '다 팠어요!', 60000), m.logs.slice(-15).join('\n'))
+  check('… by hand', all('dirt', /맨손/), used('dirt').join())
+  { const c = m.chats().slice(n).filter(x => x.includes('없이 계속할게요')); check('… and told once', c.length === 1, c.join(' / ')) }
+}
+
 ;(async () => {
   await m.spawn()
   await m.chatAll()
@@ -119,11 +142,11 @@ async function keeps () {
   })
   m.client.emit('move_player', { runtime_id: 1n, position: { x: 0.5, y: 65 + 1.62, z: 0.5 }, mode: 'teleport' }); await m.wait(300)
   // 30 slots of our own sticks: the bag fills up soon
-  inv[0] = item('iron_pickaxe', 1); inv[1] = item('cobblestone', 20); inv[2] = item('bread', 20); inv[3] = item('iron_shovel', 1)
-  if (!KEEP) for (let i = 6; i < 36; i++) inv[i] = item('stick', 1)
+  inv[0] = item('iron_pickaxe', 1); inv[1] = item('cobblestone', 20); inv[2] = item('bread', 20); if (!TOOLS) inv[3] = item('iron_shovel', 1)
+  if (!KEEP && !TOOLS) for (let i = 6; i < 36; i++) inv[i] = item('stick', 1)
   send(); await m.wait(300)
 
-  if (KEEP) await keeps(); else await throwsOut()
+  if (TOOLS) await tools(); else if (KEEP) await keeps(); else await throwsOut()
   if (process.env.DIG_LOG) require('fs').writeFileSync(process.env.DIG_LOG, m.logs.join('\n'))
   m.cleanup()
   process.exit(done() ? 1 : 0)
