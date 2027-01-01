@@ -78,7 +78,7 @@ class Pathfinder {
     // bot has failed at it once; then the bot switches this off for a while
     this.highWaterExit = true
     this.breakLeaves = false // leaves in the way count as passable: the bot breaks them as it goes
-    this.locked = new Set() // "x,y,z" of doors that wouldn't open: treated as walls
+    this.locked = new Map() // "x,y,z" -> until (ms): doors that wouldn't open, treated as walls until then
     this.avoid = new Map() // "x,y,z" node -> until (ms): spots the bot got stuck trying to reach; not used until then
     this.infoCache = new Map() // stateId -> { collide, top, tall, bad, door }
     this.caveCache = new Map() // "x,z" -> { from, ground, at }: lowest y scanned from, and the first ground y found (or null)
@@ -139,7 +139,7 @@ class Pathfinder {
       // a door is 2 blocks, and Bedrock keeps open_bit on the LOWER half only: judge the upper half by the lower one
       const st = this.world.registry.blockStates[sid]?.states
       const upper = !!st?.upper_block_bit?.value
-      if (this.locked.has(`${x},${upper ? y - 1 : y},${z}`)) return WALL
+      if (this.locked.get(`${x},${upper ? y - 1 : y},${z}`) > Date.now()) return WALL
       if (upper) {
         const lsid = this.world.stateIdAt(x, y - 1, z)
         if (lsid !== null && this.world.registry.blockStates[lsid]?.states?.open_bit?.value) return OPEN
@@ -252,6 +252,8 @@ class Pathfinder {
    * from: {x, y, z} feet position; goal: {x, y?, z} (y optional); radius: how close counts as arrived (horizontal)
    * returns { path: [{x, y, z, F}], complete, expanded } or null when even the start isn't standable/known
    */
+  // this door ("x,y,z" of its lower half) wouldn't open: a wall for a while
+  lockDoor (key, ms = 300000) { this.locked.set(key, Date.now() + ms) }
   // don't plan through this spot for a while (the bot couldn't get onto it in the real world)
   avoidNode (x, y, z, ms = 120000) { this.avoid.set(`${x},${y},${z}`, Date.now() + ms) }
 
@@ -468,6 +470,12 @@ class Pathfinder {
       }
     }
     return { nodes, capped: false, climb }
+  }
+
+  // the cell of a door, open or closed (not a gate or a trapdoor): its open panel takes 0.19 of one side, and we don't know which
+  doorway (x, F, z) {
+    const sid = this.world.stateIdAt(x, Math.floor(F + 0.01), z)
+    return sid !== null && /_door$/.test(this.world.registry.blocksByStateId[sid]?.name || '')
   }
 
   // the closed door (lower block position) standing in the space of a node at floor F, or null
