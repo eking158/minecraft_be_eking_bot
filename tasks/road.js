@@ -389,13 +389,22 @@ module.exports = function install (bot) {
   // every trip). So we remember where we've walked and, going to the supply chests or back to work, follow that:
   // a breadth-first search over the remembered cells (steps of one block across, up or down one, or a level corner).
   const ROAD_TRAIL_MAX = 30000
+  // (not each new cell, the list is long: 30 s after the last time, and when we leave the dimension or the world. Live, 2027-01-02: the
+  // last cells before a supply trip weren't, and after a restart the way back to the work was gone)
+  function saveTrail () {
+    const T = bot.state.trail; if (!T?.dirty) return
+    bot.state.trailSaveAt = Date.now(); T.dirty = false
+    bot.data.roadTrails = { ...bot.data.roadTrails, [T.key]: [...T.set] }; bot.saveData()
+  }
   function trailMap () {
     const k = `${bot.shared.worldKey || '?'}:${bot.state.world.dimension}`
     bot.data.roadTrails = bot.data.roadTrails || {}
+    if (bot.state.trail?.key !== k) saveTrail()
     if (!bot.state.trail || bot.state.trail.key !== k) bot.state.trail = { key: k, set: new Set(bot.data.roadTrails[k] || []), dirty: false }
     return bot.state.trail
   }
   function noteTrail () {
+    if (!(bot.state.trailSaveAt > Date.now() - 30000)) saveTrail()
     if (!bot.state.me.pos || bot.state.dead || bot.state.dimChange) return
     if (!(bot.state.world.dimension === 'nether' && (roadHere() || bot.mineHere())) && !(workHere() && workData().active && workDim() === bot.state.world.dimension)) return
     const f = bot.state.me.pos; const x = Math.floor(f.x); const y = Math.floor(f.y - bot.EYE_HEIGHT + 0.05); const z = Math.floor(f.z)
@@ -407,16 +416,16 @@ module.exports = function install (bot) {
     if (T.set.has(k)) return
     T.set.add(k); T.dirty = true
     if (T.set.size > ROAD_TRAIL_MAX) { const first = T.set.values().next().value; T.set.delete(first) }
-    if (!bot.state.trailSaveAt || Date.now() - bot.state.trailSaveAt > 30000) { bot.state.trailSaveAt = Date.now(); bot.data.roadTrails[T.key] = [...T.set]; T.dirty = false; bot.saveData() }
   }
   const standable = c => { const a = bot.blockInfo(c.x, c.y, c.z); const b = bot.blockInfo(c.x, c.y + 1, c.z); const fl = bot.blockInfo(c.x, c.y - 1, c.z); return !!a && !!b && !a.solid && !b.solid && !isLiquidName(a.name) && !isLiquidName(b.name) && !!fl?.solid && !hurtFloor({ x: c.x, y: c.y - 1, z: c.z }) && !/shulker_box$|chest$|barrel$/.test(fl.name) }
   // cells from the trail cell nearest us to the one nearest `to` (both within 3 blocks), or null. may(cell): only over these
-  function trailRoute (to, may = null) {
+  // (far: how near to `to` the trail has to come)
+  function trailRoute (to, may = null, far = 4) {
     const T = trailMap(); if (T.set.size < 2) return null
     const f = bot.toFeet(bot.state.me.pos); const me = { x: Math.floor(f.x), y: Math.floor(f.y + 0.05), z: Math.floor(f.z) }
     const parse = k => { const [x, y, z] = k.split(',').map(Number); return { x, y, z } }
     const cells = may ? new Set([...T.set].filter(k => may(parse(k)))) : T.set
-    let start = null; let goal = null; let ds = 4; let dg = 4
+    let start = null; let goal = null; let ds = 4; let dg = far
     for (const k of cells) {
       const c = parse(k)
       const a = Math.abs(c.x - me.x) + Math.abs(c.z - me.z) + Math.abs(c.y - me.y); if (a < ds) { ds = a; start = k }
@@ -508,7 +517,7 @@ module.exports = function install (bot) {
       }
       if (!tried && !trailTried && (bot.state.world.dimension === 'nether' || bot.state.world.dimension === workDim())) { // our own trail first (stairs and tunnels we've dug)
         trailTried = true
-        const route = trailRoute(to)
+        const route = trailRoute(to) || (workData()?.kind ? trailRoute(to, null, 16) : null) // (the mine: its last cells missing, we dig or walk on from there)
         if (route && route.length > 3 && !(direct && route.length > 20 + 2 * (Math.abs(to.x - cx) + Math.abs(to.z - cz)))) {
           // (the mine: where a cell of it is blocked now, dig on to the next one we can stand in and follow the rest. Live: it
           // left the trail for good at a gravel slope and dug straight to the outside of the wall the portal stands behind)
@@ -1408,5 +1417,5 @@ module.exports = function install (bot) {
 
   if (process.env.BOT_TEST) global.__botRoad = { wayOutOfLava }
 
-  return { bodyCells, fill, foodTake, freeSlots, goodPick, isLavaSource, pauseWork, roadResupply, roadTick, standable, toHotbar, workCmd, workProgress, cobbleCount, debrisInSight, debrisItemNear, digWalkTo, hurtFloor, inRoad, isJunk, isOreItem, lavaBehind, lavaToSeal, noteTrail, placeable, reach, roadBusy, roadCell, roadFree, roadHere, roadNeeds, roadSay, roadStatus, roadTrip, setupRoad, stopRoad, storeGathered, trailRoute, workData, workDim, workHere, workName }
+  return { bodyCells, fill, foodTake, freeSlots, goodPick, isLavaSource, pauseWork, roadResupply, roadTick, standable, toHotbar, workCmd, workProgress, cobbleCount, debrisInSight, debrisItemNear, digWalkTo, hurtFloor, inRoad, isJunk, isOreItem, lavaBehind, lavaToSeal, noteTrail, saveTrail, placeable, reach, roadBusy, roadCell, roadFree, roadHere, roadNeeds, roadSay, roadStatus, roadTrip, setupRoad, stopRoad, storeGathered, trailRoute, workData, workDim, workHere, workName }
 }
