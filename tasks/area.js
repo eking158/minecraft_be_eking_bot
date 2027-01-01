@@ -83,7 +83,11 @@ module.exports = function install (bot) {
   const wayCells = D => Object.keys(D.ways || {}).map(k => { const [x, y, z] = k.split(',').map(Number); return { x, y, z } }).filter(c => jobAt(D, c))
 
   // ---- what we carry ----
-  const isLoot = it => !bot.state.world.registry.itemsByName[it.name]?.maxDurability && !bot.FOOD.has(it.name) && it.name !== job().block && !(job().mode === 'drop' && bot.valuableMatch(it))
+  // into the storage chests with it? Once they're all full: no, thrown out like 버리기 and on with the work (asked for 2027-01-01),
+  // and the chests looked in again when the bag is next full after 10 minutes (by then what we threw out is gone too)
+  const storing = D => D.mode === 'keep' && (!!D.chop || !(bot.state.road?.storeFullUntil > Date.now()))
+  function storeFull (R) { R.bagFull = false; R.storeFullUntil = Date.now() + 10 * 60000; bot.roadSay('보관 상자가 꽉 차서, 가방에 든 파낸 블록은 버리고 계속할게요 (귀한 것은 남겨요)') }
+  const isLoot = it => !bot.state.world.registry.itemsByName[it.name]?.maxDurability && !bot.FOOD.has(it.name) && it.name !== job().block && !(!storing(job()) && bot.valuableMatch(it))
   function lootSlots () {
     const D = job(); const ours = { ...D.base }; for (const n of Object.values(D.ways || {})) if (n !== 'air') ours[dropOf(n)] = (ours[dropOf(n)] || 0) + 1 // (what goes back into the ground)
     let keep = D.home ? 0 : AREA.keep; const out = []
@@ -91,7 +95,7 @@ module.exports = function install (bot) {
       if (i >= 36 || !it || !isLoot(it)) return
       if (ours[it.name] > 0) { // (a stack partly ours stays whole; only at the end is the rest of it thrown out)
         const over = it.count - ours[it.name]; ours[it.name] = -over
-        if (over > 0 && D.home && D.mode === 'drop') out.push({ slot: i, count: over })
+        if (over > 0 && D.home && !storing(D)) out.push({ slot: i, count: over })
         return
       }
       if (keep > 0 && AREA.fill.test(it.name)) { keep -= it.count; return }
@@ -101,8 +105,8 @@ module.exports = function install (bot) {
   }
   // (a bag full of our own things, with room for a slot or two: not off with every block, once a minute)
   const bagIsFull = R => { const n = lootSlots().length; const free = bot.freeSlots(); return free <= 2 && (n > 2 || (n > 0 && !free && !(Date.now() - R.unloadAt < 60000))) }
-  const digIsJunk = n => job().mode === 'drop' && n !== job().block && !bot.state.world.registry.itemsByName[n]?.maxDurability && !bot.FOOD.has(n)
-  const digJunk = () => (job().mode === 'drop' ? lootSlots() : [])
+  const digIsJunk = n => !storing(job()) && n !== job().block && !bot.state.world.registry.itemsByName[n]?.maxDurability && !bot.FOOD.has(n)
+  const digJunk = () => (!storing(job()) ? lootSlots() : [])
   // a full bag goes to the storage chests, everything else comes from the supply chests (none: the road's, like !mine)
   function digChests () {
     const key = keyFor(cmdOf(job()))
@@ -345,7 +349,7 @@ module.exports = function install (bot) {
     const R = bot.state.road; if (D.mode !== 'keep' || D.unstep || !bot.freeSlots()) return null
     let best = null
     for (const [id, it] of bot.state.droppedItems) {
-      if (R.gaveUp?.get(id) >= 2 || (D.chop && !LOG.test(it.name))) continue // (saplings keep falling for minutes)
+      if (R.gaveUp?.get(id) >= 2 || (D.chop && !LOG.test(it.name)) || (!storing(D) && !bot.valuableMatch(it))) continue // (saplings keep falling for minutes)
       const c = { x: Math.floor(it.pos.x), y: Math.floor(it.pos.y + 0.1), z: Math.floor(it.pos.z) }
       if (c.x < D.x1 - 1 || c.x > D.x2 + 1 || c.z < D.z1 - 1 || c.z > D.z2 + 1 || (c.y < D.y1 - 1 && !D.chop) || c.y > D.y2 + 1) continue
       const d = bot.dist3d(it.pos, bot.toFeet(bot.state.me.pos)); if (d <= r && (!best || d < best.d) && bot.standable(c)) best = { id, c, d }
@@ -358,11 +362,12 @@ module.exports = function install (bot) {
     const now = Date.now(); R.skip = R.skip || new Set(); R.inOnly = false
     const full = bagIsFull(R)
     if (D.chop && (full || digNeeds().length) && comeDown(R, D)) return // (nobody walks off the top of a pillar)
-    if (full && D.mode === 'keep') return unload(R, D) // (first: a full bag can't take a pickaxe out either)
+    if (full && storing(D)) return unload(R, D) // (first: a full bag can't take a pickaxe out either)
     const need = digNeeds()
     if (need.length) { if (!R.toldNeed) { R.toldNeed = true; bot.roadSay('모자란 것이 있어서 보급하러 가요') } return bot.roadResupply(R, D) }
     R.toldNeed = false
-    if (full && !(R.dropPauseUntil > now)) return unload(R, D)
+    const at = bot.feetCell(); const byBox = at.x >= D.x1 - 8 && at.x <= D.x2 + 8 && at.z >= D.z1 - 8 && at.z <= D.z2 + 8 // (not at the chests)
+    if (full && byBox && !(R.dropPauseUntil > now)) return unload(R, D)
     if (D.chop) return chopTick(R, D)
     if (D.block ? matCount() && !bot.toHotbar(D.block) : bot.cobbleCount() && !bot.toHotbar(bot.fill())) return
     let W = R.area
@@ -668,7 +673,7 @@ module.exports = function install (bot) {
     const now = Date.now()
     if (!(now - R.invAskedAt < 20000)) { R.invAskedAt = now; bot.askInventory(); bot.roadBusy(R, 'drop'); return setTimeout(() => bot.roadFree(R), 1500) } // (picked-up stacks have guessed ids)
     R.unloadAt = now
-    if (D.mode === 'keep') { R.bagFull = true; bot.roadSay('가방이 꽉 차서 보관 상자에 넣고 올게요'); return bot.roadResupply(R, D) }
+    if (storing(D)) { R.bagFull = true; bot.roadSay('가방이 꽉 차서 보관 상자에 넣고 올게요'); return bot.roadResupply(R, D) }
     const f = bot.feetCell(); const next = R.area?.list.length ? pick(R.area.list) : f; let best = null
     for (let dx = -6; dx <= 6; dx++) for (let dz = -6; dz <= 6; dz++) for (const dy of [0, 1, -1]) {
       const c = { x: f.x + dx, y: f.y + dy, z: f.z + dz }; const d = bot.dist3d(c, next) - 0.3 * Math.hypot(dx, dz) + (inside(D, c) ? 0 : 6) // (in the hole we'd pick it up again, digging on down)
@@ -693,7 +698,7 @@ module.exports = function install (bot) {
       if (out) { bot.roadBusy(R, 'travel'); bot.digWalkTo(out, r => { if (r !== 'ok') bot.log('warn', `[파기] 구덩이에서 못 나왔어요: ${r}`); bot.roadFree(R) }); return true }
     }
     if (lootSlots().length && !R.unloaded) {
-      if (D.mode === 'keep') { if (R.waitUntil) return true; R.bagFull = true; bot.roadResupply(R, D) } else unload(R, D)
+      if (storing(D)) { if (R.waitUntil) return true; R.bagFull = true; bot.roadResupply(R, D) } else unload(R, D)
       return true
     }
     if ((D.block || D.chop) && D.home === 'done' && wayCells(D).length && (R.tidied = (R.tidied || 0) + 1) <= 2) { D.home = null; R.area = null; R.unloaded = false; return false } // (the last trip to the chests left steps)
@@ -848,5 +853,5 @@ module.exports = function install (bot) {
   }
   if (process.env.BOT_TEST) global.__botArea = { stepCell, mayDig }
 
-  return { AREA, areaHoming, areaLava, areaTake, areaTick, digChests, digCommand, digHere, digIsJunk, digJunk, digNeeds, digProgress, digStatus, fitTool, lootSlots, mayDig, noteWay, toolNotFound }
+  return { AREA, areaHoming, areaLava, areaTake, areaTick, digChests, digCommand, digHere, digIsJunk, digJunk, digNeeds, digProgress, digStatus, fitTool, lootSlots, mayDig, noteWay, storeFull, toolNotFound }
 }
