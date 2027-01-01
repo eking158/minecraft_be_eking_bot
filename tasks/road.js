@@ -350,13 +350,14 @@ module.exports = function install (bot) {
     if (!bot.state.trailSaveAt || Date.now() - bot.state.trailSaveAt > 30000) { bot.state.trailSaveAt = Date.now(); bot.data.roadTrails[T.key] = [...T.set]; T.dirty = false; bot.saveData() }
   }
   const standable = c => { const a = bot.blockInfo(c.x, c.y, c.z); const b = bot.blockInfo(c.x, c.y + 1, c.z); const fl = bot.blockInfo(c.x, c.y - 1, c.z); return !!a && !!b && !a.solid && !b.solid && !isLiquidName(a.name) && !isLiquidName(b.name) && !!fl?.solid && !hurtFloor({ x: c.x, y: c.y - 1, z: c.z }) && !/shulker_box$|chest$|barrel$/.test(fl.name) }
-  // cells from the trail cell nearest us to the one nearest `to` (both within 3 blocks), or null
-  function trailRoute (to) {
+  // cells from the trail cell nearest us to the one nearest `to` (both within 3 blocks), or null. may(cell): only over these
+  function trailRoute (to, may = null) {
     const T = trailMap(); if (T.set.size < 2) return null
     const f = bot.toFeet(bot.state.me.pos); const me = { x: Math.floor(f.x), y: Math.floor(f.y + 0.05), z: Math.floor(f.z) }
     const parse = k => { const [x, y, z] = k.split(',').map(Number); return { x, y, z } }
+    const cells = may ? new Set([...T.set].filter(k => may(parse(k)))) : T.set
     let start = null; let goal = null; let ds = 4; let dg = 4
-    for (const k of T.set) {
+    for (const k of cells) {
       const c = parse(k)
       const a = Math.abs(c.x - me.x) + Math.abs(c.z - me.z) + Math.abs(c.y - me.y); if (a < ds) { ds = a; start = k }
       const b = Math.abs(c.x - to.x) + Math.abs(c.z - to.z) + Math.abs(c.y - to.y); if (b < dg) { dg = b; goal = k }
@@ -369,12 +370,12 @@ module.exports = function install (bot) {
       for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
         for (const dy of [0, 1, -1]) {
           const n = `${c.x + dx},${c.y + dy},${c.z + dz}`
-          if (!prev.has(n) && T.set.has(n)) { prev.set(n, k); q.push(n) }
+          if (!prev.has(n) && cells.has(n)) { prev.set(n, k); q.push(n) }
         }
       }
       for (const [dx, dz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) { // (walked across a corner: on the level, both sides of it open)
         const n = `${c.x + dx},${c.y},${c.z + dz}`
-        if (!prev.has(n) && T.set.has(n) && standable({ ...c, x: c.x + dx }) && standable({ ...c, z: c.z + dz })) { prev.set(n, k); q.push(n) }
+        if (!prev.has(n) && cells.has(n) && standable({ ...c, x: c.x + dx }) && standable({ ...c, z: c.z + dz })) { prev.set(n, k); q.push(n) }
       }
     }
     if (!prev.has(goal)) return null
@@ -603,9 +604,10 @@ module.exports = function install (bot) {
   // resume(). At the end: back to work, or wait for a refill (roadMissing). The road (running alongside) waits
   // meanwhile (busy 'supply') and is freed when this ends, however it ends.
   class SupplyJob extends Job {
-    constructor (R, names) {
+    constructor (R, names, stopping = false) {
       super('보급', { everyTicks: 5, offset: 2 })
-      this.store = isArea(workData()) && !!R.bagFull // (!dig: only to put things into the storage chests)
+      this.stopping = stopping // (!mine stop: only what's gathered into the chests)
+      this.store = stopping || (isArea(workData()) && !!R.bagFull) // (!dig: only to put things into the storage chests)
       this.R = R; this.names = names; this.i = 0; this.order = 1.5; this.result = null
       this.to = isMine(workData()) ? bot.jobChests('mineTo') : [] // (!mine: what's gathered into these first; what doesn't fit goes into the supply chests)
       this.mendAt = [] // the chests with worn pickaxes that can be mended (tasks/mend.js)
@@ -630,7 +632,7 @@ module.exports = function install (bot) {
       // (got what we came for, but short of food: into the other chests close by for that. Live: four trips for a pickaxe, which
       // lay in a chest before the food's, and the food went from 14 to 4)
       this.putting = this.to.length > 0 && extraSlots().length > 0
-      if (!this.putting && !roadNeeds().length) this.i = bot.foodCount() < FOOD_FULL && !this.store ? this.names.findIndex((n, i) => i >= this.i && this.closeBy(bot.data.chests[n])) : -1
+      if (!this.putting && !(this.stopping ? extraSlots() : roadNeeds()).length) this.i = bot.foodCount() < FOOD_FULL && !this.store ? this.names.findIndex((n, i) => i >= this.i && this.closeBy(bot.data.chests[n])) : -1
       if (!this.putting && (this.i < 0 || this.i >= this.names.length)) return this.finish()
       const name = this.cur = this.putting ? this.to.shift() : this.names[this.i++]
       const c = this.c = bot.data.chests[name]
@@ -678,7 +680,7 @@ module.exports = function install (bot) {
       const c = this.c; const name = this.cur
       const take = this.store || this.putting ? {} : roadTakeList()
       const putSlots = [] // nearly broken pickaxes/swords go into the chest
-      if (!this.putting) bot.state.inventory.forEach((it, i) => { if (i < 36 && it && /_(pickaxe|sword|axe|shovel)$/.test(it.name) && bot.toolLeft(it) <= WORN_SWAP) putSlots.push(i) })
+      if (!this.putting && !this.stopping) bot.state.inventory.forEach((it, i) => { if (i < 36 && it && /_(pickaxe|sword|axe|shovel)$/.test(it.name) && bot.toolLeft(it) <= WORN_SWAP) putSlots.push(i) })
       putSlots.push(...extraSlots()) // (the debris or diamonds, and the coal, iron … the diamond mine came by)
       bot.log('info', `[${workName()}] '${name}' 상자${this.putting ? '에 보관' : '에서 보급'}: ${Object.entries(take).map(([k, v]) => `${k} ${v}`).join(', ')}`)
       bot.startChestJob({ name, pos: { x: c.x, y: c.y, z: c.z }, c: { ...c, put: [], putSlots, take }, reply: msg => bot.log('info', `[${workName()}] ${msg}`) }, { parent: this })
@@ -688,6 +690,7 @@ module.exports = function install (bot) {
       const R = this.R
       this.result = 'done'
       bot.brain.end(this, 'done') // first: waiting for a refill may walk to the chest (a job of its own)
+      if (this.stopping) return roadFree(R)
       if (this.store) {
         if (roadNeeds().includes('space')) return roadMissing(R, ['space'], '보관 상자가 꽉 찼어요')
         R.bagFull = false; roadSay('보관 상자에 넣었어요. 작업하러 돌아가요'); return roadFree(R)
@@ -701,6 +704,13 @@ module.exports = function install (bot) {
     }
 
     status () { return this.cur ? `'${this.cur}' 상자로 ${this.store || this.putting ? '보관' : '보급'}하러 가는 중${this.putting ? '' : ` (${this.i}/${this.names.length})`}` : '보급하러 가는 중' }
+  }
+  // !mine stop, out of the tunnels: what's gathered into the chests. false: nothing (more) to put away, or they won't take it
+  function storeGathered (R) {
+    if (!extraSlots().length || (R.storeTries = (R.storeTries || 0) + 1) > 2) return false
+    roadBusy(R, 'supply')
+    bot.brain.start(new SupplyJob(R, workChests(), true), { parent: roadJob })
+    return true
   }
   function roadResupply (R, D) {
     const names = workChests()
@@ -1276,5 +1286,5 @@ module.exports = function install (bot) {
 
   if (process.env.BOT_TEST) global.__botRoad = { wayOutOfLava }
 
-  return { bodyCells, fill, foodTake, freeSlots, goodPick, isLavaSource, pauseWork, roadResupply, roadTick, standable, toHotbar, workCmd, workProgress, cobbleCount, debrisInSight, debrisItemNear, digWalkTo, hurtFloor, inRoad, isJunk, isOreItem, lavaBehind, lavaToSeal, noteTrail, placeable, reach, roadBusy, roadCell, roadFree, roadHere, roadNeeds, roadSay, roadStatus, roadTrip, setupRoad, stopRoad, trailRoute, workData, workDim, workHere, workName }
+  return { bodyCells, fill, foodTake, freeSlots, goodPick, isLavaSource, pauseWork, roadResupply, roadTick, standable, toHotbar, workCmd, workProgress, cobbleCount, debrisInSight, debrisItemNear, digWalkTo, hurtFloor, inRoad, isJunk, isOreItem, lavaBehind, lavaToSeal, noteTrail, placeable, reach, roadBusy, roadCell, roadFree, roadHere, roadNeeds, roadSay, roadStatus, roadTrip, setupRoad, stopRoad, storeGathered, trailRoute, workData, workDim, workHere, workName }
 }

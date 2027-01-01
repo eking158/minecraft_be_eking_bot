@@ -1051,6 +1051,7 @@ async function start () {
     get cobbleCount () { return cobbleCount },
     get roadCell () { return roadCell },
     get trailRoute () { return trailRoute },
+    get storeGathered () { return storeGathered },
     get workData () { return workData },
     get workHere () { return workHere },
     get workName () { return workName },
@@ -1206,6 +1207,7 @@ async function start () {
     get aboveMine () { return aboveMine },
     get floorAt () { return floorAt },
     get inTunnels () { return inTunnels },
+    get wayOut () { return wayOut },
     get onOurWay () { return onOurWay },
     get kindOf () { return kindOf },
     get mineApproach () { return mineApproach },
@@ -2445,8 +2447,8 @@ async function start () {
 
   const { TravelJob, nearestPortal, onDimensionArrived, otherDim, sendStillInput, stepInTick, travelDim, walkOnto } = require('./tasks/portal')(bot)
 
-  const { bodyCells, fill, foodTake, freeSlots, goodPick, isLavaSource, pauseWork, roadResupply, roadTick, standable, toHotbar, workCmd, workProgress, cobbleCount, debrisInSight, debrisItemNear, digWalkTo, hurtFloor, inRoad, isJunk, isOreItem, lavaBehind, lavaToSeal, noteTrail, placeable, reach, roadBusy, roadCell, roadFree, roadHere, roadNeeds, roadSay, roadStatus, roadTrip, setupRoad, stopRoad, trailRoute, workData, workDim, workHere, workName } = require('./tasks/road')(bot)
-  const { aboveMine, floorAt, goHome, inTunnels, isGround, kindOf, leaveMine, mayMine, mineApproach, mineChests, mineCommand, mineEntry, mineGot, mineHere, mineHoming, mineNext, mineProgress, mineReturn, mineStatus, nextLeg, noteMinePlaced, noteStored, onOurWay, shapeOf } = require('./tasks/mine')(bot)
+  const { bodyCells, fill, foodTake, freeSlots, goodPick, isLavaSource, pauseWork, roadResupply, roadTick, standable, toHotbar, workCmd, workProgress, cobbleCount, debrisInSight, debrisItemNear, digWalkTo, hurtFloor, inRoad, isJunk, isOreItem, lavaBehind, lavaToSeal, noteTrail, placeable, reach, roadBusy, roadCell, roadFree, roadHere, roadNeeds, roadSay, roadStatus, roadTrip, setupRoad, stopRoad, storeGathered, trailRoute, workData, workDim, workHere, workName } = require('./tasks/road')(bot)
+  const { aboveMine, floorAt, goHome, inTunnels, isGround, kindOf, leaveMine, mayMine, mineApproach, mineChests, mineCommand, mineEntry, mineGot, mineHere, mineHoming, mineNext, mineProgress, mineReturn, mineStatus, nextLeg, noteMinePlaced, noteStored, onOurWay, shapeOf, wayOut } = require('./tasks/mine')(bot)
   const { AREA, areaHoming, areaLava, areaTake, areaTick, digChests, digCommand, digHere, digIsJunk, digJunk, digNeeds, digProgress, digStatus, lootSlots, mayDig, noteWay } = require('./tasks/area')(bot)
 
   const { deadlyDrop, startSuicide, suicidePlan, suicideTick } = require('./tasks/suicide')(bot)
@@ -2733,12 +2735,12 @@ async function start () {
       const d = state.moveDiag
       log('move', `이동 중: 예측 위치 ${fmt(toFeet(me.pos))}, 목표까지 ${dist2d(me.pos, target.pos).toFixed(1)}블록, 서버 보정 ${d.corrections}회 / 서버 위치 지정 ${d.serverMoves}회${d.lag != null ? `, 서버가 ${(d.lag / 20).toFixed(1)}초 늦음` : ''}`)
     }
-    // on the nether road (core/movement.js startGoto): its next point stands in for the target until the last one
+    // on the nether road or the way out of the mine (core/movement.js startGoto): its next point stands in for the target until the last one
     let onRoute = null
     if (target && gotoTarget?.route && !flee) {
       const R = gotoTarget.route
       while (R.i < R.points.length && dist2d(me.pos, R.points[R.i]) < 3) R.i++
-      if (R.i < R.points.length) { onRoute = R.points[R.i]; target = { pos: { x: onRoute.x, y: onRoute.y + EYE_HEIGHT, z: onRoute.z } }; stopDistance = 1 } else { gotoTarget.route = null; log('move', '지옥 도로 끝: 여기서부터 바로 가요') }
+      if (R.i < R.points.length) { onRoute = R.points[R.i]; target = { pos: { x: onRoute.x, y: onRoute.y + EYE_HEIGHT, z: onRoute.z } }; stopDistance = 1 } else { gotoTarget.route = null; log('move', `${R.name} 끝: 여기서부터 바로 가요`) }
     }
     // pick where to walk this tick: along a planned path when we know the terrain, else straight at the target
     let aim = null; let jump = false; let climb = null; let navInfo = null
@@ -2769,7 +2771,7 @@ async function start () {
         if (flee) { // no way to that spot: pick another direction (the next tick re-picks since we're "there")
           state.flee.x = me.pos.x; state.flee.z = me.pos.z
         } else if (onRoute) { // the road's next point out of reach (blocked since the map saw it): on without the road
-          log('move', `지옥 도로 경유지 (${Math.round(onRoute.x)}, ${Math.round(onRoute.z)})로 못 가서 도로 없이 가요`)
+          log('move', `${gotoTarget.route.name} 경유지 (${Math.round(onRoute.x)}, ${Math.round(onRoute.z)})로 못 가서 바로 가요`)
           gotoTarget.route = null
         } else if (gotoTarget && gotoTarget.y != null && dist2d(me.pos, target.pos) <= 1.5 && Math.abs(toFeet(me.pos).y - gotoTarget.y) <= 3) {
           // right there, only the height is off (swimming below the surface, goal on a block we can't step onto): count it as arrived

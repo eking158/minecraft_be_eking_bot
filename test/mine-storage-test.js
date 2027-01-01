@@ -87,6 +87,33 @@ async function trip (kind, ore, bag) {
     stock(); const r = await trip('다이아', 'diamond', {})
     check('nothing gathered: straight to the supplies', r.end && opened.join() === '보급', r.tail)
   }
+  // at work with a full kit and that in the bag, then told to stop: until it has
+  const away = () => m.client.emit('move_player', { runtime_id: 1n, position: { x: 10.5, y: 16 + 1.62, z: -8.5 }, mode: 'teleport' }) // (at the start it would lay its stairs, find no room for them here and stop by itself)
+  const stop = async bag => {
+    away()
+    inv = Array(36).fill(EMPTY); inv[0] = item('diamond_pickaxe'); inv[1] = item('cobblestone', 64); inv[2] = item('bread', 32); inv[3] = item('diamond_sword')
+    ;['iron_helmet', 'iron_chestplate', 'iron_leggings', 'iron_boots'].forEach((k, i) => { inv[9 + i] = item(k) })
+    Object.entries(bag).forEach(([k, n], i) => { inv[20 + i] = item(k, n) })
+    send(); await m.wait(300)
+    await ask('!mine', ['이어서']); await m.wait(300)
+    const n = m.logs.length; const r = await ask('!mine stop', ['멈']); const home = global.__botData.mine.home
+    const end = await m.waitFor(() => m.logs.slice(n).find(l => l.includes('모으기] 멈췄어요')), 25000)
+    return { r, home, end: end || '', on: global.__botData.mine.active || !!m.botState().road, tail: `${opened} ${r}\n${m.logs.slice(n).filter(l => /모으기|brain/.test(l)).slice(-14).join('\n')}` }
+  }
+  { // !mine stop (asked for 2027-01-01): back to the chests, everything gathered into them, then it stops
+    stock(); const had = global.__botData.mine.stored || 0; const q = await stop({ diamond: 6, coal: 3 })
+    check('!mine stop: what it gathered into the storage chest, then stopped', q.end && !q.on && count(boxes.창고1, 'diamond') === 6 && count(boxes.창고1, 'coal') === 3 && !count(inv, 'diamond') && global.__botData.mine.stored === had + 6, q.tail)
+    check('… the tools, food and stone stay in the bag, nothing taken out', count(inv, 'diamond_pickaxe') === 1 && count(inv, 'bread') === 32 && count(inv, 'cobblestone') === 64 && count(boxes.보급, 'bread') === 32, q.tail)
+    check('… !mine goes on with the digging', (await ask('!mine', ['이어서'])).includes('이어서') && global.__botData.mine.active && !global.__botData.mine.home)
+  }
+  { // no room in any chest: says what's still in the bag
+    stock(true, true); boxes.보급 = boxes.보급.map(() => item('cobblestone', 64)); const q = await stop({ diamond: 6 })
+    check('… all the chests full: stops, says it is still in the bag', !q.on && count(inv, 'diamond') === 6 && q.end.includes('6개는 상자에 못 넣어서'), `${q.end}\n${q.tail}`)
+  }
+  { // told twice: right where it is
+    stock(); away(); await ask('!mine', ['이어서']); await ask('!mine stop', ['멈']); const r = await ask('!mine stop', ['멈췄어요'])
+    await m.wait(500); check('!mine stop twice: stops right there', r.includes('멈췄어요') && !global.__botData.mine.active && !m.botState().road && !global.__botData.mine.home, r)
+  }
   { // ancient debris in the nether, its chests there
     await ask('!mine cancel', ['지웠']); m.client.emit('change_dimension', { dimension: 1, position: { x: 0.5, y: 17.62, z: 0.5 }, respawn: false, loading_screen_id: 3 }); await ground()
     for (const c of Object.values(global.__botData.chests)) c.dim = 'nether'

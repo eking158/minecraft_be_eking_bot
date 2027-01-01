@@ -48,6 +48,15 @@ const world = (x, z) => {
   r = await takes({ x: 600, y: 64, z: 0 }, 60000)
   check('the one we wanted is gone: back to the nearest that stands', r === 6, r)
 
+  { // !go to a place on the other side (live 2027-01-01: bot_2 set off for the nearest one, 2900 blocks from the place)
+    await home(); know()
+    bot.data.bookmarks.멀리 = { x: -240, y: 64, z: 0 }
+    const n = m.logs.length
+    m.say('Eking The God', '!go 멀리')
+    const l = await m.waitFor(() => m.logs.slice(n).find(l => l.includes('지옥문으로 가요:')), 5000)
+    check('!go to a place: through the portal that comes out by it', /\(-30,/.test(l || ''), l || m.logs.slice(n).slice(-8).join('\n'))
+  }
+
   { // the supply trip says where its chest is
     await home(); know()
     bot.data.chests = { 상자: { x: -240, y: 64, z: 0, dim: 'overworld', put: [], take: {}, jobs: { mine: 1 } } }

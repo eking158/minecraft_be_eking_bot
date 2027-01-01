@@ -466,7 +466,7 @@ module.exports = function install (bot) {
             if (r !== 'ok') { reply(`${name}에 못 가요: ${bot.DIM_KO[dim]}에 못 갔어요 (${r})`); return }
             const now = bot.data.bookmarks[bot.findPlaceName(name)] || place
             bot.startGoto(now); reply(`${bot.DIM_KO[dim]}에 왔어요. ${name}(${bot.fmt(now)}) 로 걸어갈게요`)
-          })
+          }, { near: place })
           break
         }
         bot.startGoto(place)
