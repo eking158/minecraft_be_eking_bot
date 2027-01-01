@@ -257,6 +257,43 @@ class Pathfinder {
   // don't plan through this spot for a while (the bot couldn't get onto it in the real world)
   avoidNode (x, y, z, ms = 120000) { this.avoid.set(`${x},${y},${z}`, Date.now() + ms) }
 
+  // does the straight line from a to b (feet) go through a fence, a wall or a closed door? Two solid blocks side by side are one: the line
+  // crosses the one between their middles. (solid at the higher one's feet, or it's only a step up)
+  wallBetween (a, b) {
+    const y = Math.floor(Math.max(a.y, b.y) + 0.1)
+    const solid = (x, z) => { const c = this.cell(x, y, z); return !!c && (!!c.door || (c.collide && (c.tall || c.top > 0.6))) }
+    const side = (p, q, r) => Math.sign((q.x - p.x) * (r.z - p.z) - (q.z - p.z) * (r.x - p.x))
+    for (let x = Math.floor(Math.min(a.x, b.x)) - 1; x <= Math.max(a.x, b.x); x++) {
+      for (let z = Math.floor(Math.min(a.z, b.z)) - 1; z <= Math.max(a.z, b.z); z++) {
+        if (!solid(x, z)) continue
+        const p = { x: x + 0.5, z: z + 0.5 }
+        for (const [dx, dz] of [[1, 0], [0, 1]]) {
+          if (!solid(x + dx, z + dz)) continue
+          const q = { x: p.x + dx, z: p.z + dz }
+          if (side(a, b, p) * side(a, b, q) <= 0 && side(p, q, a) * side(p, q, b) < 0) return true
+        }
+      }
+    }
+    return false
+  }
+
+  // the node a body at `from` stands on, or null when the terrain there isn't known
+  startNode (from) {
+    const fx = Math.floor(from.x); const fz = Math.floor(from.z); const fy = Math.floor(from.y + 0.01)
+    const at = (x, z) => { for (const y of [fy, fy + 1, fy - 1]) { const F = this.floorAt(x, y, z); if (F !== null) return { x, y, z, F } } return null }
+    const here = at(fx, fz)
+    if (here) return here
+    // pressed against a fence or wall our middle is over its cell, and from there a path could leave on either side: start
+    // from the cell our body (0.3 each side) reaches into, which is on our side of it (live 2027-01-01: bot_1 inside its
+    // field's fence planned straight through it, 30 s at a time)
+    if (this.cell(fx, fy, fz)?.tall) {
+      const off = n => Math.hypot(n.x + 0.5 - from.x, n.z + 0.5 - from.z)
+      const beside = [-0.3, 0.3].flatMap(a => [-0.3, 0.3].map(b => at(Math.floor(from.x + a), Math.floor(from.z + b)))).filter(Boolean).sort((a, b) => off(a) - off(b))
+      if (beside.length) return beside[0]
+    }
+    return this.world.stateIdAt(fx, fy, fz) === null ? null : { x: fx, y: fy, z: fz, F: from.y }
+  }
+
   // A* to the goal; returns { path, complete, expanded } or null (start unknown). Runs to the end in one go.
   find (from, goal, opts = {}) {
     const it = this.search(from, goal, opts)
@@ -280,11 +317,8 @@ class Pathfinder {
       if (!edges.has(k)) edges.set(k, this.nearCliff(n.x, n.F, n.z))
       return edges.get(k) ? EDGE_COST : 0
     }
-    const sx = Math.floor(from.x); const sz = Math.floor(from.z)
-    const fy = Math.floor(from.y + 0.01)
-    let start = null
-    for (const y of [fy, fy + 1, fy - 1]) { const F = this.floorAt(sx, y, sz); if (F !== null) { start = { x: sx, y, z: sz, F }; break } }
-    if (!start) { if (this.world.stateIdAt(sx, fy, sz) === null) return null; start = { x: sx, y: fy, z: sz, F: from.y } }
+    const start = this.startNode(from)
+    if (!start) return null
 
     // caves = false: stay out from under the ground. Already in a cave: it's allowed (we have to get out), but every
     // underground step costs more, so the path heads for the open
@@ -446,10 +480,8 @@ class Pathfinder {
   // unloaded terrain at its edge) is a pit / cave we're shut in, however big.
   // full: keep going past ladders and unloaded terrain (to list everything we can walk to, not to judge "shut in")
   reach (from, maxNodes = 400, { full = false } = {}) {
-    const sx = Math.floor(from.x); const sz = Math.floor(from.z); const fy = Math.floor(from.y + 0.01)
-    let start = null
-    for (const y of [fy, fy + 1, fy - 1]) { const F = this.floorAt(sx, y, sz); if (F !== null) { start = { x: sx, y, z: sz, F }; break } }
-    if (!start) { if (this.world.stateIdAt(sx, fy, sz) === null) return null; start = { x: sx, y: fy, z: sz, F: from.y } }
+    const start = this.startNode(from)
+    if (!start) return null
     start.d = 0
     const key = n => `${n.x},${n.y},${n.z}`
     const seen = new Set([key(start)]); const nodes = [start]; const queue = [start]
