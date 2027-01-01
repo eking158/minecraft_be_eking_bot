@@ -119,6 +119,21 @@ module.exports = function install (bot) {
     if (!D.block) return {}
     const have = matCount(); return { [`=${D.block}`]: have + Math.min(leftCount(D).n || 64, Math.max(1, bot.freeSlots() - 6) * 64) }
   }
+  // the shovel or axe block c is broken with, when there's no fit one in the bag ('shovel' | 'axe' | null). We go and look for one
+  // first (live 2027-01-01: a hill of dirt by hand, with a shovel in the supply chests), but go on by hand if there's none
+  const fitTool = kind => bot.state.inventory.some(it => it?.name.endsWith('_' + kind) && !(bot.toolLeft(it) <= 0.10))
+  function toolMissing (c) {
+    const i = infoAt(c); if (!(i?.hardness >= 0.3)) return null // (plants and the like: as quick by hand)
+    const kind = /mineable\/(shovel|axe)/.exec(bot.state.world.registry.blocksByName[i.name]?.material || '')?.[1]
+    return kind && !fitTool(kind) ? kind : null
+  }
+  // back from the supply chests without it: on by hand, and another look in 15 minutes
+  function toolNotFound (R) {
+    const kind = R.wantTool; if (!kind || fitTool(kind)) return
+    R.wantTool = null; (R.noTool = R.noTool || {})[kind] = Date.now() + 15 * 60000
+    const ko = kind === 'axe' ? '도끼' : '삽'
+    bot.roadSay(`쓸 만한 ${bot.withI(ko)} 보급 상자에도 없어서 없이 계속할게요. ${bot.withEul(ko)} 주거나 보급 상자에 넣어 주면 바꿔서 캐요`)
+  }
   function digNeeds () {
     const R = bot.state.road; const D = job(); const need = []
     if (R?.bagFull && lootSlots().length && (D.home || bot.freeSlots() <= 2)) need.push('space')
@@ -126,6 +141,7 @@ module.exports = function install (bot) {
     if (R?.wantFill && bot.cobbleCount() < 8) need.push(D.chop ? 'log' : 'cobblestone'); else if (R) R.wantFill = false
     if (D.block && R) { if (R.wantMat && !matCount()) need.push(D.block); else R.wantMat = false }
     if (!bot.goodPick() && (!D.block || R?.wantPick)) need.push(D.chop ? 'axe' : 'pickaxe'); else if (R) R.wantPick = false // (filling a hole takes none)
+    if (R?.wantTool && !fitTool(R.wantTool)) need.push(R.wantTool); else if (R) R.wantTool = null
     if (bot.foodCount() < 2) need.push('food')
     return need
   }
@@ -385,6 +401,7 @@ module.exports = function install (bot) {
     if (c.type === 'put' && D.up) { const seen = new Set(); for (let n = c; n && !seen.has(keyOf(n)); n = shutBy(D, c)) { seen.add(keyOf(n)); if (n !== c) c = { ...n, type: jobAt(D, n) } } }
     if (c.type === 'unknown') return goNear(R, c)
     if (c.type === 'dig' && D.block && infoAt(c)?.needsTool && !bot.goodPick()) { if (R.area?.back) return pass(R, c, '곡괭이가 없어요'); R.wantPick = true; return } // (only a step left of our way: not waited for)
+    if (c.type === 'dig' && !W.back && digChests().length) { const kind = toolMissing(c); if (kind && !(R.noTool?.[kind] > now)) { R.wantTool = kind; return } }
     // running water or lava whose source is shut dries up by itself
     if (c.type !== 'seal') R.drainAt = 0
     else if (!bot.isLavaSource(c) && !(R.driedAt > now)) {
@@ -831,5 +848,5 @@ module.exports = function install (bot) {
   }
   if (process.env.BOT_TEST) global.__botArea = { stepCell, mayDig }
 
-  return { AREA, areaHoming, areaLava, areaTake, areaTick, digChests, digCommand, digHere, digIsJunk, digJunk, digNeeds, digProgress, digStatus, lootSlots, mayDig, noteWay }
+  return { AREA, areaHoming, areaLava, areaTake, areaTick, digChests, digCommand, digHere, digIsJunk, digJunk, digNeeds, digProgress, digStatus, fitTool, lootSlots, mayDig, noteWay, toolNotFound }
 }
