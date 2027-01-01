@@ -1,10 +1,14 @@
 // Villager trading against a fake server: gold blocks crafted into ingots, the walk to the shop place, a farmer
 // skipped (not a cleric), a cleric traded until its offers are used up or we run out. Run: node test/trade-test.js
+// With TRADE_SCENE=craft (test/trade-craft-test.js, at the same time): what a deal is short of, crafted from the chests.
 const { loadBot, tester } = require('./mock')
-const m = loadBot({ port: 18141 })
+const CRAFT = process.env.TRADE_SCENE === 'craft'
+const m = loadBot({ port: CRAFT ? 18142 : 18141 })
 const { check, done } = tester(m.print)
 const EMPTY = { network_id: 0 }
-const IDS = { rotten_flesh: 801, gold_block: 802, gold_ingot: 803, emerald: 804, wheat: 805, bread: 806, coal: 807, charcoal: 808, iron_axe: 809 }
+const IDS = { rotten_flesh: 801, gold_block: 802, gold_ingot: 803, emerald: 804, wheat: 805, bread: 806, coal: 807, charcoal: 808, iron_axe: 809, iron_block: 810, iron_ingot: 811, oak_log: 812, oak_planks: 813, stick: 814, string: 815, white_wool: 816, red_wool: 817, white_dye: 818, bone: 819, bone_meal: 820, sugar_cane: 821, paper: 822, raw_iron: 823, hay_block: 824 }
+const RECIPES = require('./trade-recipes.json') // (as the real server sent them: BDS 1.26.71, 2027-01-01)
+const recipeOf = id => [...RECIPES.shaped, ...RECIPES.shapeless].find(r => r.network_id === id)
 const nameOf = id => Object.entries(IDS).find(([, v]) => v === id)?.[0]
 let stackId = 500
 const item = (name, count = 1) => ({ network_id: IDS[name], count, metadata: 0, has_stack_id: true, stack_id: stackId++, block_runtime_id: 0, extra: { has_nbt: false, can_place_on: [], can_destroy: [] } })
@@ -17,7 +21,7 @@ const villagers = new Map(); let nextId = 950n
 function addVillager (prof, x, z, offers, y = 64) {
   const id = nextId++
   villagers.set(String(id), { prof, offers, pos: { x, y, z } })
-  m.client.emit('add_entity', { runtime_id: id, unique_id: -id, entity_type: 'minecraft:villager_v2', position: { x, y, z }, metadata: [{ key: 'variant', type: 'int', value: { cleric: 7, toolsmith: 10 }[prof] ?? 1 }] })
+  m.client.emit('add_entity', { runtime_id: id, unique_id: -id, entity_type: 'minecraft:villager_v2', position: { x, y, z }, metadata: [{ key: 'variant', type: 'int', value: { cleric: 7, toolsmith: 10, shepherd: 3, fletcher: 4, cartographer: 6, armorer: 8 }[prof] ?? 1 }] })
   return String(id)
 }
 const tag = (t, value) => ({ type: t, value })
@@ -30,6 +34,19 @@ function sendTrade (id) {
 const opened = []; const requests = []
 let openWith = null // (which villager the trade window is for)
 let paySlot = null // (what lies in the trade window's first slot)
+// crafting: the grid's cells by slot (28–31 our own, 32–40 a crafting table's), the chests by where they are
+const grid = {}; const chests = new Map(); let box = null; let tableOpen = false; let refuseCraft = 0; let crafts = 0; const wrong = []
+const slotOut = (slot, it) => ({ slot, hotbar_slot: slot, count: it?.count || 0, item_stack_id: it?.stack_id || 0, custom_name: '', filtered_custom_name: '', durability_correction: 0 })
+const answer = (r, ok, sides = []) => setTimeout(() => m.client.emit('item_stack_response', { responses: [{ status: ok ? 'ok' : 'error', request_id: r.request_id, containers: ok ? sides.map(([id, slot, arr]) => ({ slot_type: { container_id: id }, slots: [slotOut(slot, arr[slot])] })) : [] }] }), 10)
+const arrOf = id => id === 'container' ? box : id === 'crafting_input' ? grid : inv
+// does what lies in the grid make this recipe? (the cells in the corner it starts in, as the bot puts them)
+function gridMakes (rec) {
+  const at = Object.keys(grid).filter(k => grid[k]?.network_id).map(Number); const first = tableOpen ? 32 : 28; const wide = tableOpen ? 3 : 2
+  const fits = (i, it) => i.descriptor_type === 'item_tag' ? /_planks$/.test(nameOf(it?.network_id)) : `minecraft:${nameOf(it?.network_id)}` === i.name.replace(/:0$/, '')
+  if (at.length !== rec.input.length || at.some(k => k < first || k >= first + wide * wide)) return false
+  if (rec.width) return rec.width <= wide && rec.height <= wide && rec.input.every((i, n) => fits(i, grid[first + Math.floor(n / rec.width) * wide + n % rec.width]))
+  return rec.input.every(i => at.some(k => fits(i, grid[k])))
+}
 const priceNow = o => o.n + Math.max(0, Math.floor(o.n * (o.demand || 0) * 0.05))
 m.hooks.push((name, p) => {
   if (name === 'inventory_transaction' && p.transaction.transaction_type === 'item_use_on_entity' && p.transaction.transaction_data.action_type === 'interact') {
@@ -38,9 +55,37 @@ m.hooks.push((name, p) => {
     opened.push(id); openWith = id
     setTimeout(() => sendTrade(id), 50)
   }
+  if (name === 'inventory_transaction' && p.transaction.transaction_type === 'item_use' && p.transaction.transaction_data.action_type === 'click_block') {
+    const b = p.transaction.transaction_data.block_position; const c = chests.get(`${b.x},${b.y},${b.z}`)
+    if (c === 'table') setTimeout(() => { tableOpen = true; m.client.emit('container_open', { window_id: 9, window_type: 'workbench', coordinates: { ...b }, runtime_entity_id: -1n }) }, 30)
+    else if (c) setTimeout(() => { box = c; m.client.emit('container_open', { window_id: 2, window_type: 'container', coordinates: { ...b }, runtime_entity_id: -1n }); m.client.emit('inventory_content', { window_id: 2, input: box }) }, 30)
+  }
+  if (name === 'container_close' && p.window_type === 'workbench') { tableOpen = false; if (Object.values(grid).some(it => it?.network_id)) wrong.push('the table closed with things in its grid') }
   if (name !== 'item_stack_request') return
   for (const r of p.requests) {
     requests.push(r)
+    { // one 'place' to or from a chest or the grid
+      const a = r.actions[0]
+      if (a.type_id === 'place' && r.actions.length === 1 && [a.source, a.destination].some(x => ['container', 'crafting_input'].includes(x.slot_type.container_id))) {
+        const A = arrOf(a.source.slot_type.container_id); const B = arrOf(a.destination.slot_type.container_id); const from = A[a.source.slot]; const to = B[a.destination.slot]
+        const ids = a.source.stack_id === (from?.stack_id || 0) && a.destination.stack_id === (to?.stack_id || 0)
+        if (!ids) wrong.push(`stack ids: ${JSON.stringify(a)}`)
+        if (!ids || !(from?.count >= a.count) || (to?.network_id && (to.network_id !== from.network_id || to.count + a.count > 64))) { answer(r, false); continue }
+        B[a.destination.slot] = to?.network_id ? { ...to, count: to.count + a.count } : { ...from, count: a.count, stack_id: stackId++ }
+        A[a.source.slot] = from.count > a.count ? { ...from, count: from.count - a.count } : EMPTY
+        answer(r, true, [[a.source.slot_type.container_id, a.source.slot, A], [a.destination.slot_type.container_id, a.destination.slot, B]]); continue
+      }
+      const rec = a.type_id === 'craft_recipe' && recipeOf(a.recipe_network_id)
+      if (rec) { // what's in the grid into one of our slots
+        const eat = r.actions.filter(x => x.type_id === 'consume'); const put = r.actions.find(x => x.type_id === 'place'); const o = rec.output[0]; const out = o.name.replace('minecraft:', ''); const to = inv[put.destination.slot]
+        const ok = gridMakes(rec) && eat.length === rec.input.length && eat.every(x => x.count === 1 && x.source.slot_type.container_id === 'crafting_input' && grid[x.source.slot]?.stack_id === x.source.stack_id) && put.count === o.count && put.destination.stack_id === (to?.stack_id || 0) && (!to?.network_id || (nameOf(to.network_id) === out && to.count + o.count <= 64))
+        if (!ok) wrong.push(`craft ${rec.recipe_id}: ${JSON.stringify(r.actions)} / ${JSON.stringify(grid)}`)
+        if (!ok || refuseCraft-- > 0) { answer(r, false); continue }
+        crafts++; for (const x of eat) { const g = grid[x.source.slot]; grid[x.source.slot] = g.count > 1 ? { ...g, count: g.count - 1 } : EMPTY }
+        inv[put.destination.slot] = to?.network_id ? { ...to, count: to.count + o.count } : item(out, o.count)
+        answer(r, true, [...eat.map(x => ['crafting_input', x.source.slot, grid]), ['inventory', put.destination.slot, inv]]); continue
+      }
+    }
     const craft = r.actions.find(a => a.type_id === 'craft_recipe')
     const consumes = r.actions.filter(a => a.type_id === 'consume'); const consume = consumes[0]
     const place = r.actions.find(a => a.type_id === 'place')
@@ -54,8 +99,7 @@ m.hooks.push((name, p) => {
     if (!craft || !consume || !place) continue
     const dst = place.destination.slot
     let made
-    if (craft.recipe_network_id === 77) made = { name: 'gold_ingot', count: 9 } // gold block → ingots
-    else {
+    {
       const v = villagers.get(openWith); const o = v?.offers.find(x => x.netId === craft.recipe_network_id)
       if (!o || o.refuse || consumes.reduce((n, a) => n + a.count, 0) !== priceNow(o) || o.uses >= o.max || consumes.some(a => nameOf(inv[a.source.slot]?.network_id) !== o.a || inv[a.source.slot].count < a.count)) { setTimeout(() => m.client.emit('item_stack_response', { responses: [{ status: 'error', request_id: r.request_id, containers: [] }] }), 20); continue }
       o.uses++; made = { name: o.sell, count: o.k }
@@ -65,10 +109,101 @@ m.hooks.push((name, p) => {
     const slots = [...consumes.map(a => a.source.slot).map(i => ({ slot: i, hotbar_slot: i, count: inv[i].count || 0, item_stack_id: inv[i].stack_id || 0, custom_name: '', filtered_custom_name: '', durability_correction: 0 })), { slot: dst, hotbar_slot: dst, count: inv[dst].count, item_stack_id: inv[dst].stack_id, custom_name: '', filtered_custom_name: '', durability_correction: 0 }]
     setTimeout(() => {
       m.client.emit('item_stack_response', { responses: [{ status: 'ok', request_id: r.request_id, containers: [{ slot_type: { container_id: 'inventory' }, slots }] }] })
-      if (craft.recipe_network_id !== 77) sendTrade(openWith) // (the offers again, uses up by one)
+      sendTrade(openWith) // (the offers again, uses up by one)
     }, 20)
   }
 })
+
+// what a deal is short of, crafted out of its chests (asked for 2027-01-01)
+async function craftScene () {
+  const count = (name, arr = inv) => arr.reduce((a, it) => a + (nameOf(it?.network_id) === name ? it.count : 0), 0)
+  const { planCrafts, readRecipes } = require('../recipes')
+  { // the plan by itself
+    const R = readRecipes({ shaped_recipes: RECIPES.shaped.map(r => ({ ...r, output: r.output.map(o => ({ ...o, network_id: o.name })) })), shapeless_recipes: RECIPES.shapeless.map(r => ({ ...r, output: r.output.map(o => ({ ...o, network_id: o.name })) })) }, id => id)
+    const plan = (give, n, chest, o = {}) => { const P = planCrafts(R, { goods: [{ give, n, from: ['c'] }], left: new Map([['c', chest]]), slots: 20, table: false, stackOf: () => 64, ...o }); return `${P.made[give] || 0} ${JSON.stringify(P.take.get('c') || {})}` }
+    check('plan: no more than it needs', plan('iron_ingot', 40, { iron_block: 30 }) === '45 {"iron_block":5}', plan('iron_ingot', 40, { iron_block: 30 }))
+    check('plan: no dye or bone for it, no white wool; nothing smelted', plan('white_wool', 8, { red_wool: 20, string: 3 }) === '0 {}' && plan('iron_ingot', 9, { raw_iron: 64 }) === '0 {}')
+    check('plan: no more than the bag has room for', plan('iron_ingot', 999, { iron_block: 200 }, { slots: 2 }) === '63 {"iron_block":7}' && plan('iron_ingot', 9, { iron_block: 9 }, { slots: 0 }) === '0 {}', plan('iron_ingot', 999, { iron_block: 200 }, { slots: 2 }))
+    check('plan: three wide only with a crafting table', plan('paper', 6, { sugar_cane: 64 }) === '0 {}' && plan('paper', 6, { sugar_cane: 64 }, { table: true }) === '6 {"sugar_cane":6}')
+  }
+  m.client.opts.world.pickSession([{ customProperties: { hostName: 'Host', worldName: 'World' } }]) // (a world, so chests can be saved)
+  await ask('!save shop 8 64 0'); await ask('!trade area shop 12 8')
+  const chest = Array(27).fill(EMPTY); chests.set('4,64,0', chest); m.put(4, 64, 0, 'chest'); await ask('!chest add 함 4 64 0')
+  const T = global.__botData.settings.trade; let villager = null; let netId = 900
+  // a round: one deal, what the chest and the bag hold; the villager pays 1 emerald for n of it
+  const round = async ({ prof, give, n, want, inChest, bag = [], during }) => {
+    if (villager) { m.client.emit('remove_entity', { entity_id_self: -BigInt(villager) }); villagers.delete(villager) }
+    villager = addVillager(prof, 9.5, 1.5, [{ a: give, n, sell: 'emerald', k: 1, uses: 0, max: 64, netId: netId++ }])
+    T.deals = [{ prof, give, get: 'emerald', count: want, from: ['함'] }]
+    if (inChest) { chest.fill(EMPTY); inChest.forEach(([name, k], i) => { chest[i] = item(name, k) }) }
+    if (bag) { inv = Array(36).fill(EMPTY); bag.forEach(([name, k], i) => { inv[i] = item(name, k) }) }
+    send(); await m.wait(100); crafts = 0; wrong.length = 0
+    const at = m.chats().length; m.say('Eking The God', '!trade now'); if (during) return during()
+    return await m.waitFor(() => m.chats().slice(at).find(c => c.includes('주민 거래 끝') || c.includes('실패') || c.includes('칸이 없')), 40000) || '(끝나지 않음)'
+  }
+  const clean = () => !wrong.length && !Object.values(grid).some(it => it?.network_id)
+  { // one step: the ingots in the chest first, the rest from blocks, no more blocks than it takes
+    const end = await round({ prof: 'armorer', give: 'iron_ingot', n: 4, want: 40, inChest: [['iron_ingot', 3], ['iron_block', 10]] })
+    check('iron blocks → ingots: the 3 ingots there, 5 of the 10 blocks', count('iron_ingot', chest) === 0 && count('iron_block', chest) === 5 && crafts === 5, `${end} / 블록 ${count('iron_block', chest)}, 조합 ${crafts}`)
+    check('… and sold (40 → 10 emeralds)', count('emerald') === 10 && count('iron_ingot') === 8 && end.includes('철 주괴 45개 만듦'), `${end} / ${count('emerald')}`)
+    check('… every request as the server wants it', clean(), wrong.join('\n'))
+  }
+  { // enough of it there: nothing crafted
+    await round({ prof: 'armorer', give: 'iron_ingot', n: 4, want: 8, inChest: [['iron_block', 10], ['iron_ingot', 20]] })
+    check('enough ingots in the chest: no block touched', crafts === 0 && count('iron_block', chest) === 10 && count('iron_ingot', chest) === 12 && count('emerald') === 2)
+  }
+  { // two steps: logs → planks → sticks
+    const end = await round({ prof: 'fletcher', give: 'stick', n: 32, want: 64, inChest: [['oak_log', 20]] })
+    check('logs → planks → sticks: 8 logs, 32 planks, 64 sticks, sold', count('oak_log', chest) === 12 && crafts === 24 && count('emerald') === 2 && !count('oak_planks') && !count('stick') && clean(), `${end} / ${crafts} ${wrong.join()}`)
+  }
+  { // string, then red wool dyed (one dye each: white dye, or bone meal made from bones)
+    const end = await round({ prof: 'shepherd', give: 'white_wool', n: 6, want: 12, inChest: [['string', 10], ['red_wool', 30], ['white_dye', 4], ['bone', 20]] })
+    check('string and coloured wool → white wool', count('emerald') === 2 && !count('red_wool') && count('red_wool', chest) === 20 && count('string', chest) === 2 && clean(), `${end} / ${wrong.join()}`)
+    check('… bone meal left over back into the chest', !count('bone_meal') && count('bone_meal', chest) + count('white_dye', chest) + 3 * count('bone', chest) === 4 + 60 - 10, `가루 ${count('bone_meal', chest)} 뼈 ${count('bone', chest)} 염료 ${count('white_dye', chest)}`)
+  }
+  { // three wide: says what it's missing, then uses the crafting table beside the chest
+    let end = await round({ prof: 'cartographer', give: 'paper', n: 24, want: 24, inChest: [['sugar_cane', 30]] })
+    check('sugar cane, no crafting table in sight: says so, takes nothing', end.includes('작업대가 없어서') && count('sugar_cane', chest) === 30 && !crafts, end)
+    m.put(2, 64, 3, 'crafting_table'); chests.set('2,64,3', 'table')
+    end = await round({ prof: 'cartographer', give: 'paper', n: 24, want: 24, inChest: [['sugar_cane', 30]] })
+    check('… with one: paper made in it, and its window closed', count('sugar_cane', chest) === 6 && count('emerald') === 1 && crafts === 8 && !tableOpen && clean(), `${end} / ${crafts} ${wrong.join()}`)
+  }
+  { // the crafter by itself, without a trading round (the farm): the wheat in the bag into bales, at a table to walk to
+    const { crafter, craftStep } = global.__botCraft; const made = []
+    const bales = async (times, table, during) => {
+      inv = Array(36).fill(EMPTY); inv[0] = item('wheat', 64); inv[1] = item('wheat', 30); send(); await m.wait(100); crafts = 0; made.length = 0; wrong.length = 0
+      const c = crafter({ steps: [craftStep('hay_block', 'wheat', times)], table, onMade: (step, n) => made.push(n) }); let r = null
+      await m.waitFor(() => { r = r || c.tick(); during?.(c); return r }, 20000); await m.wait(300); return r
+    }
+    m.put(9, 64, 7, 'crafting_table'); chests.set('9,64,7', 'table')
+    let r = await bales(10, { x: 9, y: 64, z: 7 })
+    check('no trade: 90 wheat → 10 bales at the table, the window closed', r?.ok && count('hay_block') === 10 && count('wheat') === 4 && made.reduce((a, n) => a + n, 0) === 10 && !tableOpen && clean(), `${JSON.stringify(r)} ${count('hay_block')} ${count('wheat')} ${wrong.join()}`)
+    r = await bales(20, { x: 9, y: 64, z: 7 })
+    check('… not enough wheat: what it can, then says why', r && !r.ok && r.why.includes('모자라요') && count('hay_block') === 10 && count('wheat') === 4 && !tableOpen && clean(), JSON.stringify(r))
+    r = await bales(10, { x: 9, y: 64, z: 7 }, c => crafts >= 2 && c.cancel())
+    check('… cancelled in the middle: nothing lost, the window closed', r && !r.ok && count('hay_block') < 10 && count('hay_block') * 9 + count('wheat') === 94 && !tableOpen && clean(), `${JSON.stringify(r)} ${count('hay_block')} ${count('wheat')} ${wrong.join()}`)
+    r = await bales(1, null)
+    check('… no table: says so at once', r && !r.ok && r.why.includes('작업대') && count('wheat') === 94, JSON.stringify(r))
+    check('… a recipe the server has not sent: no step', craftStep('hay_block', 'paper', 1) === undefined)
+  }
+  { // the server won't have it: everything back in the chest
+    refuseCraft = 99; const end = await round({ prof: 'armorer', give: 'iron_ingot', n: 4, want: 40, inChest: [['iron_block', 10]] }); refuseCraft = 0
+    check('crafts refused: says so, the blocks back in the chest', end.includes('조합을 끝까지 못 했어요') && count('iron_block', chest) === 10 && !count('iron_block') && clean(), `${end} / 상자 ${count('iron_block', chest)} 가방 ${count('iron_block')} ${wrong.join()}`)
+    refuseCraft = 1; await round({ prof: 'armorer', give: 'iron_ingot', n: 4, want: 40, inChest: [['iron_block', 10]] })
+    check('… only once: tried again, all of it made', count('iron_block', chest) === 5 && count('emerald') === 10, `${count('iron_block', chest)} ${count('emerald')}`)
+  }
+  { // stopped in the middle: the grid's rest in the bag, and the next round uses that first
+    await round({ prof: 'armorer', give: 'iron_ingot', n: 4, want: 360, inChest: [['iron_block', 64]], during: async () => { await m.waitFor(() => crafts >= 5, 20000); m.say('Eking The God', '!stop'); await m.waitFor(() => !m.botState().tradeRun, 3000); await m.wait(1000) } })
+    const made = count('iron_ingot'); const blocks = count('iron_block')
+    check('!stop while crafting: nothing lost, nothing left in the grid', made === crafts * 9 && crafts < 40 && blocks === 40 - crafts && count('iron_block', chest) === 24 && clean(), `조합 ${crafts}, 주괴 ${made}, 블록 ${blocks} + 상자 ${count('iron_block', chest)} ${wrong.join()}`)
+    await round({ prof: 'armorer', give: 'iron_ingot', n: 4, want: 360, inChest: null, bag: null })
+    check('… the next round: the blocks in the bag first, none more from the chest', count('iron_block', chest) === 24 && !count('iron_block') && count('emerald') === 64, `상자 ${count('iron_block', chest)} 가방 ${count('iron_block')} 에메랄드 ${count('emerald')}`)
+  }
+  { // as much as the bag holds, 6 slots free: 4 of ingots (63 each)
+    const end = await round({ prof: 'armorer', give: 'iron_ingot', n: 63, want: 'max', inChest: [['iron_block', 64]], bag: Array(30).fill(['coal', 64]) })
+    check('a nearly full bag, as much as it holds: no more blocks than their ingots fit in, all sold', count('iron_block', chest) === 64 - 28 && count('emerald') === 4 && !count('iron_block') && count('coal') === 30 * 64 && clean(), `${end} / 상자 ${count('iron_block', chest)} 에메랄드 ${count('emerald')} ${wrong.join()}`)
+  }
+}
 
 ;(async () => {
   await m.spawn()
@@ -76,8 +211,9 @@ m.hooks.push((name, p) => {
   m.client.emit('item_registry', { itemstates: Object.entries(IDS).map(([name, id]) => ({ runtime_id: id, name: `minecraft:${name}`, component_based: false, version: 0, nbt: { type: 'compound', name: '', value: {} } })) })
   await m.sendTerrain(-2, -2, 2, 2, () => [{ y: 63, name: 'grass_block' }])
   inv[0] = item('rotten_flesh', 64); inv[1] = item('gold_block', 2); send(); await m.wait(300)
-  // the gold block → ingots recipe (9 out)
-  m.client.emit('crafting_data', { shaped_recipes: [], shapeless_recipes: [{ recipe_id: 'minecraft:gold_ingot_from_block', input: [], output: [{ network_id: IDS.gold_ingot, count: 9, metadata: 0, block_runtime_id: 0, extra: { has_nbt: false, can_place_on: [], can_destroy: [] } }], uuid: '00000000-0000-0000-0000-000000000000', block: 'crafting_table', priority: 0, network_id: 77 }], multi_recipes: [], shulker_box_recipes: [], shapeless_chemistry_recipes: [], shaped_chemistry_recipes: [], smithing_transform_recipes: [], smithing_trim_recipes: [], potion_type_recipes: [], potion_container_recipes: [], material_reducers: [], clear_recipes: true })
+  const outs = L => L.map(r => ({ ...r, output: r.output.map(o => ({ network_id: IDS[o.name.replace('minecraft:', '')], count: o.count, metadata: o.metadata, block_runtime_id: 0, extra: { has_nbt: false, can_place_on: [], can_destroy: [] } })) }))
+  m.client.emit('crafting_data', { shaped_recipes: outs(RECIPES.shaped), shapeless_recipes: outs(RECIPES.shapeless), multi_recipes: [], clear_recipes: true })
+  if (CRAFT) { await craftScene(); m.cleanup(); process.exit(done() ? 1 : 0) }
 
   { // !trade look: says the nearest villager's trades
     const c = addVillager('cleric', 2.5, 0.5, [{ a: 'rotten_flesh', n: 32, sell: 'emerald', k: 1, uses: 0, max: 16, netId: 301 }, { a: 'gold_ingot', n: 3, sell: 'emerald', k: 1, uses: 0, max: 12, netId: 302 }])
@@ -96,7 +232,7 @@ m.hooks.push((name, p) => {
     await m.waitFor(() => m.chats().slice(n0).some(c => c.includes('주민 거래 끝') || c.includes('실패')), 60000)
     const end = m.chats().slice(n0).find(c => c.includes('주민 거래 끝') || c.includes('실패')) || ''
     const count = name => inv.reduce((a, it) => a + (nameOf(it?.network_id) === name ? it.count : 0), 0)
-    check('gold blocks crafted into ingots (2 → 18)', requests.filter(r => r.actions.some(a => a.type_id === 'craft_recipe' && a.recipe_network_id === 77)).length >= 2 && count('gold_block') === 0, `blocks ${count('gold_block')}, ingots ${count('gold_ingot')}`)
+    check('gold blocks crafted into ingots (2 → 18)', requests.filter(r => r.actions.some(a => a.type_id === 'craft_recipe' && recipeOf(a.recipe_network_id)?.recipe_id === 'minecraft:gold_ingot_from_block')).length >= 2 && count('gold_block') === 0, `blocks ${count('gold_block')}, ingots ${count('gold_ingot')}`)
     check('the farmer skipped without even opening it', !opened.includes(farmer) && !requests.some(r => r.actions.some(a => a.recipe_network_id === 401)))
     check('the cleric: 2 flesh trades + 2 gold trades (its last 2 uses) → 4 emeralds', count('emerald') === 4 && count('rotten_flesh') === 0 && count('gold_ingot') === 12, `emeralds ${count('emerald')}, flesh ${count('rotten_flesh')}, ingots ${count('gold_ingot')}`)
     check('… and says how it went', end.includes('에메랄드 4개') && end.includes('성직자 1명'), end)
