@@ -627,7 +627,7 @@ module.exports = function install (bot) {
     if (armorGaps().length >= 2) need.push('armor')
     return need
   }
-  const NEED_KO = { cobblestone: '조약돌', log: '원목', diamond_pickaxe: '다이아몬드(이상) 곡괭이', pickaxe: '곡괭이', axe: '철 이상 도끼', food: '음식', diamond_sword: '다이아몬드(이상) 검', armor: '철 이상 방어구', space: '가방 빈칸' }
+  const NEED_KO = { cobblestone: '조약돌', log: '원목', diamond_pickaxe: '다이아몬드(이상) 곡괭이', pickaxe: '곡괭이', axe: '철 이상 도끼', shovel: '삽', food: '음식', diamond_sword: '다이아몬드(이상) 검', armor: '철 이상 방어구', space: '가방 빈칸' }
   const FOOD_FULL = 16
   const foodTake = () => (bot.foodCount() < FOOD_FULL ? Object.fromEntries(['cooked_beef', 'cooked_porkchop', 'golden_carrot', 'cooked_mutton', 'cooked_chicken', 'bread', 'baked_potato', 'cooked_salmon', 'cooked_cod'].map(f => [f, FOOD_FULL])) : {})
   // what to take out of the road's chests: fill up, not just the minimum
@@ -643,6 +643,7 @@ module.exports = function install (bot) {
     // one per missing piece, whichever iron-or-better one the chest has (live: one key per material took three
     // helmets per bot and the chest's armor ran out at once)
     for (const piece of armorGaps()) take['_' + piece] = 1
+    if (isArea(workData()) && !workData().chop) for (const k of ['shovel', 'axe']) if (!bot.fitTool(k)) take['_' + k] = 1 // (each block with the tool it takes)
     if (isArea(workData())) Object.assign(take, bot.areaTake()) // (!fill, !replace: the block itself)
     return take
   }
@@ -746,6 +747,7 @@ module.exports = function install (bot) {
         R.bagFull = false; roadSay('보관 상자에 넣었어요. 작업하러 돌아가요'); return roadFree(R)
       }
       if (R.bagFull) { R.bagFull = false; if (freeSlots() <= 2) R.chestFull = true }
+      if (isArea(workData())) bot.toolNotFound(R)
       const still = roadNeeds()
       if (still.includes('diamond_pickaxe') && bot.mendForWork(R, this.mendAt, roadJob)) return // (no good pickaxe anywhere, but worn ones to mend)
       if (still.length) return roadMissing(R, still)

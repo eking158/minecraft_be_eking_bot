@@ -1075,6 +1075,8 @@ async function start () {
     get fill () { return fill },
     get freeSlots () { return freeSlots },
     get goodPick () { return goodPick },
+    get fitTool () { return fitTool },
+    get toolNotFound () { return toolNotFound },
     get isGround () { return isGround },
     get isLavaSource () { return isLavaSource },
     get lootSlots () { return lootSlots },
@@ -2456,7 +2458,7 @@ async function start () {
 
   const { bodyCells, fill, foodTake, freeSlots, goodPick, isLavaSource, pauseWork, roadResupply, roadTick, standable, toHotbar, workCmd, workProgress, cobbleCount, debrisInSight, debrisItemNear, digWalkTo, hurtFloor, inRoad, isJunk, isOreItem, lavaBehind, lavaToSeal, noteTrail, placeable, reach, roadBusy, roadCell, roadFree, roadHere, roadNeeds, roadSay, roadStatus, roadTrip, setupRoad, stopRoad, storeGathered, trailRoute, workData, workDim, workHere, workName } = require('./tasks/road')(bot)
   const { aboveMine, floorAt, goHome, inLeg, inTunnels, isGround, kindOf, leaveMine, mayMine, mineApproach, mineChests, mineCommand, mineEntry, mineGot, mineHere, mineHoming, mineNext, mineProgress, mineReturn, mineStatus, nextLeg, noteMinePlaced, noteStored, onOurWay, shapeOf, wayOut } = require('./tasks/mine')(bot)
-  const { AREA, areaHoming, areaLava, areaTake, areaTick, digChests, digCommand, digHere, digIsJunk, digJunk, digNeeds, digProgress, digStatus, lootSlots, mayDig, noteWay } = require('./tasks/area')(bot)
+  const { AREA, areaHoming, areaLava, areaTake, areaTick, digChests, digCommand, digHere, digIsJunk, digJunk, digNeeds, digProgress, digStatus, fitTool, lootSlots, mayDig, noteWay, toolNotFound } = require('./tasks/area')(bot)
 
   const { deadlyDrop, startSuicide, suicidePlan, suicideTick } = require('./tasks/suicide')(bot)
   const { PROFS, craftCommand, crafter, craftStep, dealText, finishTradeRequest, listVillagers, startTradeRun, tradeLook, tradeSchedule, tradeSettings } = require('./tasks/trade')(bot)
