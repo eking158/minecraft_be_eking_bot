@@ -16,9 +16,9 @@ module.exports = function install (bot) {
   bot.state.noFoodToldAt = 0
   bot.state.eatTry = 0
 
-  function pickFood () {
+  function pickFood (from = 0, to = 9) { // (the hotbar; 9, 36: the backpack)
     let best = null
-    for (let slot = 0; slot < 9; slot++) { // hotbar only
+    for (let slot = from; slot < to; slot++) {
       const it = bot.state.inventory[slot]
       const f = it && bot.FOOD.get(it.name)
       if (!f || f.risky) continue
@@ -27,7 +27,7 @@ module.exports = function install (bot) {
     }
     // nothing safe and nearly starving (hard: starving kills): rotten flesh / raw chicken only make us hungry for a while
     if (!best && bot.state.me.hunger != null && bot.state.me.hunger <= 4) {
-      for (let slot = 0; slot < 9; slot++) {
+      for (let slot = from; slot < to; slot++) {
         const it = bot.state.inventory[slot]
         if (it && LAST_RESORT_FOOD.has(it.name)) return { slot, item: it, food: bot.FOOD.get(it.name), rank: 999 }
       }
@@ -145,7 +145,7 @@ module.exports = function install (bot) {
     bot.state.feedAt = Date.now() + 4000
     return !!startEat('auto', null)
   }
-  const foodInBackpack = () => bot.state.inventory.slice(9).some(it => it && bot.FOOD.has(it.name) && !bot.FOOD.get(it.name).risky)
+  const foodInBackpack = () => pickFood(9, 36)
 
   const useItemData = (slot, raw, legacy) => ({
     action_type: 'click_air',
@@ -184,9 +184,8 @@ module.exports = function install (bot) {
     bot.state.waitingForFood = !pick
     if (!pick && foodInBackpack()) {
       // food only in the backpack: bring the best one into the hotbar (asked for) and eat on the next try
-      let best = null
-      bot.state.inventory.forEach((it, i) => { if (i >= 9 && i < 36 && it && bot.FOOD.has(it.name) && !bot.FOOD.get(it.name).risky && (!best || bot.FOOD.get(it.name).points > bot.FOOD.get(best.it.name).points)) best = { slot: i, it } })
-      if (best && !bot.state.weaponMove) {
+      const { slot, item: it } = foodInBackpack(); const best = { slot, it }
+      if (!bot.state.weaponMove) {
         bot.log('info', `음식이 가방에만 있어서 단축바로 옮겨요: ${bot.itemLabel(best.it.name)}`)
         bot.holdWeapon(best)
         if (reply) reply(`${bot.withEul(bot.itemLabel(best.it.name))} 단축바로 옮겼어요. 곧 먹을게요`)

@@ -578,6 +578,7 @@ module.exports = function install (bot) {
   }
   const NEED_KO = { cobblestone: '조약돌', log: '원목', diamond_pickaxe: '다이아몬드(이상) 곡괭이', pickaxe: '곡괭이', axe: '철 이상 도끼', food: '음식', diamond_sword: '다이아몬드(이상) 검', armor: '철 이상 방어구', space: '가방 빈칸' }
   const FOOD_FULL = 16
+  const foodTake = () => (bot.foodCount() < FOOD_FULL ? Object.fromEntries(['cooked_beef', 'cooked_porkchop', 'golden_carrot', 'cooked_mutton', 'cooked_chicken', 'bread', 'baked_potato', 'cooked_salmon', 'cooked_cod'].map(f => [f, FOOD_FULL])) : {})
   // what to take out of the road's chests: fill up, not just the minimum
   function roadTakeList () {
     const take = {}
@@ -585,7 +586,7 @@ module.exports = function install (bot) {
     if (!bot.kindOf(workData())?.keep) take.cobblestone = Math.max(64, Math.min(64 * 12, (free - 6) * 64)) // (12 stacks a trip: the bots share the chests)
     else if (cobbleCount() < 30 && !workData().chop) take.cobblestone = 64
     if (!goodPick()) take[workData().chop ? '_axe' : '_pickaxe'] = 1
-    if (bot.foodCount() < FOOD_FULL) for (const f of ['cooked_beef', 'cooked_porkchop', 'golden_carrot', 'cooked_mutton', 'cooked_chicken', 'bread', 'baked_potato', 'cooked_salmon', 'cooked_cod']) take[f] = 16
+    Object.assign(take, foodTake())
     if (!(bot.bestWeapon()?.tier >= 4) || swordWorn()) take._sword = 1
     if (workData()?.kind && !workData().chop && !bot.state.inventory.some(it => it && /_shovel$/.test(it.name))) take._shovel = 1 // (if there is one: a gravel pit by hand is a second a block)
     // one per missing piece, whichever iron-or-better one the chest has (live: one key per material took three
@@ -1275,5 +1276,5 @@ module.exports = function install (bot) {
 
   if (process.env.BOT_TEST) global.__botRoad = { wayOutOfLava }
 
-  return { bodyCells, fill, freeSlots, goodPick, isLavaSource, pauseWork, roadResupply, roadTick, standable, toHotbar, workCmd, workProgress, cobbleCount, debrisInSight, debrisItemNear, digWalkTo, hurtFloor, inRoad, isJunk, isOreItem, lavaBehind, lavaToSeal, noteTrail, placeable, reach, roadBusy, roadCell, roadFree, roadHere, roadNeeds, roadSay, roadStatus, roadTrip, setupRoad, stopRoad, trailRoute, workData, workDim, workHere, workName }
+  return { bodyCells, fill, foodTake, freeSlots, goodPick, isLavaSource, pauseWork, roadResupply, roadTick, standable, toHotbar, workCmd, workProgress, cobbleCount, debrisInSight, debrisItemNear, digWalkTo, hurtFloor, inRoad, isJunk, isOreItem, lavaBehind, lavaToSeal, noteTrail, placeable, reach, roadBusy, roadCell, roadFree, roadHere, roadNeeds, roadSay, roadStatus, roadTrip, setupRoad, stopRoad, trailRoute, workData, workDim, workHere, workName }
 }

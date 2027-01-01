@@ -696,7 +696,7 @@ function findChestName (text) {
 }
 // each job's supply chests, the same for every bot of the world: kept on the chest itself (jobs: { mine: 1 }, the number
 // is the order they're gone to), so they're shared, renamed and deleted with it
-const JOB_CHESTS = ['road', 'mine', 'mineTo', 'dig', 'digTo', 'fill', 'fillTo', 'chop', 'chopTo', 'farmTo', 'farmSeed', 'tradeFrom', 'tradeTo', 'wither']
+const JOB_CHESTS = ['road', 'mine', 'mineTo', 'dig', 'digTo', 'fill', 'fillTo', 'chop', 'chopTo', 'farm', 'farmTo', 'farmSeed', 'tradeFrom', 'tradeTo', 'wither']
 const jobChests = job => Object.entries(data.chests).filter(([, c]) => c.jobs?.[job]).sort((a, b) => a[1].jobs[job] - b[1].jobs[job]).map(([n]) => n)
 function setJobChests (job, names, by) {
   chestsReady()
@@ -1126,6 +1126,7 @@ async function start () {
     get FOOD () { return FOOD },
     get FOOD_ANIMALS () { return FOOD_ANIMALS },
     get foodCount () { return foodCount },
+    get foodTake () { return foodTake },
     get FOODS () { return FOODS },
     get formatDuration () { return formatDuration },
     get gameClock () { return gameClock },
@@ -2444,7 +2445,7 @@ async function start () {
 
   const { TravelJob, nearestPortal, onDimensionArrived, otherDim, sendStillInput, stepInTick, travelDim, walkOnto } = require('./tasks/portal')(bot)
 
-  const { bodyCells, fill, freeSlots, goodPick, isLavaSource, pauseWork, roadResupply, roadTick, standable, toHotbar, workCmd, workProgress, cobbleCount, debrisInSight, debrisItemNear, digWalkTo, hurtFloor, inRoad, isJunk, isOreItem, lavaBehind, lavaToSeal, noteTrail, placeable, reach, roadBusy, roadCell, roadFree, roadHere, roadNeeds, roadSay, roadStatus, roadTrip, setupRoad, stopRoad, trailRoute, workData, workDim, workHere, workName } = require('./tasks/road')(bot)
+  const { bodyCells, fill, foodTake, freeSlots, goodPick, isLavaSource, pauseWork, roadResupply, roadTick, standable, toHotbar, workCmd, workProgress, cobbleCount, debrisInSight, debrisItemNear, digWalkTo, hurtFloor, inRoad, isJunk, isOreItem, lavaBehind, lavaToSeal, noteTrail, placeable, reach, roadBusy, roadCell, roadFree, roadHere, roadNeeds, roadSay, roadStatus, roadTrip, setupRoad, stopRoad, trailRoute, workData, workDim, workHere, workName } = require('./tasks/road')(bot)
   const { aboveMine, floorAt, goHome, inTunnels, isGround, kindOf, leaveMine, mayMine, mineApproach, mineChests, mineCommand, mineEntry, mineGot, mineHere, mineHoming, mineNext, mineProgress, mineReturn, mineStatus, nextLeg, noteMinePlaced, noteStored, onOurWay, shapeOf } = require('./tasks/mine')(bot)
   const { AREA, areaHoming, areaLava, areaTake, areaTick, digChests, digCommand, digHere, digIsJunk, digJunk, digNeeds, digProgress, digStatus, lootSlots, mayDig, noteWay } = require('./tasks/area')(bot)
 
