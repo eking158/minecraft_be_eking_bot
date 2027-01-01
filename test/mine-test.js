@@ -468,6 +468,20 @@ async function water () {
       check('swept away from the work: the hole shut, dry, then on', !!ok && !inLane().length, `${!!ok} ${why(l0)}`)
       check('… the ceiling stays shut', at.slice(nb).every(c => c[1] <= 13), JSON.stringify(at.slice(nb).filter(c => c[1] > 13)))
     }
+    { // outside the tunnel, past its front (live, 2027-01-01, in a hole dug there before: it shut the front from there, then dug its way in and shut that again, 80 times)
+      const l0 = m.logs.length; const done0 = saved().mine.done; const f = 4 + done0; const np = placed.length
+      const hold = setInterval(() => { m.client.emit('move_player', { runtime_id: 1n, position: { x: f + 4.5, y: 9 + 1.62, z: 0.5 }, mode: 'teleport' }) }, 200)
+      for (let z = -2; z <= 2; z++) for (let y = 9; y <= 13; y++) m.put(f + 1, y, z, 'stone') // (one cell of it open, at the floor)
+      for (let x = f - 1; x <= f + 4; x++) for (const z of [0, 1]) for (let y = 9; y <= (x === f + 1 ? 9 : 12); y++) m.put(x, y, z, 'air')
+      await m.wait(1000)
+      for (const y of [14, 15, 16]) m.put(f - 2, y, 0, 'air') // (where it pours in: out of reach from there)
+      const src = [f - 2, 17, 0]; m.put(...src, 'water'); level.set(src.join(), 0); refused.add(src.join())
+      await m.wait(2500); clearInterval(hold)
+      const ok = await done(done0 + 1, 40000); await m.waitFor(() => !inLane().length, 8000)
+      const times = {}; for (const c of placed.slice(np)) times[`${c.x},${c.y},${c.z}`] = (times[`${c.x},${c.y},${c.z}`] || 0) + 1
+      const most = Math.max(0, ...Object.values(times))
+      check('outside, in front of it: in through its own seals, once', !!ok && !inLane().length && most <= 2, `${!!ok} the same cell ${most} times ${why(l0).slice(0, 1500)}`)
+    }
   } else {
     { // shut before what holds it back is dug
       let ran = 0; const watch = setInterval(() => { ran = Math.max(ran, inLane().length) }, 50)
