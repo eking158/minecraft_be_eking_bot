@@ -329,7 +329,7 @@ module.exports = function install (bot) {
       const max = bot.state.world.registry.itemsByName[it.name]?.maxDurability
       if (!max) continue
       const left = (max - (Number(bot.nbtVal(bot.itemNbt(it.raw).Damage)) || 0)) / max
-      if (left <= limit) return { it, pct: Math.max(0, Math.round(left * 100)) }
+      if (left <= limit && !bot.state.inventory.some(o => o && o.name.split('_').pop() === it.name.split('_').pop() && bot.toolLeft(o) > WORN_SWAP)) return { it, pct: Math.max(0, Math.round(left * 100)) }
     }
     return null
   }
@@ -665,6 +665,7 @@ module.exports = function install (bot) {
       this.R = R; this.names = names; this.i = 0; this.order = 1.5; this.result = null
       this.full = 0 // (how many chests had no room: one that couldn't be opened may still have some)
       this.to = isMine(workData()) ? bot.jobChests('mineTo') : [] // (!mine: what's gathered into these first; what doesn't fit goes into the supply chests)
+      this.been = new Set() // the chests gone to on this trip
       this.mendAt = [] // the chests with worn pickaxes that can be mended (tasks/mend.js)
       this.ph = new Phases({
         next: { tick: () => this.next() },
@@ -688,14 +689,26 @@ module.exports = function install (bot) {
       // lay in a chest before the food's, and the food went from 14 to 4)
       this.putting = this.to.length > 0 && extraSlots().length > 0
       if (!this.putting && !(this.stopping ? extraSlots() : roadNeeds()).length) this.i = bot.foodCount() < FOOD_FULL && !this.store ? this.names.findIndex((n, i) => i >= this.i && this.closeBy(bot.data.chests[n])) : -1
-      if (!this.putting && (this.i < 0 || this.i >= this.names.length)) return this.finish()
-      const name = this.cur = this.putting ? this.to.shift() : this.names[this.i++]
+      const done = !this.putting && (this.i < 0 || this.i >= this.names.length)
+      this.returning = done && !this.store ? this.wornHome() : null // (the worn tools whose own chest we haven't been to)
+      if (done && !this.returning) return this.finish()
+      if (this.returning) this.i = this.names.length // (nothing more to get after it)
+      const name = this.cur = this.returning || (this.putting ? this.to.shift() : this.names[this.i++])
+      if (!this.putting) this.been.add(name) // (also when we don't get there: not for ever)
       const c = this.c = bot.data.chests[name]
       if (!c) { bot.log('warn', `[${workName()}] 상자 보급 실패: '${name}' 상자가 없어요`); return 'pause' }
       const r = bot.travelDim(c.dim || 'overworld', null, { parent: this, near: c })
       if (r === null) return 'travel'
       if (r !== 'ok') { bot.log('warn', `[${workName()}] 상자 보급 실패: ${r}`); return 'pause' }
       return 'walk'
+    }
+
+    worn () { return bot.state.inventory.flatMap((it, i) => (i < 36 && it && /_(pickaxe|sword|axe|shovel)$/.test(it.name) && bot.toolLeft(it) <= WORN_SWAP ? [i] : [])) }
+
+    // the chest a worn tool came out of, not gone to yet on this trip: one of this work's, or another not far from here
+    wornHome () {
+      const homes = bot.toolHomes(this.names); const near = c => (c.dim || 'overworld') === bot.state.world.dimension && bot.dist3d(bot.state.me.pos, c) < 64
+      return this.worn().map(i => homes.get(i)).find(n => n && !this.been.has(n) && (this.names.includes(n) || near(bot.data.chests[n]))) || null
     }
 
     // a walk to the chest that nothing drives any more (cleared by a rest at low health, its "done" never comes): set off again
@@ -733,12 +746,16 @@ module.exports = function install (bot) {
 
     open () {
       const c = this.c; const name = this.cur
-      const take = this.store || this.putting ? {} : roadTakeList()
-      const putSlots = [] // nearly broken pickaxes/swords go into the chest
-      if (!this.putting && !this.stopping) bot.state.inventory.forEach((it, i) => { if (i < 36 && it && /_(pickaxe|sword|axe|shovel)$/.test(it.name) && bot.toolLeft(it) <= WORN_SWAP) putSlots.push(i) })
+      const take = this.store || this.putting || this.returning ? {} : roadTakeList()
+      const putSlots = []; let likeSlots = [] // nearly broken tools go back into the chest they came out of
+      if (!this.putting && !this.store) {
+        const homes = bot.toolHomes(this.names); const worn = this.worn()
+        putSlots.push(...worn.filter(i => homes.get(i) === name || (!homes.has(i) && this.names.length === 1)))
+        likeSlots = worn.filter(i => !homes.has(i))
+      }
       putSlots.push(...extraSlots()) // (the debris or diamonds, and the coal, iron … the diamond mine came by)
-      bot.log('info', `[${workName()}] '${name}' 상자${this.putting ? '에 보관' : '에서 보급'}: ${Object.entries(take).map(([k, v]) => `${k} ${v}`).join(', ')}`)
-      bot.startChestJob({ name, pos: { x: c.x, y: c.y, z: c.z }, c: { ...c, put: [], putSlots, take }, reply: msg => bot.log('info', `[${workName()}] ${msg}`) }, { parent: this })
+      bot.log('info', `[${workName()}] '${name}' 상자${this.returning ? '에 닳은 도구 돌려놓기' : this.putting ? '에 보관' : '에서 보급'}: ${Object.entries(take).map(([k, v]) => `${k} ${v}`).join(', ')}`)
+      bot.startChestJob({ name, pos: { x: c.x, y: c.y, z: c.z }, c: { ...c, put: [], putSlots, likeSlots, take }, reply: msg => bot.log('info', `[${workName()}] ${msg}`) }, { parent: this })
     }
 
     finish () {
@@ -760,7 +777,7 @@ module.exports = function install (bot) {
       roadFree(R)
     }
 
-    status () { return this.cur ? `'${this.cur}' 상자로 ${this.store || this.putting ? '보관' : '보급'}하러 가는 중${this.putting ? '' : ` (${this.i}/${this.names.length})`}` : '보급하러 가는 중' }
+    status () { return this.cur ? `'${this.cur}' 상자로 ${this.returning ? '도구를 돌려놓으러' : this.store || this.putting ? '보관하러' : '보급하러'} 가는 중${this.putting || this.returning ? '' : ` (${this.i}/${this.names.length})`}` : '보급하러 가는 중' }
   }
   // !mine stop, out of the tunnels: what's gathered into the chests. false: nothing (more) to put away, or they won't take it
   function storeGathered (R) {

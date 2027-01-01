@@ -23,6 +23,7 @@ module.exports = function install (bot) {
   const MIN_LEFT = 25 // uses left below which a pickaxe is never hit with: it could break before the next experience
 
   const supplyChests = () => [...new Set([...bot.jobChests('road'), ...bot.jobChests('mine')])]
+  const pickNamed = () => supplyChests().filter(n => /곡괭이|pickaxe/i.test(n))
   const slots = () => bot.state.inventory.slice(0, 36)
   const mends = it => /_pickaxe$/.test(it?.name || '') && bot.armorEnchants(it.raw).some(e => e.id === MENDING)
   const usesLeft = it => bot.toolLeft(it) * (bot.state.world?.registry?.itemsByName?.[it.name]?.maxDurability || 0)
@@ -66,12 +67,12 @@ module.exports = function install (bot) {
         chests: { tick: () => this.nextChest() },
         trip: { enter: () => this.trip() }, // (resume moves on)
         walk: { enter: () => { this.walks = 0; this.walk() }, tick: () => this.walkOn() },
-        take: { enter: () => this.openChest({ takeIf: mendable }) }, // (resume moves on)
+        take: { enter: () => this.openChest({ takeIf: mendable, stray: pickNamed().length > 0 && !pickNamed().includes(this.cur) }) }, // (resume moves on)
         up: { enter: () => { this.clicks = 0 }, tick: () => this.lever(true) },
         mend: { enter: () => { this.wonAt = this.wonAt || Date.now() }, tick: () => this.mend() },
         down: { enter: () => { this.clicks = 0 }, tick: () => this.lever(false) },
         back: { tick: () => this.nextBack() },
-        put: { enter: () => this.openChest({ putSlots: this.spare() }) } // (resume moves on)
+        put: { enter: () => this.openChest({ putSlots: this.forHere() }) } // (resume moves on)
       }, 'chests', { log: msg => bot.log('brain', `곡괭이 수선 단계: ${msg}`) })
     }
 
@@ -156,12 +157,15 @@ module.exports = function install (bot) {
     // the pickaxes that go back into a chest: all but the ones we keep (the best of them)
     spare () { return withSlot(mends).sort((a, b) => /^(netherite|diamond)_/.test(b.it.name) - /^(netherite|diamond)_/.test(a.it.name) || bot.toolLeft(b.it) - bot.toolLeft(a.it)).slice(this.keep).map(p => p.slot) }
 
-    // into the pickaxe chest if a supply chest is called that (also one that had no worn ones), else where they came from
+    // … that go into this.cur: the others wait for the chest they came out of, still to come
+    forHere () { const homes = bot.toolHomes(this.names); return this.spare().filter(i => homes.get(i) === this.cur || !this.backTo.includes(homes.get(i))) }
+
+    // where they came from; out of a chest not called pickaxe though one is (put into the wrong one before): into that one
     nextBack () {
-      if (!this.backTo) this.backTo = [...new Set([...supplyChests().filter(n => /곡괭이|pickaxe/i.test(n)), ...this.from, ...this.names])]
+      if (!this.backTo) this.backTo = [...new Set([...pickNamed(), ...bot.toolHomes(this.names).values(), ...this.from, ...this.names])]
       while (this.spare().length && this.backTo.length) {
         const c = bot.data.chests[this.cur = this.backTo.shift()]
-        if (c) return this.goTo({ x: c.x, y: c.y, z: c.z, dim: c.dim || 'overworld' }, 'put')
+        if (c && this.forHere().length) return this.goTo({ x: c.x, y: c.y, z: c.z, dim: c.dim || 'overworld' }, 'put')
       }
       if (this.spare().length) bot.log('warn', `[곡괭이 수선] 상자에 못 넣은 곡괭이 ${this.spare().length}개는 들고 있어요`)
       this.end()

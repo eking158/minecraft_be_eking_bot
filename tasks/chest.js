@@ -70,6 +70,39 @@ module.exports = function install (bot) {
     return out.sort((a, b) => bot.dist3d(a, me) - bot.dist3d(b, me))[0] || null
   }
   const chestCenter = T => ({ x: T.pos.x + 0.5, y: T.pos.y + 0.5, z: T.pos.z + 0.5 })
+  // ---- where each tool came from (asked for 2027-01-01: a chest for each kind of tool, and the worn pickaxes all went into the
+  // first supply chest, the helmets') ----
+  // data.toolHomes[world][tool, by name and enchantments]: the chests (by place: names change) ours came out of, the oldest first
+  const TOOL_RE = /_(pickaxe|axe|shovel|sword)$/
+  const TOOL_WORDS = { pickaxe: /곡괭이|pickaxe/i, axe: /도끼|(?<!pick)axe/i, shovel: /삽|shovel/i, sword: /칼|검(?!은|정)|sword/i }
+  const placeOf = c => `${c.x},${c.y},${c.z},${c.dim || 'overworld'}`
+  const toolKey = it => `${it.name} ${bot.armorEnchants(it.raw).map(e => `${e.id}:${e.lvl}`).sort().join()}`
+  const homesHere = () => { const all = bot.data.toolHomes = bot.data.toolHomes || {}; const w = bot.shared.worldKey || '?'; return (all[w] = all[w] || {}) }
+  // a tool taken out of (or put into) chest c
+  function noteTool (it, c, took) {
+    if (!it || !TOOL_RE.test(it.name) || (took && c.stray)) return
+    const H = homesHere(); const k = toolKey(it); const q = H[k] = H[k] || []; const at = placeOf(c)
+    const held = bot.state.inventory.slice(0, 36).filter(x => x && x.name === it.name && toolKey(x) === k).length
+    if (took) q.push(at)
+    while (q.length > held) q.splice(took ? 0 : Math.max(0, q.indexOf(at)), 1) // (broken or lost ones too: the oldest)
+    if (!q.length) delete H[k]
+    bot.saveData()
+  }
+  // our tools' chests: Map slot → name. Of several the same the more worn is the older, and those from no chest we know are the
+  // oldest: they go to the one of `names` called after them (보급_다이아몬드_곡괭이, else any with 곡괭이), or have no entry
+  function toolHomes (names) {
+    const H = homesHere(); const out = new Map(); const same = new Map()
+    const plain = s => s.replace(/[\s_]+/g, '')
+    bot.state.inventory.slice(0, 36).forEach((it, i) => { if (it && TOOL_RE.test(it.name)) { const k = toolKey(it); same.set(k, [...(same.get(k) || []), i]) } })
+    for (const [k, slots] of same) {
+      const it = bot.state.inventory[slots[0]]; const word = TOOL_WORDS[TOOL_RE.exec(it.name)[1]]
+      const called = names.find(n => plain(n).includes(plain(bot.itemLabel(it.name)))) || names.find(n => word.test(n))
+      const from = (H[k] || []).map(at => Object.keys(bot.data.chests).find(n => placeOf(bot.data.chests[n]) === at))
+      slots.sort((a, b) => bot.toolLeft(bot.state.inventory[a]) - bot.toolLeft(bot.state.inventory[b]))
+        .forEach((slot, n) => { const name = from[n - (slots.length - from.length)] || called; if (name) out.set(slot, name) })
+    }
+    return out
+  }
   // ---- the chest job: the first task the Brain runs itself (docs/statemachine-plan.md, step 5) ----
   // Steps: walk (to a cell next to it) → opening (use it, up to 3 tries) → loading (the server opened it — the
   // container_open event moves us here — waiting for its slots) → moving (one stack at a time) → finishChest().
@@ -158,10 +191,11 @@ module.exports = function install (bot) {
       return null
     }
     const boxRange = [...Array(box.length).keys()]; const invRange = [...Array(36).keys()]
-    // put in
+    // put in (c.likeSlots: a tool from no chest we know, only where there are more of its kind)
+    const like = (i, it) => T.c.likeSlots?.includes(i) && TOOL_RE.test(it.name) && bot.toolLeft(it) <= 0.10 && box.some(b => b && TOOL_RE.exec(b.name)?.[1] === TOOL_RE.exec(it.name)[1])
     for (let i = 0; i < 36; i++) {
       const it = inv[i]
-      if (!it || T.skip.has(`inv:${i}`) || !(T.c.put.some(k => jobMatches(T.c, it.name, k)) || T.putSlots.get(i) === it.name)) continue // (still what it was when we set off: a milk had moved into a bucket's slot, live 2026-12-28)
+      if (!it || T.skip.has(`inv:${i}`) || !(like(i, it) || T.c.put.some(k => jobMatches(T.c, it.name, k)) || T.putSlots.get(i) === it.name)) continue // (still what it was when we set off: a milk had moved into a bucket's slot, live 2026-12-28)
       const r = room(box, it, boxRange)
       if (!r) { T.full = true; break }
       return { from: 'inv', slot: i, to: r.i, n: Math.min(it.count, r.space), name: it.name }
@@ -227,8 +261,9 @@ module.exports = function install (bot) {
     const srcArr = mv.from === 'inv' ? bot.state.inventory : box; const dstArr = mv.from === 'inv' ? box : bot.state.inventory
     // live: the chest's slot update ("now empty") came before this answer, so the item is taken from what we sent
     const src = srcArr[mv.slot] || mv.item
+    const back = mv.swap ? dstArr[mv.to] : null
     if (mv.swap) {
-      const back = dstArr[mv.to]; dstArr[mv.to] = src; srcArr[mv.slot] = back || null; T.putSlots.delete(mv.to)
+      dstArr[mv.to] = src; srcArr[mv.slot] = back || null; T.putSlots.delete(mv.to)
       if (back) T.put[back.name] = (T.put[back.name] || 0) + back.count
     } else if (dstArr[mv.to]) dstArr[mv.to] = { ...dstArr[mv.to], count: dstArr[mv.to].count + mv.n }
     else if (src) dstArr[mv.to] = { ...src, count: mv.n, raw: { ...src.raw, count: mv.n } }
@@ -244,6 +279,8 @@ module.exports = function install (bot) {
     }
     const tally = mv.from === 'inv' ? T.put : T.took
     tally[mv.name] = (tally[mv.name] || 0) + mv.n
+    if (back) noteTool(back, T.c, false)
+    noteTool(src, T.c, mv.from === 'chest')
   }
   function finishChest (why) {
     const T = bot.state.chestTask
@@ -272,5 +309,5 @@ module.exports = function install (bot) {
     T.reply(text)
   }
 
-  return { ChestJob, chestStandCell, finishChestMove, nearestChest, startChest, startChestJob }
+  return { ChestJob, chestStandCell, finishChestMove, nearestChest, startChest, startChestJob, toolHomes }
 }
