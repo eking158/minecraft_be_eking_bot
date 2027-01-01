@@ -21,15 +21,18 @@ module.exports = function install (bot) {
   // we're stuck, at the end of a partial path, and every few seconds. Returns null when there's no terrain data
   // (then the caller walks straight, like before), or { blocked } when no way was found.
   bot.state.nav = null
+  // is our body (0.3 each side) in a door's cell? Then only straight on, clear of its open panel
+  const inDoor = feet => !!bot.state.pf && [-0.3, 0.3].some(a => [-0.3, 0.3].some(b => bot.state.pf.doorway(Math.floor(feet.x + a), feet.y, Math.floor(feet.z + b))))
   // the furthest waypoint (up to 8 ahead) we can walk straight to: same floor all the way, nothing special (ladder,
   // door, water) in between, and every cell our body (0.3 each side) crosses is open with solid ground under it
   function straightAhead (nav, feet) {
     let best = nav.i
     const F = nav.path[nav.i]?.F
     if (F == null || Math.abs(F - feet.y) > 0.05 || !bot.state.pf) return best
+    if (inDoor(feet) || bot.state.pf.doorway(nav.path[best].x, F, nav.path[best].z)) return best
     for (let k = nav.i + 1; k < Math.min(nav.path.length, nav.i + 9); k++) {
       const w = nav.path[k]; const prev = nav.path[k - 1]
-      if (w.climb || w.door || w.swim || prev.door || Math.abs(w.F - F) > 0.05) break
+      if (w.climb || w.door || w.swim || prev.door || Math.abs(w.F - F) > 0.05 || bot.state.pf.doorway(w.x, w.F, w.z)) break
       if (!lineClear(feet, w, F)) break
       best = k
     }
@@ -123,7 +126,8 @@ module.exports = function install (bot) {
       const d = Math.hypot(wp.x + 0.5 - feet.x, wp.z + 0.5 - feet.z)
       const last = nav.i === nav.path.length - 1
       const dy = Math.abs(wp.F - feet.y)
-      if (d < (last ? 0.3 : 0.5) && dy < (wp.climb ? 0.35 : 0.9)) {
+      const near = last ? 0.3 : inDoor(feet) && !bot.state.pf.doorway(wp.x, wp.F, wp.z) ? 0.2 : 0.5 // (just out of a door: all of us out before we turn)
+      if (d < near && dy < (wp.climb ? 0.35 : 0.9)) {
         nav.i++; if (!wp.climb) me.pos.y = wp.F + bot.EYE_HEIGHT // our height estimate follows the path (on a ladder it climbs at its own pace: each rung's 0.35 ran us ahead of the server)
         wp = nav.path[nav.i]; nav.bestDist = Infinity; nav.progressAt = now; nav.stuckSince = 0
       } else break
@@ -142,8 +146,15 @@ module.exports = function install (bot) {
     const door = wp.door || bot.state.pf.doorIn(wp.x, wp.F, wp.z) // a closed door/hatch on the way: open it first
     // ladder in our column (to know which wall to push against while climbing)
     const ladder = bot.state.pf.cell(wp.x, Math.floor(feet.y + 0.01), wp.z)?.climb ? bot.state.pf.cell(wp.x, Math.floor(feet.y + 0.01), wp.z) : bot.state.pf.cell(wp.x, wp.y, wp.z)
+    // into a doorway: first in line with its middle, then straight on (live 2027-01-01: 0.2 beside it we ran into the open
+    // door's panel, the server put us back each time and the door shut again)
+    const point = { x: wp.x + 0.5, y: wp.F + bot.EYE_HEIGHT, z: wp.z + 0.5 }
+    if (bot.state.pf.doorway(wp.x, wp.F, wp.z)) {
+      const dx = Math.abs(point.x - feet.x); const dz = Math.abs(point.z - feet.z)
+      if (Math.min(dx, dz) > 0.1) { if (dx > dz) point.x = feet.x; else point.z = feet.z }
+    }
     return {
-      point: { x: wp.x + 0.5, y: wp.F + bot.EYE_HEIGHT, z: wp.z + 0.5 },
+      point,
       jump: wp.F - feet.y > 0.55 && d < 1.8,
       stuck: !door && !!nav.stuckSince,
       door,
@@ -393,7 +404,7 @@ module.exports = function install (bot) {
     if (!t || t.key !== key) t = bot.state.doorTry = { key, door: d, tries: 0, lastAt: 0 }
     if (now - t.lastAt < 800) return true // wait for the server to open it
     if (t.tries >= 4) { // won't open (locked / needs redstone): treat it as a wall and find another way
-      bot.state.pf.locked.add(key); bot.state.doorTry = null; bot.state.nav = null
+      bot.state.pf.lockDoor(key); bot.state.doorTry = null; bot.state.nav = null
       bot.log('move', `문이 안 열려요 (${key}) → 다른 길을 찾아요`)
       return true
     }
@@ -447,6 +458,7 @@ module.exports = function install (bot) {
       const d = o.door
       const dist = bot.dist2d(bot.state.me.pos, { x: d.x + 0.5, z: d.z + 0.5 })
       const open = !!bot.state.world.registry.blockStates[bot.state.world.stateIdAt(d.x, d.y, d.z)]?.states?.open_bit?.value
+      if (open && bot.state.doorTry?.key === o.key) bot.state.doorTry = null // it did open: the next time counts afresh
       if (!open) {
         if (o.tries) { bot.log('move', `문 닫힘 (${o.key})`); bot.state.closedDoors.push({ key: o.key, door: d, at: now }); return false }
         return now - o.at < 3000 // the server hasn't shown it open yet: wait a little

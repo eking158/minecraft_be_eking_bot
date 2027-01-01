@@ -154,7 +154,7 @@ const onPath = (r, pred) => r.path.some(pred)
   const rc = pc.find(feet(0, 0), { x: 10.5, y: 64, z: 0.5 })
   check('closed wooden door: passable (opened on the way)', rc.complete && onPath(rc, n => n.x === 5 && n.z === 0) && pc.doorIn(5, 64, 0)?.y === 64)
   check('open door: upper half judged by the lower half', new Pathfinder(door('wooden_door', 1)).doorIn(5, 64, 0) === null)
-  const pl = new Pathfinder(door('wooden_door', 0)); pl.locked.add('5,64,0')
+  const pl = new Pathfinder(door('wooden_door', 0)); pl.lockDoor('5,64,0')
   check('locked door: no way through', !pl.find(feet(0, 0), { x: 10.5, y: 64, z: 0.5 }, { maxNodes: 4000 }).complete)
   check('iron door: wall', !new Pathfinder(door('iron_door', 0)).find(feet(0, 0), { x: 10.5, y: 64, z: 0.5 }, { maxNodes: 4000 }).complete)
 }
