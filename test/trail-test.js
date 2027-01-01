@@ -27,8 +27,14 @@ const { check, done } = tester(m.print)
   const r = await walk({ x: -9, y: 14, z: 0 })
   check('the trail ends 4 short of the work: along it, then on', r.got === 'ok' && r.trail, JSON.stringify(r))
 
+  { // a corner of the trail in terrain that isn't here yet
+    global.__botData.roadTrails = { [`${key}:nether`]: ['20,14,0', ...Array.from({ length: 200 }, (_, i) => `${21 + i},14,0`), ...Array.from({ length: 20 }, (_, i) => `${221 + i},14,1`)] }; S.trail = null
+    const far = { x: 240, y: 14, z: 1 }; S.me.pos = { x: 20.5, y: 15.62, z: 0.5 }
+    const w = global.__botKit.trailRoute(far, null, 16, true)
+    check('a corner we cannot see yet: the trail goes on round it', !global.__botKit.trailRoute(far) && w?.length === 221, w?.length); S.trail = null
+  }
   const saved = () => JSON.parse(require('fs').readFileSync(require('path').join(m.tmp, 'data.json'), 'utf8')).roadTrails?.[`${key}:nether`] || []
-  const stepOn = k => { S.trailSaveAt = Date.now(); S.trail.set.add(k); S.trail.dirty = true } // (a new cell, right after a save)
+  const stepOn = k => { global.__botKit.trailRoute({ x: 0, y: 14, z: 0 }); S.trailSaveAt = Date.now(); S.trail.set.add(k); S.trail.dirty = true } // (a new cell, right after a save)
   stepOn('1,14,1'); S.trailSaveAt = Date.now() - 31000
   check('a new trail cell: saved though no newer ones come', !!await m.waitFor(() => saved().includes('1,14,1'), 2000))
   stepOn('2,14,1'); m.client.emit('close')
