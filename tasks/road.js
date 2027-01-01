@@ -143,11 +143,12 @@ module.exports = function install (bot) {
     const src = lavaFrom(lava, skip); if (src) return { fill: { ...src, src: true } }
     return { fill: lava.find(n => placeable(n) && !skip(`${n.x},${n.y},${n.z}`)) || null }
   }
-  function lavaToSeal (D, s) {
+  // (not: cells to leave open)
+  function lavaToSeal (D, s, not = null) {
     const R = bot.state.road
     const now = Date.now()
     const us = bodyCells().map(c => `${c.x},${c.y},${c.z}`) // (nothing can be put where we stand)
-    const skip = k => R?.sealSkip?.get(k) > now || us.includes(k)
+    const skip = k => R?.sealSkip?.get(k) > now || us.includes(k) || !!not?.has(k)
     const { lo, hi, high } = D.kind ? bot.shapeOf(D) : { lo: -3, hi: 3, high: 4 }; const under = D.kind ? 0 : 1 // (the mine: 5×5; and the holes where it took debris out of the walls)
     const holes = D.kind ? (R?.holes || []).filter(c => reach(c) <= 6) : []
     const behind = D.kind && !D.slope ? Math.min(-1, Math.max(-3, (D.back || 0) - s)) : -1 // (the mine tidies up three slices back: mineNext)
@@ -440,13 +441,14 @@ module.exports = function install (bot) {
     // whoever asked (the road's work, or going back for our things after a death): stop when that's over
     const owner = () => bot.state.road || bot.state.recover
     const laid = c => { notePlaced(c); if (workHere() && isArea(workData())) bot.noteWay(c, true) } // (a step, not what shuts out lava)
-    const digIt = (c, cb) => { if (workHere() && isArea(workData())) bot.noteWay(c); bot.digBlock(c, cb) }
+    const digIt = (c, cb) => { if (workHere() && isArea(workData())) bot.noteWay(c); bot.digBlock(c, r => { opened.add(`${c.x},${c.y},${c.z}`); cb(r) }) }
     const R = owner()
     if (workHere() && workData().active && workData().kind) { const f = bot.feetCell(); maxSteps = 200 + 4 * (Math.abs(to.x - f.x) + Math.abs(to.y - f.y) + Math.abs(to.z - f.z)) } // (the mine may be far off; blocked, it doesn't go round for ever)
     let steps = 0; let tried = noWalk; let trailTried = noWalk
     const visited = new Set() // cells we stood in (detours don't go back and forth)
     let trailGaps = 0
     let swims = 0
+    const opened = new Set() // what this walk dug: our way in from outside the tunnel stays open till we're in (live, 2027-01-01: the water in there ran out by it, so it was shut and dug again 80 times)
     let again = 0 // steps back onto cells we'd been on (mining: hemmed in by things we don't break)
     let lastDir = null // the way the last step went (stairs keep going straight)
     const floorFails = new Map() // floor blocks the server refused, by cell
@@ -461,7 +463,8 @@ module.exports = function install (bot) {
       }
       const M = workData() // swept away from the work by water: shut out from wherever we are, then a moment for it to run dry (live, 2027-01-01: it laid steps in the water and dug its own seals out again, until it gave up)
       if (workHere() && M.active && isMine(M) && bot.kindOf(M).water && !M.approach && bot.dist3d(bot.feetCell(), roadStand(M, M.done)) <= 12) {
-        const w = lavaToSeal(M, M.done)
+        if (bot.inLeg(M, bot.feetCell())) opened.clear()
+        const w = lavaToSeal(M, M.done, opened)
         if (w && (bot.placeableSlot() || toHotbar(fill()))) { swims = 0; return sealCell(R, M, w, () => setTimeout(step, 100)) }
         // none in reach: swim straight to the work, till one is or the water has run off (live, 2027-01-01: by the trail or a step at a time the
         // current kept it for a minute, until a skeleton shot it; standing still it was swept off again)
@@ -470,7 +473,7 @@ module.exports = function install (bot) {
           const swim = bot.gotoTarget
           const look = setInterval(() => {
             if (bot.gotoTarget !== swim || !swim) return clearInterval(look)
-            if (lavaToSeal(M, M.done)) { clearInterval(look); bot.gotoTarget = null; bot.state.nav = null; step() }
+            if (lavaToSeal(M, M.done, opened)) { clearInterval(look); bot.gotoTarget = null; bot.state.nav = null; step() }
           }, 250)
           return
         }
