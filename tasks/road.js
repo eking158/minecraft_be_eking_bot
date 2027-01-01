@@ -419,8 +419,9 @@ module.exports = function install (bot) {
   }
   const standable = c => { const a = bot.blockInfo(c.x, c.y, c.z); const b = bot.blockInfo(c.x, c.y + 1, c.z); const fl = bot.blockInfo(c.x, c.y - 1, c.z); return !!a && !!b && !a.solid && !b.solid && !isLiquidName(a.name) && !isLiquidName(b.name) && !!fl?.solid && !hurtFloor({ x: c.x, y: c.y - 1, z: c.z }) && !/shulker_box$|chest$|barrel$/.test(fl.name) }
   // cells from the trail cell nearest us to the one nearest `to` (both within 3 blocks), or null. may(cell): only over these
-  // (far: how near to `to` the trail has to come)
-  function trailRoute (to, may = null, far = 4) {
+  // (far: how near to `to` the trail has to come. unseen: corners too in terrain we don't have yet — live, 2027-01-02: one such corner
+  // 200 blocks off was all that joined a nether road to the rest)
+  function trailRoute (to, may = null, far = 4, unseen = false) {
     const T = trailMap(); if (T.set.size < 2) return null
     const f = bot.toFeet(bot.state.me.pos); const me = { x: Math.floor(f.x), y: Math.floor(f.y + 0.05), z: Math.floor(f.z) }
     const parse = k => { const [x, y, z] = k.split(',').map(Number); return { x, y, z } }
@@ -432,6 +433,7 @@ module.exports = function install (bot) {
       const b = Math.abs(c.x - to.x) + Math.abs(c.z - to.z) + Math.abs(c.y - to.y); if (b < dg) { dg = b; goal = k }
     }
     if (!start || !goal || start === goal) return null
+    const passable = c => standable(c) || (unseen && !bot.blockInfo(c.x, c.y, c.z))
     const prev = new Map([[start, null]]); const q = [start]
     while (q.length) {
       const k = q.shift(); if (k === goal) break
@@ -444,7 +446,7 @@ module.exports = function install (bot) {
       }
       for (const [dx, dz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) { // (walked across a corner: on the level, both sides of it open)
         const n = `${c.x + dx},${c.y},${c.z + dz}`
-        if (!prev.has(n) && cells.has(n) && standable({ ...c, x: c.x + dx }) && standable({ ...c, z: c.z + dz })) { prev.set(n, k); q.push(n) }
+        if (!prev.has(n) && cells.has(n) && passable({ ...c, x: c.x + dx }) && passable({ ...c, z: c.z + dz })) { prev.set(n, k); q.push(n) }
       }
     }
     if (!prev.has(goal)) return null
@@ -517,7 +519,7 @@ module.exports = function install (bot) {
       }
       if (!tried && !trailTried && (bot.state.world.dimension === 'nether' || bot.state.world.dimension === workDim())) { // our own trail first (stairs and tunnels we've dug)
         trailTried = true
-        const route = trailRoute(to) || (workData()?.kind ? trailRoute(to, null, 16) : null) // (the mine: its last cells missing, we dig or walk on from there)
+        const route = trailRoute(to) || (workData()?.kind ? trailRoute(to, null, 16, true) : null) // (the mine: its last cells missing, we dig or walk on from there)
         if (route && route.length > 3 && !(direct && route.length > 20 + 2 * (Math.abs(to.x - cx) + Math.abs(to.z - cz)))) {
           // (the mine: where a cell of it is blocked now, dig on to the next one we can stand in and follow the rest. Live: it
           // left the trail for good at a gravel slope and dug straight to the outside of the wall the portal stands behind)
