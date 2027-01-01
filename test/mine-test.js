@@ -33,7 +33,7 @@ const [LAVA, HOLE, GLOW] = FLOOD || SIGHT ? [[0, 0, 0], [0, 0, 0], [0, 0, 0]] : 
 const SHROOM = [6, 63, 0] // growing where the lane's floor should be, on the ground below it
 const nameAt = (x, y, z) => m.botState().world.blockAt(x, y, z)?.name?.replace('minecraft:', '')
 const broken = []; const at = [] // every block the bot broke
-const lying = new Map(); let entity = 500n
+const lying = new Map(); let entity = 500n; let burnt = 0
 const ORE = DIAMOND || WET ? 'diamond' : 'ancient_debris'
 function give (n) {
   const i = inv.findIndex(x => nameOf(x) === n && x.count < 64)
@@ -47,6 +47,7 @@ function drop (x, y, z) {
 setInterval(() => { // it falls once there's nothing under it; walked over: picked up
   const p = m.botState()?.me.pos; if (!p) return
   for (const [id, it] of lying) {
+    if (/lava/.test(nameAt(Math.floor(it.x), it.y - 1, Math.floor(it.z)) || '')) { lying.delete(id); burnt++; m.client.emit('remove_entity', { entity_id_self: id }); continue }
     if (nameAt(Math.floor(it.x), it.y - 1, Math.floor(it.z)) === 'air') {
       it.y--; m.client.emit('move_entity', { runtime_entity_id: id, flags: { value: 0 }, position: { x: it.x, y: it.y, z: it.z }, rotation: { yaw: 0, pitch: 0, head_yaw: 0 } })
     }
@@ -132,7 +133,7 @@ const saved = () => JSON.parse(require('fs').readFileSync(require('path').join(m
       if (x >= 4 && x <= 8 && z <= -4 && z >= -9 && y >= 64 && y <= 68) continue // (most of the way across is a cave: quicker)
       if (SIGHT && ((z === 3 && (x === 5 || x === 10) && (y === 68 || y === 69)) || (Math.abs(z) <= 2 && y >= 64 && y <= 68 && x >= 1 && x <= 12 && ![4, 5, 9, 10].includes(x)))) continue // (the holes; most of the lane is open: quicker)
       if (is(HOLE, y) || (is([HOLE[0], HOLE[1] - 1, HOLE[2]], y))) continue
-      col.push({ y, name: DEBRIS.some(d => is(d, y)) ? 'ancient_debris' : is(LAVA, y) ? 'lava' : !FLOOD && !SIGHT && is(SHROOM, y) ? 'red_mushroom' : is(GLOW, y) || (SIGHT && (x === 9 || x === 10) && z === 3 && (y === 66 || y === 67)) ? 'glowstone' : z === 12 ? 'nether_brick' : z === 11 || (x === -7 && z === 4 && (y === 62 || y === 66)) ? 'blackstone' : 'netherrack' })
+      col.push({ y, name: DEBRIS.some(d => is(d, y)) ? 'ancient_debris' : is(LAVA, y) || (SIGHT && x === 5 && z === 4 && (y === 65 || y === 66)) ? 'lava' : !FLOOD && !SIGHT && is(SHROOM, y) ? 'red_mushroom' : is(GLOW, y) || (SIGHT && (x === 9 || x === 10) && z === 3 && (y === 66 || y === 67)) ? 'glowstone' : z === 12 ? 'nether_brick' : z === 11 || (x === -7 && z === 4 && (y === 62 || y === 66)) ? 'blackstone' : 'netherrack' })
     }
     if (x === CHEST.x && z === CHEST.z) col.push({ y: CHEST.y, name: 'chest' })
     if (FLOOD && x === FOOD_CHEST.x && z === FOOD_CHEST.z) col.push({ y: FOOD_CHEST.y, name: 'chest' })
@@ -209,6 +210,7 @@ async function sight () {
   const walks = () => m.logs.filter(l => l.includes('손에 안 닿아서')).length
   await m.waitFor(() => walks() > 12 || saved().mine?.done >= 7, 60000)
   check('ore hidden from where it is in reach: dug free and taken', nameAt(...VEINS[0]) !== 'ancient_debris' && saved().mine.done >= 7 && walks() <= 3, `${walks()} walks · ${saved().mine.done}`)
+  check('… it lay two blocks inside the wall, lava under it (live: 12 diamonds burnt): the lava shut, then dug out to it and picked up', count(inv, 'ancient_debris') === 1 && !burnt, `${count(inv, 'ancient_debris')} · burnt ${burnt} · lying ${JSON.stringify([...lying.values()])}`)
   const w0 = walks(); await m.waitFor(() => walks() - w0 > 12 || saved().mine.done >= 12, 60000)
   check('… glowstone in between: no walking there and back, on with the lane', saved().mine.done >= 12 && walks() - w0 <= 6, `${walks() - w0} walks · ${saved().mine.done}`)
   check('… the glowstone still there', [[9, 66, 3], [9, 67, 3], [10, 66, 3], [10, 67, 3]].every(c => nameAt(...c) === 'glowstone'))
