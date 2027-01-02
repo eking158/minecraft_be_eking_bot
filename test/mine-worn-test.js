@@ -5,7 +5,7 @@ const { loadBot, tester } = require('./mock')
 const m = loadBot({ port: 18331 })
 const { check, done } = tester(m.print)
 const EMPTY = { network_id: 0 }
-const IDS = { diamond_pickaxe: 601, cobblestone: 602, bread: 603, diamond_sword: 604, iron_helmet: 605, iron_chestplate: 606, iron_leggings: 607, iron_boots: 608 }
+const IDS = { diamond_pickaxe: 601, cobblestone: 602, bread: 603, diamond_sword: 604, iron_helmet: 605, iron_chestplate: 606, iron_leggings: 607, iron_boots: 608, shield: 609 }
 const MAX = 1561; const FULL = 0; const LOW = 1440; const WORN = 1533 // damage: whole, 8% left, 2% left
 let stackId = 900
 const item = (name, count = 1, damage = 0) => ({
@@ -77,7 +77,7 @@ async function atWork (damage, trail) {
   await m.spawn(); await m.chatAll()
   m.client.emit('item_registry', { itemstates: Object.entries(IDS).map(([name, id]) => ({ runtime_id: id, name: `minecraft:${name}`, component_based: false, version: 0, nbt: { type: 'compound', name: '', value: {} } })) })
   m.client.opts.world.pickSession([{ customProperties: { hostName: 'Host', worldName: 'World' } }])
-  m.say('Eking The God', '!armor off'); await m.wait(200)
+  m.say('Eking The God', '!armor off'); m.say('Eking The God', '!combat shield off'); await m.wait(200)
   await m.sendTerrain(-1, -2, 2, 1, (x, z) => {
     const col = []
     for (let y = 0; y <= 15; y++) if (!open(x, y, z)) col.push({ y, name: y === 15 ? 'grass_block' : 'stone' })
@@ -110,9 +110,15 @@ async function atWork (damage, trail) {
     check('held up on the way to the stairs: still out by the stairs, no way of its own to the top', no >= 1 && m.botState().me.pos.y > 17 && !up.length, `${no} refused, ${broken.length} dug, above the tunnels: ${up.slice(0, 6).join(' / ')}\n${tail(n)}`)
   }
   { // told to go on in front of the chest with 2% left (live: stopped again at once)
-    await ask('!mine stop', ['멈']); await to(0, 16, 0); pick(WORN); box = Array(27).fill(EMPTY); box[0] = item('diamond_pickaxe'); await m.wait(200)
+    await ask('!mine stop', ['멈']); await to(0, 16, 0); pick(WORN); box = Array(27).fill(EMPTY); box[0] = item('diamond_pickaxe'); box[1] = item('shield'); await m.wait(200)
     const n = m.logs.length; await ask('!mine', ['이어서'])
     check('!mine at the chest with 2% left: takes the new one and goes on', !!await m.waitFor(() => damages(inv) === '0' && damages(box) === String(WORN), 15000) && !said(n, '멈췄어요'), `bag ${damages(inv)}, chest ${damages(box)}\n${tail(n)}`)
+  }
+  check('… and the shield that is there with it', !!await m.waitFor(() => inv.some(it => it.network_id === IDS.shield), 8000))
+  { // a shield worn down to 2%: it goes on without (only a pickaxe is needed to dig)
+    await ask('!mine stop', ['멈']); await to(0, 16, 0); pick(FULL); inv = inv.map(it => (it.network_id === IDS.shield ? item('shield', 1, 330) : it)); send(); await m.wait(200)
+    const n = m.logs.length; await ask('!mine', ['이어서']); await m.wait(3000)
+    check('a worn-out shield does not stop the mine', global.__botData.mine.active && !said(n, '멈췄어요'), tail(n))
   }
   { // handed a new one, the old one still in the bag
     await ask('!mine stop', ['멈']); await to(0, 16, 0); pick(WORN); inv[5] = item('diamond_pickaxe'); send(); await m.wait(200)
