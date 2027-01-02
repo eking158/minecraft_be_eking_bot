@@ -21,7 +21,8 @@ module.exports = function install (bot) {
   }
   // (a job with c.exact names whole ids: a trade's 'coal' isn't charcoal, 'diamond' isn't a diamond sword; so does a key
   // with = before it: 'stone' to build with isn't cobblestone)
-  const jobMatches = (c, name, key) => c.exact ? name === key : key[0] === '=' ? name === key.slice(1) : itemMatches(name, key)
+  const STONE = /^(cobblestone|cobbled_deepslate|stone|deepslate|granite|diorite|andesite|tuff)$/ // (a job's '_stone': any of them)
+  const jobMatches = (c, name, key) => c.exact ? name === key : key === '_stone' ? STONE.test(name) : key[0] === '=' ? name === key.slice(1) : itemMatches(name, key)
   bot.state.chestTask = null
   bot.client.on('container_open', p => {
     if (p.window_type === 'inventory') { bot.state.invScreen = p.window_id; bot.log('inv', `인벤토리 화면 열림 (창 ${p.window_id})`); return }
@@ -181,7 +182,7 @@ module.exports = function install (bot) {
   const stackMax = name => bot.state.world?.registry?.itemsByName?.[name]?.stackSize ?? 64
   const sameItem = (a, b) => a && b && a.name === b.name && (a.raw?.metadata ?? 0) === (b.raw?.metadata ?? 0) && !a.raw?.extra?.has_nbt && !b.raw?.extra?.has_nbt
   // the next stack to move: { from: 'inv' | 'chest', slot, to, n, name } or null (all done / nothing fits)
-  const goodEnough = (key, name) => (/_(sword|pickaxe)$/.test(key) ? /^(diamond|netherite)_/ : /^(iron|diamond|netherite)_/).test(name)
+  const goodEnough = (key, name) => key === '_stone' || (/_(sword|pickaxe)$/.test(key) ? /^(diamond|netherite)_/ : /^(iron|diamond|netherite)_/).test(name)
   function nextChestMove (T) {
     const box = bot.state.windows[String(T.windowId)] || []
     const inv = bot.state.inventory

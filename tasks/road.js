@@ -657,11 +657,38 @@ module.exports = function install (bot) {
     const have = [...(bot.state.windows.armor || []), ...bot.state.inventory].filter(it => it && GOOD_ARMOR.test(it.name))
     return ['helmet', 'chestplate', 'leggings', 'boots'].filter(p => !have.some(it => it.name.endsWith('_' + p)))
   }
+  // stone in and out of the supply chests: what the diamond mine has too much of goes into the one for cobblestone, if there's room
+  // (asked for 2027-01-02); the debris mine looks for some before it sets off, once: without, the netherrack it digs does
+  const STONE = /^(cobblestone|cobbled_deepslate|stone|deepslate|granite|diorite|andesite|tuff)$/
+  const stoneChest = () => workChests().find(n => /조약돌|cobble/i.test(n) || bot.data.chests[n]?.put?.includes('cobblestone'))
+  const spareStone = R => (isMine(workData()) && stoneChest() && !(Date.now() - (R?.stoneFullAt || 0) < 30 * 60000) ? junkSlots().filter(s => STONE.test(bot.state.inventory[s.slot].name)) : [])
+  const fewStones = () => !!bot.kindOf(workData())?.stock && invCount(n => STONE.test(n)) < ROAD_MIN_COBBLE
+  const lacksStone = R => !!R && !R.stoneLooked && fewStones() && workChests().some(n => (bot.data.chests[n]?.dim || 'overworld') === bot.state.world.dimension)
+  // nothing to shut a hole with: a block out of the wall beside us
+  function stoneFromWall (R) {
+    const K = bot.kindOf(workData()); const f = bot.feetCell(); const wet = c => bot.FACE_DIRS.some(([dx, dy, dz]) => isLiquidName(nameAt({ x: c.x + dx, y: c.y + dy, z: c.z + dz })))
+    if (!isMine(workData()) || !goodPick() || (R.wallDigs = (R.wallDigs || 0) + 1) > 6) return false
+    const open = q => AIRISH.test(nameAt(q) || '?'); const has = q => { const n = nameAt(q) || ''; return (K.fill.test(n) || K.fillLast.test(n)) && bot.mayMine(q) && !wet(q) }
+    let c = null // the nearest wall at our feet's height, straight over a floor (a lane is 5 wide), with ground under it: what it drops is walked to
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      for (let d = 1; d <= 3; d++) {
+        const q = { x: f.x + dx * d, y: f.y, z: f.z + dz * d }; if (!bot.blockInfo(q.x, q.y - 1, q.z)?.solid) break
+        if (open(q)) continue
+        if (has(q) && (!c || d < c.d)) c = { ...q, d }
+        break
+      }
+    }
+    if (!c) return false
+    roadBusy(R, 'dig'); bot.log('info', `[${workName()}] 막을 블록이 없어서 옆 벽을 파서 써요 (${c.x}, ${c.y}, ${c.z})`)
+    const free = () => setTimeout(() => roadFree(R), 800) // (a moment to pick it up)
+    bot.digBlock(c, () => { if (c.d < 2) return free(); bot.startGoto({ x: c.x + 0.5, y: c.y, z: c.z + 0.5 }, { silent: true, task: true, timeoutSec: 8, onDone: free }) })
+    return true
+  }
   function roadNeeds () {
     if (isArea(workData())) return bot.digNeeds()
     const need = []
     const R = bot.state.road
-    if (bot.kindOf(workData())?.keep ? R?.wantFill && cobbleCount() < 8 : cobbleCount() < ROAD_MIN_COBBLE) need.push('cobblestone')
+    if (bot.kindOf(workData())?.keep ? (R?.wantFill && cobbleCount() < 8) || lacksStone(R) : cobbleCount() < ROAD_MIN_COBBLE) need.push('cobblestone')
     else if (R) R.wantFill = false
     if (R?.bagFull && freeSlots() <= 2) need.push('space')
     if (!goodPick()) need.push('diamond_pickaxe')
@@ -678,6 +705,7 @@ module.exports = function install (bot) {
     const take = {}
     const free = freeSlots() + Math.floor(cobbleCount() / 64)
     if (!bot.kindOf(workData())?.keep) take.cobblestone = Math.max(64, Math.min(64 * 12, (free - 6) * 64)) // (12 stacks a trip: the bots share the chests)
+    else if (fewStones()) take._stone = bot.kindOf(workData()).stock
     else if (cobbleCount() < 30 && !workData().chop) take.cobblestone = 64
     if (!goodPick()) take[workData().chop ? '_axe' : '_pickaxe'] = 1
     Object.assign(take, foodTake())
@@ -728,13 +756,15 @@ module.exports = function install (bot) {
     next () {
       // (got what we came for, but short of food: into the other chests close by for that. Live: four trips for a pickaxe, which
       // lay in a chest before the food's, and the food went from 14 to 4)
-      this.putting = this.to.length > 0 && extraSlots().length > 0
-      if (!this.putting && !(this.stopping ? extraSlots() : roadNeeds()).length) this.i = bot.foodCount() < FOOD_FULL && !this.store ? this.names.findIndex((n, i) => i >= this.i && this.closeBy(bot.data.chests[n])) : -1
-      const done = !this.putting && (this.i < 0 || this.i >= this.names.length)
+      // (the spare stone first: it makes room for what we came for)
+      this.stones = !this.store && !this.been.has(stoneChest()) && spareStone(this.R).length > 0
+      this.putting = !this.stones && this.to.length > 0 && extraSlots().length > 0
+      if (!this.stones && !this.putting && !(this.stopping ? extraSlots() : roadNeeds()).length) this.i = bot.foodCount() < FOOD_FULL && !this.store ? this.names.findIndex((n, i) => i >= this.i && this.closeBy(bot.data.chests[n])) : -1
+      const done = !this.stones && !this.putting && (this.i < 0 || this.i >= this.names.length)
       this.returning = done && !this.store ? this.wornHome() : null // (the worn tools whose own chest we haven't been to)
       if (done && !this.returning) return this.finish()
       if (this.returning) this.i = this.names.length // (nothing more to get after it)
-      const name = this.cur = this.returning || (this.putting ? this.to.shift() : this.names[this.i++])
+      const name = this.cur = this.stones ? stoneChest() : this.returning || (this.putting ? this.to.shift() : this.names[this.i++])
       if (!this.putting) this.been.add(name) // (also when we don't get there: not for ever)
       const c = this.c = bot.data.chests[name]
       if (!c) { bot.log('warn', `[${workName()}] 상자 보급 실패: '${name}' 상자가 없어요`); return 'pause' }
@@ -770,7 +800,7 @@ module.exports = function install (bot) {
         bot.log('warn', `[${workName()}] 상자 보급 실패: ${child.why || child.result}`); return this.ph.go('pause')
       }
       if (child.job instanceof bot.ChestJob && this.ph.name === 'chest') {
-        bot.noteStored(child.job.T.put); if (child.job.T.full) this.full++
+        bot.noteStored(child.job.T.put); if (child.job.T.full) { if (this.stones) this.R.stoneFullAt = Date.now(); else this.full++ }
         bot.noteStock(this.cur, child.job.T)
         if (child.job.T.left?.some(bot.mendable) && !this.mendAt.includes(this.cur)) this.mendAt.push(this.cur)
         this.ph.go('pause') // (its report is in the log)
@@ -788,15 +818,15 @@ module.exports = function install (bot) {
 
     open () {
       const c = this.c; const name = this.cur
-      const take = this.store || this.putting || this.returning ? {} : roadTakeList()
+      const take = this.store || this.putting || this.returning || this.stones ? {} : roadTakeList()
       const putSlots = []; let likeSlots = [] // nearly broken tools go back into the chest they came out of
-      if (!this.putting && !this.store) {
+      if (!this.putting && !this.store && !this.stones) {
         const homes = bot.toolHomes(this.names); const worn = this.worn()
         putSlots.push(...worn.filter(i => homes.get(i) === name || (!homes.has(i) && this.names.length === 1)))
         likeSlots = worn.filter(i => !homes.has(i))
       }
-      putSlots.push(...extraSlots()) // (the debris or diamonds, and the coal, iron … the diamond mine came by)
-      bot.log('info', `[${workName()}] '${name}' 상자${this.returning ? '에 닳은 도구 돌려놓기' : this.putting ? '에 보관' : '에서 보급'}: ${Object.entries(take).map(([k, v]) => `${k} ${v}`).join(', ')}`)
+      putSlots.push(...(this.stones ? spareStone(this.R).map(s => s.slot) : extraSlots())) // (the debris or diamonds, and the coal, iron … the diamond mine came by)
+      bot.log('info', `[${workName()}] '${name}' 상자${this.stones ? '에 남는 돌 넣기' : this.returning ? '에 닳은 도구 돌려놓기' : this.putting ? '에 보관' : '에서 보급'}: ${Object.entries(take).map(([k, v]) => `${k} ${v}`).join(', ')}`)
       bot.startChestJob({ name, pos: { x: c.x, y: c.y, z: c.z }, c: { ...c, put: [], putSlots, likeSlots, take }, reply: msg => bot.log('info', `[${workName()}] ${msg}`) }, { parent: this })
     }
 
@@ -812,6 +842,7 @@ module.exports = function install (bot) {
       }
       if (R.bagFull) { R.bagFull = false; if (freeSlots() <= 2) R.chestFull = true }
       if (isArea(workData())) bot.toolNotFound(R)
+      R.stoneLooked = true
       const still = roadNeeds()
       if (still.includes('diamond_pickaxe') && bot.mendForWork(R, this.mendAt, roadJob)) return // (no good pickaxe anywhere, but worn ones to mend)
       if (bot.stockForWork(R, roadJob)) return // (a supply chest out of armour: off to buy some. tasks/stock.js)
@@ -840,7 +871,8 @@ module.exports = function install (bot) {
     roadBusy(R, 'supply')
     // a full inventory can't take anything out: the nether junk goes first, right here (live: "inventory full", no
     // pickaxe taken, the bot waited for one forever)
-    const junk = junkSlots()
+    const toDrop = () => { const keep = new Set(spareStone(R).map(s => s.slot)); return junkSlots().filter(s => !keep.has(s.slot)) } // (spare stone goes into its chest)
+    const junk = toDrop()
     if (junk.length && bot.state.inventory.slice(0, 36).filter(x => !x).length <= 3 && !R.supplyDropped) {
       R.supplyDropped = true
       // dropped where we stand it was picked straight back up (live: 653 dropped and picked up again every minute):
@@ -855,7 +887,7 @@ module.exports = function install (bot) {
       }
       const drop = () => {
         if (bot.state.invScreen == null) bot.client.queue('interact', { action_id: 'open_inventory', target_entity_id: BigInt(bot.state.me.runtimeId), has_position: false })
-        const list = junkSlots()
+        const list = toDrop()
         setTimeout(() => bot.dropSlots(list, junkKo(), msg => { bot.log('info', `[${workName()}] ${msg}`); bot.closeInvScreen(); setTimeout(() => roadFree(R), 300) }), 300)
       }
       if (!spot) { drop(); return }
@@ -1276,7 +1308,7 @@ module.exports = function install (bot) {
     }
     if (a.type === 'unknown') { roadBusy(R, 'wait'); return setTimeout(() => roadFree(R), 1000) } // terrain not here yet
     if (a.type === 'seal') { // (any block we hold does for lava; cobblestone when there's no other)
-      if (!bot.placeableSlot() && !cobbleCount()) { R.wantFill = true; return roadResupply(R, D) } // (nothing at all to shut it with. Live, 2026-12-31: it stood there without a word)
+      if (!bot.placeableSlot() && !cobbleCount()) { if (stoneFromWall(R)) return; R.wantFill = true; return roadResupply(R, D) } // (nothing at all to shut it with. Live, 2026-12-31: it stood there without a word)
       if (!bot.placeableSlot() && !toHotbar(fill())) return
       roadBusy(R, 'seal')
       return sealCell(R, D, a.cell, () => setTimeout(() => roadFree(R), 100))
@@ -1360,7 +1392,7 @@ module.exports = function install (bot) {
       })
     }
     if (a.type === 'place') {
-      if (!cobbleCount()) { R.wantFill = true; return roadResupply(R, D) } // (the diamond mine digs its own stone, but none yet)
+      if (!cobbleCount()) { if (stoneFromWall(R)) return; R.wantFill = true; return roadResupply(R, D) } // (the diamond mine digs its own stone, but none yet)
       if (!toHotbar(fill())) return
       roadBusy(R, 'place')
       const key = `${a.cell.x},${a.cell.y},${a.cell.z}`
@@ -1368,7 +1400,7 @@ module.exports = function install (bot) {
       if (R.placeTries > 6) { roadSay(`(${key.replace(/,/g, ', ')}) 에 ${bot.withEul(fillKo())} 못 놓아서 멈췄어요`); return stopRoad(false) }
       return bot.placeAt(a.cell, r => {
         if (r === 'ok' && D.kind) notePlaced(a.cell)
-        if (r === 'ok') { D.stats.cobble = (D.stats.cobble || 0) + 1; R.lastPlaceAt = Date.now() } else bot.log('warn', `[${workName()}] ${fillKo()} 놓기 실패 (${key}): ${r}`)
+        if (r === 'ok') { R.wallDigs = 0; D.stats.cobble = (D.stats.cobble || 0) + 1; R.lastPlaceAt = Date.now() } else bot.log('warn', `[${workName()}] ${fillKo()} 놓기 실패 (${key}): ${r}`)
         setTimeout(() => roadFree(R), 80)
       }, { block: fill() })
     }

@@ -4,16 +4,17 @@
 // down, any stone for floors and seals, water shut out). Run: node test/mine-test.js
 const { loadBot, tester } = require('./mock')
 const GUARD = process.env.MINE_SCENE === 'guard' // (test/mine-guard-test.js: the second half, at the same time)
+const BARE = process.env.MINE_SCENE === 'bare' // (test/mine-bare-test.js)
 const DIAMOND = process.env.MINE_SCENE === 'diamond' // (test/mine-diamond-test.js)
 const FLOOD = process.env.MINE_SCENE === 'lava' // (test/mine-lava-test.js)
 const STUCK = process.env.MINE_SCENE === 'stuck' // (test/mine-stuck-test.js)
 const SWEPT = process.env.MINE_SCENE === 'swept' // (test/mine-swept-test.js)
 const SIGHT = process.env.MINE_SCENE === 'sight' // (test/mine-sight-test.js)
 const WET = STUCK || SWEPT || process.env.MINE_SCENE === 'water' // (test/mine-water-test.js)
-const m = loadBot({ port: GUARD ? 18314 : DIAMOND ? 18315 : FLOOD ? 18316 : STUCK ? 18323 : SWEPT ? 18324 : WET ? 18322 : SIGHT ? 18351 : 18313 })
+const m = loadBot({ port: BARE ? 18361 : GUARD ? 18314 : DIAMOND ? 18315 : FLOOD ? 18316 : STUCK ? 18323 : SWEPT ? 18324 : WET ? 18322 : SIGHT ? 18351 : 18313 })
 const { check, done } = tester(m.print)
 const EMPTY = { network_id: 0 }
-const IDS = { cobblestone: 601, diamond_pickaxe: 602, bread: 603, iron_helmet: 604, iron_chestplate: 605, iron_leggings: 606, iron_boots: 607, ancient_debris: 608, diamond_sword: 609, diamond: 610, cobbled_deepslate: 611, coal: 612, dirt: 613, diamond_shovel: 614 }
+const IDS = { cobblestone: 601, diamond_pickaxe: 602, bread: 603, iron_helmet: 604, iron_chestplate: 605, iron_leggings: 606, iron_boots: 607, ancient_debris: 608, diamond_sword: 609, diamond: 610, cobbled_deepslate: 611, coal: 612, dirt: 613, diamond_shovel: 614, netherrack: 615 }
 let stackId = 900
 const item = (name, count) => ({ network_id: IDS[name], count, metadata: 0, has_stack_id: true, stack_id: stackId++, block_runtime_id: 0, extra: { has_nbt: false, can_place_on: [], can_destroy: [] } })
 const nameOf = it => Object.entries(IDS).find(([, id]) => id === it?.network_id)?.[0]
@@ -67,7 +68,7 @@ m.hooks.push((name, p) => {
       const { x, y, z } = a.position
       digs++
       const was = nameAt(x, y, z); broken.push(was); at.push([x, y, z])
-      setTimeout(() => { m.put(x, y, z, 'air'); if (was === 'ancient_debris' || was === 'diamond_ore') drop(x, y, z); if ((DIAMOND || WET) && STONES[was]) give(STONES[was]) }, 30) // (the rest: no drop, keeps the test simple)
+      setTimeout(() => { m.put(x, y, z, 'air'); if (was === 'ancient_debris' || was === 'diamond_ore') drop(x, y, z); if ((DIAMOND || WET) && STONES[was]) give(STONES[was]); if (BARE && was === 'netherrack' && m.logs.some(l => l.includes('옆 벽을 파서'))) give('netherrack') }, 30) // (the rest: no drop, keeps the test simple)
     }
   }
   if (name === 'inventory_transaction' && p.transaction.transaction_type === 'item_use' && p.transaction.transaction_data.action_type === 'click_block') {
@@ -83,7 +84,7 @@ m.hooks.push((name, p) => {
       return
     }
     const held = inv[d.hotbar_slot]
-    const block = nameOf(held); if (!/^(cobble|dirt)/.test(block || '')) return
+    const block = nameOf(held); if (!/^(cobble|dirt|netherrack)/.test(block || '')) return
     const [dx, dy, dz] = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]][d.face ?? 1]
     if (nameAt(b.x + dx, b.y + dy, b.z + dz) === 'red_mushroom') return // (as live: nothing goes into its cell)
     if ((FLOOD || WET) && bodyIn({ x: b.x + dx, y: b.y + dy, z: b.z + dz })) return // (as live: nothing goes where we stand)
@@ -147,10 +148,21 @@ const saved = () => JSON.parse(require('fs').readFileSync(require('path').join(m
   send(); await m.wait(300)
 
   await ask('!chest add 보급 -5 64 3', ['정했어요', '없어요'])
-  if (FLOOD) await flood(); else if (SIGHT) await sight(); else if (!GUARD) await gathers(); else await guards()
+  if (BARE) await bare(); else if (FLOOD) await flood(); else if (SIGHT) await sight(); else if (!GUARD) await gathers(); else await guards()
   m.cleanup()
   process.exit(done() ? 1 : 0)
 })().catch(e => { m.print(e); process.exit(1) })
+
+// no stone in the bag nor in the chest (live, 2027-01-02: it stood at the chests asking for cobblestone): off all the same, and the
+// netherrack it digs shuts the holes; the first one with a block out of the wall beside it
+async function bare () {
+  inv[1] = EMPTY; box.fill(EMPTY); send(); await m.wait(100)
+  await ask('!mine chest 보급', ['보급 상자:']); await ask('!mine 잔해 3 8 동 0 64 0', ['모을게요', '사용법'])
+  const end = await m.waitFor(() => nameAt(...HOLE) === 'netherrack' && !/lava/.test(nameAt(...LAVA) || '') && saved().mine.done >= 5, 90000)
+  const logged = w => m.logs.filter(l => l.includes(w)).length
+  check('no stone anywhere: looked in the chest once, then off; the hole and the lava shut with netherrack', !!end && opens === 1 && !logged('필요한데') && saved().mine.active, `${nameAt(...HOLE)} ${nameAt(...LAVA)} ${opens} ${saved().mine.done}\n` + m.logs.filter(l => /모으기|brain/.test(l)).slice(-15).join('\n'))
+  check('… the first hole with a block out of the wall', logged('옆 벽을 파서') === 1)
+}
 
 async function gathers () {
   { // falling gravel: the server tells it with a packet of its own

@@ -33,7 +33,9 @@ const OVERWORLD_ALSO_BUILT = /^(\w+_log|\w*terracotta|sandstone|red_sandstone|ra
 const KINDS = {
   debris: {
     ko: '고대의 잔해', dim: 'nether', floor: 14, min: 7, max: 116, ore: /^ancient_debris$/, item: /^ancient_debris$/, words: /^(debris|ancient_debris|고대의?|(고대의?)?잔해)$/i,
-    natural: NETHER_NATURAL, alsoBuilt: ALSO_BUILT, leave: /^glowstone$/, fill: 'cobblestone', fillKo: '조약돌', junkKo: '지옥 부산물', store: true
+    natural: NETHER_NATURAL, alsoBuilt: ALSO_BUILT, leave: /^glowstone$/, junkKo: '지옥 부산물', store: true,
+    // (any stone out of the supply chests, else the netherrack it digs: asked for 2027-01-02, one stood waiting for cobblestone. stock: how much stone to take along)
+    fill: /^(cobblestone|cobbled_deepslate|stone|deepslate|granite|diorite|andesite|tuff|blackstone)$/, fillLast: /^netherrack$/, fillKo: '돌 블록', keep: 256, stock: 256
   },
   diamond: {
     ko: '다이아몬드', dim: 'overworld', floor: -58, min: -59, max: 14, stairs: true, ore: /^(deepslate_)?diamond_ore$/, item: /^(diamond|(deepslate_)?diamond_ore)$/, words: /^(diamonds?|다이아|다이아몬드)$/i,
@@ -433,7 +435,7 @@ module.exports = function install (bot) {
     bot.saveData()
     const at = `${where} (${[x, K.stairs ? sy : y, z].filter(v => v != null).join(', ')})에서 `
     reply(`${K.ko} ${want}개를 모을게요: ${at}${K.stairs ? `높이 ${y}까지 계단(폭 2칸, 높이 3칸)을 만든 뒤 ` : ''}${DIR_KO[to]}으로 ${laneLen}칸씩, 줄이 끝나면 ${right ? '오른쪽' : '왼쪽'}(${DIR_KO[(la === 'x' ? 'z' : 'x') + ls]})으로 옮겨 가며 5×5 굴을 파요`)
-    if (!mineChests().length) reply(`보급 상자가 아직 없어요: ${bot.PREFIX}mine chest <상자 이름> [이름...] (${K.stairs ? '' : '조약돌·'}곡괭이·음식·무기·방어구를 꺼내 와요)`)
+    if (!mineChests().length) reply(`보급 상자가 아직 없어요: ${bot.PREFIX}mine chest <상자 이름> [이름...] (${K.stairs ? '' : '돌·'}곡괭이·음식·무기·방어구를 꺼내 와요)`)
   }
   const mineProgress = D => `${kindOf(D).ko} ${mineGot(D)}/${D.want}개${storedKo(D)}, ${D.approach ? '시작할 곳으로 가는 중' : D.slope ? `계단 ${D.done}/${D.len}칸` : `${D.lane}번째 줄 ${D.link ? '끝을 옆 줄과 잇는 중' : D.turn ? '끝에서 옆으로 옮기는 중' : `${D.done}/${D.len}칸`}`}`
   function mineStatus () {
