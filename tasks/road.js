@@ -771,6 +771,7 @@ module.exports = function install (bot) {
       }
       if (child.job instanceof bot.ChestJob && this.ph.name === 'chest') {
         bot.noteStored(child.job.T.put); if (child.job.T.full) this.full++
+        bot.noteStock(this.cur, child.job.T)
         if (child.job.T.left?.some(bot.mendable) && !this.mendAt.includes(this.cur)) this.mendAt.push(this.cur)
         this.ph.go('pause') // (its report is in the log)
       }
@@ -813,6 +814,7 @@ module.exports = function install (bot) {
       if (isArea(workData())) bot.toolNotFound(R)
       const still = roadNeeds()
       if (still.includes('diamond_pickaxe') && bot.mendForWork(R, this.mendAt, roadJob)) return // (no good pickaxe anywhere, but worn ones to mend)
+      if (bot.stockForWork(R, roadJob)) return // (a supply chest out of armour: off to buy some. tasks/stock.js)
       if (still.length) return roadMissing(R, still)
       roadSay(`보급 끝: ${fillKo()} ${cobbleCount()}개${debrisPick() ? `, ${bot.itemLabel(debrisPick().it.name)}` : ''}, 음식 ${bot.foodCount()}개. 작업하러 돌아가요`)
       roadFree(R)
@@ -1052,7 +1054,7 @@ module.exports = function install (bot) {
     // a way back up — the bots had jumped down ledges they could never climb again)
     if (bot.state.pf) bot.state.pf.maxDrop = 1.25
     const now = Date.now()
-    const mending = R.why === 'mend' // (tasks/mend.js: nowhere near the work, and a farm may have lava that belongs there)
+    const mending = R.why === 'mend' || R.why === 'stock' // (tasks/mend.js, tasks/stock.js: nowhere near the work, and a farm may have lava that belongs there)
     if (bot.state.world.dimension === workDim() && !mending && (fleeLava(R, D, now) || lavaGuard(R))) return
     // low on health (magma cubes come in swarms when they split): back off 6 blocks into what's already dug, eat
     // there and wait for the health to come back, then carry on (asked for: it fought on until it died)

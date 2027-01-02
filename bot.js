@@ -1254,6 +1254,10 @@ async function start () {
     get fields () { return fields },
     get findFieldName () { return findFieldName },
     get mendForWork () { return mendForWork },
+    get stockForWork () { return stockForWork },
+    get noteStock () { return noteStock },
+    get stockCommand () { return stockCommand },
+    get buyCost () { return buyCost },
     get mendable () { return mendable },
     get startSuicide () { return startSuicide },
     get startTradeRun () { return startTradeRun },
@@ -2465,11 +2469,12 @@ async function start () {
   const { AREA, areaHoming, areaLava, areaTake, areaTick, digChests, digCommand, digHere, digIsJunk, digJunk, digNeeds, digProgress, digStatus, fitTool, lootSlots, mayDig, noteWay, storeFull, toolNotFound } = require('./tasks/area')(bot)
 
   const { deadlyDrop, startSuicide, suicidePlan, suicideTick } = require('./tasks/suicide')(bot)
-  const { PROFS, craftCommand, crafter, craftStep, dealText, finishTradeRequest, listVillagers, startTradeRun, tradeLook, tradeSchedule, tradeSettings } = require('./tasks/trade')(bot)
+  const { PROFS, buyCost, craftCommand, crafter, craftStep, dealText, finishTradeRequest, listVillagers, startTradeRun, tradeLook, tradeSchedule, tradeSettings } = require('./tasks/trade')(bot)
   const { mapTick, worldMapRequest } = require('./tasks/mapper')(bot)
   const { fishCommand, fishStatus, fishHookAdded, fishEvent } = require('./tasks/fish')(bot)
   const { mendCommand, mendForWork, mendHolds, mendable } = require('./tasks/mend')(bot)
   const { farmCommand, farmStatus, fieldCommand } = require('./tasks/farm')(bot)
+  const { noteStock, stockCommand, stockForWork } = require('./tasks/stock')(bot)
 
   // a new order / !stop: what each task does is in its row of the task table (brain.track, near busyOtherwise)
   function cancelTasks () {

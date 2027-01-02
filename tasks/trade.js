@@ -61,6 +61,22 @@ module.exports = function install (bot) {
   // down as the villager restocks, so we leave it for a later round
   const MAX_RISE = 2
   const cheapest = {} // 'rotten_flesh>emerald' → the lowest price seen for it
+  // ---- buying a number of things, from the cheapest villagers (tasks/stock.js) ----
+  // what each villager asked for its gear when we last looked: data.villagerPrices[world][uid] = { at, o: { item: [price, left, max, i] } }
+  const pricesHere = () => { const all = bot.data.villagerPrices = bot.data.villagerPrices || {}; const w = bot.shared.worldKey || '?'; return (all[w] = all[w] || {}) }
+  function notePrices (uid, offers) {
+    const o = {}
+    for (const x of offers) if (x.buyA?.name === 'emerald' && x.sell && GEAR.test(x.sell.name) && !x.buyB?.name) o[x.sell.name] = [tooDear(x) ? Infinity : priceA(x), x.maxUses - x.uses, x.maxUses, x.i]
+    if (Object.keys(o).length) { pricesHere()[uid] = { at: Date.now(), o }; bot.saveData() }
+  }
+  // (20 minutes later they've had time to restock: worth another look)
+  const offersFor = (item, uids) => uids.flatMap(uid => { const P = pricesHere()[uid]; const x = P?.o[item]; if (!x || !Number.isFinite(x[0])) return []; const left = Date.now() - P.at > 20 * 60000 ? x[2] : x[1]; return left > 0 ? [{ uid, price: x[0], left, i: x[3] }] : [] }).sort((a, b) => a.price - b.price)
+  // what n of an item come to at the cheapest villagers we know of (one we know no price for: 30 each)
+  function buyCost (item, n) {
+    let sum = 0
+    for (const x of offersFor(item, Object.keys(pricesHere()))) { const k = Math.min(n, x.left); sum += k * x.price; n -= k; if (!n) break }
+    return sum + n * 30
+  }
   const tooDear = o => o.buyCountA > 0 && priceA(o) > o.buyCountA * MAX_RISE
   bot.client.on('update_trade', p => {
     const offers = readOffers(p.offers)
@@ -409,7 +425,7 @@ module.exports = function install (bot) {
   // → next (the nearest villager not done yet that a deal we can still pay for is with: walk up to it, open, trade every
   // offer in the deals until it's used up or we run out, close) → deposit (what we got into the dest chests) → done, with a report
   const payOf = D => D.give === 'gold_block' ? 'gold_ingot' : D.give // (null: whatever we hold — a plan's trade)
-  const leftOf = (D, R) => D.count === 'max' ? Infinity : (D.give === 'gold_block' ? 9 : 1) * D.count - (R.paid.get(D) || 0)
+  const leftOf = (D, R) => D.want && (R.bought.get(D) || 0) >= D.want ? 0 : D.count === 'max' ? Infinity : (D.give === 'gold_block' ? 9 : 1) * D.count - (R.paid.get(D) || 0)
   // still enough of what D pays with for one more trade, at the lowest price seen for it (one we never saw: any at all will do)
   const canPay = (D, R) => !D.give || Math.min(leftOf(D, R), count(payOf(D))) >= (cheapest[`${payOf(D)}>${D.get}`] || 1)
   const withProf = (D, prof) => D.prof === 'any' || D.prof === prof
@@ -545,10 +561,10 @@ module.exports = function install (bot) {
     craft () {
       const R = this.R
       if (!R.crafter) { // (asked for with gold blocks: those into ingots first)
-        const blocks = this.O.craft ? count('gold_block') - (mats().gold_block?.n || 0) : 0; const gold = blocks > 0 && craftStep('gold_ingot', 'gold_block', blocks)
+        const blocks = this.O.craft ? count('gold_block') - (mats().gold_block?.n || 0) : 0; const gold = blocks > 0 && craftStep('gold_ingot', 'gold_block', blocks); const gems = this.O.buy ? count('emerald_block') : 0; const gem = gems > 0 && craftStep('emerald', 'emerald_block', gems)
         if (blocks > 0 && !gold) R.craftWhy = '금 블록 조합법을 몰라요 (서버가 보내 주지 않았어요)'
         R.crafter = crafter({
-          steps: [...(gold ? [gold] : []), ...(R.plan?.steps || [])],
+          steps: [...(gold ? [gold] : []), ...(gem ? [gem] : []), ...(R.plan?.steps || [])],
           table: R.table,
           onMade: (step, n, why) => {
             const { out } = step.recipe
@@ -597,10 +613,10 @@ module.exports = function install (bot) {
       const R = this.R; const O = this.O; const c = areaCenter(O.area) || bot.toFeet(bot.state.me.pos); const s = O
       const can = O.deals.filter(D => canPay(D, R) && leftOf(D, R) > 0)
       if (!can.length) { bot.log('trade', '거래할 물건이 다 떨어졌어요: 여기서 끝내요'); return this.ph.go('deposit') } // (live 2026-12-31: 9 flesh left, 30 more clerics opened for nothing)
-      const me = bot.toFeet(bot.state.me.pos)
+      const me = bot.toFeet(bot.state.me.pos); const cheap = O.buy && this.cheapest(can)
       let best = null; let abed = false
       for (const [id, mob] of bot.state.mobs) {
-        if (!isVillager(mob) || R.done.has(id) || R.skip.has(id)) continue
+        if (!isVillager(mob) || (cheap ? !cheap.has(mob.uid) : R.done.has(id)) || R.skip.has(id)) continue
         if (bot.dist2d(mob.pos, c) > s.radius || Math.abs(mob.pos.y - c.y) > s.height) continue
         const prof = profOf(mob); if (prof && !can.some(D => withProf(D, prof))) continue // (live 2026-12-30: 143 others before the first cleric, one by one)
         if (inBed(mob)) { abed = true; continue }
@@ -615,6 +631,29 @@ module.exports = function install (bot) {
       if (!best) { bot.log('trade', `더 거래할 ${bot.withI(O.profKo)} 없어요 (거래한 ${O.profKo} ${R.done.size}명)`); return this.ph.go('deposit') }
       R.target = best.id; R.seen.add(best.id)
       this.ph.go('approach')
+    }
+
+    // where to buy: the villagers of the trade we have no price of yet, all of them; then those whose price is among the cheapest that
+    // give us the number we want. → uids; how many of what from which of them: R.quota (`D's item uid` → n), worked out again after each trade
+    cheapest (deals) {
+      const R = this.R; const c = areaCenter(this.O.area) || bot.toFeet(bot.state.me.pos); const ids = new Map()
+      for (const [id, mob] of bot.state.mobs) {
+        const prof = isVillager(mob) && !R.skip.has(id) && !inBed(mob) && bot.dist2d(mob.pos, c) <= this.O.radius && Math.abs(mob.pos.y - c.y) <= this.O.height && profOf(mob)
+        if (prof && deals.some(D => withProf(D, prof))) ids.set(mob.uid, id)
+      }
+      const unseen = [...ids].filter(([uid, id]) => !pricesHere()[uid] && !R.done.has(id)).map(([uid]) => uid)
+      R.quota = new Map()
+      if (unseen.length) return new Set(unseen)
+      const out = new Set()
+      for (const D of deals) {
+        let n = D.want - (R.bought.get(D) || 0)
+        for (const x of offersFor(D.get, [...ids.keys()])) {
+          if (n <= 0) break
+          if (R.badOffer.has(`${ids.get(x.uid)}:${x.i}`) || x.price > count('emerald')) continue
+          R.quota.set(`${D.get} ${x.uid}`, Math.min(n, x.left)); n -= x.left; out.add(x.uid)
+        }
+      }
+      return out
     }
 
     approach () {
@@ -654,11 +693,13 @@ module.exports = function install (bot) {
       const R = this.R; const T = bot.state.trade
       if (R.waiting) return
       if (!T || T.windowId == null || T.closedByServer) { R.done.set(R.target, R.prof); return this.ph.go('next') }
-      let o; let D
+      let o; let D; const uid = bot.state.mobs.get(R.target)?.uid // (not the window's villager_unique_id: another number there. Live 2027-01-02)
+      if (this.O.buy && uid) { notePrices(uid, T.offers); this.cheapest(this.O.deals.filter(d => leftOf(d, R) > 0)) } // (its prices, now that we see them)
       for (D of this.O.deals) {
         if (!withProf(D, R.prof)) continue
         const pay = payOf(D); const left = leftOf(D, R)
         const fits = T.offers.filter(x => x.buyA && (!pay || x.buyA.name === pay) && !x.buyB?.name && x.sell?.name === D.get && x.uses < x.maxUses && !R.badOffer.has(`${R.target}:${x.i}`))
+        if (this.O.buy) { o = R.quota.get(`${D.get} ${uid}`) > 0 && fits.find(x => !tooDear(x) && priceA(x) <= count('emerald')); if (o) break; continue }
         if (fits.some(tooDear)) R.dear.add(R.target)
         o = fits.find(x => !tooDear(x) && priceA(x) <= Math.min(left, count(x.buyA.name)))
         if (o) break
@@ -668,7 +709,7 @@ module.exports = function install (bot) {
       const price = priceA(o)
       tradeOnce(o, (ok, why) => {
         R.waiting = false
-        if (ok) { R.got[o.sell.name] = (R.got[o.sell.name] || 0) + o.sell.count; R.used[o.buyA.name] = (R.used[o.buyA.name] || 0) + price; R.paid.set(D, (R.paid.get(D) || 0) + price); o.uses++ } else { bot.log('trade', `거래 실패: ${why}`); R.badOffer.add(`${R.target}:${o.i}`) }
+        if (ok) { R.got[o.sell.name] = (R.got[o.sell.name] || 0) + o.sell.count; R.used[o.buyA.name] = (R.used[o.buyA.name] || 0) + price; R.paid.set(D, (R.paid.get(D) || 0) + price); R.bought.set(D, (R.bought.get(D) || 0) + o.sell.count); o.uses++ } else { bot.log('trade', `거래 실패: ${why}`); R.badOffer.add(`${R.target}:${o.i}`) }
         if (why === NO_ROOM && !R.noRoom && this.ph.name === 'trade') { R.noRoom = true; closeTrade(); this.ph.go('fetch') } // (the price didn't use a stack up: some back into the chest after all. No use asking the others)
       })
     }
@@ -705,18 +746,20 @@ module.exports = function install (bot) {
   // only: one trade of the list, by itself
   function tradeOpts (o = null, only = null) {
     const s = S()
+    if (o?.deals) return { dests: [], area: s.area, radius: s.radius, height: s.height, ...o, profKo: [...new Set(o.deals.map(D => PROFS[D.prof]))].join('·') }
     const deals = o ? [{ prof: PROFS[o.prof] ? o.prof : 'cleric', give: o.give || null, get: o.get || 'emerald', count: Infinity }] : only ? [only] : s.deals
     const O = o ? { dests: [], area: o.area, radius: o.radius || 24, height: o.height || 8, craft: o.give === 'gold_ingot' || o.give === 'gold_block' } : { dests: bot.jobChests('tradeTo'), area: s.area, radius: s.radius, height: s.height, craft: deals.some(D => D.give === 'gold_block'), fetch: true }
     return { ...O, deals, profKo: [...new Set(deals.map(D => PROFS[D.prof]))].join('·') }
   }
   // onDone(result, why, message): for a plan's trade step
-  function startTradeRun (reply, { auto = false, opts = null, only = null, onDone = null } = {}) {
+  function startTradeRun (reply, { auto = false, opts = null, only = null, onDone = null, parent = null } = {}) {
     if (bot.state.tradeRun) { reply('이미 주민 거래 중이에요'); onDone?.('failed', '이미 주민 거래 중이에요'); return }
     const O = { ...tradeOpts(opts, only), say: reply }
     if (!O.deals.length) { const why = `거래할 것이 정해지지 않았어요 (웹의 거래 설정 또는 ${bot.PREFIX}trade add)`; reply(why); onDone?.('failed', why); return }
-    const R = bot.state.tradeRun = { startedAt: Date.now(), done: new Map(), skip: new Set(), seen: new Set(), badOffer: new Set(), dear: new Set(), got: {}, used: {}, paid: new Map(), own: bot.state.inventory.map(it => it?.name), made: {}, auto }
-    bot.gotoTarget = null; bot.followTarget = ''; bot.cancelTasks(); bot.state.nav = null // (a walk left over: the round waited for it to end, live 2026-12-31)
+    const R = bot.state.tradeRun = { startedAt: Date.now(), done: new Map(), skip: new Set(), seen: new Set(), badOffer: new Set(), dear: new Set(), got: {}, used: {}, paid: new Map(), bought: new Map(), quota: new Map(), own: bot.state.inventory.map(it => it?.name), made: {}, auto }
+    bot.gotoTarget = null; bot.followTarget = ''; if (!parent) bot.cancelTasks(); bot.state.nav = null // (a walk left over: the round waited for it to end, live 2026-12-31)
     bot.brain.start(new TradeRunJob(R, O), {
+      parent,
       onEnd: ({ result, why }) => {
         bot.state.tradeRun = null; closeTrade()
         const msg = result === 'done' ? `주민 거래 끝: ${summary(R, O)}` : result === 'cancelled' ? '' : (why || `주민 거래 실패: ${summary(R, O)}`)
@@ -734,7 +777,7 @@ module.exports = function install (bot) {
   // at each of the set times of day (game ticks 0–24000), once per game day, when we're free (nothing else asked of us)
   function tradeSchedule () {
     const s = S()
-    if (!s.enabled || bot.state.tradeRun || bot.state.dead || !bot.state.spawned) return
+    if (!s.enabled || bot.state.tradeRun || bot.state.stockRun || bot.state.dead || !bot.state.spawned) return
     if (bot.state.time == null) return
     const t = ((Number(bot.state.time) % 24000) + 24000) % 24000; const day = bot.gameDay(bot.state.time)
     const D = bot.data.tradeDone = bot.data.tradeDone || {}
@@ -768,6 +811,6 @@ module.exports = function install (bot) {
     bot.log('trade', `주민 ${list.length}명: ${list.map(v => `${v.id} 직업 ${profOf(v.mob) || '?'} ${bot.fmt(v.mob.pos)} ${v.d.toFixed(0)}m`).join(' | ')}`)
     reply(`주민 ${list.length}명 (성직자 ${list.filter(v => profOf(v.mob) === 'cleric').length}명), 가까운 곳: ${list.slice(0, 5).map(v => `${bot.fmt(v.mob.pos)} 직업 ${profOf(v.mob) || '?'}`).join(', ')}`)
   }
-  return { PROFS, craftCommand, crafter, craftStep, dealText, finishTradeRequest, listVillagers, startTradeRun, tradeLook, tradeSchedule, tradeSettings }
+  return { PROFS, buyCost, craftCommand, crafter, craftStep, dealText, finishTradeRequest, listVillagers, startTradeRun, tradeLook, tradeSchedule, tradeSettings }
 }
 module.exports.PROFS = PROFS
