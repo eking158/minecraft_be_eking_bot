@@ -353,7 +353,7 @@ module.exports = function install (bot) {
   const TOOL_RE = /_(pickaxe|axe|shovel|hoe|sword)$|^(shears|bow|crossbow|flint_and_steel|fishing_rod|trident|shield)$/
   function wornOutTool (limit = 0.05) {
     for (const it of [...bot.state.inventory, ...(bot.state.windows.offhand || [])]) {
-      if (!it || !TOOL_RE.test(it.name) || (workData()?.kind && /_shovel$/.test(it.name)) || (workData()?.chop && !/_axe$/.test(it.name))) continue // (!mine goes on without a shovel; !chop needs only the axe — live 2026-12-31: a worn shield ended it)
+      if (!it || !TOOL_RE.test(it.name) || (workData()?.kind && /_shovel$|^shield$/.test(it.name)) || (workData()?.chop && !/_axe$/.test(it.name))) continue // (!mine goes on without a shovel or a shield; !chop needs only the axe — live 2026-12-31: a worn shield ended it)
       const max = bot.state.world.registry.itemsByName[it.name]?.maxDurability
       if (!max) continue
       const left = (max - (Number(bot.nbtVal(bot.itemNbt(it.raw).Damage)) || 0)) / max
@@ -683,6 +683,7 @@ module.exports = function install (bot) {
     Object.assign(take, foodTake())
     if (!(bot.bestWeapon()?.tier >= 4) || swordWorn()) take._sword = 1
     if (workData()?.kind && !workData().chop && !bot.state.inventory.some(it => it && /_shovel$/.test(it.name))) take._shovel = 1 // (if there is one: a gravel pit by hand is a second a block)
+    if (isMine(workData()) && !bot.hasShieldOff() && !bot.state.inventory.some(it => it?.name === 'shield')) take.shield = 1 // (if there is one: arrows)
     // one per missing piece, whichever iron-or-better one the chest has (live: one key per material took three
     // helmets per bot and the chest's armor ran out at once)
     for (const piece of armorGaps()) take['_' + piece] = 1
@@ -1008,6 +1009,15 @@ module.exports = function install (bot) {
     if (block) bot.digBlock(block, on); else bot.walkOnto(n, r => { if (r !== 'arrived') F.bad.add(`${n.x},${n.y},${n.z}`); on() }, { quick: true })
     return true
   }
+  // hurt again and again and none of our hits get through, whatever it is (a blaze in the air, something across a gap, too many): don't
+  // stand there down to 8 health — away from it at 12, and leave those alone a while
+  function losing () {
+    const S = bot.state; const now = Date.now()
+    if (now - (S.landedAt || 0) < 10000 || (S.hurtLog || []).filter(h => now - h.at < 10000).length < 4) return false
+    S.huntGaveUp = S.huntGaveUp || new Map(); const f = bot.toFeet(S.me.pos)
+    for (const [id, m] of S.mobs) if (bot.HOSTILE_IDS.includes(bot.shortName(m.type)) && bot.dist3d(m.pos, f) < 16) S.huntGaveUp.set(id, now + 120000)
+    return true
+  }
   // healing in the mine with something shooting at us: a block into each open side (feet and head), nearest the shooter first; they come
   // out again after (live, 2027-01-02: piglins with crossbows shot it from 20 to 0 while it "rested" in the open). true: at it
   function wallUp (R) {
@@ -1047,7 +1057,7 @@ module.exports = function install (bot) {
     // low on health (magma cubes come in swarms when they split): back off 6 blocks into what's already dug, eat
     // there and wait for the health to come back, then carry on (asked for: it fought on until it died)
     const hp = bot.state.me.health
-    if (hp != null && hp <= 8 && !R.retreat && !mending && bot.state.world.dimension === workDim() && !D.approach) {
+    if (hp != null && !R.retreat && !mending && bot.state.world.dimension === workDim() && !D.approach && (hp <= 8 || (hp <= 12 && isMine(D) && losing()))) {
       const cur = !D.kind && roadPhase(D) === 'dig' ? D.dug : D.done
       // (the mine, at the start of a lane, on the way or getting our things back: no dug lane behind us, so right here)
       if (isMine(D) && (cur <= 3 || bot.state.recover || bot.dist3d(bot.feetCell(), roadStand(D, cur)) > 12)) {

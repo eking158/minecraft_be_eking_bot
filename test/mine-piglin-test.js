@@ -49,6 +49,17 @@ const at = x => m.client.emit('move_player', { runtime_id: 1n, position: { x, y:
   check('healed: our blocks out again', !!await m.waitFor(() => open().length === 4 && !R.resting, 15000), `still shut ${4 - open().length}`)
   check('… and the walk goes on', !!await m.waitFor(() => S.me.pos.x > 27, 10000), S.me.pos.x)
   await m.waitFor(() => S.me.pos.x > 28 && !S.nav, 5000); await m.wait(500)
+  { // whatever it is, out of our reach: away from it at 12 health already, but not while our hits get through
+    const hurt = async () => { for (const h of [18, 16, 14, 11]) { hp(h); await m.wait(150) } }
+    at(20.5); hp(20); await m.wait(500); S.hurtLog = []
+    m.client.emit('add_entity', { runtime_id: 903n, unique_id: -903n, entity_type: 'minecraft:blaze', position: { x: 11.5, y: 14, z: 0.5 }, metadata: [] })
+    S.landedAt = Date.now(); await hurt(); await m.wait(1500)
+    check('11 health, our hits landing: fights on', !R.retreat && !R.resting)
+    S.landedAt = 0; S.hurtLog = []; hp(20); await m.wait(100); await hurt()
+    check('11 health and not one hit landed on a blaze: backs out and shuts itself in', !!await m.waitFor(() => R.retreat && !open().length, 12000), `open ${open().join(' ')}`)
+    m.client.emit('remove_entity', { entity_id_self: -903n }); hp(20)
+    check('… and out again once healed', !!await m.waitFor(() => open().length === 4 && !R.resting, 15000)); await m.wait(500)
+  }
   R.busy = false; D.mine.active = false; Object.defineProperty(S, 'road', { configurable: true, writable: true, value: null })
   at(20.5); await m.wait(500)
   piglin(902n, 10.5)

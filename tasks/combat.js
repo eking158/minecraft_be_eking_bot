@@ -249,6 +249,7 @@ module.exports = function install (bot) {
   // the target we'd go for now, or null: { id, mob, kind }
   // a mob got hurt: if the player we follow swung just now and it's within their reach, they hit it — we go for it too
   function onMobHurt (id) {
+    if (Date.now() - (bot.state.mobs.get(id)?.ourHitAt || 0) < 1000) bot.state.landedAt = Date.now() // (our hits do get through: tasks/road.js losing)
     if (!bot.followTarget || Date.now() - (bot.state.followSwingAt || 0) > 700) return
     const mob = bot.state.mobs.get(id); const pl = bot.findPlayer(bot.followTarget)
     if (!mob || !pl?.pos || mob.named) return // a name tag: never attacked, whoever hits it
@@ -488,7 +489,7 @@ module.exports = function install (bot) {
   function archerOnUs () {
     const feet = bot.toFeet(bot.state.me.pos); let best = null
     for (const [id, mob] of bot.state.mobs) {
-      if (!/skeleton(?!_horse)|stray|bogged|parched|pillager|^piglin$/.test(bot.shortName(mob.type)) || mob.named || !bot.canSeeMob(mob)) continue
+      if (!/skeleton(?!_horse)|stray|bogged|parched|pillager|witch|^piglin$/.test(bot.shortName(mob.type)) || mob.named || !bot.canSeeMob(mob)) continue
       if ((bot.state.huntGaveUp?.get(id) || 0) > Date.now()) continue
       const d = bot.dist3d(mob.pos, feet)
       if (d < 16 && (!best || d < best.d)) best = { d, id, mob }
@@ -603,7 +604,9 @@ module.exports = function install (bot) {
     for (const n of near) { const m = n.mob; m.closing = m.lastD != null && now - (m.lastDAt || 0) < 400 ? m.lastD - n.d : 0; if (now - (m.lastDAt || 0) >= 150) { m.lastD = n.d; m.lastDAt = now } }
     const few = near.filter(n => n.d < 5).length < 3
     const hitSoon = n => now - (n.mob.ourHitAt || 0) >= bot.HIT_EVERY_MS - 300
-    if (free && !bot.state.hop && few && near.some(n => hitSoon(n) && (n.reach <= bot.REACH - 0.15 || (n.d <= 3.6 && n.mob.closing > 0.05))) && canHop()) { bot.state.hop = { vy: null, y0: null, falling: false }; if (!G.hopSaid) { G.hopSaid = true; bot.log('info', '치명타 점프를 해요') } }
+    // (not while walking up to one, nor at one that shoots: it backs off while we hang in the air, never in reach — live, 2027-01-02: 30 s
+    // three blocks from a skeleton without a hit, 19 health to 10)
+    if (free && !bot.gotoTarget && !bot.state.hop && few && near.some(n => melee(n) && hitSoon(n) && (n.reach <= bot.REACH - 0.15 || (n.d <= 3.6 && n.mob.closing > 0.05))) && canHop()) { bot.state.hop = { vy: null, y0: null, falling: false }; if (!G.hopSaid) { G.hopSaid = true; bot.log('info', '치명타 점프를 해요') } }
     if (free && !bot.state.hop && now - (G.kiteAt || 0) > 500) {
       const crowd = near.filter(melee).length >= 3 && near.some(n => melee(n) && n.d < STAND_AT) // (and one of them on us)
       const gap = crowd ? openSide(near.filter(melee)) : null
