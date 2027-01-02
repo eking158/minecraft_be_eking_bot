@@ -131,7 +131,7 @@ module.exports = function install (bot) {
       const t = bot.shortName(mob.type)
       if (!bot.HOSTILE_IDS.includes(t) || !bot.canSeeMob(mob)) continue
       const d = bot.dist3d(mob.pos, feet)
-      if ((d < 4 || (/skeleton|stray|bogged|parched|pillager/.test(t) && d < 16)) && (!threat || d < threat.d)) threat = { mob, d }
+      if ((d < 4 || (/skeleton|stray|bogged|parched|pillager|^piglin$/.test(t) && d < 16)) && (!threat || d < threat.d)) threat = { mob, d }
     }
     let up = !!threat
     // attacking comes first: something to hit within reach (or being walked up to) → shield down, hit it
@@ -443,7 +443,7 @@ module.exports = function install (bot) {
   // Mobs that leave us alone until something sets them off (an enderman looked at, a golem, wolves…): ours to hit once
   // they've hit us (live 2026-12-24: an enderman killed a bot in 10 s during a wither fight — it never hit back). A hit:
   // more than the 1 a second an effect takes, and one of them within 4 blocks → it, for 20 s after
-  const NEUTRAL = new Set(['enderman', 'zombie_pigman', 'wolf', 'iron_golem', 'bee', 'llama', 'trader_llama', 'polar_bear', 'panda', 'goat', 'dolphin', 'piglin'])
+  const NEUTRAL = new Set(['enderman', 'zombie_pigman', 'wolf', 'iron_golem', 'bee', 'llama', 'trader_llama', 'polar_bear', 'panda', 'goat', 'dolphin'])
   function noteAttacker () {
     const h = (bot.state.hurtLog || []).at(-1)
     if (!h || h === bot.state.attackerFor || h.d < 1.3) return
@@ -488,7 +488,7 @@ module.exports = function install (bot) {
   function archerOnUs () {
     const feet = bot.toFeet(bot.state.me.pos); let best = null
     for (const [id, mob] of bot.state.mobs) {
-      if (!/skeleton(?!_horse)|stray|bogged|parched|pillager/.test(bot.shortName(mob.type)) || mob.named || !bot.canSeeMob(mob)) continue
+      if (!/skeleton(?!_horse)|stray|bogged|parched|pillager|^piglin$/.test(bot.shortName(mob.type)) || mob.named || !bot.canSeeMob(mob)) continue
       if ((bot.state.huntGaveUp?.get(id) || 0) > Date.now()) continue
       const d = bot.dist3d(mob.pos, feet)
       if (d < 16 && (!best || d < best.d)) best = { d, id, mob }
@@ -502,13 +502,13 @@ module.exports = function install (bot) {
   bot.state.archerChase = null // { id, from, since }
   function archerChase (meleeOk) {
     const now = Date.now()
-    const free = !bot.state.dig && !bot.state.place && !bot.followTarget && (!bot.gotoTarget || bot.gotoTarget.archer) && !bot.busyOtherwise() && !bot.state.huntOrder
+    const free = !bot.state.dig && !bot.state.place && !bot.followTarget && (!bot.gotoTarget || bot.gotoTarget.archer) && !bot.busyOtherwise() && !bot.state.road?.retreat && !bot.state.huntOrder
     const A = bot.state.archerChase
     if (A) {
       const mob = bot.state.mobs.get(A.id)
       const over = !mob || !free || !meleeOk || now - A.since > 30000 || bot.dist2d(mob.pos, A.from) > 24
       if (over) {
-        if (mob && now - A.since > 30000) { bot.state.huntGaveUp = bot.state.huntGaveUp || new Map(); bot.state.huntGaveUp.set(A.id, now + 120000); bot.log('info', `${bot.withEul(bot.mobLabel(bot.shortName(mob.type)))} 30초 동안 못 잡아서 그만둬요`) }
+        if (mob && (now - A.since > 30000 || bot.dist2d(mob.pos, A.from) > 24)) { bot.state.huntGaveUp = bot.state.huntGaveUp || new Map(); bot.state.huntGaveUp.set(A.id, now + 120000); bot.log('info', `${bot.withEul(bot.mobLabel(bot.shortName(mob.type)))} 못 잡아서 그만둬요`) }
         if (bot.gotoTarget?.archer) { bot.gotoTarget = null; bot.state.nav = null }
         bot.state.archerChase = null
         return
@@ -1805,5 +1805,5 @@ module.exports = function install (bot) {
     })
   }
 
-  return { arrowCount, bowSlot, closeInvScreen, finishOffhand, finishWeaponMove, fireballTick, guardRange, guardTick, hasBow, hasShieldOff, hitEntity, holdWeapon, hopTick, huntOrderText, huntRadius, lull, mobOnUs, offLevel, onMobGone, onMobHurt, resupplyAfterDeath, shieldTick, skullComing, startHuntOrder, strafeTick, witherReady }
+  return { archerOnUs, arrowCount, bowSlot, closeInvScreen, finishOffhand, finishWeaponMove, fireballTick, guardRange, guardTick, hasBow, hasShieldOff, hitEntity, holdWeapon, hopTick, huntOrderText, huntRadius, lull, mobOnUs, offLevel, onMobGone, onMobHurt, resupplyAfterDeath, shieldTick, skullComing, startHuntOrder, strafeTick, witherReady }
 }

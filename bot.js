@@ -236,8 +236,9 @@ const MOB_CATALOG = [
   ['hoglin', '호글린', true], ['zoglin', '조글린', true], ['piglin_brute', '난폭한 피글린', true], ['breeze', '브리즈', true],
   ['creaking', '삐걱이', true], ['warden', '워든', true], ['zombie_nautilus', '좀비 앵무조개', true], ['wither', '위더', true],
   ['ender_dragon', '엔더 드래곤', true],
+  ['piglin', '피글린', true], // (attacks whoever wears no gold: we never do. Live, 2027-01-02: 9 deaths to their crossbows without a hit back)
   // neutral: only attack when provoked, off by default
-  ['enderman', '엔더맨', false], ['piglin', '피글린', false], ['zombie_pigman', '좀비화 피글린', false],
+  ['enderman', '엔더맨', false], ['zombie_pigman', '좀비화 피글린', false],
   ['wolf', '늑대', false], ['polar_bear', '북극곰', false], ['bee', '벌', false], ['llama', '라마', false],
   ['iron_golem', '철 골렘', false], ['panda', '판다', false], ['dolphin', '돌고래', false], ['goat', '염소', false]
 ]
@@ -1001,6 +1002,7 @@ async function start () {
     get ARMOR_SLOTS () { return ARMOR_SLOTS },
     get armorEnchants () { return armorEnchants },
     get armorScore () { return armorScore },
+    get archerOnUs () { return archerOnUs },
     get arrowCount () { return arrowCount },
     get askInventory () { return askInventory },
     get bestToolFor () { return bestToolFor },
@@ -2208,7 +2210,7 @@ async function start () {
   // none near fences/walls (a pen) and none within 100 blocks of the world's saved places (someone's home/farm).
   const MELEE_TARGETS = new Set(['zombie', 'zombie_villager_v2', 'zombie_villager', 'husk', 'drowned', 'skeleton', 'stray', 'bogged', 'parched',
     'wither_skeleton', 'spider', 'cave_spider', 'witch', 'slime', 'magma_cube', 'silverfish', 'endermite', 'vindicator', 'pillager',
-    'evocation_illager', 'vex', 'hoglin', 'zoglin', 'piglin_brute', 'zombie_pigman'])
+    'evocation_illager', 'vex', 'hoglin', 'zoglin', 'piglin_brute', 'piglin', 'zombie_pigman'])
   const FOOD_ANIMALS = new Set(['cow', 'pig', 'sheep', 'chicken', 'rabbit', 'mooshroom'])
   const WEAPON_TIER = { wooden: 1, golden: 1, stone: 2, copper: 2, iron: 3, diamond: 4, netherite: 5 }
   const REACH = 3.0 // eyes to the mob's middle
@@ -2408,7 +2410,7 @@ async function start () {
   state.roam = null // { anchor, nextAt }
   function combatOn () { return !!data.settings.combat?.enabled }
 
-  const { arrowCount, bowSlot, closeInvScreen, finishOffhand, finishWeaponMove, fireballTick, guardRange, guardTick, hasBow, hasShieldOff, hitEntity, holdWeapon, hopTick, huntOrderText, huntRadius, lull, mobOnUs, offLevel, onMobGone, onMobHurt, resupplyAfterDeath, shieldTick, skullComing, startHuntOrder, strafeTick, witherReady } = require('./tasks/combat')(bot)
+  const { archerOnUs, arrowCount, bowSlot, closeInvScreen, finishOffhand, finishWeaponMove, fireballTick, guardRange, guardTick, hasBow, hasShieldOff, hitEntity, holdWeapon, hopTick, huntOrderText, huntRadius, lull, mobOnUs, offLevel, onMobGone, onMobHurt, resupplyAfterDeath, shieldTick, skullComing, startHuntOrder, strafeTick, witherReady } = require('./tasks/combat')(bot)
 
   const { RecoverJob, lootText, noteDeathLoot, noteValuables, recoverDied, startRecover, valuableMatch } = require('./tasks/recover')(bot)
 
@@ -2706,6 +2708,7 @@ async function start () {
     // shield up = sneaking (Bedrock raises a shield while sneaking)
     if (state.shieldUp !== !!state.sneaking) { inputs.push(state.shieldUp ? 'start_sneaking' : 'stop_sneaking', state.shieldUp ? 'sneak_pressed_raw' : 'sneak_released_raw'); state.sneaking = state.shieldUp }
     if (state.sneaking) inputs.push('sneak_down', 'sneaking', 'sneak_current_raw')
+    if (state.road?.resting) { target = null; if (state.gotoStartedAt) state.gotoStartedAt += 50 } // (walled in to heal, tasks/road.js: the walk goes on after)
     if (state.eat) {
       target = null // stand still while eating
       if (!state.eat.flagSent) { inputs.push('start_using_item'); state.eat.flagSent = true }

@@ -168,7 +168,7 @@ module.exports = function install (bot) {
   // ---- dangerous mobs ----
   // Paths keep a distance from hostile mobs (a creeper much more), and a creeper that comes close makes us run.
   // hostile mobs worth walking away from when we can't fight (not the flying / water / stuck-in-place ones)
-  const SHOOTERS = new Set(['skeleton', 'stray', 'bogged', 'parched', 'pillager', 'witch'])
+  const SHOOTERS = new Set(['skeleton', 'stray', 'bogged', 'parched', 'pillager', 'piglin', 'witch'])
   const RUN_FROM = new Set(bot.HOSTILE_IDS.filter(t => !['phantom', 'ghast', 'guardian', 'elder_guardian', 'shulker', 'wither', 'ender_dragon', 'vex', 'blaze'].includes(t)))
   // can we deal with a hostile mob where we stand? combat mode with a diamond+ melee weapon or a bow with arrows (at 1
   // heart it still hits back what's in reach), or a shield in the left hand to block with
