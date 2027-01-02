@@ -3,11 +3,14 @@
 // With TRADE_SCENE=craft (test/trade-craft-test.js, at the same time): what a deal is short of, crafted from the chests.
 const { loadBot, tester } = require('./mock')
 const CRAFT = process.env.TRADE_SCENE === 'craft'
-const m = loadBot({ port: CRAFT ? 18142 : 18141 })
+const AUTO = process.env.TRADE_SCENE === 'stock-auto' // (test/trade-stock-auto-test.js: … by itself)
+const STOCK = AUTO || process.env.TRADE_SCENE === 'stock' // (test/trade-stock-test.js: the supply chests filled up)
+const m = loadBot({ port: CRAFT ? 18142 : AUTO ? 18360 : STOCK ? 18359 : 18141 })
 const { check, done } = tester(m.print)
 const EMPTY = { network_id: 0 }
-const IDS = { rotten_flesh: 801, gold_block: 802, gold_ingot: 803, emerald: 804, wheat: 805, bread: 806, coal: 807, charcoal: 808, iron_axe: 809, iron_block: 810, iron_ingot: 811, oak_log: 812, oak_planks: 813, stick: 814, string: 815, white_wool: 816, red_wool: 817, white_dye: 818, bone: 819, bone_meal: 820, sugar_cane: 821, paper: 822, raw_iron: 823, hay_block: 824 }
+const IDS = { diamond_pickaxe: 870, cobblestone: 871, iron_chestplate: 872, iron_leggings: 873, emerald_block: 880, diamond_helmet: 881, diamond_boots: 882, diamond_chestplate: 883, diamond_leggings: 884, rotten_flesh: 801, gold_block: 802, gold_ingot: 803, emerald: 804, wheat: 805, bread: 806, coal: 807, charcoal: 808, iron_axe: 809, iron_block: 810, iron_ingot: 811, oak_log: 812, oak_planks: 813, stick: 814, string: 815, white_wool: 816, red_wool: 817, white_dye: 818, bone: 819, bone_meal: 820, sugar_cane: 821, paper: 822, raw_iron: 823, hay_block: 824 }
 const RECIPES = require('./trade-recipes.json') // (as the real server sent them: BDS 1.26.71, 2027-01-01)
+if (STOCK) RECIPES.shaped.push({ ...RECIPES.shaped.concat(RECIPES.shapeless).find(r => r.recipe_id === 'minecraft:gold_ingot_from_block'), recipe_id: 'minecraft:emerald', input: [{ type: 'valid', descriptor_type: 'name', name: 'minecraft:emerald_block', metadata: 32767, count: 1 }], output: [{ name: 'minecraft:emerald', count: 9, metadata: 0 }], network_id: 9001 })
 const recipeOf = id => [...RECIPES.shaped, ...RECIPES.shapeless].find(r => r.network_id === id)
 const nameOf = id => Object.entries(IDS).find(([, v]) => v === id)?.[0]
 let stackId = 500
@@ -29,7 +32,7 @@ const nbtItem = (name, count) => tag('compound', { Name: tag('string', `minecraf
 function sendTrade (id) {
   const v = villagers.get(id)
   const recipes = v.offers.map(o => ({ buyA: nbtItem(o.a, priceNow(o)), sell: nbtItem(o.sell, o.k), uses: tag('int', o.uses), maxUses: tag('int', o.max), tier: tag('int', 0), buyCountA: tag('int', o.n), buyCountB: tag('int', 0), demand: tag('int', o.demand || 0), priceMultiplierA: tag('float', 0.05), netId: tag('int', o.netId) }))
-  m.client.emit('update_trade', { window_id: 7, window_type: 'trading', size: 0, trade_tier: 1, villager_unique_id: -BigInt(id), entity_unique_id: -1n, display_name: `entity.villager.${v.prof === 'toolsmith' ? 'tool' : v.prof}`, new_trading_ui: true, economic_trades: true, offers: tag('compound', { Recipes: tag('list', tag('compound', recipes.map(r => r))) }) })
+  m.client.emit('update_trade', { window_id: 7, window_type: 'trading', size: 0, trade_tier: 1, villager_unique_id: BigInt(id) * 2n - 1n /* (as the real server's comes out: not the mob's) */, entity_unique_id: -1n, display_name: `entity.villager.${v.prof === 'toolsmith' ? 'tool' : v.prof}`, new_trading_ui: true, economic_trades: true, offers: tag('compound', { Recipes: tag('list', tag('compound', recipes.map(r => r))) }) })
 }
 const opened = []; const requests = []
 let openWith = null // (which villager the trade window is for)
@@ -205,6 +208,77 @@ async function craftScene () {
   }
 }
 
+// the supply chests filled up with armour (asked for 2027-01-02, tasks/stock.js)
+async function stockScene () {
+  const count = (name, arr = inv) => arr.reduce((a, it) => a + (nameOf(it?.network_id) === name ? it.count : 0), 0)
+  m.client.opts.world.pickSession([{ customProperties: { hostName: 'Host', worldName: 'World' } }])
+  m.say('Eking The God', '!armor off'); await m.wait(100); m.client.emit('set_time', { time: 3000 })
+  const box = {}
+  for (const [n, x, z] of [['보급_투구', 0, 6], ['보급_신발', 3, 6], ['상점_에메랄드', 9, 6], ['금공장_금블럭', -6, 6], ['금공장_좀비고기_1', -9, 6]]) {
+    box[n] = Array(27).fill(EMPTY); chests.set(`${x},64,${z}`, box[n]); m.put(x, 64, z, 'chest'); await ask(`!chest add ${n} ${x} 64 ${z}`)
+  }
+  const helmets = box['보급_투구']; const boots = box['보급_신발']; const safe = box['상점_에메랄드']
+  let r = await ask('!stock now'); check('no supply chest set: says so', r.includes('보급 상자가 없어요'), r)
+  await ask('!mine chest 보급_투구 보급_신발'); await ask('!trade to 상점_에메랄드'); await ask('!save shop 12 64 0'); await ask('!trade area shop 16 8')
+  await ask('!stock del 다이아몬드 흉갑'); r = await ask('!stock del 다이아몬드 레깅스')
+  check('!stock: three of each, each thing and its chest', r.includes('3개까지') && r.includes("다이아몬드 투구 → '보급_투구'") && r.includes("→ '보급_신발'") && !r.includes('흉갑'), r)
+  const sells = (...o) => o.map(([sell, n, max, netId]) => ({ a: 'emerald', n, sell, k: 1, uses: 0, max, netId }))
+  const dear = addVillager('armorer', 9.5, 1.5, sells(['diamond_helmet', 24, 3, 801], ['diamond_boots', 27, 3, 802]))
+  const mid = addVillager('armorer', 13.5, 1.5, sells(['diamond_helmet', 16, 3, 803], ['diamond_boots', 20, 3, 804]))
+  const low = addVillager('armorer', 16.5, 1.5, sells(['diamond_helmet', 14, 2, 805]))
+  const bought = id => villagers.get(id).offers.map(o => o.uses).join()
+  const run = async () => { const n = m.chats().length; m.say('Eking The God', '!stock now'); const end = await m.waitFor(() => m.chats().slice(n).find(c => /보급품 사기 (끝|실패)/.test(c)), 60000); return end || '(끝나지 않음)' }
+  if (AUTO) return await stockAutoScene({ count, helmets, boots, safe })
+  inv = Array(36).fill(EMPTY); inv[0] = item('diamond_helmet'); inv[1] = item('coal', 5); send()
+  boots[0] = item('diamond_boots'); safe[0] = item('emerald', 30); safe[1] = item('emerald_block', 20); await m.wait(200)
+  let end = await run()
+  check('no helmet and one pair of boots there: three of each after', count('diamond_helmet', helmets) === 3 && count('diamond_boots', boots) === 3, `${end} / ${count('diamond_helmet', helmets)}, ${count('diamond_boots', boots)}`)
+  check('… from the cheapest: 2 helmets at 14, 1 at 16, the boots at 20', bought(low) === '2' && bought(mid) === '1,2' && bought(dear) === '0,0', `${bought(low)} / ${bought(mid)} / ${bought(dear)}`)
+  check('… the emeralds left back in the chest, our own helmet kept', count('emerald', safe) + 9 * count('emerald_block', safe) === 210 - 84 && !count('emerald') && !count('emerald_block') && count('diamond_helmet') === 1 && end.includes('에메랄드 84개'), `${end} / ${count('emerald', safe)} + ${count('emerald_block', safe)}`)
+  check('… every request as the server wants it', !wrong.length, wrong.join('\n'))
+  opened.length = 0; end = await run(); check('nothing short: no villager visited', end.includes('이미 다 있어요') && !opened.length, end)
+  { // the prices are known: straight to the ones it buys from
+    helmets[1] = EMPTY; opened.length = 0; end = await run()
+    check('one short: straight to the cheapest that has one left', count('diamond_helmet', helmets) === 3 && opened.join() === mid && bought(mid) === '2,2', `${end} / ${opened.join()}`)
+  }
+  { // no emeralds: gold blocks and flesh from the factory to the cleric, then the armour
+    safe.fill(EMPTY); helmets.fill(EMPTY); boots.fill(EMPTY); for (const v of villagers.values()) for (const o of v.offers) o.uses = 0
+    global.__botData.villagerPrices = {}
+    box['금공장_금블럭'][0] = item('gold_block', 12); box['금공장_좀비고기_1'][0] = item('rotten_flesh', 64)
+    const cleric = addVillager('cleric', 11.5, -2.5, [{ a: 'rotten_flesh', n: 32, sell: 'emerald', k: 1, uses: 0, max: 16, netId: 811 }, { a: 'gold_ingot', n: 3, sell: 'emerald', k: 4, uses: 0, max: 200, netId: 812 }])
+    end = await run(); const made = villagers.get(cleric).offers.reduce((n, o) => n + o.uses * o.k, 0)
+    check('no emeralds: flesh and gold sold to the cleric first', villagers.get(cleric).offers.every(o => o.uses > 0) && count('gold_block', box['금공장_금블럭']) < 12, `${end} / ${made}`)
+    check('… then three of each, and what was left into the emerald chest', count('diamond_helmet', helmets) === 3 && count('diamond_boots', boots) === 3 && count('emerald', safe) === made - 104, `${end} / ${made} made, ${count('emerald', safe)} left`)
+  }
+  { // nothing to pay with at all
+    safe.fill(EMPTY); box['금공장_금블럭'].fill(EMPTY); box['금공장_좀비고기_1'].fill(EMPTY); helmets.fill(EMPTY); inv = Array(36).fill(EMPTY); send(); await m.wait(100)
+    end = await run(); check('no emeralds, no gold, no flesh: says so', end.includes('실패') && end.includes('에메랄드가 없고'), end)
+  }
+}
+
+async function stockAutoScene ({ count, helmets, boots, safe }) {
+  { // by itself: a supply trip found the chest empty
+    const K = global.__botKit; const S = m.botState(); const see = () => { K.noteStock('보급_투구', { left: [...helmets].map(() => null) }); K.noteStock('보급_신발', { left: [null] }) }
+    helmets.fill(EMPTY); safe[0] = item('emerald', 64); safe[1] = item('emerald', 64); for (const v of villagers.values()) for (const o of v.offers) o.uses = 0
+    const R = S.road = { busy: false }
+    check('by itself: not when the chests had some', !K.stockForWork(R, null))
+    see(); m.client.emit('set_time', { time: 15000 }); await m.wait(100); check('… not at night', !K.stockForWork(R, null)); m.client.emit('set_time', { time: 27000 }); await m.wait(100)
+    await ask('!stock off'); check('… not when turned off', !K.stockForWork(R, null)); await ask('!stock on')
+    const went = K.stockForWork(R, null); check('a chest found empty: off to buy, the work waits', went && R.busy && R.why === 'stock' && !!S.stockRun)
+    check('… and goes on once the chest is full', !!await m.waitFor(() => !S.stockRun, 60000) && count('diamond_helmet', helmets) === 3, `${count('diamond_helmet', helmets)}`)
+    see(); K.stockForWork(R, null); await m.wait(500); m.say('Eking The God', '!stop'); await m.wait(300)
+    check('!stop ends it', !S.stockRun)
+    // the whole of it: a mine whose bot has no armour and finds the chests empty
+    helmets.fill(EMPTY); boots.fill(EMPTY); safe.fill(EMPTY); safe[0] = item('emerald_block', 30); for (const v of villagers.values()) for (const o of v.offers) o.uses = 0
+    inv = Array(36).fill(EMPTY); [['diamond_pickaxe', 1], ['cobblestone', 64], ['cobblestone', 64], ['bread', 32], ['iron_chestplate', 1], ['iron_leggings', 1]].forEach(([n, k], i) => { inv[i] = item(n, k) }); send(); await m.wait(200)
+    S.stockFailAt = 0 // (the !stop above: not again for 30 minutes)
+    const n = m.logs.length; const logged = (word, ms) => m.waitFor(() => m.logs.slice(n).some(l => l.includes(word)), ms)
+    await ask('!mine 다이아 1 10 왼쪽 동 0 64 -20')
+    check('a mine without armour, the chests empty: goes to buy some', !!await logged('[보급품 사기] 살 것', 30000) && S.road?.why === 'stock', m.logs.slice(n).slice(-5).join(' | '))
+    check('… then takes what it lacks out and goes on with the mine', !!await logged('보급품 사기 끝', 60000) && !!await logged('작업하러 돌아가요', 30000) && count('diamond_helmet') === 1 && count('diamond_helmet', helmets) === 2 && count('diamond_boots', boots) === 3, `${S.road?.why} / ${m.logs.slice(n).filter(l => /보급|필요/.test(l)).slice(-5).join(' | ')}`)
+  }
+}
+
 ;(async () => {
   await m.spawn()
   await m.chatAll()
@@ -213,6 +287,7 @@ async function craftScene () {
   inv[0] = item('rotten_flesh', 64); inv[1] = item('gold_block', 2); send(); await m.wait(300)
   const outs = L => L.map(r => ({ ...r, output: r.output.map(o => ({ network_id: IDS[o.name.replace('minecraft:', '')], count: o.count, metadata: o.metadata, block_runtime_id: 0, extra: { has_nbt: false, can_place_on: [], can_destroy: [] } })) }))
   m.client.emit('crafting_data', { shaped_recipes: outs(RECIPES.shaped), shapeless_recipes: outs(RECIPES.shapeless), multi_recipes: [], clear_recipes: true })
+  if (STOCK) { await stockScene(); m.cleanup(); process.exit(done() ? 1 : 0) }
   if (CRAFT) { await craftScene(); m.cleanup(); process.exit(done() ? 1 : 0) }
 
   { // !trade look: says the nearest villager's trades

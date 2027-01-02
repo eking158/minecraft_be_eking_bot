@@ -724,6 +724,7 @@ module.exports = function install (bot) {
       case 'fish': case '낚시':
         bot.fishCommand(args[0], reply)
         break
+      case 'stock': case '보급': bot.stockCommand(args, reply); break // tasks/stock.js
       case 'mend': case '수선': bot.mendCommand(args, reply); break // tasks/mend.js
       case 'field': case '농경지': bot.fieldCommand(args, from, reply); break // tasks/farm.js
       case 'farm': case '농사': bot.farmCommand(args, reply); break
