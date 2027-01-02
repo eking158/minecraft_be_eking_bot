@@ -5,13 +5,13 @@ const { loadBot, tester } = require('./mock')
 const m = loadBot({ port: 18346 })
 const { check, done } = tester(m.print)
 const EMPTY = { network_id: 0 }
-const IDS = { diamond_pickaxe: 601, cobblestone: 602, bread: 603, diamond_sword: 604, iron_helmet: 605, iron_chestplate: 606, iron_leggings: 607, iron_boots: 608, ancient_debris: 609, diamond: 610, coal: 611 }
+const IDS = { diamond_pickaxe: 601, cobblestone: 602, bread: 603, diamond_sword: 604, iron_helmet: 605, iron_chestplate: 606, iron_leggings: 607, iron_boots: 608, ancient_debris: 609, diamond: 610, coal: 611, cobbled_deepslate: 612 }
 let stackId = 900
 const item = (name, count = 1) => ({ network_id: IDS[name], count, metadata: 0, has_stack_id: true, stack_id: stackId++, block_runtime_id: 0, extra: { has_nbt: false, can_place_on: [], can_destroy: [] } })
 const count = (arr, n) => arr.reduce((a, it) => a + (it.network_id === IDS[n] ? it.count : 0), 0)
 let inv = Array(36).fill(EMPTY)
 // three chests in a row; opened: their names, in turn
-const CHESTS = { 보급: { x: -3, y: 16, z: 2 }, 창고1: { x: -1, y: 16, z: 2 }, 창고2: { x: 1, y: 16, z: 2 } }
+const CHESTS = { 보급: { x: -3, y: 16, z: 2 }, 창고1: { x: -1, y: 16, z: 2 }, 창고2: { x: 1, y: 16, z: 2 }, 조약돌통: { x: 3, y: 16, z: 2 } }
 const boxes = {}; let box = null; let opened = []
 const stock = (full1 = false, full2 = false) => {
   for (const n in CHESTS) boxes[n] = Array(27).fill(EMPTY)
@@ -50,7 +50,7 @@ async function trip (kind, ore, bag) {
   m.client.emit('move_player', { runtime_id: 1n, position: { x: 0.5, y: 16 + 1.62, z: 0.5 }, mode: 'teleport' })
   inv = Array(36).fill(EMPTY); inv[0] = item('diamond_pickaxe'); inv[1] = item('cobblestone', 64); inv[3] = item('diamond_sword')
   ;['iron_helmet', 'iron_chestplate', 'iron_leggings', 'iron_boots'].forEach((k, i) => { inv[9 + i] = item(k) })
-  Object.entries(bag).forEach(([k, n], i) => { inv[20 + i] = item(k, n) })
+  ;(Array.isArray(bag) ? bag : Object.entries(bag)).forEach(([k, n], i) => { inv[20 + i] = item(k, n) })
   send(); await m.wait(300)
   const n = m.logs.length; await ask(`!mine ${kind} 9 8 동 0 16 0${kind === '다이아' ? ' 높이 9' : ''}`, ['모을게요'])
   const end = await m.waitFor(() => m.logs.slice(n).find(l => l.includes('보급 끝')), 25000)
@@ -114,6 +114,15 @@ async function trip (kind, ore, bag) {
     stock(); away(); await ask('!mine', ['이어서']); await ask('!mine stop', ['멈']); const r = await ask('!mine stop', ['멈췄어요'])
     await m.wait(500); check('!mine stop twice: stops right there', r.includes('멈췄어요') && !global.__botData.mine.active && !m.botState().road && !global.__botData.mine.home, r)
   }
+  { // stone to spare on a supply trip: into the chest called cobblestone, what the mine needs stays (asked for 2027-01-02)
+    await ask('!mine to none', ['지웠어요']); await ask('!mine chest 보급 조약돌통', ['보급 상자:'])
+    stock(); const bag = Array(13).fill(['cobbled_deepslate', 64]); const many = () => trip('다이아', 'diamond', bag)
+    let q = await many(); const stones = a => count(a, 'cobblestone') + count(a, 'cobbled_deepslate')
+    check('stone to spare: into the cobblestone chest first, 4 stacks stay', q.end && opened[0] === '조약돌통' && stones(boxes.조약돌통) === 14 * 64 - 256 && stones(inv) === 256 && count(inv, 'bread') >= 16, `${stones(boxes.조약돌통)} ${stones(inv)} ${q.tail}`)
+    stock(); boxes.조약돌통 = boxes.조약돌통.map(() => item('cobblestone', 64)); q = await many()
+    check('… that chest full: the trip goes on without', q.end && count(inv, 'bread') >= 16 && stones(inv) === 14 * 64, `${stones(inv)} ${q.tail}`)
+    await ask('!mine chest 보급', ['보급 상자:']); await ask('!mine to 창고1 창고2', ['보관 상자:'])
+  }
   { // ancient debris in the nether, its chests there
     await ask('!mine cancel', ['지웠']); m.client.emit('change_dimension', { dimension: 1, position: { x: 0.5, y: 17.62, z: 0.5 }, respawn: false, loading_screen_id: 3 }); await ground()
     for (const c of Object.values(global.__botData.chests)) c.dim = 'nether'
@@ -121,6 +130,13 @@ async function trip (kind, ore, bag) {
     check('ancient debris: into the storage chest, still counted', r.end && count(boxes.창고1, 'ancient_debris') === 4 && !r.left && r.s.includes('고대의 잔해 4/9개 (4개는 상자에)'), r.tail)
     await ask('!mine to none', ['지웠어요']); stock(); const q = await trip('잔해', 'ancient_debris', { ancient_debris: 4 })
     check('… no storage chest: into the supply chest', q.end && count(boxes.보급, 'ancient_debris') === 4 && q.stored === 4, q.tail)
+  }
+  { // the debris mine without stone: any kind out of the chests
+    await ask('!mine chest 보급', ['보급 상자:']); stock(); boxes.보급[1] = item('cobbled_deepslate', 64)
+    await ask('!mine cancel', ['지웠', '없어요']); inv = Array(36).fill(EMPTY); inv[0] = item('diamond_pickaxe'); inv[2] = item('bread', 32); inv[3] = item('diamond_sword')
+    ;['iron_helmet', 'iron_chestplate', 'iron_leggings', 'iron_boots'].forEach((k, i) => { inv[9 + i] = item(k) }); send(); await m.wait(200)
+    await ask('!mine 잔해 9 8 동 0 16 0', ['모을게요']); await m.waitFor(() => count(inv, 'cobbled_deepslate') === 64, 20000)
+    check('no cobblestone: cobbled deepslate taken instead', count(inv, 'cobbled_deepslate') === 64, `${opened} ${count(inv, 'cobbled_deepslate')}`)
   }
   const failed = done()
   m.cleanup(); process.exit(failed ? 1 : 0)
