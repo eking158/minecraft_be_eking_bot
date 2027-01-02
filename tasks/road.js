@@ -493,6 +493,7 @@ module.exports = function install (bot) {
     const floorFails = new Map() // floor blocks the server refused, by cell
     const step = () => {
       if (owner() !== R || R.flee || (keepOn && !keepOn())) return // (lava on us: this walk is over, the work starts it anew)
+      if (R.resting) return setTimeout(step, 300)
       const f = bot.state.me.pos; const fy = Math.floor(f.y - bot.EYE_HEIGHT + 0.05)
       const cx = Math.floor(f.x); const cz = Math.floor(f.z)
       if (cx === to.x && cz === to.z && fy === to.y) return bot.walkOnto(to, () => done('ok'))
@@ -905,7 +906,7 @@ module.exports = function install (bot) {
   // ---- the work loop ----
   function hostileClose (r) {
     const f = bot.toFeet(bot.state.me.pos)
-    for (const m of bot.state.mobs.values()) if (bot.HOSTILE_IDS.includes(bot.shortName(m.type)) && !m.named && bot.dist3d(m.pos, f) < r && !bot.offLevel(m) && bot.canSeeMob(m)) return m
+    for (const [id, m] of bot.state.mobs) if (bot.HOSTILE_IDS.includes(bot.shortName(m.type)) && !m.named && bot.dist3d(m.pos, f) < r && !((bot.state.huntGaveUp?.get(id) || 0) > Date.now()) && !bot.offLevel(m) && bot.canSeeMob(m)) return m
     return null
   }
   // lava right under our feet or beside them (feet/head level, and the cells below those): put a block into the lava
@@ -1007,6 +1008,23 @@ module.exports = function install (bot) {
     if (block) bot.digBlock(block, on); else bot.walkOnto(n, r => { if (r !== 'arrived') F.bad.add(`${n.x},${n.y},${n.z}`); on() }, { quick: true })
     return true
   }
+  // healing in the mine with something shooting at us: a block into each open side (feet and head), nearest the shooter first; they come
+  // out again after (live, 2027-01-02: piglins with crossbows shot it from 20 to 0 while it "rested" in the open). true: at it
+  function wallUp (R) {
+    const S = bot.state
+    if (S.dig || S.place || S.stepIn || S.eat) return true
+    const foe = bot.archerOnUs()?.mob || hostileClose(16)
+    if ((!foe && !(S.hurtLog || []).some(h => Date.now() - h.at < 6000)) || bot.mobOnUs()) return false // (one right on us: guardTick hits it)
+    const f = bot.feetCell(); const W = R.retreat
+    if (!W.centred) { W.centred = true; bot.walkOnto(f, () => {}, { quick: true }); return true }
+    const to = foe ? foe.pos : S.me.pos
+    const sides = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dz]) => ({ x: f.x + dx, y: f.y, z: f.z + dz })).sort((a, b) => bot.dist2d(a, to) - bot.dist2d(b, to))
+    W.skip = W.skip || new Set()
+    const c = [...sides.flatMap(s => [s, { ...s, y: s.y + 1 }]), { ...f, y: f.y + 2 }].find(c => !bot.blockInfo(c.x, c.y, c.z)?.solid && !W.skip.has(`${c.x},${c.y},${c.z}`))
+    if (!c || !(bot.placeableSlot() || toHotbar(fill()))) return false
+    bot.placeAt(c, r => { if (r === 'ok') { notePlaced(c); (R.box = R.box || []).push(c) } else W.skip.add(`${c.x},${c.y},${c.z}`) }, { quick: true, ...(bot.placeableSlot(fill()) ? { block: fill() } : {}) })
+    return true
+  }
   // how long the last slices must stay whole after the last cobblestone before the road counts as finished
   const ROAD_END_SETTLE_MS = 15000
   // back along what's dug: straight, but up or down the diamond mine's stairs step by step
@@ -1031,7 +1049,11 @@ module.exports = function install (bot) {
     const hp = bot.state.me.health
     if (hp != null && hp <= 8 && !R.retreat && !mending && bot.state.world.dimension === workDim() && !D.approach) {
       const cur = !D.kind && roadPhase(D) === 'dig' ? D.dug : D.done
-      if (isArea(D) || cur > 3) {
+      // (the mine, at the start of a lane, on the way or getting our things back: no dug lane behind us, so right here)
+      if (isMine(D) && (cur <= 3 || bot.state.recover || bot.dist3d(bot.feetCell(), roadStand(D, cur)) > 12)) {
+        R.retreat = { since: now }
+        roadSay(`체력이 ${Math.round(hp)}밖에 없어서 그 자리를 블록으로 막고 회복할게요`)
+      } else if (isArea(D) || cur > 3) {
         R.retreat = { since: now }
         bot.state.hunt = null; bot.state.dig = null; bot.state.place = null; bot.state.stepIn = null; if (bot.gotoTarget) { bot.gotoTarget = null; bot.state.nav = null }
         roadSay(`체력이 ${Math.round(hp)}밖에 없어서 ${isArea(D) ? '잠깐 쉬면서' : '뒤로 물러나'} 회복할게요`)
@@ -1040,13 +1062,21 @@ module.exports = function install (bot) {
         return backTo(D, roadStand(D, Math.max(0, cur - 6)), () => roadFree(R))
       }
     }
+    R.resting = isMine(D) && !!(R.retreat || R.box?.length) && !(R.why === 'retreat' && R.busy && now - R.busySince < 15000)
     if (R.retreat) {
-      if ((hp ?? 20) >= 14 || now - R.retreat.since > 90000) { bot.log('info', `[${workName()}] 회복했어요 (체력 ${Math.round(hp ?? 0)}). 작업으로 돌아가요`); R.retreat = null } else {
+      if ((hp ?? 20) >= (R.box?.length ? 18 : 14) || now - R.retreat.since > 90000) { bot.log('info', `[${workName()}] 회복했어요 (체력 ${Math.round(hp ?? 0)}). 작업으로 돌아가요`); R.busySince += now - R.retreat.since; R.lastMoveAt = now; R.retreat = null } else {
         // (R.busy says nothing here: what we dropped to rest never says it's done. Live, 2027-01-01: at 1.7 health it stood beside 10 golden carrots)
         const backing = R.why === 'retreat' && (bot.gotoTarget || bot.state.nav || bot.state.stepIn || bot.state.dig)
+        if (R.resting && wallUp(R)) return
         if (!backing && !bot.state.eat && (bot.state.me.hunger ?? 20) < 20) bot.startEat('auto')
         return
       }
+    }
+    if (R.box?.length) { // healed: our blocks out again, then on
+      if (bot.state.dig || bot.state.place || bot.state.stepIn || bot.state.eat) return
+      const c = R.box.at(-1)
+      if (!bot.blockInfo(c.x, c.y, c.z)?.solid || reach(c) > 5 || (c.tries = (c.tries || 0) + 1) > 5) R.box.pop(); else bot.digBlock(c, () => {})
+      return
     }
     if (mending) return // (frees the road itself, however it ends)
     if (R.busy) {
@@ -1070,7 +1100,7 @@ module.exports = function install (bot) {
       if (bot.startRecover()) return
     }
     if (bot.brain.any('roadWaits')) return
-    if (bot.combatOn() && (bot.bestWeapon()?.tier >= 4 || bot.hasBow()) && hostileClose(10)) return // a mob close by: the fight comes first (huntTick), then we carry on
+    if (bot.combatOn() && (bot.bestWeapon()?.tier >= 4 || bot.hasBow()) && (hostileClose(10) || (isMine(D) && bot.archerOnUs()))) return // a mob close by (or shooting at us): the fight comes first (huntTick), then we carry on
     // the end: the last slices checked again until they've stayed whole for a while after the last block we put in
     // (live: the server took back a floor block right after the last one was placed; on 2026-12-11 it took one back
     // 6s after it had confirmed it, and once more after a 4s check had passed — the road was reported finished with
